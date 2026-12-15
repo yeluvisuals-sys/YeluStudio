@@ -30,6 +30,10 @@ const api: YeluApi = {
   onCloseRequest: (cb) => {
     ipcRenderer.on('close-request', () => cb());
   },
+  takeLaunchFiles: invoke('takeLaunchFiles') as YeluApi['takeLaunchFiles'],
+  onOpenFiles: (cb) => {
+    ipcRenderer.on('open-files', (_e, files: string[]) => cb(files));
+  },
   confirmClose: () => ipcRenderer.send('confirmClose'),
   setTitle: (t) => ipcRenderer.send('setTitle', t),
   getPathForFile: (f) => webUtils.getPathForFile(f),

@@ -25,6 +25,26 @@ let closeConfirmed = false;
 
 const IMAGE_EXT = ['jpg', 'jpeg', 'png', 'tif', 'tiff', 'webp'];
 
+/** Bestanden die via de Verkenner (dubbelklik, "Openen met") meegegeven zijn. */
+function filesFromArgv(argv: string[]): string[] {
+  return argv.slice(1).filter((a) => {
+    if (a.startsWith('-')) return false;
+    const ext = path.extname(a).slice(1).toLowerCase();
+    return (ext === 'yelu' || IMAGE_EXT.includes(ext)) && fs.existsSync(a);
+  });
+}
+let launchFiles = filesFromArgv(process.argv);
+
+// Eén venster: een tweede start geeft zijn bestanden door aan het open venster.
+if (!process.env.YELU_USER_DATA && !app.requestSingleInstanceLock()) app.quit();
+app.on('second-instance', (_e, argv) => {
+  const files = filesFromArgv(argv);
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.focus();
+  if (files.length) win.webContents.send('open-files', files);
+});
+
 function prefsFile() {
   return path.join(app.getPath('userData'), 'prefs.json');
 }
@@ -136,6 +156,11 @@ app.whenReady().then(() => {
   handle('isSourceFile', (id, p) => sessions.isSource(id, p));
   handle('projectSave', (id, file, state, tileIds, preview) => sessions.saveProject(id, file, state, tileIds, preview));
   handle('projectOpen', (file, newId) => sessions.openProject(file, newId));
+  handle('takeLaunchFiles', () => {
+    const f = launchFiles;
+    launchFiles = [];
+    return f;
+  });
   handle('getPrefs', () => readPrefs());
   handle('setPrefs', (p: Partial<Prefs>) => {
     const next = { ...readPrefs(), ...p };

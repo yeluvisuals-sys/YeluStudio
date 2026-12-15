@@ -1,0 +1,47 @@
+# Bouwt het Windows-installatiebestand op een Windows-machine van GitHub.
+# Bij elke push naar main: tests + installatiebestand als download bij de run.
+# Bij een versielabel (v0.1.0, ...): ook een GitHub-release met het installatiebestand.
+name: Windows-installatie
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - name: Rust bijwerken
+        run: rustup update stable && rustup default stable
+      - name: Pakketten installeren
+        run: npm ci
+      - name: Typecontrole en tests (interface)
+        run: |
+          npm run typecheck
+          npm test
+      - name: Tests (beeldmotor)
+        run: npm run test:engine
+      - name: Beeldmotor bouwen
+        run: npm run build:engine
+      - name: Installatiebestand maken
+        run: npm run dist:win
+      - uses: actions/upload-artifact@v6
+        with:
+          name: YeluStudio-Windows
+          path: release/*.exe
+          if-no-files-found: error
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release/*.exe

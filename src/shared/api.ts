@@ -97,6 +97,9 @@ export interface YeluApi {
   getPrefs(): Promise<Prefs>;
   setPrefs(p: Partial<Prefs>): Promise<Prefs>;
   onCloseRequest(cb: () => void): void;
+  /** bestanden waarmee het programma gestart is (eenmalig) */
+  takeLaunchFiles(): Promise<string[]>;
+  onOpenFiles(cb: (files: string[]) => void): void;
   confirmClose(): void;
   setTitle(title: string): void;
   getPathForFile(file: File): string;

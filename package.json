@@ -15,7 +15,8 @@
     "test": "vitest run",
     "test:engine": "cargo test --release --manifest-path engine/Cargo.toml",
     "e2e": "node scripts/e2e.mjs",
-    "test:gpu": "node scripts/build-gputest.mjs && electron tests/gpu/run.cjs"
+    "test:gpu": "node scripts/build-gputest.mjs && electron tests/gpu/run.cjs",
+    "dist:win": "npm run build && electron-builder --win nsis --publish never"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
@@ -23,16 +24,63 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "@webgpu/types": "^0.1.74",
+    "dockview-react": "^8.11.1",
     "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "typescript": "^7.0.2",
     "vite": "^8.4.4",
-    "vitest": "^5.1.2"
-  },
-  "dependencies": {
-    "dockview-react": "^8.11.1",
+    "vitest": "^5.1.2",
     "zustand": "^5.1.0"
+  },
+  "build": {
+    "appId": "be.yelu.studio",
+    "productName": "YeluStudio",
+    "copyright": "© 2026 YeluStudio",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "out/main/**",
+      "out/preload/**",
+      "out/shared/**",
+      "out/renderer/**",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "engine/target/release/yelu-engine.exe",
+        "to": "engine/yelu-engine.exe"
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "YeluStudio",
+      "installerLanguages": [
+        "nl_NL"
+      ],
+      "language": "1043",
+      "artifactName": "YeluStudio-Setup-${version}.exe"
+    },
+    "fileAssociations": [
+      {
+        "ext": "yelu",
+        "name": "YeluStudio-project",
+        "description": "YeluStudio-project",
+        "icon": "build/icon.ico"
+      }
+    ]
   }
 }

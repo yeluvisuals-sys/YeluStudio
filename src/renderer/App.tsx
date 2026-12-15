@@ -142,8 +142,13 @@ export function App() {
       }
       const rec = await window.yelu.sessionListRecoverable();
       if (rec.length) setUi({ recoverable: rec, dialog: 'recovery' });
+      const files = await window.yelu.takeLaunchFiles();
+      if (files.length) openFiles(files);
     })();
     window.yelu.onCloseRequest(() => quitApp());
+    window.yelu.onOpenFiles((files) => {
+      if (ui().gpu) openFiles(files);
+    });
     return () => {
       cancelled = true;
     };
