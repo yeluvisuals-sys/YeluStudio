@@ -1,0 +1,276 @@
+// WGSL-shaders. De mengformules volgen exact src/core/blend.ts.
+
+export const FULLSCREEN_VS = /* wgsl */ `
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  let p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
+  return vec4f(p[i], 0.0, 1.0);
+}
+`;
+
+export const BLEND_WGSL = /* wgsl */ `
+fn lum3(c: vec3f) -> f32 { return dot(c, vec3f(0.3, 0.59, 0.11)); }
+fn clipColor(c: vec3f) -> vec3f {
+  let l = lum3(c);
+  let n = min(c.r, min(c.g, c.b));
+  let x = max(c.r, max(c.g, c.b));
+  var r = c;
+  if (n < 0.0) { r = l + (r - l) * l / max(l - n, 1e-6); }
+  if (x > 1.0) { r = l + (r - l) * (1.0 - l) / max(x - l, 1e-6); }
+  return r;
+}
+fn setLum(c: vec3f, l: f32) -> vec3f { return clipColor(c + (l - lum3(c))); }
+fn sat3(c: vec3f) -> f32 { return max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b)); }
+fn setSat(c: vec3f, s: f32) -> vec3f {
+  let mx = max(c.r, max(c.g, c.b));
+  let mn = min(c.r, min(c.g, c.b));
+  if (mx - mn < 1e-6) { return vec3f(0.0); }
+  return (c - mn) * s / (mx - mn);
+}
+fn burn(b: f32, s: f32) -> f32 {
+  if (b >= 1.0) { return 1.0; }
+  if (s <= 0.0) { return 0.0; }
+  return 1.0 - min(1.0, (1.0 - b) / s);
+}
+fn dodge(b: f32, s: f32) -> f32 {
+  if (b <= 0.0) { return 0.0; }
+  if (s >= 1.0) { return 1.0; }
+  return min(1.0, b / (1.0 - s));
+}
+fn screen1(b: f32, s: f32) -> f32 { return b + s - b * s; }
+fn hardLight1(b: f32, s: f32) -> f32 { if (s <= 0.5) { return b * 2.0 * s; } return screen1(b, 2.0 * s - 1.0); }
+fn sep(m: u32, b: f32, s: f32) -> f32 {
+  switch (m) {
+    case 2u: { return min(b, s); }
+    case 3u: { return b * s; }
+    case 4u: { return burn(b, s); }
+    case 5u: { return max(0.0, b + s - 1.0); }
+    case 7u: { return max(b, s); }
+    case 8u: { return screen1(b, s); }
+    case 9u: { return dodge(b, s); }
+    case 10u: { return min(1.0, b + s); }
+    case 12u: { return hardLight1(s, b); }
+    case 13u: {
+      if (s <= 0.5) { return b - (1.0 - 2.0 * s) * b * (1.0 - b); }
+      var d = sqrt(b);
+      if (b <= 0.25) { d = ((16.0 * b - 12.0) * b + 4.0) * b; }
+      return b + (2.0 * s - 1.0) * (d - b);
+    }
+    case 14u: { return hardLight1(b, s); }
+    case 15u: { if (s <= 0.5) { return burn(b, 2.0 * s); } return dodge(b, 2.0 * s - 1.0); }
+    case 16u: { return clamp(b + 2.0 * s - 1.0, 0.0, 1.0); }
+    case 17u: { if (s <= 0.5) { return min(b, 2.0 * s); } return max(b, 2.0 * s - 1.0); }
+    case 18u: { if (b + s >= 1.0) { return 1.0; } return 0.0; }
+    case 19u: { return abs(b - s); }
+    case 20u: { return b + s - 2.0 * b * s; }
+    case 21u: { return max(0.0, b - s); }
+    case 22u: { if (s <= 0.0) { if (b > 0.0) { return 1.0; } return 0.0; } return min(1.0, b / s); }
+    default: { return s; }
+  }
+}
+fn blendColor(m: u32, cb: vec3f, cs: vec3f) -> vec3f {
+  if (m <= 1u) { return cs; }
+  let b = clamp(cb, vec3f(0.0), vec3f(1.0));
+  let s = clamp(cs, vec3f(0.0), vec3f(1.0));
+  switch (m) {
+    case 6u: { if (lum3(s) < lum3(b)) { return s; } return b; }
+    case 11u: { if (lum3(s) > lum3(b)) { return s; } return b; }
+    case 23u: { return setLum(setSat(s, sat3(b)), lum3(b)); }
+    case 24u: { return setLum(setSat(b, sat3(s)), lum3(b)); }
+    case 25u: { return setLum(s, lum3(b)); }
+    case 26u: { return setLum(b, lum3(s)); }
+    default: { return vec3f(sep(m, b.r, s.r), sep(m, b.g, s.g), sep(m, b.b, s.b)); }
+  }
+}
+// Bron (cs, as) over achtergrond (cb, ab), niet-voorvermenigvuldigd.
+fn compositeOver(m: u32, cb: vec3f, ab: f32, cs: vec3f, as_: f32) -> vec4f {
+  let ao = as_ + ab * (1.0 - as_);
+  if (ao <= 0.0) { return vec4f(0.0); }
+  let bl = blendColor(m, cb, cs);
+  let mixed = (1.0 - ab) * cs + ab * bl;
+  return vec4f((as_ * mixed + ab * cb * (1.0 - as_)) / ao, ao);
+}
+fn hash2(p: vec2u) -> f32 {
+  var h = p.x * 1664525u + p.y * 1013904223u;
+  h = h ^ (h >> 16u); h = h * 2246822519u; h = h ^ (h >> 13u); h = h * 3266489917u; h = h ^ (h >> 16u);
+  return f32(h & 0xffffffu) / 16777216.0;
+}
+`;
+
+// Eén compositiestap voor één tegel. op: 0 = laag, 1 = geknipte laag, 2 = groep samenvoegen,
+// 3 = doorlaat-groep mengen, 4 = masker als grijswaarden tonen.
+export const COMPOSITE_WGSL = /* wgsl */ `
+struct U {
+  op: u32, mode: u32, srcLevel: u32, maskLevel: u32,
+  hasSrc: u32, hasMask: u32, tileX: u32, tileY: u32,
+  srcSolid: vec4f,
+  opacity: f32, maskSolid: f32, lodScale: f32, _p: f32,
+};
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var acc: texture_2d<f32>;
+@group(0) @binding(2) var src: texture_2d<f32>;
+@group(0) @binding(3) var msk: texture_2d<f32>;
+@group(0) @binding(4) var below: texture_2d<f32>;
+${BLEND_WGSL}
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  let p = vec2i(pos.xy);
+  let b = textureLoad(acc, p, 0);
+  var s = u.srcSolid;
+  if (u.hasSrc == 1u) { s = textureLoad(src, p, i32(u.srcLevel)); }
+  var m = u.maskSolid;
+  if (u.hasMask == 1u) { m = textureLoad(msk, p, i32(u.maskLevel)).r; }
+  let k = clamp(u.opacity * m, 0.0, 1.0);
+  if (u.op == 4u) { return vec4f(vec3f(m), 1.0); }
+  if (u.op == 3u) {
+    // doorlaat-groep: mengen tussen de achtergrond van voor de groep en het resultaat erna
+    let lo = textureLoad(below, p, 0);
+    let pa = mix(lo.a, b.a, k);
+    if (pa <= 0.0) { return vec4f(0.0); }
+    return vec4f(mix(lo.rgb * lo.a, b.rgb * b.a, k) / pa, pa);
+  }
+  if (u.op == 2u) {
+    // groep samenvoegen: acc = achtergrond, src = groepsresultaat
+    let base = textureLoad(below, p, 0);
+    return compositeOver(u.mode, base.rgb, base.a, b.rgb, b.a * k);
+  }
+  var as_ = s.a * k;
+  if (u.mode == 1u) {
+    let g = vec2u(u.tileX * 512u + u32(f32(p.x) * u.lodScale), u.tileY * 512u + u32(f32(p.y) * u.lodScale));
+    if (hash2(g) < as_) { as_ = 1.0; } else { as_ = 0.0; }
+  }
+  if (u.op == 1u) {
+    // geknipte laag: alfa van de basis blijft behouden
+    if (b.a <= 0.0) { return b; }
+    let bl = blendColor(u.mode, b.rgb, s.rgb);
+    return vec4f(mix(b.rgb, bl, as_), b.a);
+  }
+  return compositeOver(u.mode, b.rgb, b.a, s.rgb, as_);
+}
+`;
+
+export const COPY_WGSL = /* wgsl */ `
+@group(0) @binding(0) var t: texture_2d<f32>;
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  return textureLoad(t, vec2i(pos.xy), 0);
+}
+`;
+
+// Mipmaps: gemiddelde van 2x2, voor kleur met voorvermenigvuldigde alfa (geen donkere randen).
+export const MIP_WGSL = /* wgsl */ `
+struct M { premul: u32, _a: u32, _b: u32, _c: u32 };
+@group(0) @binding(0) var t: texture_2d<f32>;
+@group(0) @binding(1) var<uniform> m: M;
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  let p = vec2i(pos.xy) * 2;
+  var a = textureLoad(t, p, 0); var b = textureLoad(t, p + vec2i(1, 0), 0);
+  var c = textureLoad(t, p + vec2i(0, 1), 0); var d = textureLoad(t, p + vec2i(1, 1), 0);
+  if (m.premul == 1u) {
+    let s = vec4f(a.rgb * a.a + b.rgb * b.a + c.rgb * c.a + d.rgb * d.a, a.a + b.a + c.a + d.a) * 0.25;
+    if (s.a <= 0.0) { return vec4f(0.0); }
+    return vec4f(s.rgb / s.a, s.a);
+  }
+  return (a + b + c + d) * 0.25;
+}
+`;
+
+// Weergave: tegels tekenen met de weergavetransformatie en kleuromzetting naar het scherm.
+export const DISPLAY_WGSL = /* wgsl */ `
+struct V {
+  m0: vec4f, m1: vec4f,          // documentpixels -> clipruimte (2x3 affiene matrix)
+  conv0: vec4f, conv1: vec4f, conv2: vec4f, // lineaire werkruimte -> lineaire uitvoerruimte
+  inTrc: vec4f,                  // x = soort (0 sRGB, 1 gamma, 2 ROMM), y = gamma
+  outTrc: vec4f,
+  checker: vec4f,                // x = grootte in schermpixels, y = licht, z = donker, w = 1 = geen dambord
+};
+struct T { rect: vec4f };        // x, y, breedte, hoogte in documentpixels (afgekapt tot de documentrand)
+@group(0) @binding(0) var<uniform> v: V;
+@group(0) @binding(1) var samp: sampler;
+@group(1) @binding(0) var<uniform> t: T;
+@group(1) @binding(1) var tex: texture_2d<f32>;
+struct O { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
+@vertex fn vs(@builtin(vertex_index) i: u32) -> O {
+  let c = array<vec2f, 6>(vec2f(0,0), vec2f(1,0), vec2f(0,1), vec2f(0,1), vec2f(1,0), vec2f(1,1));
+  let q = c[i];
+  let d = t.rect.xy + q * t.rect.zw;
+  var o: O;
+  o.pos = vec4f(v.m0.x * d.x + v.m0.y * d.y + v.m0.z, v.m1.x * d.x + v.m1.y * d.y + v.m1.z, 0.0, 1.0);
+  o.uv = q * t.rect.zw / 512.0;
+  return o;
+}
+fn decodeTrc(k: vec4f, x: f32) -> f32 {
+  let a = abs(x); let s = sign(x);
+  if (k.x < 0.5) { if (a <= 0.04045) { return s * a / 12.92; } return s * pow((a + 0.055) / 1.055, 2.4); }
+  if (k.x < 1.5) { return s * pow(a, k.y); }
+  if (a < 1.0 / 32.0) { return s * a / 16.0; }
+  return s * pow(a, 1.8);
+}
+fn encodeTrc(k: vec4f, x: f32) -> f32 {
+  let a = max(x, 0.0);
+  if (k.x < 0.5) { if (a <= 0.0031308) { return a * 12.92; } return 1.055 * pow(a, 1.0 / 2.4) - 0.055; }
+  if (k.x < 1.5) { return pow(a, 1.0 / k.y); }
+  if (a < 1.0 / 512.0) { return a * 16.0; }
+  return pow(a, 1.0 / 1.8);
+}
+@fragment fn fs(i: O) -> @location(0) vec4f {
+  let c = textureSample(tex, samp, i.uv);
+  let lin = vec3f(decodeTrc(v.inTrc, c.r), decodeTrc(v.inTrc, c.g), decodeTrc(v.inTrc, c.b));
+  let o = vec3f(dot(v.conv0.xyz, lin), dot(v.conv1.xyz, lin), dot(v.conv2.xyz, lin));
+  let enc = clamp(vec3f(encodeTrc(v.outTrc, o.r), encodeTrc(v.outTrc, o.g), encodeTrc(v.outTrc, o.b)), vec3f(0.0), vec3f(1.0));
+  var bg = v.checker.y;
+  if (v.checker.w < 0.5) {
+    let cell = vec2i(floor(i.pos.xy / v.checker.x));
+    if (((cell.x + cell.y) & 1) == 1) { bg = v.checker.z; }
+  } else { bg = 1.0; }
+  let a = clamp(c.a, 0.0, 1.0);
+  return vec4f(mix(vec3f(bg), enc, a), 1.0);
+}
+`;
+
+// Penseel: zachte ronde stempels in een streekbuffer (r16float), opgeteld als "over".
+export const DAB_WGSL = /* wgsl */ `
+struct S { size: vec2f, _p: vec2f };
+@group(0) @binding(0) var<uniform> s: S;
+struct I { @location(0) center: vec2f, @location(1) radius: f32, @location(2) hardness: f32, @location(3) flow: f32 };
+struct O { @builtin(position) pos: vec4f, @location(0) local: vec2f, @location(1) hf: vec2f };
+@vertex fn vs(@builtin(vertex_index) vi: u32, d: I) -> O {
+  let c = array<vec2f, 6>(vec2f(-1,-1), vec2f(1,-1), vec2f(-1,1), vec2f(-1,1), vec2f(1,-1), vec2f(1,1));
+  let r = d.radius + 1.0;
+  let p = d.center + c[vi] * r;
+  var o: O;
+  o.pos = vec4f(p.x / s.size.x * 2.0 - 1.0, 1.0 - p.y / s.size.y * 2.0, 0.0, 1.0);
+  o.local = c[vi] * r / max(d.radius, 0.5);
+  o.hf = vec2f(d.hardness, d.flow);
+  return o;
+}
+@fragment fn fs(i: O) -> @location(0) vec4f {
+  let dist = length(i.local);
+  let h = clamp(i.hf.x, 0.0, 0.999);
+  // harde kern tot `h`, daarna een zachte (smoothstep) afloop tot de rand
+  var a = 1.0 - smoothstep(h, 1.0, dist);
+  if (dist > 1.0) { a = 0.0; }
+  return vec4f(a * i.hf.y, 0.0, 0.0, 1.0);
+}
+`;
+
+// Streekbuffer toepassen op een tegel: verven, gummen of maskerwaarde zetten.
+export const APPLY_WGSL = /* wgsl */ `
+struct A { color: vec4f, mode: u32, hasOrig: u32, opacity: f32, _p: f32, solid: vec4f };
+@group(0) @binding(0) var<uniform> a: A;
+@group(0) @binding(1) var orig: texture_2d<f32>;
+@group(0) @binding(2) var stroke: texture_2d<f32>;
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  let p = vec2i(pos.xy);
+  var o = a.solid;
+  if (a.hasOrig == 1u) { o = textureLoad(orig, p, 0); }
+  let k = clamp(textureLoad(stroke, p, 0).r, 0.0, 1.0) * a.opacity;
+  if (a.mode == 0u) { // verven
+    let ao = k + o.a * (1.0 - k);
+    if (ao <= 0.0) { return vec4f(0.0); }
+    return vec4f((a.color.rgb * k + o.rgb * o.a * (1.0 - k)) / ao, ao);
+  }
+  if (a.mode == 1u) { // gummen
+    return vec4f(o.rgb, o.a * (1.0 - k));
+  }
+  // masker: grijswaarde
+  return vec4f(mix(o.r, a.color.r, k), 0.0, 0.0, 1.0);
+}
+`;
