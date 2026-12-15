@@ -1,0 +1,228 @@
+// Hoofdvenster: menubalk, optiebalk, gereedschap links, canvas in het midden, panelen rechts.
+import { useEffect, useRef, useState } from 'react';
+import { DockviewReact, themeDark, type DockviewReadyEvent, type IDockviewPanelProps, type DockviewApi } from 'dockview-react';
+import { useUi, setUi, ui, toast, activeDoc } from './app/store';
+import { run, openFiles, quitApp, saveDoc, exportDoc, closeDoc } from './app/actions';
+import { chordIndex, eventToChord, effectiveKeymap } from '../core/keymap';
+import { screenToDoc } from '../core/viewport';
+import { Gpu } from './gpu/gpu';
+import { compile } from './gpu/compositor';
+import { CanvasView, isTyping } from './components/CanvasView';
+import { MenuBar } from './components/MenuBar';
+import { OptionsBar } from './components/OptionsBar';
+import { Toolbar } from './components/Toolbar';
+import { DocTabs, StatusBar } from './components/DocTabs';
+import { Dialogs } from './components/Dialogs';
+import { Icon } from './components/icons';
+import { LayersPanel } from './panels/LayersPanel';
+import { PropertiesPanel } from './panels/PropertiesPanel';
+import { HistoryPanel } from './panels/HistoryPanel';
+
+const PANELS: Record<string, React.FunctionComponent<IDockviewPanelProps>> = {
+  layers: () => <LayersPanel />,
+  properties: () => <PropertiesPanel />,
+  history: () => <HistoryPanel />,
+};
+const TITLES: Record<string, string> = { layers: 'Lagen', properties: 'Eigenschappen', history: 'Geschiedenis' };
+const LAYOUT_KEY = 'yelu.layout.v1';
+
+function defaultLayout(api: DockviewApi) {
+  api.clear();
+  api.addPanel({ id: 'properties', component: 'properties', title: TITLES.properties });
+  api.addPanel({ id: 'history', component: 'history', title: TITLES.history, position: { referencePanel: 'properties', direction: 'within' } });
+  api.addPanel({ id: 'layers', component: 'layers', title: TITLES.layers, position: { referencePanel: 'properties', direction: 'below' } });
+  api.getPanel('properties')?.api.setActive();
+}
+
+function RightDock() {
+  const apiRef = useRef<DockviewApi | null>(null);
+  const [width, setWidth] = useState(() => Number(localStorage.getItem('yelu.dockWidth')) || 320);
+  const onReady = (e: DockviewReadyEvent) => {
+    apiRef.current = e.api;
+    try {
+      const saved = localStorage.getItem(LAYOUT_KEY);
+      if (saved) e.api.fromJSON(JSON.parse(saved));
+      else defaultLayout(e.api);
+    } catch {
+      defaultLayout(e.api);
+    }
+    // Een gesloten paneel komt terug bij de volgende start; dubbelklik op de rand zet alles terug.
+    for (const id of Object.keys(PANELS)) if (!e.api.getPanel(id)) e.api.addPanel({ id, component: id, title: TITLES[id] });
+    e.api.onDidLayoutChange(() => {
+      try {
+        localStorage.setItem(LAYOUT_KEY, JSON.stringify(e.api.toJSON()));
+      } catch {
+        /* vol: negeren */
+      }
+    });
+  };
+  const startResize = (ev: React.PointerEvent) => {
+    const x0 = ev.clientX;
+    const w0 = width;
+    const move = (m: PointerEvent) => setWidth(Math.max(220, Math.min(700, w0 - (m.clientX - x0))));
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+  useEffect(() => localStorage.setItem('yelu.dockWidth', String(width)), [width]);
+  return (
+    <div className="right-dock" style={{ width }}>
+      <div
+        className="dock-resizer"
+        onPointerDown={startResize}
+        onDoubleClick={() => apiRef.current && defaultLayout(apiRef.current)}
+        title="Sleep om de breedte te wijzigen. Dubbelklik om de panelen te herstellen (Reset Panels)."
+      />
+      <DockviewReact components={PANELS} onReady={onReady} theme={{ ...themeDark, className: 'dockview-theme-dark yelu-dock' }} />
+    </div>
+  );
+}
+
+function Welcome() {
+  const gpuError = useUi((s) => s.gpuError);
+  const recent = useUi((s) => s.prefs.recentFiles);
+  if (gpuError)
+    return (
+      <div className="welcome">
+        <h1>De videokaart kon niet gestart worden</h1>
+        <p>{gpuError}</p>
+        <p className="hint">Werk Windows en het stuurprogramma van Intel bij (Windows Update) en start YeluStudio opnieuw.</p>
+      </div>
+    );
+  return (
+    <div className="welcome">
+      <Icon.logo size={56} />
+      <h1>YeluStudio</h1>
+      <div className="btn-row">
+        <button className="primary" onClick={() => run('file.open')} title="Open (Ctrl+O)">Foto openen…</button>
+        <button onClick={() => run('file.openProject')} title="Open Project (Ctrl+Shift+O)">Project openen…</button>
+        <button onClick={() => run('file.new')} title="New (Ctrl+N)">Nieuw document…</button>
+      </div>
+      {recent.length > 0 && (
+        <div className="recent">
+          <h3 title="Recent Files">Recent</h3>
+          {recent.map((p) => (
+            <button key={p} className="link" title={p} onClick={() => openFiles([p])}>
+              {p.split(/[\\/]/).pop()}
+            </button>
+          ))}
+        </div>
+      )}
+      <p className="hint">Je kunt foto's ook in dit venster slepen.</p>
+    </div>
+  );
+}
+
+export function App() {
+  const docs = useUi((s) => s.docs);
+  const activeId = useUi((s) => s.activeId);
+  const gpu = useUi((s) => s.gpu);
+  const doc = docs.find((d) => d.id === activeId) ?? null;
+  const [dragOver, setDragOver] = useState(false);
+
+  // opstarten: videokaart, voorkeuren, herstel na crash
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const prefs = await window.yelu.getPrefs();
+      setUi({ prefs, keymap: effectiveKeymap(prefs.keymap) });
+      try {
+        const g = await Gpu.create();
+        if (cancelled) return;
+        g.device.lost.then((info) => {
+          if (info.reason !== 'destroyed') setUi({ gpuError: `De verbinding met de videokaart is verbroken (${info.message}). Je werk is automatisch bewaard; start YeluStudio opnieuw om het te herstellen.` });
+        });
+        setUi({ gpu: g });
+      } catch (e: any) {
+        setUi({ gpuError: String(e?.message ?? e) });
+        return;
+      }
+      const rec = await window.yelu.sessionListRecoverable();
+      if (rec.length) setUi({ recoverable: rec, dialog: 'recovery' });
+    })();
+    window.yelu.onCloseRequest(() => quitApp());
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // titel van het venster
+  useEffect(() => {
+    window.yelu.setTitle(doc ? `${doc.title}${doc.dirty ? ' •' : ''} – YeluStudio` : 'YeluStudio');
+  });
+
+  // sneltoetsen
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (isTyping(e)) return;
+      const s = ui();
+      if (s.dialog || s.confirm || s.task) return;
+      const chord = eventToChord(e);
+      if (!chord) return;
+      const id = chordIndex(s.keymap).get(chord);
+      if (!id) return;
+      e.preventDefault();
+      if (e.repeat && !id.startsWith('brush.') && !id.startsWith('view.zoom') && !id.startsWith('edit.undo') && !id.startsWith('edit.redo')) return;
+      run(id);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // bestanden in het venster slepen
+  const onDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setDragOver(false);
+    const paths = [...e.dataTransfer.files].map((f) => window.yelu.getPathForFile(f)).filter(Boolean);
+    if (!paths.length) return;
+    if (!ui().gpu) {
+      toast('De videokaart is nog niet klaar.', 'warning');
+      return;
+    }
+    openFiles(paths);
+  };
+
+  return (
+    <div
+      className="app"
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('Files')) {
+          e.preventDefault();
+          setDragOver(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDragOver(false);
+      }}
+      onDrop={onDrop}
+    >
+      <MenuBar />
+      <OptionsBar />
+      <div className="workspace">
+        <Toolbar />
+        <div className="center">
+          <DocTabs />
+          {doc && gpu ? <CanvasView key={doc.id} doc={doc} /> : <div className="canvas-host empty"><Welcome /></div>}
+        </div>
+        <RightDock />
+      </div>
+      <StatusBar />
+      <Dialogs />
+      {dragOver && <div className="drop-hint">Loslaten om te openen</div>}
+    </div>
+  );
+}
+
+// handig bij testen vanuit de ontwikkelconsole
+(window as any).__yelu = {
+  ui, setUi, activeDoc, run, openFiles, saveDoc, exportDoc, closeDoc, compile,
+  /** documentcoördinaat van een punt in het canvas (fracties van de breedte/hoogte) */
+  toDoc(fx: number, fy: number) {
+    const d = activeDoc();
+    const el = document.querySelector('.canvas-host') as HTMLElement;
+    return d && el ? screenToDoc(d.view, el.clientWidth, el.clientHeight, fx * el.clientWidth, fy * el.clientHeight) : null;
+  },
+};

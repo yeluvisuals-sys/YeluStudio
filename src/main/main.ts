@@ -74,7 +74,7 @@ function createWindow() {
     e.preventDefault();
     win?.webContents.send('close-request');
   });
-  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'), process.env.YELU_READBACK === '1' ? { search: 'readback' } : undefined);
 }
 
 function handle(channel: string, fn: (...args: any[]) => any) {

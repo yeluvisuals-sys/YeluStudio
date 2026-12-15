@@ -1,0 +1,138 @@
+// Menubalk (eigen ontwerp, in de titelbalk van het venster).
+import { useEffect, useRef, useState } from 'react';
+import { useUi } from '../app/store';
+import { run, openFiles } from '../app/actions';
+import { ACTION_BY_ID, prettyChord } from '../../core/keymap';
+import { Icon } from './icons';
+
+type Item = { id: string; nl?: string; en?: string; check?: () => boolean } | 'sep' | { recent: true };
+
+const EXTRA: Record<string, { nl: string; en: string }> = {
+  'layer.addMaskHide': { nl: 'Laagmasker toevoegen (alles verbergen)', en: 'Add Layer Mask: Hide All' },
+  'layer.deleteMask': { nl: 'Laagmasker verwijderen', en: 'Delete Layer Mask' },
+  'layer.toggleMask': { nl: 'Laagmasker aan/uit', en: 'Enable/Disable Layer Mask' },
+  'image.convert': { nl: 'Kleurprofiel omzetten of toewijzen…', en: 'Convert / Assign Profile' },
+  'edit.prefs': { nl: 'Voorkeuren…', en: 'Preferences' },
+  'help.about': { nl: 'Over YeluStudio', en: 'About' },
+  'file.quit': { nl: 'Afsluiten', en: 'Exit' },
+};
+
+const MENUS: { nl: string; en: string; items: Item[] }[] = [
+  {
+    nl: 'Bestand',
+    en: 'File',
+    items: [{ id: 'file.new' }, { id: 'file.open' }, { id: 'file.openProject' }, { recent: true }, 'sep', { id: 'file.place' }, 'sep', { id: 'file.save' }, { id: 'file.saveAs' }, { id: 'file.export' }, 'sep', { id: 'file.close' }, { id: 'file.quit' }],
+  },
+  {
+    nl: 'Bewerken',
+    en: 'Edit',
+    items: [{ id: 'edit.undo' }, { id: 'edit.redo' }, 'sep', { id: 'edit.fillFg' }, { id: 'edit.fillBg' }, { id: 'edit.clear' }, 'sep', { id: 'edit.shortcuts' }, { id: 'edit.prefs' }],
+  },
+  {
+    nl: 'Afbeelding',
+    en: 'Image',
+    items: [{ id: 'image.convert' }],
+  },
+  {
+    nl: 'Laag',
+    en: 'Layer',
+    items: [
+      { id: 'layer.new' }, { id: 'layer.duplicate' }, { id: 'layer.delete' }, 'sep',
+      { id: 'layer.group' }, { id: 'layer.ungroup' }, { id: 'layer.clip' }, 'sep',
+      { id: 'layer.addMask' }, { id: 'layer.addMaskHide' }, { id: 'layer.toggleMask' }, { id: 'layer.invertMask' }, { id: 'layer.toggleMaskTarget' }, { id: 'layer.deleteMask' }, 'sep',
+      { id: 'layer.raise' }, { id: 'layer.lower' }, { id: 'layer.selectUp' }, { id: 'layer.selectDown' },
+    ],
+  },
+  {
+    nl: 'Weergave',
+    en: 'View',
+    items: [
+      { id: 'view.zoomIn' }, { id: 'view.zoomOut' }, { id: 'view.fit' }, { id: 'view.actual' }, { id: 'view.resetRotation' }, 'sep',
+      { id: 'view.rulers', check: () => useUi.getState().showRulers },
+      { id: 'view.guides', check: () => useUi.getState().showGuides },
+      { id: 'view.lockGuides', check: () => useUi.getState().lockGuides },
+      { id: 'view.clearGuides' },
+    ],
+  },
+  { nl: 'Help', en: 'Help', items: [{ id: 'help.about' }] },
+];
+
+export function MenuBar() {
+  const [open, setOpen] = useState<number | null>(null);
+  const keymap = useUi((s) => s.keymap);
+  const recent = useUi((s) => s.prefs.recentFiles);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (open === null) return;
+    const close = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(null);
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(null);
+    };
+    window.addEventListener('mousedown', close);
+    window.addEventListener('keydown', key, true);
+    return () => {
+      window.removeEventListener('mousedown', close);
+      window.removeEventListener('keydown', key, true);
+    };
+  }, [open]);
+
+  const choose = (id: string) => {
+    setOpen(null);
+    run(id);
+  };
+
+  return (
+    <div className="menubar" ref={ref}>
+      <span className="app-logo" title="YeluStudio">
+        <Icon.logo size={18} />
+      </span>
+      {MENUS.map((m, i) => (
+        <div key={m.nl} className={`menu ${open === i ? 'open' : ''}`}>
+          <button className="menu-title" title={m.en} onMouseDown={() => setOpen(open === i ? null : i)} onMouseEnter={() => open !== null && setOpen(i)}>
+            {m.nl}
+          </button>
+          {open === i && (
+            <div className="menu-pop" role="menu">
+              {m.items.map((it, j) => {
+                if (it === 'sep') return <div key={j} className="menu-sep" />;
+                if ('recent' in it) {
+                  return (
+                    <div key={j} className="menu-sub">
+                      <div className="menu-item has-sub" title="Open Recent">
+                        <span className="mi-check" />
+                        <span className="mi-label">Recente bestanden</span>
+                        <Icon.chevronRight size={12} />
+                      </div>
+                      <div className="menu-pop sub">
+                        {recent.length === 0 && <div className="menu-item disabled">Nog geen recente bestanden</div>}
+                        {recent.map((p) => (
+                          <button key={p} className="menu-item" title={p} onClick={() => { setOpen(null); openFiles([p]); }}>
+                            <span className="mi-check" />
+                            <span className="mi-label">{p.split(/[\\/]/).pop()}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                }
+                const def = ACTION_BY_ID[it.id] ?? EXTRA[it.id];
+                const k = keymap[it.id]?.[0];
+                return (
+                  <button key={j} className="menu-item" role="menuitem" title={def?.en} onClick={() => choose(it.id)}>
+                    <span className="mi-check">{it.check?.() ? '✓' : ''}</span>
+                    <span className="mi-label">{def?.nl ?? it.id}</span>
+                    <span className="mi-key">{k ? prettyChord(k) : ''}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ))}
+      <div className="menubar-drag" />
+    </div>
+  );
+}

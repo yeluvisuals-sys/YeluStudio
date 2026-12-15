@@ -1,0 +1,485 @@
+// Het canvas: tekenen via de videokaart, linialen, hulplijnen en alle muisinteractie.
+import { useEffect, useRef } from 'react';
+import { useUi, ui, setUi, toast, activeDoc } from '../app/store';
+import { fgWorking } from '../app/actions';
+import type { DocSession } from '../doc/session';
+import { docToScreen, screenToDoc, zoomAt, clampZoom } from '../../core/viewport';
+import { convertColor, rgbToHex } from '../../core/color';
+
+const RULER = 20;
+const TEST_READBACK = new URLSearchParams(location.search).has('readback');
+
+interface Drag {
+  kind: 'pan' | 'rotate' | 'zoom' | 'paint' | 'guide';
+  startX: number;
+  startY: number;
+  view: DocSession['view'];
+  guide?: { axis: 'h' | 'v'; index: number; fromRuler: boolean };
+  lastDoc?: [number, number];
+}
+
+export function CanvasView({ doc }: { doc: DocSession }) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const gpuCanvas = useRef<HTMLCanvasElement>(null);
+  const overlay = useRef<HTMLCanvasElement>(null);
+  const state = useRef({ needs: true, raf: 0, ctx: null as GPUCanvasContext | null, offscreen: null as GPUTexture | null, size: [1, 1] as [number, number], dpr: 1, mouse: null as [number, number] | null, space: false, drag: null as Drag | null, lastPaint: null as [number, number] | null, guideHover: null as { axis: 'h' | 'v'; index: number } | null });
+  const gpu = useUi((s) => s.gpu)!;
+  const rev = useUi((s) => s.rev);
+  const tool = useUi((s) => s.tool);
+  const showRulers = useUi((s) => s.showRulers);
+  const showGuides = useUi((s) => s.showGuides);
+  const lockGuides = useUi((s) => s.lockGuides);
+  const brushSize = useUi((s) => (s.tool === 'eraser' ? s.eraser.size : s.brush.size));
+
+  // ---------- tekenen ----------
+  const request = () => {
+    const st = state.current;
+    st.needs = true;
+    if (TEST_READBACK) (window as any).__yeluSettled = false;
+    if (!st.raf) st.raf = requestAnimationFrame(frame);
+  };
+
+  const frame = () => {
+    const st = state.current;
+    st.raf = 0;
+    if (!st.needs) return;
+    st.needs = false;
+    const [w, h] = st.size;
+    if (w < 2 || h < 2) return;
+    let complete = true;
+    if (TEST_READBACK) (window as any).__yeluSettled = false;
+    try {
+      if (TEST_READBACK) {
+        if (!st.offscreen || st.offscreen.width !== Math.round(w * st.dpr) || st.offscreen.height !== Math.round(h * st.dpr)) {
+          st.offscreen?.destroy();
+          st.offscreen = gpu.device.createTexture({ size: [Math.round(w * st.dpr), Math.round(h * st.dpr)], format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
+        }
+        complete = doc.compositor.render(st.offscreen, doc.state, doc.program, { view: doc.view, width: w, height: h, dpr: st.dpr }, 'view');
+        const tex = st.offscreen;
+        gpu.readTexture(tex, 4).then((buf) => {
+          const c = gpuCanvas.current;
+          if (!c) return;
+          const g = c.getContext('2d');
+          g?.putImageData(new ImageData(new Uint8ClampedArray(buf), tex.width, tex.height), 0, 0);
+          const w = window as any;
+          w.__yeluFrames = (w.__yeluFrames ?? 0) + 1;
+          w.__yeluSettled = complete && !state.current.needs && !state.current.raf;
+        });
+      } else if (st.ctx) {
+        complete = doc.compositor.render(st.ctx.getCurrentTexture(), doc.state, doc.program, { view: doc.view, width: w, height: h, dpr: st.dpr }, 'view');
+      }
+    } catch (e) {
+      console.error(e);
+    }
+    drawOverlay();
+    if (!complete) setTimeout(request, 30);
+  };
+
+  const drawOverlay = () => {
+    const st = state.current;
+    const c = overlay.current;
+    if (!c) return;
+    const g = c.getContext('2d')!;
+    const [w, h] = st.size;
+    g.setTransform(st.dpr, 0, 0, st.dpr, 0, 0);
+    g.clearRect(0, 0, w, h);
+    const v = doc.view;
+    const s = doc.state;
+    // documentrand
+    const corners = [
+      [0, 0],
+      [s.width, 0],
+      [s.width, s.height],
+      [0, s.height],
+    ].map(([x, y]) => docToScreen(v, w, h, x, y));
+    g.strokeStyle = 'rgba(0,0,0,0.6)';
+    g.lineWidth = 1;
+    g.beginPath();
+    corners.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
+    g.closePath();
+    g.stroke();
+    // hulplijnen
+    if (ui().showGuides) {
+      g.strokeStyle = '#2bd4e6';
+      g.lineWidth = 1;
+      const line = (a: [number, number], b: [number, number]) => {
+        g.beginPath();
+        g.moveTo(a[0], a[1]);
+        g.lineTo(b[0], b[1]);
+        g.stroke();
+      };
+      for (const y of s.guides.h) line(docToScreen(v, w, h, -1e5, y), docToScreen(v, w, h, 1e5, y));
+      for (const x of s.guides.v) line(docToScreen(v, w, h, x, -1e5), docToScreen(v, w, h, x, 1e5));
+    }
+    const d = st.drag;
+    if (d?.kind === 'guide' && st.mouse) {
+      g.strokeStyle = '#2bd4e6';
+      g.setLineDash([4, 3]);
+      const [mx, my] = screenToDoc(v, w, h, st.mouse[0], st.mouse[1]);
+      if (d.guide!.axis === 'h') {
+        const a = docToScreen(v, w, h, -1e5, my);
+        const b = docToScreen(v, w, h, 1e5, my);
+        g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
+      } else {
+        const a = docToScreen(v, w, h, mx, -1e5);
+        const b = docToScreen(v, w, h, mx, 1e5);
+        g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
+      }
+      g.setLineDash([]);
+    }
+    // penseelcursor
+    const t = ui().tool;
+    if ((t === 'brush' || t === 'eraser') && st.mouse && !st.space) {
+      const r = (brushSize / 2) * v.zoom;
+      g.strokeStyle = 'rgba(0,0,0,0.7)';
+      g.beginPath();
+      g.arc(st.mouse[0], st.mouse[1], Math.max(r, 1.5), 0, Math.PI * 2);
+      g.stroke();
+      g.strokeStyle = 'rgba(255,255,255,0.8)';
+      g.beginPath();
+      g.arc(st.mouse[0], st.mouse[1], Math.max(r - 1, 0.5), 0, Math.PI * 2);
+      g.stroke();
+    }
+    if (ui().showRulers) drawRulers(g, w, h);
+  };
+
+  const drawRulers = (g: CanvasRenderingContext2D, w: number, h: number) => {
+    const v = doc.view;
+    g.fillStyle = '#2b2b2b';
+    g.fillRect(0, 0, w, RULER);
+    g.fillRect(0, 0, RULER, h);
+    g.strokeStyle = '#555';
+    g.beginPath();
+    g.moveTo(0, RULER + 0.5); g.lineTo(w, RULER + 0.5);
+    g.moveTo(RULER + 0.5, 0); g.lineTo(RULER + 0.5, h);
+    g.stroke();
+    g.font = '10px system-ui, sans-serif';
+    g.fillStyle = '#aaa';
+    g.strokeStyle = '#777';
+    const steps = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000];
+    const axis = (horizontal: boolean) => {
+      const len = horizontal ? w : h;
+      const coord = (p: number) => {
+        const d = horizontal ? screenToDoc(v, w, h, p, h / 2) : screenToDoc(v, w, h, w / 2, p);
+        return horizontal ? d[0] : d[1];
+      };
+      const a = coord(RULER);
+      const b = coord(len);
+      const perPx = (b - a) / (len - RULER);
+      if (Math.abs(perPx) < 1e-9) return;
+      const step = steps.find((s) => s / Math.abs(perPx) >= 60) ?? 20000;
+      const minor = step / 5;
+      const lo = Math.min(a, b);
+      const hi = Math.max(a, b);
+      for (let val = Math.ceil(lo / minor) * minor; val <= hi; val += minor) {
+        const p = RULER + (val - a) / perPx;
+        const major = Math.abs(val / step - Math.round(val / step)) < 1e-6;
+        const tick = major ? RULER : 5;
+        g.beginPath();
+        if (horizontal) { g.moveTo(p + 0.5, RULER); g.lineTo(p + 0.5, RULER - tick); }
+        else { g.moveTo(RULER, p + 0.5); g.lineTo(RULER - tick, p + 0.5); }
+        g.stroke();
+        if (major) {
+          const label = String(Math.round(val));
+          if (horizontal) g.fillText(label, p + 3, 10);
+          else {
+            g.save();
+            g.translate(10, p + 3);
+            g.rotate(-Math.PI / 2);
+            g.fillText(label, -g.measureText(label).width, 0);
+            g.restore();
+          }
+        }
+      }
+      const m = state.current.mouse;
+      if (m) {
+        g.strokeStyle = '#2bd4e6';
+        g.beginPath();
+        if (horizontal) { g.moveTo(m[0] + 0.5, 0); g.lineTo(m[0] + 0.5, RULER); }
+        else { g.moveTo(0, m[1] + 0.5); g.lineTo(RULER, m[1] + 0.5); }
+        g.stroke();
+        g.strokeStyle = '#777';
+      }
+    };
+    axis(true);
+    axis(false);
+    g.fillStyle = '#2b2b2b';
+    g.fillRect(0, 0, RULER, RULER);
+  };
+
+  // ---------- opzet ----------
+  useEffect(() => {
+    const st = state.current;
+    const c = gpuCanvas.current!;
+    if (!TEST_READBACK) {
+      const ctx = c.getContext('webgpu')!;
+      try {
+        ctx.configure({ device: gpu.device, format: 'rgba16float', colorSpace: 'display-p3', toneMapping: { mode: 'standard' }, alphaMode: 'opaque' });
+      } catch {
+        ctx.configure({ device: gpu.device, format: navigator.gpu.getPreferredCanvasFormat(), colorSpace: 'display-p3', alphaMode: 'opaque' });
+      }
+      st.ctx = ctx;
+    }
+    const host = hostRef.current!;
+    const ro = new ResizeObserver(() => {
+      const dpr = window.devicePixelRatio || 1;
+      const w = host.clientWidth;
+      const h = host.clientHeight;
+      st.size = [w, h];
+      st.dpr = dpr;
+      for (const cv of [c, overlay.current!]) {
+        cv.width = Math.max(1, Math.round(w * dpr));
+        cv.height = Math.max(1, Math.round(h * dpr));
+      }
+      if (!doc.viewInitialized) doc.fit(w, h);
+      request();
+    });
+    ro.observe(host);
+    return () => {
+      ro.disconnect();
+      cancelAnimationFrame(st.raf);
+      st.raf = 0;
+      st.offscreen?.destroy();
+      st.offscreen = null;
+      if (doc.painting) doc.endStroke();
+    };
+  }, [doc]);
+
+  useEffect(request, [rev, doc, showRulers, showGuides, brushSize, tool]);
+
+  // ---------- invoer ----------
+  const local = (e: { clientX: number; clientY: number }): [number, number] => {
+    const r = hostRef.current!.getBoundingClientRect();
+    return [e.clientX - r.left, e.clientY - r.top];
+  };
+  const toDoc = (p: [number, number]) => screenToDoc(doc.view, state.current.size[0], state.current.size[1], p[0], p[1]);
+
+  const guideAt = (p: [number, number]): { axis: 'h' | 'v'; index: number } | null => {
+    if (!ui().showGuides || ui().lockGuides) return null;
+    const [w, h] = state.current.size;
+    const s = doc.state;
+    for (let i = 0; i < s.guides.h.length; i++) {
+      const a = docToScreen(doc.view, w, h, 0, s.guides.h[i]);
+      const b = docToScreen(doc.view, w, h, 1, s.guides.h[i]);
+      if (distToLine(p, a, b) < 4) return { axis: 'h', index: i };
+    }
+    for (let i = 0; i < s.guides.v.length; i++) {
+      const a = docToScreen(doc.view, w, h, s.guides.v[i], 0);
+      const b = docToScreen(doc.view, w, h, s.guides.v[i], 1);
+      if (distToLine(p, a, b) < 4) return { axis: 'v', index: i };
+    }
+    return null;
+  };
+
+  const sampleColor = async (p: [number, number]) => {
+    const [x, y] = toDoc(p);
+    const s = doc.state;
+    if (x < 0 || y < 0 || x >= s.width || y >= s.height) return;
+    const c = await doc.compositor.samplePixel(doc.program, x, y);
+    const srgb = convertColor([c[0], c[1], c[2]], s.space, 'srgb');
+    setUi({ fg: rgbToHex(srgb) });
+  };
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    const st = state.current;
+    const p = local(e);
+    (e.target as Element).setPointerCapture(e.pointerId);
+    const rulers = ui().showRulers;
+    // nieuwe hulplijn vanuit een liniaal
+    if (rulers && e.button === 0 && (p[1] < RULER || p[0] < RULER) && !(p[0] < RULER && p[1] < RULER)) {
+      if (ui().lockGuides) return;
+      st.drag = { kind: 'guide', startX: p[0], startY: p[1], view: doc.view, guide: { axis: p[1] < RULER ? 'h' : 'v', index: -1, fromRuler: true } };
+      return;
+    }
+    const t = ui().tool;
+    const panning = e.button === 1 || st.space || (e.button === 0 && t === 'hand');
+    if (panning) {
+      st.drag = { kind: 'pan', startX: p[0], startY: p[1], view: doc.view };
+      return;
+    }
+    if (e.button !== 0) return;
+    const g = guideAt(p);
+    if (g && (e.ctrlKey || t === 'zoom' || t === 'rotate' || t === 'eyedropper')) {
+      st.drag = { kind: 'guide', startX: p[0], startY: p[1], view: doc.view, guide: { ...g, fromRuler: false } };
+      return;
+    }
+    if (t === 'rotate') {
+      st.drag = { kind: 'rotate', startX: p[0], startY: p[1], view: doc.view };
+      return;
+    }
+    if (t === 'zoom') {
+      st.drag = { kind: 'zoom', startX: p[0], startY: p[1], view: doc.view };
+      return;
+    }
+    if (t === 'eyedropper' || ((t === 'brush' || t === 'eraser') && e.altKey)) {
+      sampleColor(p);
+      return;
+    }
+    if (t === 'brush' || t === 'eraser') {
+      const why = doc.canPaint();
+      if (why) {
+        toast(why, 'warning');
+        return;
+      }
+      const settings = t === 'eraser' ? ui().eraser : ui().brush;
+      doc.beginStroke(settings, t === 'eraser' ? 'erase' : 'paint', fgWorking());
+      const dp = toDoc(p);
+      st.drag = { kind: 'paint', startX: p[0], startY: p[1], view: doc.view, lastDoc: dp };
+      // Shift-klik: rechte lijn vanaf het vorige punt
+      if (e.shiftKey && st.lastPaint) doc.strokeTo(st.lastPaint[0], st.lastPaint[1]).then(() => doc.strokeTo(dp[0], dp[1]));
+      else doc.strokeTo(dp[0], dp[1]);
+      st.lastPaint = dp;
+    }
+  };
+
+  const onPointerMove = (e: React.PointerEvent) => {
+    const st = state.current;
+    const p = local(e);
+    st.mouse = p;
+    const d = st.drag;
+    const [w, h] = st.size;
+    if (d?.kind === 'pan') {
+      const v = d.view;
+      const dx = p[0] - d.startX;
+      const dy = p[1] - d.startY;
+      const c = Math.cos(-v.rotation);
+      const s = Math.sin(-v.rotation);
+      doc.setView({ ...v, cx: v.cx - (dx * c - dy * s) / v.zoom, cy: v.cy - (dx * s + dy * c) / v.zoom });
+    } else if (d?.kind === 'rotate') {
+      const a0 = Math.atan2(d.startY - h / 2, d.startX - w / 2);
+      const a1 = Math.atan2(p[1] - h / 2, p[0] - w / 2);
+      let r = d.view.rotation + (a1 - a0);
+      if (e.shiftKey) r = Math.round(r / (Math.PI / 12)) * (Math.PI / 12);
+      doc.setView({ ...d.view, rotation: r });
+    } else if (d?.kind === 'zoom') {
+      const dx = p[0] - d.startX;
+      if (Math.abs(dx) > 3) doc.setView(zoomAt(d.view, w, h, d.startX, d.startY, clampZoom(d.view.zoom * Math.pow(1.01, dx))));
+    } else if (d?.kind === 'paint') {
+      const events = (e.nativeEvent as PointerEvent).getCoalescedEvents?.() ?? [e.nativeEvent];
+      const pts = events.map((ev) => toDoc(local(ev)));
+      (async () => {
+        for (const q of pts) await doc.strokeTo(q[0], q[1]);
+      })();
+      st.lastPaint = pts[pts.length - 1];
+    } else if (d?.kind === 'guide') {
+      request();
+    } else {
+      const g = guideAt(p);
+      st.guideHover = g;
+      request();
+    }
+    const dp = toDoc(p);
+    setUi({ cursorDoc: [dp[0], dp[1]] });
+  };
+
+  const onPointerUp = (e: React.PointerEvent) => {
+    const st = state.current;
+    const d = st.drag;
+    st.drag = null;
+    const p = local(e);
+    if (!d) return;
+    if (d.kind === 'paint') doc.endStroke();
+    else if (d.kind === 'zoom' && Math.abs(p[0] - d.startX) <= 3) {
+      const [w, h] = st.size;
+      const factor = e.altKey ? 1 / 2 : 2;
+      doc.setView(zoomAt(doc.view, w, h, p[0], p[1], doc.view.zoom * factor));
+    } else if (d.kind === 'guide') {
+      const g = d.guide!;
+      const s = doc.state;
+      const overRuler = ui().showRulers && (g.axis === 'h' ? p[1] < RULER : p[0] < RULER);
+      const [x, y] = toDoc(p);
+      const val = Math.round(g.axis === 'h' ? y : x);
+      const list = [...(g.axis === 'h' ? s.guides.h : s.guides.v)];
+      if (g.fromRuler) {
+        if (!overRuler) list.push(val);
+        else return request();
+      } else if (overRuler) list.splice(g.index, 1);
+      else list[g.index] = val;
+      const label = g.fromRuler ? 'Hulplijn toevoegen' : overRuler ? 'Hulplijn verwijderen' : 'Hulplijn verplaatsen';
+      if (g.axis === 'h') doc.setGuides(list, s.guides.v, label);
+      else doc.setGuides(s.guides.h, list, label);
+    }
+    request();
+  };
+
+  const onWheel = (e: React.WheelEvent) => {
+    const p = local(e);
+    const [w, h] = state.current.size;
+    if (e.ctrlKey || e.altKey) {
+      const f = Math.pow(1.0015, -e.deltaY);
+      doc.setView(zoomAt(doc.view, w, h, p[0], p[1], doc.view.zoom * f));
+    } else {
+      const v = doc.view;
+      const dx = e.shiftKey ? e.deltaY : e.deltaX;
+      const dy = e.shiftKey ? 0 : e.deltaY;
+      const c = Math.cos(-v.rotation);
+      const s = Math.sin(-v.rotation);
+      doc.setView({ ...v, cx: v.cx + (dx * c - dy * s) / v.zoom, cy: v.cy + (dx * s + dy * c) / v.zoom });
+    }
+  };
+
+  // spatiebalk = tijdelijk de hand
+  useEffect(() => {
+    const down = (e: KeyboardEvent) => {
+      if (e.code === 'Space' && !isTyping(e)) {
+        state.current.space = true;
+        hostRef.current?.classList.add('space');
+        e.preventDefault();
+      }
+    };
+    const up = (e: KeyboardEvent) => {
+      if (e.code === 'Space') {
+        state.current.space = false;
+        hostRef.current?.classList.remove('space');
+      }
+    };
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    return () => {
+      window.removeEventListener('keydown', down);
+      window.removeEventListener('keyup', up);
+    };
+  }, []);
+
+  const cursor = state.current.guideHover && !lockGuides ? (state.current.guideHover.axis === 'h' ? 'row-resize' : 'col-resize') : undefined;
+
+  return (
+    <div
+      ref={hostRef}
+      className={`canvas-host tool-${tool}`}
+      style={cursor ? { cursor } : undefined}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerUp}
+      onPointerLeave={() => {
+        state.current.mouse = null;
+        setUi({ cursorDoc: null });
+        request();
+      }}
+      onWheel={onWheel}
+      onDoubleClick={(e) => {
+        if (ui().tool === 'hand') {
+          const [w, h] = state.current.size;
+          activeDoc()?.fit(w, h);
+        } else if (ui().tool === 'rotate') doc.setView({ ...doc.view, rotation: 0 });
+        e.preventDefault();
+      }}
+    >
+      <canvas ref={gpuCanvas} className="gpu-canvas" />
+      <canvas ref={overlay} className="overlay-canvas" />
+    </div>
+  );
+}
+
+function distToLine(p: [number, number], a: [number, number], b: [number, number]) {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const len = Math.hypot(dx, dy) || 1;
+  return Math.abs((p[0] - a[0]) * dy - (p[1] - a[1]) * dx) / len;
+}
+
+export function isTyping(e: Event) {
+  const t = e.target as HTMLElement | null;
+  return !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+}

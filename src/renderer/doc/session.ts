@@ -327,7 +327,15 @@ export class DocSession {
     return !!this.stroke;
   }
 
-  async strokeTo(x: number, y: number) {
+  private strokeChain: Promise<void> = Promise.resolve();
+
+  /** Voegt een punt toe aan de streek; punten worden strikt na elkaar verwerkt. */
+  strokeTo(x: number, y: number): Promise<void> {
+    this.strokeChain = this.strokeChain.then(() => this.strokeStep(x, y)).catch((e) => console.error(e));
+    return this.strokeChain;
+  }
+
+  private async strokeStep(x: number, y: number) {
     if (!this.stroke) return;
     const need = this.stroke.origIdsAround(x, y).filter((id) => !this.tiles.get(id));
     if (need.length) await this.tiles.ensure(need);
@@ -344,7 +352,12 @@ export class DocSession {
     this.emit();
   }
 
-  endStroke() {
+  endStroke(): Promise<void> {
+    this.strokeChain = this.strokeChain.then(() => this.finishStroke());
+    return this.strokeChain;
+  }
+
+  private finishStroke() {
     if (!this.stroke) return;
     const final = this.working;
     this.stroke.end();

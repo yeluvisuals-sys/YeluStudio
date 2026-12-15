@@ -1,0 +1,267 @@
+// Alle acties van menu's, knoppen en sneltoetsen op één plek.
+import { activeDoc, confirmDialog, runTask, setUi, toast, ui } from './store';
+import { DocSession } from '../doc/session';
+import { convertColor, hexToRgb } from '../../core/color';
+import { nextZoom, zoomAt } from '../../core/viewport';
+import type { Rgba } from '../../core/document';
+import type { EncodeOptions, SpaceId } from '../../shared/api';
+
+const api = () => window.yelu;
+
+export function addDoc(d: DocSession) {
+  d.historyBudgetMB = ui().prefs.historyMemoryMB;
+  d.autosaveSeconds = ui().prefs.autosaveSeconds;
+  d.subscribe(() => setUi({ rev: ui().rev + 1 }));
+  setUi({ docs: [...ui().docs, d], activeId: d.id, rev: ui().rev + 1 });
+}
+
+export function fgWorking(): [number, number, number] {
+  const d = activeDoc();
+  return convertColor(hexToRgb(ui().fg), 'srgb', d?.state.space ?? 'srgb');
+}
+export function bgWorking(): [number, number, number] {
+  const d = activeDoc();
+  return convertColor(hexToRgb(ui().bg), 'srgb', d?.state.space ?? 'srgb');
+}
+
+async function openPaths(paths: string[]) {
+  const gpu = ui().gpu;
+  if (!gpu) return;
+  for (const p of paths) {
+    if (p.toLowerCase().endsWith('.yelu')) {
+      const d = await runTask(`Project openen`, () => DocSession.fromProject(gpu, api(), p), false);
+      if (d) addDoc(d);
+      continue;
+    }
+    const d = await runTask(`${p.split(/[\\/]/).pop()} openen`, async () => {
+      const img = await api().decodeImage(p, 'auto');
+      const s = await DocSession.fromImage(gpu, api(), img);
+      if (img.info.converted)
+        toast(`Het kleurprofiel "${img.info.embeddedProfile}" is omgezet naar ${spaceName(img.info.space)}.`, 'info', 7000);
+      else if (!img.info.embeddedProfile) toast('Geen kleurprofiel in het bestand: sRGB aangenomen.', 'info');
+      return s;
+    }, false);
+    if (d) addDoc(d);
+  }
+}
+
+export function spaceName(s: SpaceId) {
+  return { srgb: 'sRGB', adobergb: 'Adobe RGB (1998)', displayp3: 'Display P3', prophoto: 'ProPhoto RGB' }[s];
+}
+
+export async function openFiles(paths?: string[]) {
+  const list = paths ?? (await api().openImageDialog());
+  if (list?.length) await openPaths(list);
+}
+
+async function placeImage() {
+  const d = activeDoc();
+  if (!d) return;
+  const paths = await api().openImageDialog();
+  if (!paths?.length) return;
+  for (const p of paths) {
+    const img = await runTask('Afbeelding plaatsen', () => api().decodeImage(p, d.state.space), false);
+    if (!img) continue;
+    if (img.info.converted) toast(`Omgezet naar de werkruimte van het document (${spaceName(d.state.space)}).`);
+    d.placeImage(img);
+  }
+}
+
+export async function saveDoc(asNew = false): Promise<boolean> {
+  const d = activeDoc();
+  if (!d) return false;
+  let path = d.filePath;
+  if (!path || asNew) {
+    const base = d.title.replace(/\.[^.]+$/, '');
+    path = await api().saveDialog({ title: 'Project opslaan', defaultPath: base + '.yelu', filters: [{ name: 'YeluStudio-project', extensions: ['yelu'] }] });
+    if (!path) return false;
+    if (!path.toLowerCase().endsWith('.yelu')) path += '.yelu';
+  }
+  const target = path;
+  const r = await runTask('Project opslaan', async (p) => {
+    await d.saveProject(target, p);
+    return true;
+  }, false);
+  if (r) toast(`Opgeslagen: ${target.split(/[\\/]/).pop()}`);
+  return !!r;
+}
+
+export async function closeDoc(id?: string): Promise<boolean> {
+  const d = ui().docs.find((x) => x.id === (id ?? ui().activeId));
+  if (!d) return true;
+  if (d.dirty) {
+    setUi({ activeId: d.id });
+    const r = await confirmDialog({
+      title: 'Wijzigingen opslaan?',
+      text: `"${d.title}" heeft wijzigingen die nog niet als project zijn opgeslagen.`,
+      buttons: [
+        { label: 'Annuleren', value: 'cancel' },
+        { label: 'Niet opslaan', value: 'discard', danger: true },
+        { label: 'Opslaan', value: 'save', primary: true },
+      ],
+    });
+    if (r === 'cancel') return false;
+    if (r === 'save' && !(await saveDoc())) return false;
+  }
+  const docs = ui().docs.filter((x) => x !== d);
+  setUi({ docs, activeId: ui().activeId === d.id ? (docs[docs.length - 1]?.id ?? null) : ui().activeId });
+  await d.close();
+  return true;
+}
+
+export async function quitApp() {
+  for (const d of [...ui().docs]) if (!(await closeDoc(d.id))) return;
+  api().confirmClose();
+}
+
+function requireDoc(fn: (d: DocSession) => unknown) {
+  return () => {
+    const d = activeDoc();
+    if (d) return fn(d) as void | Promise<unknown>;
+  };
+}
+
+function viewSize(): [number, number] {
+  const el = document.querySelector('.canvas-host') as HTMLElement | null;
+  return el ? [el.clientWidth, el.clientHeight] : [1000, 700];
+}
+
+function zoomStep(dir: 1 | -1) {
+  const d = activeDoc();
+  if (!d) return;
+  const [w, h] = viewSize();
+  d.setView(zoomAt(d.view, w, h, w / 2, h / 2, nextZoom(d.view.zoom, dir)));
+}
+
+function paintCheck(d: DocSession): boolean {
+  const why = d.canPaint();
+  if (why) toast(why, 'warning');
+  return !why;
+}
+
+export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
+  'file.new': () => setUi({ dialog: 'new' }),
+  'file.open': () => openFiles(),
+  'file.openProject': async () => {
+    const p = await api().openProjectDialog();
+    if (p) await openPaths([p]);
+  },
+  'file.place': requireDoc(() => placeImage()),
+  'file.save': () => saveDoc(),
+  'file.saveAs': () => saveDoc(true),
+  'file.export': requireDoc(() => setUi({ dialog: 'export' })),
+  'file.close': () => closeDoc(),
+  'edit.undo': requireDoc((d) => d.undo()),
+  'edit.redo': requireDoc((d) => d.redo()),
+  'edit.fillFg': requireDoc((d) => {
+    if (paintCheck(d)) d.fill(fgWorking(), 'Vullen met voorgrondkleur');
+  }),
+  'edit.fillBg': requireDoc((d) => {
+    if (paintCheck(d)) d.fill(bgWorking(), 'Vullen met achtergrondkleur');
+  }),
+  'edit.clear': requireDoc((d) => d.clearLayer()),
+  'edit.shortcuts': () => setUi({ dialog: 'shortcuts' }),
+  'edit.prefs': () => setUi({ dialog: 'prefs' }),
+  'layer.new': requireDoc((d) => d.addLayer()),
+  'layer.duplicate': requireDoc((d) => d.duplicateLayer()),
+  'layer.delete': requireDoc((d) => d.deleteLayer()),
+  'layer.group': requireDoc((d) => d.groupActive()),
+  'layer.ungroup': requireDoc((d) => d.ungroup()),
+  'layer.clip': requireDoc((d) => d.toggleClip()),
+  'layer.addMask': requireDoc((d) => d.addMask(false)),
+  'layer.addMaskHide': requireDoc((d) => d.addMask(true)),
+  'layer.deleteMask': requireDoc((d) => d.deleteMask()),
+  'layer.toggleMask': requireDoc((d) => d.toggleMaskEnabled()),
+  'layer.invertMask': requireDoc((d) => runTask('Masker omkeren', () => d.invertMask(), false)),
+  'layer.toggleMaskTarget': requireDoc((d) => {
+    const l = d.activeLayer;
+    if (l?.mask) d.setUiState({ editMask: !d.state.editMask });
+  }),
+  'layer.raise': requireDoc((d) => d.raiseLower(-1)),
+  'layer.lower': requireDoc((d) => d.raiseLower(1)),
+  'layer.selectUp': requireDoc((d) => d.selectNeighbour(-1)),
+  'layer.selectDown': requireDoc((d) => d.selectNeighbour(1)),
+  'image.convert': requireDoc(() => setUi({ dialog: 'convert' })),
+  'view.zoomIn': () => zoomStep(1),
+  'view.zoomOut': () => zoomStep(-1),
+  'view.fit': requireDoc((d) => {
+    const [w, h] = viewSize();
+    d.fit(w, h);
+  }),
+  'view.actual': requireDoc((d) => {
+    const [w, h] = viewSize();
+    d.setView(zoomAt(d.view, w, h, w / 2, h / 2, 1));
+  }),
+  'view.resetRotation': requireDoc((d) => {
+    if (d.view.rotation !== 0) d.setView({ ...d.view, rotation: 0 });
+  }),
+  'view.rulers': () => setUi({ showRulers: !ui().showRulers }),
+  'view.guides': () => setUi({ showGuides: !ui().showGuides }),
+  'view.lockGuides': () => setUi({ lockGuides: !ui().lockGuides }),
+  'view.clearGuides': requireDoc((d) => {
+    if (d.state.guides.h.length || d.state.guides.v.length) d.setGuides([], [], 'Hulplijnen wissen');
+  }),
+  'tool.brush': () => setUi({ tool: 'brush' }),
+  'tool.eraser': () => setUi({ tool: 'eraser' }),
+  'tool.eyedropper': () => setUi({ tool: 'eyedropper' }),
+  'tool.hand': () => setUi({ tool: 'hand' }),
+  'tool.zoom': () => setUi({ tool: 'zoom' }),
+  'tool.rotate': () => setUi({ tool: 'rotate' }),
+  'color.swap': () => setUi({ fg: ui().bg, bg: ui().fg }),
+  'color.reset': () => setUi({ fg: '#000000', bg: '#ffffff' }),
+  'brush.smaller': () => resizeBrush(-1),
+  'brush.larger': () => resizeBrush(1),
+  'help.about': () => setUi({ dialog: 'about' }),
+  'file.quit': () => quitApp(),
+};
+
+function resizeBrush(dir: 1 | -1) {
+  const key = ui().tool === 'eraser' ? 'eraser' : 'brush';
+  const b = ui()[key];
+  const step = b.size < 10 ? 1 : b.size < 50 ? 5 : b.size < 200 ? 10 : 50;
+  setUi({ [key]: { ...b, size: Math.max(1, Math.min(2500, b.size + dir * step)) } } as any);
+}
+
+export function run(id: string) {
+  const fn = ACTIONS_IMPL[id];
+  if (!fn) return;
+  try {
+    const r = fn();
+    if (r && typeof (r as Promise<unknown>).catch === 'function') (r as Promise<unknown>).catch((e) => toast(String(e?.message ?? e), 'error'));
+  } catch (e: any) {
+    toast(String(e?.message ?? e), 'error');
+  }
+}
+
+export async function newDocument(opts: { title: string; width: number; height: number; space: SpaceId; background: 'white' | 'black' | 'transparent' | 'bg' }) {
+  const gpu = ui().gpu;
+  if (!gpu) return;
+  let bg: Rgba | null = null;
+  if (opts.background === 'white') bg = [1, 1, 1, 1];
+  else if (opts.background === 'black') bg = [0, 0, 0, 1];
+  else if (opts.background === 'bg') {
+    const c = convertColor(hexToRgb(ui().bg), 'srgb', opts.space);
+    bg = [c[0], c[1], c[2], 1];
+  }
+  const d = await DocSession.blank(gpu, api(), { title: opts.title, width: opts.width, height: opts.height, space: opts.space, background: bg });
+  addDoc(d);
+}
+
+/** Exporteert de samengevoegde afbeelding; het origineel wordt nooit overschreven. */
+export async function exportDoc(d: DocSession, opts: EncodeOptions) {
+  if (await api().isSourceFile(d.id, opts.path)) {
+    toast('Dit is het originele bestand. YeluStudio overschrijft het origineel nooit: kies een andere naam.', 'warning', 8000);
+    return null;
+  }
+  const r = await runTask('Exporteren', async (p, signal) => {
+    const px = await d.compositePixels((f) => p(f * 0.8), signal);
+    if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
+    const res = await api().encodeImage(opts, px);
+    p(1);
+    return res;
+  });
+  if (!r) return null;
+  toast(`Geëxporteerd: ${r.path.split(/[\\/]/).pop()} (${(r.bytes / 1e6).toFixed(1)} MB, ${r.bitDepth}-bit)`);
+  for (const w of r.warnings) toast(w, 'warning', 9000);
+  return r;
+}

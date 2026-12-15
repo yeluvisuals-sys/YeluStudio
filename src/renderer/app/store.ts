@@ -1,0 +1,132 @@
+// Toestand van de interface (niet van een document): gereedschap, kleuren, open documenten.
+import { create } from 'zustand';
+import type { Gpu } from '../gpu/gpu';
+import type { DocSession } from '../doc/session';
+import { DEFAULT_PREFS, type Prefs, type RecoverableSession } from '../../shared/api';
+import { effectiveKeymap, type Keymap } from '../../core/keymap';
+import type { BrushSettings } from '../gpu/brush';
+
+export type ToolId = 'brush' | 'eraser' | 'eyedropper' | 'hand' | 'zoom' | 'rotate';
+
+export interface Toast {
+  id: number;
+  kind: 'info' | 'warning' | 'error';
+  text: string;
+}
+
+export interface Task {
+  label: string;
+  progress: number | null; // 0..1, null = onbepaald
+  cancel: (() => void) | null;
+}
+
+export type DialogId = null | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs';
+
+export interface ConfirmRequest {
+  title: string;
+  text: string;
+  buttons: { label: string; value: string; primary?: boolean; danger?: boolean }[];
+  resolve: (v: string) => void;
+}
+
+interface UiState {
+  gpu: Gpu | null;
+  gpuError: string | null;
+  docs: DocSession[];
+  activeId: string | null;
+  /** verhoogt bij elke wijziging in een document, zodat panelen opnieuw tekenen */
+  rev: number;
+  tool: ToolId;
+  brush: BrushSettings;
+  eraser: BrushSettings;
+  fg: string; // sRGB hex
+  bg: string;
+  showRulers: boolean;
+  showGuides: boolean;
+  lockGuides: boolean;
+  prefs: Prefs;
+  keymap: Keymap;
+  toasts: Toast[];
+  task: Task | null;
+  dialog: DialogId;
+  confirm: ConfirmRequest | null;
+  cursorDoc: [number, number] | null;
+  recoverable: RecoverableSession[];
+}
+
+export const useUi = create<UiState>(() => ({
+  gpu: null,
+  gpuError: null,
+  docs: [],
+  activeId: null,
+  rev: 0,
+  tool: 'brush',
+  brush: { size: 60, hardness: 0.8, opacity: 1, flow: 1, spacing: 0.1 },
+  eraser: { size: 80, hardness: 0.8, opacity: 1, flow: 1, spacing: 0.1 },
+  fg: '#000000',
+  bg: '#ffffff',
+  showRulers: true,
+  showGuides: true,
+  lockGuides: false,
+  prefs: DEFAULT_PREFS,
+  keymap: effectiveKeymap({}),
+  toasts: [],
+  task: null,
+  dialog: null,
+  confirm: null,
+  cursorDoc: null,
+  recoverable: [],
+}));
+
+export const ui = () => useUi.getState();
+export const setUi = (p: Partial<UiState>) => useUi.setState(p);
+
+export function activeDoc(): DocSession | null {
+  const s = ui();
+  return s.docs.find((d) => d.id === s.activeId) ?? null;
+}
+
+export function useActiveDoc(): DocSession | null {
+  useUi((s) => s.rev);
+  const id = useUi((s) => s.activeId);
+  const docs = useUi((s) => s.docs);
+  return docs.find((d) => d.id === id) ?? null;
+}
+
+let toastId = 0;
+export function toast(text: string, kind: Toast['kind'] = 'info', ms = 5000) {
+  const t = { id: ++toastId, kind, text };
+  setUi({ toasts: [...ui().toasts, t] });
+  setTimeout(() => setUi({ toasts: ui().toasts.filter((x) => x.id !== t.id) }), kind === 'error' ? Math.max(ms, 9000) : ms);
+}
+
+export function confirmDialog(req: Omit<ConfirmRequest, 'resolve'>): Promise<string> {
+  return new Promise((resolve) => setUi({ confirm: { ...req, resolve } }));
+}
+
+/** Voert een langere taak uit met voortgang (na 1 seconde zichtbaar) en annuleerknop. */
+export async function runTask<T>(label: string, fn: (progress: (f: number) => void, signal: AbortSignal) => Promise<T>, cancellable = true): Promise<T | null> {
+  const ctl = new AbortController();
+  let shown = false;
+  let last: number | null = null;
+  const timer = setTimeout(() => {
+    shown = true;
+    setUi({ task: { label, progress: last, cancel: cancellable ? () => ctl.abort() : null } });
+  }, 1000);
+  try {
+    return await fn((f) => {
+      last = f;
+      if (shown) setUi({ task: { label, progress: f, cancel: cancellable ? () => ctl.abort() : null } });
+    }, ctl.signal);
+  } catch (e: any) {
+    if (e?.name === 'AbortError') {
+      toast(`${label}: geannuleerd.`);
+      return null;
+    }
+    toast(`${label} is niet gelukt: ${e?.message ?? e}`, 'error');
+    return null;
+  } finally {
+    clearTimeout(timer);
+    setUi({ task: null });
+  }
+}

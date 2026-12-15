@@ -1,0 +1,270 @@
+// Lagenpaneel: boom met groepen, zichtbaarheid, miniaturen, maskers, slepen om te ordenen.
+import { useEffect, useState, type DragEvent } from 'react';
+import { useActiveDoc } from '../app/store';
+import { run } from '../app/actions';
+import type { DocSession } from '../doc/session';
+import { BLEND_GROUPS } from '../../core/blend';
+import { compile } from '../gpu/compositor';
+import type { Layer, Mask } from '../../core/document';
+import { Icon } from '../components/icons';
+
+// ---------- miniaturen ----------
+const thumbCache = new WeakMap<object, string>();
+let queue: Promise<void> = Promise.resolve();
+
+function useThumb(doc: DocSession, layer: Layer, kind: 'layer' | 'mask'): string | null {
+  const key: object | null = kind === 'mask' ? (layer.mask as Mask | null) : layer;
+  const [url, setUrl] = useState<string | null>(key ? (thumbCache.get(key) ?? null) : null);
+  useEffect(() => {
+    if (!key) return;
+    const hit = thumbCache.get(key);
+    if (hit) {
+      setUrl(hit);
+      return;
+    }
+    let alive = true;
+    let tries = 0;
+    let t = 0;
+    const job = () => {
+      queue = queue
+        .then(async () => {
+          if (!alive) return;
+          const st = doc.state;
+          const p = kind === 'mask' ? compile(st, { maskView: layer.id }) : compile(st, { solo: layer.id });
+          let img: ImageData | null = null;
+          try {
+            img = await doc.compositor.thumbnail(st, p, 48, `thumb-${layer.id}-${kind}`);
+          } catch (e) {
+            console.warn('miniatuur mislukt', e);
+          }
+          if (!img) {
+            // tegels nog aan het laden: later opnieuw proberen
+            if (alive && ++tries < 20) t = window.setTimeout(job, 300);
+            return;
+          }
+          const c = document.createElement('canvas');
+          c.width = img.width;
+          c.height = img.height;
+          c.getContext('2d')!.putImageData(img, 0, 0);
+          const u = c.toDataURL();
+          thumbCache.set(key, u);
+          if (alive) setUrl(u);
+        })
+        .catch((e) => console.warn('miniatuur mislukt', e));
+    };
+    t = window.setTimeout(job, 250);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [key, doc]);
+  return url;
+}
+
+function Thumb({ doc, layer, kind, active, onClick }: { doc: DocSession; layer: Layer; kind: 'layer' | 'mask'; active: boolean; onClick: (e: React.MouseEvent) => void }) {
+  const url = useThumb(doc, layer, kind);
+  const disabled = kind === 'mask' && layer.mask && !layer.mask.enabled;
+  return (
+    <span className={`thumb ${active ? 'target' : ''} ${disabled ? 'disabled' : ''}`} onClick={onClick} title={kind === 'mask' ? 'Laagmasker (Layer Mask) — Alt-klik: alleen het masker tonen, Shift-klik: aan/uit' : 'Laagpixels (Layer Thumbnail)'}>
+      {url ? <img src={url} alt="" /> : <span className="thumb-empty" />}
+      {disabled && <span className="thumb-x">✕</span>}
+    </span>
+  );
+}
+
+// ---------- rijen ----------
+interface DragInfo {
+  id: string;
+}
+let dragging: DragInfo | null = null;
+
+function Row({ doc, layer, depth, parentId, index }: { doc: DocSession; layer: Layer; depth: number; parentId: string | null; index: number }) {
+  const st = doc.state;
+  const active = st.activeLayerId === layer.id;
+  const [editing, setEditing] = useState(false);
+  const [drop, setDrop] = useState<'before' | 'after' | 'into' | null>(null);
+
+  const select = (mask: boolean) => doc.setUiState({ activeLayerId: layer.id, editMask: mask && !!layer.mask });
+
+  const onDragOver = (e: DragEvent) => {
+    if (!dragging || dragging.id === layer.id) return;
+    e.preventDefault();
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const f = (e.clientY - r.top) / r.height;
+    if (layer.kind === 'group' && f > 0.3 && f < 0.7) setDrop('into');
+    else setDrop(f < 0.5 ? 'before' : 'after');
+  };
+  const onDrop = (e: DragEvent) => {
+    e.preventDefault();
+    const d = dragging;
+    setDrop(null);
+    if (!d) return;
+    if (drop === 'into') doc.moveLayerTo(d.id, layer.id, 0);
+    else doc.moveLayerTo(d.id, parentId, drop === 'before' ? index : index + 1);
+  };
+
+  return (
+    <>
+      <div
+        className={`layer-row ${active ? 'active' : ''} ${drop ? 'drop-' + drop : ''} ${layer.visible ? '' : 'hidden-layer'}`}
+        style={{ paddingLeft: 4 + depth * 16 }}
+        draggable={!editing}
+        onDragStart={(e) => {
+          dragging = { id: layer.id };
+          e.dataTransfer.effectAllowed = 'move';
+        }}
+        onDragEnd={() => {
+          dragging = null;
+          setDrop(null);
+        }}
+        onDragOver={onDragOver}
+        onDragLeave={() => setDrop(null)}
+        onDrop={onDrop}
+        onClick={() => select(false)}
+      >
+        <button
+          className="icon-btn eye"
+          title={layer.visible ? 'Verbergen (Hide)' : 'Tonen (Show)'}
+          onClick={(e) => {
+            e.stopPropagation();
+            doc.setLayerProps(layer.id, { visible: !layer.visible }, layer.visible ? 'Laag verbergen' : 'Laag tonen');
+          }}
+        >
+          {layer.visible ? <Icon.eye size={16} /> : <Icon.eyeOff size={16} />}
+        </button>
+        {layer.clipped && <span className="clip-mark" title="Geknipt op de laag eronder (Clipping Mask)">↳</span>}
+        {layer.kind === 'group' ? (
+          <button
+            className="icon-btn"
+            title={layer.expanded ? 'Inklappen (Collapse)' : 'Uitklappen (Expand)'}
+            onClick={(e) => {
+              e.stopPropagation();
+              doc.setUiState({});
+              doc.setLayerProps(layer.id, { expanded: !layer.expanded } as any, layer.expanded ? 'Groep inklappen' : 'Groep uitklappen', 'expand');
+            }}
+          >
+            {layer.expanded ? <Icon.chevronDown size={14} /> : <Icon.chevronRight size={14} />}
+            {layer.expanded ? <Icon.folderOpen size={16} /> : <Icon.folder size={16} />}
+          </button>
+        ) : (
+          <Thumb doc={doc} layer={layer} kind="layer" active={active && !st.editMask} onClick={(e) => { e.stopPropagation(); select(false); }} />
+        )}
+        {layer.mask && (
+          <>
+            <Icon.link size={12} />
+            <Thumb
+              doc={doc}
+              layer={layer}
+              kind="mask"
+              active={active && st.editMask}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (e.shiftKey) {
+                  doc.setUiState({ activeLayerId: layer.id });
+                  doc.toggleMaskEnabled();
+                } else if (e.altKey) {
+                  doc.maskViewLayer = doc.maskViewLayer === layer.id ? null : layer.id;
+                  select(true);
+                } else select(true);
+              }}
+            />
+          </>
+        )}
+        {editing ? (
+          <input
+            className="layer-name-input"
+            autoFocus
+            defaultValue={layer.name}
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                doc.renameLayer(layer.id, (e.target as HTMLInputElement).value);
+                setEditing(false);
+              } else if (e.key === 'Escape') setEditing(false);
+              e.stopPropagation();
+            }}
+            onBlur={(e) => {
+              doc.renameLayer(layer.id, e.target.value);
+              setEditing(false);
+            }}
+          />
+        ) : (
+          <span className="layer-name" onDoubleClick={() => setEditing(true)} title="Dubbelklik om de naam te wijzigen (Rename)">
+            {layer.name}
+          </span>
+        )}
+        {layer.blend !== 'normal' && layer.blend !== 'passThrough' && <span className="badge" title="Overvloeimodus (Blend Mode)">{BLEND_GROUPS.flat().find((b) => b.id === layer.blend)?.nl}</span>}
+        {layer.opacity < 1 && <span className="badge">{Math.round(layer.opacity * 100)}%</span>}
+      </div>
+      {layer.kind === 'group' && layer.expanded && layer.children.map((c, i) => <Row key={c.id} doc={doc} layer={c} depth={depth + 1} parentId={layer.id} index={i} />)}
+    </>
+  );
+}
+
+export function LayersPanel() {
+  const doc = useActiveDoc();
+  if (!doc) return <div className="panel-empty">Geen document geopend.</div>;
+  const st = doc.state;
+  const l = doc.activeLayer;
+  return (
+    <div className="layers-panel">
+      <div className="layer-controls">
+        <select
+          title="Overvloeimodus (Blend Mode)"
+          value={l?.blend ?? 'normal'}
+          disabled={!l}
+          onChange={(e) => l && doc.setLayerProps(l.id, { blend: e.target.value as any }, 'Overvloeimodus')}
+        >
+          {l?.kind === 'group' && <option value="passThrough">Doorlaten</option>}
+          {BLEND_GROUPS.map((g, i) => (
+            <optgroup key={i} label="──────────">
+              {g.map((b) => (
+                <option key={b.id} value={b.id} title={b.en}>
+                  {b.nl}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
+        <label className="opacity" title="Dekking (Opacity)">
+          Dekking
+          <input
+            type="range"
+            min={0}
+            max={100}
+            value={Math.round((l?.opacity ?? 1) * 100)}
+            disabled={!l}
+            onChange={(e) => l && doc.setLayerProps(l.id, { opacity: Number(e.target.value) / 100 }, 'Dekking', 'opacity:' + l.id)}
+          />
+          <input
+            type="number"
+            min={0}
+            max={100}
+            value={Math.round((l?.opacity ?? 1) * 100)}
+            disabled={!l}
+            onChange={(e) => l && doc.setLayerProps(l.id, { opacity: Math.max(0, Math.min(100, Number(e.target.value))) / 100 }, 'Dekking', 'opacity:' + l.id)}
+          />
+          %
+        </label>
+      </div>
+      {doc.maskViewLayer && (
+        <div className="notice">
+          Je ziet alleen het laagmasker.{' '}
+          <button className="link" onClick={() => { doc.maskViewLayer = null; doc.emit(); }}>Terug naar de foto</button>
+        </div>
+      )}
+      <div className="layer-list">
+        {st.layers.map((layer, i) => (
+          <Row key={layer.id} doc={doc} layer={layer} depth={0} parentId={null} index={i} />
+        ))}
+      </div>
+      <div className="layer-buttons">
+        <button className="icon-btn" title="Uitknipmasker maken/opheffen (Clipping Mask)" onClick={() => run('layer.clip')}><Icon.clip /></button>
+        <button className="icon-btn" title="Laagmasker toevoegen (Add Layer Mask) — Alt: alles verbergen" onClick={(e) => run(e.altKey ? 'layer.addMaskHide' : 'layer.addMask')}><Icon.mask /></button>
+        <button className="icon-btn" title="Nieuwe groep (New Group)" onClick={() => run('layer.group')}><Icon.group /></button>
+        <button className="icon-btn" title="Nieuwe laag (New Layer)" onClick={() => run('layer.new')}><Icon.plus /></button>
+        <button className="icon-btn" title="Laag verwijderen (Delete Layer)" onClick={() => run('layer.delete')}><Icon.trash /></button>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,33 @@
+// Eigen pictogrammen voor YeluStudio (eenvoudige lijntekeningen, 20x20).
+import type { JSX } from 'react';
+
+const P = (d: JSX.Element) => (props: { size?: number }) => (
+  <svg width={props.size ?? 20} height={props.size ?? 20} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    {d}
+  </svg>
+);
+
+export const Icon = {
+  brush: P(<><path d="M14.5 3.5l2 2-7 7-2.5.5.5-2.5z" /><path d="M7 13c-2 0-3 1.5-3 3.5 1.5 0 3.5-.5 4-2.5" /></>),
+  eraser: P(<><path d="M8 16h8" /><path d="M3.5 12.5l7-7 5 5-5.5 5.5H7.5z" /><path d="M7 9l4.5 4.5" /></>),
+  eyedropper: P(<><path d="M12.5 4.5l3 3" /><path d="M14 3l3 3-2 2-3-3z" /><path d="M12 6.5l-7 7-.5 2.5 2.5-.5 7-7" /></>),
+  hand: P(<><path d="M6 11V6.5a1.2 1.2 0 012.4 0V10" /><path d="M8.4 9.5V4.8a1.2 1.2 0 012.4 0v4.7" /><path d="M10.8 9.5V5.6a1.2 1.2 0 012.4 0v5" /><path d="M13.2 10.5V8a1.2 1.2 0 012.4 0v4c0 3-2 5-5 5-2.2 0-3.4-1-4.6-3L4.2 11a1.1 1.1 0 011.8-1.2L7 11" /></>),
+  zoom: P(<><circle cx="8.5" cy="8.5" r="5" /><path d="M12.3 12.3L17 17" /><path d="M6.5 8.5h4M8.5 6.5v4" /></>),
+  rotate: P(<><path d="M15.5 10a5.5 5.5 0 11-1.6-3.9" /><path d="M14.5 3v3.5H11" /></>),
+  eye: P(<><path d="M2 10s3-5.5 8-5.5S18 10 18 10s-3 5.5-8 5.5S2 10 2 10z" /><circle cx="10" cy="10" r="2.2" /></>),
+  eyeOff: P(<><path d="M3 3l14 14" /><path d="M8 5a8 8 0 012-.4c5 0 8 5.4 8 5.4a14 14 0 01-2.3 2.8M12 15.2a7 7 0 01-2 .3c-5 0-8-5.5-8-5.5a14 14 0 013-3.4" /></>),
+  folder: P(<path d="M2.5 6.5V15a1 1 0 001 1h13a1 1 0 001-1V8a1 1 0 00-1-1H9.5L8 5H3.5a1 1 0 00-1 1z" />),
+  folderOpen: P(<><path d="M2.5 15V5.5a1 1 0 011-1H8l1.5 2h6a1 1 0 011 1V9" /><path d="M2.5 15l2.2-5.3a1 1 0 01.9-.7h11.2a.7.7 0 01.6 1L15.3 15a1 1 0 01-.9.6H3a.5.5 0 01-.5-.6z" /></>),
+  plus: P(<path d="M10 4v12M4 10h12" />),
+  trash: P(<><path d="M4 6h12" /><path d="M8 6V4h4v2" /><path d="M5.5 6l.8 10h7.4l.8-10" /></>),
+  mask: P(<><rect x="3" y="4" width="14" height="12" rx="1" /><circle cx="10" cy="10" r="3.2" /></>),
+  group: P(<><path d="M2.5 6.5V15a1 1 0 001 1h13a1 1 0 001-1V8a1 1 0 00-1-1H9.5L8 5H3.5a1 1 0 00-1 1z" /><path d="M10 9.5v4M8 11.5h4" /></>),
+  clip: P(<><path d="M6 4v7a4 4 0 004 4h6" /><path d="M13 12l3 3-3 3" /></>),
+  link: P(<><path d="M8.5 11.5l3-3" /><path d="M7 9.5l-1.5 1.5a2.5 2.5 0 003.5 3.5L10.5 13" /><path d="M13 10.5l1.5-1.5A2.5 2.5 0 0011 5.5L9.5 7" /></>),
+  swap: P(<><path d="M5 8h9l-3-3" /><path d="M15 12H6l3 3" /></>),
+  chevronRight: P(<path d="M8 5l5 5-5 5" />),
+  chevronDown: P(<path d="M5 8l5 5 5-5" />),
+  close: P(<path d="M5 5l10 10M15 5L5 15" />),
+  warning: P(<><path d="M10 3l8 14H2z" /><path d="M10 8v4M10 14.5v.5" /></>),
+  logo: P(<><rect x="2.5" y="2.5" width="15" height="15" rx="3.5" /><path d="M6 6l4 4.5L14 6M10 10.5V15" /></>),
+};
