@@ -1,0 +1,246 @@
+// Het documentmodel. Toestanden zijn onveranderlijk: elke bewerking maakt een nieuwe
+// toestand die ongewijzigde delen deelt met de vorige. Pixeltegels hebben een uniek id en
+// worden nooit overschreven, zodat de geschiedenis alleen verwijzingen hoeft te bewaren.
+import type { SpaceId } from '../shared/api';
+import type { BlendMode } from './blend';
+
+export const TILE = 512;
+
+export type Rgba = [number, number, number, number];
+/** Een tegel: een id (pixels op de videokaart / schijf) of een effen kleur zonder pixels. */
+export type TileRef = string | { solid: Rgba };
+export type MaskTileRef = string | { solid: number };
+
+export interface Mask {
+  tiles: Record<string, MaskTileRef>;
+  /** waarde buiten bestaande tegels: 1 = wit (alles zichtbaar), 0 = zwart */
+  fill: number;
+  enabled: boolean;
+}
+
+interface LayerBase {
+  id: string;
+  name: string;
+  visible: boolean;
+  opacity: number; // 0..1
+  blend: BlendMode | 'passThrough';
+  clipped: boolean;
+  mask: Mask | null;
+}
+
+export interface PixelLayer extends LayerBase {
+  kind: 'pixel';
+  tiles: Record<string, TileRef>;
+}
+
+export interface GroupLayer extends LayerBase {
+  kind: 'group';
+  children: Layer[]; // bovenste eerst
+  expanded: boolean;
+}
+
+export type Layer = PixelLayer | GroupLayer;
+
+export interface Guides {
+  h: number[]; // y-posities in documentpixels
+  v: number[]; // x-posities
+}
+
+export interface DocState {
+  version: 1;
+  title: string;
+  width: number;
+  height: number;
+  space: SpaceId;
+  layers: Layer[]; // bovenste eerst, zoals in het lagenpaneel
+  activeLayerId: string | null;
+  /** schilderen gaat naar het masker in plaats van de pixels */
+  editMask: boolean;
+  guides: Guides;
+}
+
+let counter = 0;
+const rand = () => Math.random().toString(36).slice(2, 10);
+export function newId(prefix = 'l'): string {
+  counter++;
+  return `${prefix}${Date.now().toString(36)}${counter.toString(36)}${rand()}`;
+}
+
+export const tileKey = (tx: number, ty: number) => `${tx},${ty}`;
+export function parseKey(k: string): [number, number] {
+  const [a, b] = k.split(',');
+  return [Number(a), Number(b)];
+}
+export function tilesX(s: { width: number }) {
+  return Math.ceil(s.width / TILE);
+}
+export function tilesY(s: { height: number }) {
+  return Math.ceil(s.height / TILE);
+}
+export function allTileKeys(s: { width: number; height: number }): string[] {
+  const out: string[] = [];
+  for (let ty = 0; ty < tilesY(s); ty++) for (let tx = 0; tx < tilesX(s); tx++) out.push(tileKey(tx, ty));
+  return out;
+}
+
+export function newPixelLayer(name: string, tiles: Record<string, TileRef> = {}): PixelLayer {
+  return { kind: 'pixel', id: newId('l'), name, visible: true, opacity: 1, blend: 'normal', clipped: false, mask: null, tiles };
+}
+
+export function newGroup(name: string, children: Layer[]): GroupLayer {
+  return {
+    kind: 'group',
+    id: newId('g'),
+    name,
+    visible: true,
+    opacity: 1,
+    blend: 'passThrough',
+    clipped: false,
+    mask: null,
+    children,
+    expanded: true,
+  };
+}
+
+export function solidTiles(s: { width: number; height: number }, color: Rgba): Record<string, TileRef> {
+  const t: Record<string, TileRef> = {};
+  for (const k of allTileKeys(s)) t[k] = { solid: [...color] as Rgba };
+  return t;
+}
+
+export function newDocument(opts: { title: string; width: number; height: number; space: SpaceId; background: Rgba | null }): DocState {
+  const bg = newPixelLayer('Achtergrond', opts.background ? solidTiles(opts, opts.background) : {});
+  return {
+    version: 1,
+    title: opts.title,
+    width: opts.width,
+    height: opts.height,
+    space: opts.space,
+    layers: [bg],
+    activeLayerId: bg.id,
+    editMask: false,
+    guides: { h: [], v: [] },
+  };
+}
+
+// ---------- zoeken in de boom ----------
+
+export interface Found {
+  layer: Layer;
+  parent: GroupLayer | null;
+  siblings: Layer[];
+  index: number;
+}
+
+export function find(layers: Layer[], id: string | null, parent: GroupLayer | null = null): Found | null {
+  if (!id) return null;
+  for (let i = 0; i < layers.length; i++) {
+    const l = layers[i];
+    if (l.id === id) return { layer: l, parent, siblings: layers, index: i };
+    if (l.kind === 'group') {
+      const f = find(l.children, id, l);
+      if (f) return f;
+    }
+  }
+  return null;
+}
+
+export function walk(layers: Layer[], fn: (l: Layer, depth: number) => void, depth = 0) {
+  for (const l of layers) {
+    fn(l, depth);
+    if (l.kind === 'group') walk(l.children, fn, depth + 1);
+  }
+}
+
+export function flatList(layers: Layer[]): Layer[] {
+  const out: Layer[] = [];
+  walk(layers, (l) => out.push(l));
+  return out;
+}
+
+/** Vervangt één laag in de boom (structureel delen van de rest). */
+export function mapLayer(layers: Layer[], id: string, fn: (l: Layer) => Layer): Layer[] {
+  let changed = false;
+  const out = layers.map((l) => {
+    if (l.id === id) {
+      changed = true;
+      return fn(l);
+    }
+    if (l.kind === 'group') {
+      const ch = mapLayer(l.children, id, fn);
+      if (ch !== l.children) {
+        changed = true;
+        return { ...l, children: ch };
+      }
+    }
+    return l;
+  });
+  return changed ? out : layers;
+}
+
+export function updateLayer(s: DocState, id: string, patch: Partial<PixelLayer> | Partial<GroupLayer>): DocState {
+  return { ...s, layers: mapLayer(s.layers, id, (l) => ({ ...l, ...patch }) as Layer) };
+}
+
+export function removeLayer(layers: Layer[], id: string): Layer[] {
+  const out: Layer[] = [];
+  for (const l of layers) {
+    if (l.id === id) continue;
+    out.push(l.kind === 'group' ? { ...l, children: removeLayer(l.children, id) } : l);
+  }
+  return out;
+}
+
+/** Voegt `layer` in boven (index) in de lijst van `parentId` (null = bovenste niveau). */
+export function insertLayer(layers: Layer[], parentId: string | null, index: number, layer: Layer): Layer[] {
+  if (parentId === null) {
+    const out = [...layers];
+    out.splice(Math.max(0, Math.min(index, out.length)), 0, layer);
+    return out;
+  }
+  return mapLayer(layers, parentId, (g) => {
+    if (g.kind !== 'group') return g;
+    const ch = [...g.children];
+    ch.splice(Math.max(0, Math.min(index, ch.length)), 0, layer);
+    return { ...g, children: ch };
+  });
+}
+
+export function isAncestor(layers: Layer[], ancestorId: string, id: string): boolean {
+  const a = find(layers, ancestorId);
+  if (!a || a.layer.kind !== 'group') return false;
+  return !!find(a.layer.children, id);
+}
+
+/** Verplaatst een laag naar een nieuwe plek; weigert een groep in zichzelf te zetten. */
+export function moveLayer(s: DocState, id: string, parentId: string | null, index: number): DocState {
+  const f = find(s.layers, id);
+  if (!f) return s;
+  if (parentId && (parentId === id || isAncestor(s.layers, id, parentId))) return s;
+  let idx = index;
+  const sameParent = (f.parent?.id ?? null) === parentId;
+  if (sameParent && f.index < index) idx -= 1;
+  const without = removeLayer(s.layers, id);
+  return { ...s, layers: insertLayer(without, parentId, idx, f.layer) };
+}
+
+// ---------- tegelverwijzingen ----------
+
+export function tileIdsOfLayer(l: Layer, out: Set<string>) {
+  if (l.kind === 'pixel') for (const t of Object.values(l.tiles)) if (typeof t === 'string') out.add(t);
+  if (l.mask) for (const t of Object.values(l.mask.tiles)) if (typeof t === 'string') out.add(t);
+  if (l.kind === 'group') for (const c of l.children) tileIdsOfLayer(c, out);
+}
+
+export function tileIds(s: DocState): Set<string> {
+  const out = new Set<string>();
+  for (const l of s.layers) tileIdsOfLayer(l, out);
+  return out;
+}
+
+/** Een laag knipt op de eerstvolgende niet-geknipte laag eronder (in dezelfde lijst). */
+export function clipBaseIndex(siblings: Layer[], index: number): number | null {
+  if (!siblings[index]?.clipped) return null;
+  for (let i = index + 1; i < siblings.length; i++) if (!siblings[i].clipped) return i;
+  return null;
+}

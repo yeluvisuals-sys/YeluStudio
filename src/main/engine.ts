@@ -1,0 +1,121 @@
+// Verbinding met de Rust-beeldmotor, die als apart proces draait.
+// Crasht de motor, dan blijft de interface werken en wordt hij opnieuw gestart.
+import { spawn, ChildProcessWithoutNullStreams } from 'node:child_process';
+import path from 'node:path';
+import fs from 'node:fs';
+import { app } from 'electron';
+
+interface Pending {
+  resolve: (v: { head: any; payload: Buffer }) => void;
+  reject: (e: Error) => void;
+}
+
+export function enginePath(): string {
+  const exe = process.platform === 'win32' ? 'yelu-engine.exe' : 'yelu-engine';
+  const candidates = [
+    path.join(process.resourcesPath ?? '', 'engine', exe),
+    path.join(app.getAppPath(), 'engine', 'target', 'release', exe),
+    path.join(__dirname, '..', '..', 'engine', 'target', 'release', exe),
+  ];
+  for (const c of candidates) if (fs.existsSync(c)) return c;
+  throw new Error('Beeldmotor niet gevonden. Installeer YeluStudio opnieuw.');
+}
+
+export class Engine {
+  private proc: ChildProcessWithoutNullStreams | null = null;
+  private buf: Buffer = Buffer.alloc(0);
+  private pending = new Map<number, Pending>();
+  private nextId = 1;
+  private queue: Promise<unknown> = Promise.resolve();
+
+  private start() {
+    const p = spawn(enginePath(), [], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    this.proc = p;
+    this.buf = Buffer.alloc(0);
+    this.head = null;
+    this.payload = null;
+    p.stdout.on('data', (d: Buffer) => this.onData(d));
+    p.stderr.on('data', (d: Buffer) => console.error('[beeldmotor]', d.toString()));
+    p.on('exit', (code) => {
+      if (this.proc === p) this.proc = null;
+      const err = new Error(`De beeldmotor is onverwacht gestopt (code ${code}). Probeer het opnieuw.`);
+      for (const [, pend] of this.pending) pend.reject(err);
+      this.pending.clear();
+    });
+  }
+
+  // Toestandsmachine: eerst de kop lezen, dan de gegevens rechtstreeks in een buffer
+  // van de juiste grootte kopiëren (geen herhaalde samenvoeging van grote blokken).
+  private head: any = null;
+  private payload: Buffer | null = null;
+  private filled = 0;
+
+  private onData(d: Buffer) {
+    let data = d;
+    while (data.length > 0) {
+      if (this.payload) {
+        const n = Math.min(data.length, this.payload.length - this.filled);
+        data.copy(this.payload, this.filled, 0, n);
+        this.filled += n;
+        data = data.subarray(n);
+        if (this.filled === this.payload.length) this.finish();
+        continue;
+      }
+      this.buf = this.buf.length ? Buffer.concat([this.buf, data]) : data;
+      data = Buffer.alloc(0);
+      if (this.buf.length < 4) return;
+      const hl = this.buf.readUInt32LE(0);
+      if (this.buf.length < 4 + hl + 8) return;
+      this.head = JSON.parse(this.buf.subarray(4, 4 + hl).toString('utf8'));
+      const pl = Number(this.buf.readBigUInt64LE(4 + hl));
+      const rest = this.buf.subarray(4 + hl + 8);
+      this.buf = Buffer.alloc(0);
+      this.payload = Buffer.allocUnsafe(pl);
+      this.filled = 0;
+      if (pl === 0) this.finish();
+      data = rest;
+    }
+  }
+
+  private finish() {
+    const head = this.head;
+    const payload = this.payload!;
+    this.head = null;
+    this.payload = null;
+    this.filled = 0;
+    const pend = this.pending.get(head.id);
+    if (pend) {
+      this.pending.delete(head.id);
+      if (head.ok) pend.resolve({ head, payload });
+      else pend.reject(new Error(head.error ?? 'onbekende fout in de beeldmotor'));
+    }
+  }
+
+  request(cmd: Record<string, unknown>, payload?: Buffer | Uint8Array): Promise<{ head: any; payload: Buffer }> {
+    const run = () =>
+      new Promise<{ head: any; payload: Buffer }>((resolve, reject) => {
+        if (!this.proc) this.start();
+        const id = this.nextId++;
+        this.pending.set(id, { resolve, reject });
+        const head = Buffer.from(JSON.stringify({ ...cmd, id }), 'utf8');
+        const hl = Buffer.alloc(4);
+        hl.writeUInt32LE(head.length);
+        const pl = Buffer.alloc(8);
+        const body = payload ?? Buffer.alloc(0);
+        pl.writeBigUInt64LE(BigInt(body.length));
+        const stdin = this.proc!.stdin;
+        stdin.write(hl);
+        stdin.write(head);
+        stdin.write(pl);
+        if (body.length) stdin.write(body);
+      });
+    const p = this.queue.then(run, run);
+    this.queue = p.catch(() => undefined);
+    return p;
+  }
+
+  stop() {
+    this.proc?.stdin.end();
+    this.proc = null;
+  }
+}

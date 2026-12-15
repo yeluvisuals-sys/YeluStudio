@@ -1,0 +1,110 @@
+// Sneltoetsen: elke actie heeft standaardtoetsen; de gebruiker kan ze aanpassen.
+
+export interface ActionDef {
+  id: string;
+  nl: string;
+  en: string;
+  group: string;
+  keys: string[];
+}
+
+export const ACTIONS: ActionDef[] = [
+  { id: 'file.new', nl: 'Nieuw document', en: 'New', group: 'Bestand', keys: ['Ctrl+N'] },
+  { id: 'file.open', nl: 'Openen', en: 'Open', group: 'Bestand', keys: ['Ctrl+O'] },
+  { id: 'file.openProject', nl: 'Project openen', en: 'Open Project', group: 'Bestand', keys: ['Ctrl+Shift+O'] },
+  { id: 'file.place', nl: 'Afbeelding plaatsen als laag', en: 'Place Image as Layer', group: 'Bestand', keys: ['Ctrl+Shift+P'] },
+  { id: 'file.save', nl: 'Project opslaan', en: 'Save', group: 'Bestand', keys: ['Ctrl+S'] },
+  { id: 'file.saveAs', nl: 'Project opslaan als', en: 'Save As', group: 'Bestand', keys: ['Ctrl+Shift+S'] },
+  { id: 'file.export', nl: 'Exporteren', en: 'Export', group: 'Bestand', keys: ['Ctrl+Alt+Shift+W'] },
+  { id: 'file.close', nl: 'Document sluiten', en: 'Close', group: 'Bestand', keys: ['Ctrl+W'] },
+  { id: 'edit.undo', nl: 'Ongedaan maken', en: 'Undo', group: 'Bewerken', keys: ['Ctrl+Z'] },
+  { id: 'edit.redo', nl: 'Opnieuw', en: 'Redo', group: 'Bewerken', keys: ['Ctrl+Shift+Z', 'Ctrl+Y'] },
+  { id: 'edit.fillFg', nl: 'Vullen met voorgrondkleur', en: 'Fill with Foreground', group: 'Bewerken', keys: ['Alt+Backspace'] },
+  { id: 'edit.fillBg', nl: 'Vullen met achtergrondkleur', en: 'Fill with Background', group: 'Bewerken', keys: ['Ctrl+Backspace'] },
+  { id: 'edit.clear', nl: 'Laag wissen', en: 'Clear Layer', group: 'Bewerken', keys: ['Delete'] },
+  { id: 'edit.shortcuts', nl: 'Sneltoetsen', en: 'Keyboard Shortcuts', group: 'Bewerken', keys: ['Ctrl+Alt+Shift+K'] },
+  { id: 'layer.new', nl: 'Nieuwe laag', en: 'New Layer', group: 'Laag', keys: ['Ctrl+Shift+N'] },
+  { id: 'layer.duplicate', nl: 'Laag dupliceren', en: 'Duplicate Layer', group: 'Laag', keys: ['Ctrl+J'] },
+  { id: 'layer.delete', nl: 'Laag verwijderen', en: 'Delete Layer', group: 'Laag', keys: [] },
+  { id: 'layer.group', nl: 'Lagen groeperen', en: 'Group Layers', group: 'Laag', keys: ['Ctrl+G'] },
+  { id: 'layer.ungroup', nl: 'Groep opheffen', en: 'Ungroup Layers', group: 'Laag', keys: ['Ctrl+Shift+G'] },
+  { id: 'layer.clip', nl: 'Uitknipmasker maken/opheffen', en: 'Create/Release Clipping Mask', group: 'Laag', keys: ['Ctrl+Alt+G'] },
+  { id: 'layer.addMask', nl: 'Laagmasker toevoegen', en: 'Add Layer Mask', group: 'Laag', keys: [] },
+  { id: 'layer.invertMask', nl: 'Masker omkeren', en: 'Invert Mask', group: 'Laag', keys: ['Ctrl+I'] },
+  { id: 'layer.toggleMaskTarget', nl: 'Schilderen op masker/laag', en: 'Toggle Mask Editing', group: 'Laag', keys: ['Ctrl+\\'] },
+  { id: 'layer.raise', nl: 'Laag omhoog', en: 'Bring Forward', group: 'Laag', keys: ['Ctrl+]'] },
+  { id: 'layer.lower', nl: 'Laag omlaag', en: 'Send Backward', group: 'Laag', keys: ['Ctrl+['] },
+  { id: 'layer.selectUp', nl: 'Laag erboven selecteren', en: 'Select Layer Above', group: 'Laag', keys: ['Alt+]'] },
+  { id: 'layer.selectDown', nl: 'Laag eronder selecteren', en: 'Select Layer Below', group: 'Laag', keys: ['Alt+['] },
+  { id: 'view.zoomIn', nl: 'Inzoomen', en: 'Zoom In', group: 'Weergave', keys: ['Ctrl+=', 'Ctrl+Shift+=', 'Ctrl++'] },
+  { id: 'view.zoomOut', nl: 'Uitzoomen', en: 'Zoom Out', group: 'Weergave', keys: ['Ctrl+-'] },
+  { id: 'view.fit', nl: 'Passend in venster', en: 'Fit on Screen', group: 'Weergave', keys: ['Ctrl+0'] },
+  { id: 'view.actual', nl: '100 % (ware grootte)', en: 'Actual Pixels', group: 'Weergave', keys: ['Ctrl+1'] },
+  { id: 'view.resetRotation', nl: 'Rotatie herstellen', en: 'Reset Rotation', group: 'Weergave', keys: ['Escape'] },
+  { id: 'view.rulers', nl: 'Linialen tonen/verbergen', en: 'Show/Hide Rulers', group: 'Weergave', keys: ['Ctrl+R'] },
+  { id: 'view.guides', nl: 'Hulplijnen tonen/verbergen', en: 'Show/Hide Guides', group: 'Weergave', keys: ['Ctrl+;'] },
+  { id: 'view.lockGuides', nl: 'Hulplijnen vergrendelen', en: 'Lock Guides', group: 'Weergave', keys: ['Ctrl+Alt+;'] },
+  { id: 'view.clearGuides', nl: 'Hulplijnen wissen', en: 'Clear Guides', group: 'Weergave', keys: [] },
+  { id: 'tool.brush', nl: 'Penseel', en: 'Brush Tool', group: 'Gereedschap', keys: ['B'] },
+  { id: 'tool.eraser', nl: 'Gum', en: 'Eraser Tool', group: 'Gereedschap', keys: ['E'] },
+  { id: 'tool.eyedropper', nl: 'Pipet', en: 'Eyedropper Tool', group: 'Gereedschap', keys: ['I'] },
+  { id: 'tool.hand', nl: 'Hand', en: 'Hand Tool', group: 'Gereedschap', keys: ['H'] },
+  { id: 'tool.zoom', nl: 'Zoomen', en: 'Zoom Tool', group: 'Gereedschap', keys: ['Z'] },
+  { id: 'tool.rotate', nl: 'Weergave roteren', en: 'Rotate View Tool', group: 'Gereedschap', keys: ['R'] },
+  { id: 'color.swap', nl: 'Kleuren omwisselen', en: 'Swap Colors', group: 'Gereedschap', keys: ['X'] },
+  { id: 'color.reset', nl: 'Standaardkleuren', en: 'Default Colors', group: 'Gereedschap', keys: ['D'] },
+  { id: 'brush.smaller', nl: 'Penseel kleiner', en: 'Decrease Brush Size', group: 'Gereedschap', keys: ['['] },
+  { id: 'brush.larger', nl: 'Penseel groter', en: 'Increase Brush Size', group: 'Gereedschap', keys: [']'] },
+];
+
+export const ACTION_BY_ID: Record<string, ActionDef> = Object.fromEntries(ACTIONS.map((a) => [a.id, a]));
+
+/** Zet een toetsaanslag om naar een vaste notatie zoals "Ctrl+Shift+Z". */
+export function eventToChord(e: { key: string; code?: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean }): string | null {
+  let key = e.key;
+  if (['Control', 'Shift', 'Alt', 'Meta', 'AltGraph'].includes(key)) return null;
+  if (e.code?.startsWith('Key')) key = e.code.slice(3);
+  else if (e.code?.startsWith('Digit')) key = e.code.slice(5);
+  else if (e.code === 'BracketLeft') key = '[';
+  else if (e.code === 'BracketRight') key = ']';
+  else if (e.code === 'Backslash') key = '\\';
+  else if (e.code === 'Semicolon') key = ';';
+  else if (e.code === 'Equal') key = '=';
+  else if (e.code === 'Minus') key = '-';
+  else if (e.code === 'NumpadAdd') key = '+';
+  else if (e.code === 'NumpadSubtract') key = '-';
+  else if (key === ' ') key = 'Space';
+  else if (key.length === 1) key = key.toUpperCase();
+  const parts: string[] = [];
+  if (e.ctrlKey || e.metaKey) parts.push('Ctrl');
+  if (e.altKey) parts.push('Alt');
+  if (e.shiftKey) parts.push('Shift');
+  parts.push(key);
+  return parts.join('+');
+}
+
+export type Keymap = Record<string, string[]>;
+
+export function effectiveKeymap(overrides: Keymap): Keymap {
+  const out: Keymap = {};
+  for (const a of ACTIONS) out[a.id] = overrides[a.id] ?? a.keys;
+  return out;
+}
+
+export function chordIndex(map: Keymap): Map<string, string> {
+  const idx = new Map<string, string>();
+  for (const [id, keys] of Object.entries(map)) for (const k of keys) if (!idx.has(k)) idx.set(k, id);
+  return idx;
+}
+
+/** Acties die dezelfde toets gebruiken als `chord` (behalve `exceptId`). */
+export function conflicts(map: Keymap, chord: string, exceptId: string): string[] {
+  return Object.entries(map)
+    .filter(([id, keys]) => id !== exceptId && keys.includes(chord))
+    .map(([id]) => id);
+}
+
+/** Leesbare weergave in het Nederlands (Ctrl blijft Ctrl op Windows-toetsenborden). */
+export function prettyChord(c: string): string {
+  return c.replace('Backspace', '⌫').replace('Delete', 'Del').replace('Escape', 'Esc');
+}

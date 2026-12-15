@@ -1,0 +1,38 @@
+// Brug tussen de interface en het hoofdproces. Alleen deze functies zijn beschikbaar.
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
+import type { YeluApi } from '../shared/api';
+
+const invoke = (ch: string) => (...args: unknown[]) => ipcRenderer.invoke(ch, ...args);
+
+const api: YeluApi = {
+  platform: process.platform,
+  openImageDialog: invoke('openImageDialog') as YeluApi['openImageDialog'],
+  decodeImage: invoke('decodeImage') as YeluApi['decodeImage'],
+  saveDialog: invoke('saveDialog') as YeluApi['saveDialog'],
+  encodeImage: invoke('encodeImage') as YeluApi['encodeImage'],
+  convertPixels: invoke('convertPixels') as YeluApi['convertPixels'],
+  sessionCreate: invoke('sessionCreate') as YeluApi['sessionCreate'],
+  sessionWriteTiles: invoke('sessionWriteTiles') as YeluApi['sessionWriteTiles'],
+  sessionReadTile: invoke('sessionReadTile') as YeluApi['sessionReadTile'],
+  sessionHasTiles: invoke('sessionHasTiles') as YeluApi['sessionHasTiles'],
+  sessionWriteState: invoke('sessionWriteState') as YeluApi['sessionWriteState'],
+  sessionAttachSource: invoke('sessionAttachSource') as YeluApi['sessionAttachSource'],
+  sessionClose: invoke('sessionClose') as YeluApi['sessionClose'],
+  sessionListRecoverable: invoke('sessionListRecoverable') as YeluApi['sessionListRecoverable'],
+  sessionRecover: invoke('sessionRecover') as YeluApi['sessionRecover'],
+  sessionDiscard: invoke('sessionDiscard') as YeluApi['sessionDiscard'],
+  projectSave: invoke('projectSave') as YeluApi['projectSave'],
+  projectOpen: invoke('projectOpen') as YeluApi['projectOpen'],
+  openProjectDialog: invoke('openProjectDialog') as YeluApi['openProjectDialog'],
+  isSourceFile: invoke('isSourceFile') as YeluApi['isSourceFile'],
+  getPrefs: invoke('getPrefs') as YeluApi['getPrefs'],
+  setPrefs: invoke('setPrefs') as YeluApi['setPrefs'],
+  onCloseRequest: (cb) => {
+    ipcRenderer.on('close-request', () => cb());
+  },
+  confirmClose: () => ipcRenderer.send('confirmClose'),
+  setTitle: (t) => ipcRenderer.send('setTitle', t),
+  getPathForFile: (f) => webUtils.getPathForFile(f),
+};
+
+contextBridge.exposeInMainWorld('yelu', api);
