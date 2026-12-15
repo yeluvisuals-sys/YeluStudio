@@ -35,6 +35,18 @@ jobs:
         run: npm run build:engine
       - name: Installatiebestand maken
         run: npm run dist:win
+      - name: Installeren en opstarttest
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem release\*.exe | Select-Object -First 1
+          Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait
+          $exe = Join-Path $env:LOCALAPPDATA 'Programs\YeluStudio\YeluStudio.exe'
+          if (!(Test-Path $exe)) { throw "Niet geïnstalleerd: $exe" }
+          $env:YELU_SELFTEST_OUT = Join-Path $env:RUNNER_TEMP 'selftest.txt'
+          Start-Process -FilePath $exe -ArgumentList '--self-test' -Wait
+          $r = Get-Content $env:YELU_SELFTEST_OUT -Raw
+          Write-Output $r
+          if (-not $r.StartsWith('OK')) { throw 'Zelftest mislukt' }
       - uses: actions/upload-artifact@v6
         with:
           name: YeluStudio-Windows

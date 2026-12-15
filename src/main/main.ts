@@ -36,7 +36,7 @@ function filesFromArgv(argv: string[]): string[] {
 let launchFiles = filesFromArgv(process.argv);
 
 // Eén venster: een tweede start geeft zijn bestanden door aan het open venster.
-if (!process.env.YELU_USER_DATA && !app.requestSingleInstanceLock()) app.quit();
+if (!process.env.YELU_USER_DATA && !process.argv.includes('--self-test') && !app.requestSingleInstanceLock()) app.quit();
 app.on('second-instance', (_e, argv) => {
   const files = filesFromArgv(argv);
   if (!win) return;
@@ -101,7 +101,39 @@ function handle(channel: string, fn: (...args: any[]) => any) {
   ipcMain.handle(channel, async (_e, ...args) => fn(...args));
 }
 
-app.whenReady().then(() => {
+/**
+ * Zelftest voor de automatische bouw: start de beeldmotor uit het geïnstalleerde pakket,
+ * leest en schrijft een testbeeld en schrijft het resultaat naar YELU_SELFTEST_OUT.
+ */
+async function selfTest(): Promise<string> {
+  const ping = await engine.request({ op: 'ping' });
+  const dir = fs.mkdtempSync(path.join(app.getPath('temp'), 'yelu-selftest-'));
+  const png = path.join(dir, 'in.png');
+  // 2x1 pixels, half float: rood en groen
+  const px = Buffer.alloc(16);
+  [0x3c00, 0, 0, 0x3c00, 0, 0x3c00, 0, 0x3c00].forEach((v, i) => px.writeUInt16LE(v, i * 2));
+  await engine.request({ op: 'encode', options: { path: png, format: 'png', width: 2, height: 1, bitDepth: 16, quality: 90, sourceSpace: 'srgb', targetSpace: 'srgb', embedIcc: true } }, px);
+  const dec = await engine.request({ op: 'decode', path: png, target: 'auto', fallback: 'srgb' });
+  const back = dec.payload.readUInt16LE(0);
+  fs.rmSync(dir, { recursive: true, force: true });
+  if (back !== 0x3c00) throw new Error('beeldmotor gaf een verkeerde pixel terug: ' + back.toString(16));
+  return 'OK ' + JSON.stringify(ping.head) + ' ' + dec.head.info.width + 'x' + dec.head.info.height;
+}
+
+if (process.argv.includes('--self-test')) {
+  app.whenReady().then(async () => {
+    let out: string;
+    try {
+      out = await selfTest();
+    } catch (e: any) {
+      out = 'FOUT ' + (e?.stack ?? e);
+    }
+    if (process.env.YELU_SELFTEST_OUT) fs.writeFileSync(process.env.YELU_SELFTEST_OUT, out);
+    else console.log(out);
+    engine.stop();
+    app.exit(out.startsWith('OK') ? 0 : 1);
+  });
+} else app.whenReady().then(() => {
   sessions = new SessionStore(path.join(app.getPath('userData'), 'sessions'));
 
   handle('openImageDialog', async () => {
