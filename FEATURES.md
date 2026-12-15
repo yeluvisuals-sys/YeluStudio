@@ -2,22 +2,28 @@
 
 Legende: **klaar** = werkt en getest · **deels** = werkt met beperkingen (staat erbij) · **niet gestart**
 
-Laatst bijgewerkt: 15 december 2026. Plan goedgekeurd; fase 1 is gestart.
+Laatst bijgewerkt: 15 december 2026. Fase 1 is gebouwd en automatisch getest; wacht op de test van Yenthe op de eigen laptop.
+
+Hoe er getest is: 17 rekentests, 6 tests van de beeldmotor, 35 tests op de videokaart (alle 27 overvloeimodi tegen de rekenformules) en een volledige test van de echte app (38 controles) met een vrij te gebruiken foto (CC0, 4000×2250) en een 16-bit Adobe RGB TIFF van 33 MP. Die app-test draait in de cloud op een *software*-videokaart, dus snelheden zeggen nog niets over jouw laptop.
 
 | Fase | Functie | Status | Beperkingen |
 |---|---|---|---|
-| 1 | Openen/exporteren JPEG, PNG, TIFF, WebP | niet gestart | |
-| 1 | Eigen projectformaat (.yelu) | niet gestart | |
-| 1 | Canvas: zoomen, pannen, roteren, linialen, hulplijnen | niet gestart | |
-| 1 | Lagen, groepen, dekking, overvloeimodi | niet gestart | |
-| 1 | Laagmaskers, uitknipmaskers | niet gestart | |
-| 1 | Geschiedenis, onbeperkt ongedaan maken | niet gestart | |
-| 1 | Autosave en herstel na crash | niet gestart | |
-| 1 | Aanpasbare sneltoetsen | niet gestart | |
-| 1 | ICC: sRGB, Adobe RGB, Display P3, ProPhoto RGB | niet gestart | |
+| 1 | Openen JPEG, PNG, TIFF, WebP | klaar | 8- en 16-bit, TIFF ook 32-bit kommagetal. Van een TIFF met meerdere pagina's wordt alleen de eerste geopend. Grijswaarden- en CMYK-bestanden worden als RGB geopend. |
+| 1 | Exporteren JPEG, PNG, TIFF, WebP | deels | Bitdiepte, kwaliteit en doelprofiel instelbaar, origineel overschrijven wordt geweigerd. **Nog niet:** EXIF-gegevens (camera, datum, copyright) worden niet meegenomen naar de export. JPEG kent geen transparantie (wordt wit). WebP is altijd 8-bit. |
+| 1 | Eigen projectformaat (.yelu) | deels | Bewaart lagen, maskers, hulplijnen en het originele bestand. Geschiedenis wordt niet in het project bewaard. Geen miniatuur in Windows Verkenner. |
+| 1 | Canvas: zoomen, pannen, roteren, linialen, hulplijnen | klaar | Linialen alleen in pixels. Hulplijnen slepen vanuit de linialen; magnetisch uitlijnen komt in fase 2. |
+| 1 | Lagen, groepen, dekking, overvloeimodi | deels | 27 overvloeimodi, groepen met "Doorlaten", slepen om te ordenen. Je kunt maar één laag tegelijk selecteren (meerdere tegelijk komt later). Lagen vergrendelen kan nog niet. |
+| 1 | Laagmaskers, uitknipmaskers | klaar | Masker tonen (Alt-klik), aan/uit (Shift-klik), omkeren, alles tonen/verbergen. |
+| 1 | Geschiedenis, onbeperkt ongedaan maken | klaar | Oudere stappen gaan boven de geheugengrens (standaard 2 GB) naar de schijf. Na afsluiten begint de geschiedenis opnieuw. |
+| 1 | Autosave en herstel na crash | klaar | Bewaart na 5 seconden zonder wijziging. Bij herstel is de geschiedenis van vóór de crash weg, het werk zelf niet. Getest door de app hard af te sluiten. |
+| 1 | Aanpasbare sneltoetsen | klaar | Maximaal twee toetsen per actie. Botsingen worden gemeld en opgelost. |
+| 1 | ICC: sRGB, Adobe RGB, Display P3, ProPhoto RGB | klaar | Andere ingesloten profielen worden omgezet naar je standaardwerkruimte. Het scherm gebruikt het profiel dat in Windows bij je monitor hoort. |
+| 1 | Penseel en gum (basis) | deels | Grootte, hardheid, dekking, stroom; ook op maskers. Geen penseelvormen of drukgevoeligheid (je werkt met muis). |
+| 1 | Pipet | klaar | Neemt de kleur van alle zichtbare lagen samen, 1 pixel. |
+| 1 | Windows-installatiebestand | deels | Wordt automatisch gebouwd op GitHub. Niet digitaal ondertekend, dus Windows SmartScreen waarschuwt bij de eerste installatie. |
 | 2 | Selecties (rechthoek, ellips, lasso, veelhoek, toverstaf, kleurbereik) | niet gestart | |
 | 2 | Selectie verfijnen | niet gestart | |
-| 2 | Penseel, gum, verloop | niet gestart | |
+| 2 | Verloop | niet gestart | |
 | 2 | Kloonstempel, retoucheerpenseel, tegenhouden/doordrukken | niet gestart | |
 | 2 | Frequentiescheiding | niet gestart | |
 | 2 | Pentool en paden | niet gestart | |

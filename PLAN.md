@@ -84,11 +84,12 @@ De app bestaat uit vier delen die los van elkaar draaien. Als één deel crasht,
 
 ### Eigen projectformaat (.yelu)
 
-Een zip-bestand met daarin:
-- een leesbaar JSON-bestand met de lagenstructuur, instellingen, aanpassingslagen en geschiedenis
-- de pixeldata per laag, als gecomprimeerde tegels in half float
+Eén bestand met daarin:
+- een leesbaar JSON-deel met de lagenstructuur, hulplijnen en instellingen
+- de pixeldata per laag, als gecomprimeerde tegels (zstd) in half float
 - het ingesloten originele bronbestand (RAW of JPEG), ongewijzigd
-- een voorbeeldafbeelding, zodat Windows Verkenner een miniatuur kan tonen
+
+Afwijking van het eerste plan (fase 1): het is geen zip maar een eigen, eenvoudiger bestandsopbouw, zodat grote projecten snel en zonder extra kopie opgeslagen worden. De geschiedenis zit niet in het projectbestand (wel in de automatische herstelbestanden), en er is nog geen miniatuur voor Windows Verkenner: dat vraagt een aparte Windows-uitbreiding en staat op de lijst voor later.
 
 Het formaat krijgt een versienummer, zodat oudere projecten altijd blijven openen.
 
