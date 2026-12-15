@@ -14,7 +14,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.main.json --noEmit",
     "test": "vitest run",
     "test:engine": "cargo test --release --manifest-path engine/Cargo.toml",
-    "e2e": "node scripts/e2e.mjs"
+    "e2e": "node scripts/e2e.mjs",
+    "test:gpu": "node scripts/build-gputest.mjs && electron tests/gpu/run.cjs"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
@@ -23,6 +24,7 @@
     "@vitejs/plugin-react": "^6.3.1",
     "@webgpu/types": "^0.1.74",
     "electron": "^45.7.0",
+    "esbuild": "^0.28.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "typescript": "^7.0.2",

@@ -1,0 +1,568 @@
+// Eén open document: toestand, geschiedenis, tegels op de videokaart, autosave en opslaan.
+import { Gpu, TILE } from '../gpu/gpu';
+import { TileStore } from '../gpu/tiles';
+import { Compositor, compile } from '../gpu/compositor';
+import { Stroke, invertMaskTiles, type BrushSettings } from '../gpu/brush';
+import { History } from '../../core/history';
+import {
+  type DocState, type Layer, type PixelLayer, type GroupLayer, type Rgba, type TileRef,
+  newDocument, newPixelLayer, newGroup, newId, find, updateLayer, removeLayer, insertLayer, moveLayer,
+  tileIds, tileKey, tilesX, tilesY, solidTiles, flatList, mapLayer,
+} from '../../core/document';
+import { convertColor } from '../../core/color';
+import { fitView, type View } from '../../core/viewport';
+import type { OpenedImage, SpaceId, YeluApi } from '../../shared/api';
+
+declare global {
+  interface Window {
+    yelu: YeluApi;
+  }
+}
+
+export type Listener = () => void;
+
+export class DocSession {
+  readonly id: string;
+  readonly tiles: TileStore;
+  readonly compositor: Compositor;
+  readonly history: History;
+  view: View = { zoom: 1, rotation: 0, cx: 0, cy: 0 };
+  viewInitialized = false;
+  filePath: string | null = null;
+  sourcePath: string | null = null;
+  private savedState: DocState | null = null;
+  private listeners = new Set<Listener>();
+  /** voorlopige toestand tijdens een penseelstreek */
+  private working: DocState | null = null;
+  private stroke: Stroke | null = null;
+  private strokeLabel = '';
+  private mergeKey: string | null = null;
+  private mergeTime = 0;
+  private autosaveTimer: number | null = null;
+  private autosaving: Promise<void> | null = null;
+  private closed = false;
+  historyBudgetMB = 2048;
+  autosaveSeconds = 5;
+  lastAutosave = 0;
+  /** laagmasker als grijswaarden tonen (Alt-klik op de maskerminiatuur) */
+  maskViewLayer: string | null = null;
+
+  private constructor(readonly gpu: Gpu, private api: YeluApi, id: string, state: DocState, label: string) {
+    this.id = id;
+    this.tiles = new TileStore(gpu, {
+      write: (tiles) => api.sessionWriteTiles(id, tiles),
+      read: (tid) => api.sessionReadTile(id, tid),
+    });
+    this.compositor = new Compositor(gpu, this.tiles);
+    this.history = new History({ release: (ids) => this.tiles.release(ids) });
+    this.history.reset(state, label);
+    this.tiles.onLoaded = () => this.emit();
+  }
+
+  // ---------- aanmaken ----------
+
+  static async blank(gpu: Gpu, api: YeluApi, opts: { title: string; width: number; height: number; space: SpaceId; background: Rgba | null }) {
+    const id = newId('s');
+    await api.sessionCreate(id, { title: opts.title, width: opts.width, height: opts.height });
+    const s = new DocSession(gpu, api, id, newDocument(opts), 'Nieuw document');
+    s.savedState = null;
+    s.scheduleAutosave();
+    return s;
+  }
+
+  static async fromImage(gpu: Gpu, api: YeluApi, img: OpenedImage) {
+    const id = newId('s');
+    const { width, height } = img.info;
+    await api.sessionCreate(id, { title: img.name, width, height });
+    await api.sessionAttachSource(id, img.path);
+    const base = newDocument({ title: img.name, width, height, space: img.info.space, background: null });
+    const s = new DocSession(gpu, api, id, base, 'Openen');
+    const layer = s.importPixels(img.name.replace(/\.[^.]+$/, ''), new Uint8Array(img.pixels), width, height, 0, 0);
+    const state: DocState = { ...base, layers: [{ ...layer, name: 'Achtergrond' }], activeLayerId: layer.id };
+    s.history.reset(state, 'Openen');
+    s.sourcePath = img.path;
+    s.savedState = null;
+    s.scheduleAutosave();
+    return s;
+  }
+
+  static async fromProject(gpu: Gpu, api: YeluApi, path: string) {
+    const id = newId('s');
+    const r = await api.projectOpen(path, id);
+    const s = DocSession.fromState(gpu, api, id, r.state as DocState, 'Project openen');
+    s.filePath = path;
+    s.savedState = s.state;
+    return s;
+  }
+
+  static async recover(gpu: Gpu, api: YeluApi, id: string) {
+    const r = await api.sessionRecover(id);
+    const s = DocSession.fromState(gpu, api, id, r.state as DocState, 'Hersteld na crash');
+    s.savedState = null;
+    return s;
+  }
+
+  private static fromState(gpu: Gpu, api: YeluApi, id: string, state: DocState, label: string) {
+    const s = new DocSession(gpu, api, id, state, label);
+    for (const t of tileIds(state)) s.tiles.registerOnDisk(t, t.startsWith('m') ? 'mask' : 'color');
+    return s;
+  }
+
+  /** Maakt van een RGBA f16-afbeelding een pixellaag op positie (ox, oy). */
+  private importPixels(name: string, px: Uint8Array, w: number, h: number, ox: number, oy: number): PixelLayer {
+    const st = this.state;
+    const tiles: Record<string, TileRef> = {};
+    const toWrite: { id: string; data: ArrayBuffer }[] = [];
+    const tx0 = Math.max(0, Math.floor(ox / TILE));
+    const ty0 = Math.max(0, Math.floor(oy / TILE));
+    const tx1 = Math.min(tilesX(st) - 1, Math.floor((ox + w - 1) / TILE));
+    const ty1 = Math.min(tilesY(st) - 1, Math.floor((oy + h - 1) / TILE));
+    for (let ty = ty0; ty <= ty1; ty++) {
+      for (let tx = tx0; tx <= tx1; tx++) {
+        // deel van de afbeelding dat in deze documenttegel valt
+        const dx0 = Math.max(tx * TILE, ox);
+        const dy0 = Math.max(ty * TILE, oy);
+        const dx1 = Math.min((tx + 1) * TILE, ox + w, st.width);
+        const dy1 = Math.min((ty + 1) * TILE, oy + h, st.height);
+        if (dx1 <= dx0 || dy1 <= dy0) continue;
+        const data = new Uint8Array(TILE * TILE * 8);
+        for (let y = dy0; y < dy1; y++) {
+          const s = ((y - oy) * w + (dx0 - ox)) * 8;
+          data.set(px.subarray(s, s + (dx1 - dx0) * 8), ((y - ty * TILE) * TILE + (dx0 - tx * TILE)) * 8);
+        }
+        const tid = this.tiles.upload('color', data, 0, TILE * 8, TILE, TILE);
+        tiles[tileKey(tx, ty)] = tid;
+        toWrite.push({ id: tid, data: data.buffer });
+      }
+    }
+    this.tiles.flushMips();
+    // meteen naar de sessiemap (zonder terug te lezen van de videokaart)
+    const write = async () => {
+      for (let i = 0; i < toWrite.length; i += 8) {
+        const part = toWrite.slice(i, i + 8);
+        await this.api.sessionWriteTiles(this.id, part);
+      }
+      this.tiles.markPersisted(toWrite.map((t) => t.id));
+    };
+    write().catch((e) => console.error('tegels opslaan mislukt', e));
+    return newPixelLayer(name, tiles);
+  }
+
+  // ---------- toestand ----------
+
+  get state(): DocState {
+    return this.working ?? this.history.current;
+  }
+  get title() {
+    return this.state.title;
+  }
+  get dirty() {
+    return this.history.current !== this.savedState;
+  }
+  get activeLayer(): Layer | null {
+    return find(this.state.layers, this.state.activeLayerId)?.layer ?? null;
+  }
+
+  subscribe(l: Listener) {
+    this.listeners.add(l);
+    return () => this.listeners.delete(l);
+  }
+  emit() {
+    for (const l of this.listeners) l();
+  }
+
+  get program() {
+    return compile(this.state, { maskView: this.maskViewLayer });
+  }
+
+  /**
+   * Legt een nieuwe toestand vast in de geschiedenis. Met `merge` worden snelle opeenvolgende
+   * wijzigingen (zoals slepen aan een schuifregelaar) samengevoegd tot één stap.
+   */
+  commit(next: DocState, label: string, merge?: string) {
+    if (next === this.history.current) return;
+    const now = performance.now();
+    if (merge && merge === this.mergeKey && now - this.mergeTime < 1500 && this.history.index > 0) this.history.replaceCurrent(next, label);
+    else this.history.push(next, label);
+    this.mergeKey = merge ?? null;
+    this.mergeTime = now;
+    this.afterChange();
+  }
+
+  /** Alleen een selectie/weergavekeuze (geen geschiedenisstap): bv. actieve laag. */
+  setUiState(patch: Partial<Pick<DocState, 'activeLayerId' | 'editMask'>>) {
+    const cur = this.history.current;
+    const next = { ...cur, ...patch };
+    this.history.entries[this.history.index] = { ...this.history.entries[this.history.index], state: next };
+    if (this.savedState === cur) this.savedState = next;
+    this.emit();
+  }
+
+  private afterChange() {
+    this.emit();
+    this.scheduleAutosave();
+    const budget = this.historyBudgetMB * 1024 * 1024;
+    const only = this.history.historyOnlyTiles();
+    if (this.tiles.residentBytes((id) => only.has(id)) > budget) this.tiles.evict(only, budget).catch((e) => console.error(e));
+  }
+
+  undo() {
+    if (this.stroke) return;
+    if (this.history.undo()) this.afterChange();
+    this.mergeKey = null;
+  }
+  redo() {
+    if (this.stroke) return;
+    if (this.history.redo()) this.afterChange();
+    this.mergeKey = null;
+  }
+  jump(i: number) {
+    if (this.stroke) return;
+    if (this.history.jumpTo(i)) this.afterChange();
+    this.mergeKey = null;
+  }
+
+  // ---------- autosave ----------
+
+  scheduleAutosave() {
+    if (this.closed) return;
+    if (this.autosaveTimer) clearTimeout(this.autosaveTimer);
+    this.autosaveTimer = window.setTimeout(() => this.autosave(), this.autosaveSeconds * 1000);
+  }
+
+  /** Schrijft de huidige toestand en alle nieuwe tegels naar de sessiemap. */
+  async autosave(): Promise<void> {
+    if (this.closed) return;
+    if (this.autosaving) return this.autosaving;
+    this.autosaving = (async () => {
+      const st = this.history.current;
+      await this.tiles.persist(tileIds(st));
+      if (this.closed) return;
+      await this.api.sessionWriteState(this.id, st, { title: st.title, width: st.width, height: st.height });
+      this.lastAutosave = Date.now();
+    })().finally(() => {
+      this.autosaving = null;
+    });
+    return this.autosaving;
+  }
+
+  // ---------- opslaan / exporteren ----------
+
+  async saveProject(path: string, onProgress?: (f: number) => void) {
+    const st = this.history.current;
+    const ids = [...tileIds(st)];
+    await this.tiles.persist(ids, (d, t) => onProgress?.((d / Math.max(1, t)) * 0.8));
+    const named = { ...st, title: path.split(/[\\/]/).pop() ?? st.title };
+    await this.api.projectSave(this.id, path, named, ids, null);
+    onProgress?.(1);
+    this.filePath = path;
+    this.history.entries[this.history.index] = { ...this.history.entries[this.history.index], state: named };
+    this.savedState = named;
+    this.emit();
+    await this.autosave();
+  }
+
+  async compositePixels(onProgress?: (f: number) => void, signal?: AbortSignal) {
+    const st = this.history.current;
+    return this.compositor.readComposite(st, compile(st), onProgress, signal);
+  }
+
+  async close() {
+    this.closed = true;
+    if (this.autosaveTimer) clearTimeout(this.autosaveTimer);
+    this.stroke?.cancel();
+    try {
+      await this.autosaving;
+    } catch {
+      /* negeren */
+    }
+    this.compositor.destroy();
+    this.tiles.destroyAll();
+    await this.api.sessionClose(this.id);
+  }
+
+  // ---------- weergave ----------
+
+  fit(w: number, h: number) {
+    this.view = fitView(this.state.width, this.state.height, w, h, this.view.rotation);
+    this.viewInitialized = true;
+    this.emit();
+  }
+
+  setView(v: View) {
+    this.view = v;
+    this.emit();
+  }
+
+  // ---------- penseel ----------
+
+  canPaint(): string | null {
+    const l = this.activeLayer;
+    if (!l) return 'Kies eerst een laag.';
+    if (!l.visible) return 'De actieve laag is verborgen.';
+    if (this.state.editMask) {
+      if (!l.mask) return 'Deze laag heeft geen masker.';
+      return null;
+    }
+    if (l.kind === 'group') return 'Op een groep kun je niet schilderen. Kies een laag of het groepsmasker.';
+    return null;
+  }
+
+  beginStroke(settings: BrushSettings, mode: 'paint' | 'erase', fgWorking: [number, number, number]) {
+    const l = this.activeLayer!;
+    const st = this.history.current;
+    if (st.editMask && l.mask) {
+      const value = mode === 'erase' ? 1 - (fgWorking[0] + fgWorking[1] + fgWorking[2]) / 3 : (fgWorking[0] + fgWorking[1] + fgWorking[2]) / 3;
+      this.stroke = new Stroke(this.gpu, this.tiles, { kind: 'mask', tiles: l.mask.tiles, fill: l.mask.fill, value }, settings, st.width, st.height);
+      this.strokeLabel = 'Masker schilderen';
+    } else {
+      const pl = l as PixelLayer;
+      this.stroke = new Stroke(this.gpu, this.tiles, { kind: 'pixel', tiles: pl.tiles, color: fgWorking, erase: mode === 'erase' }, settings, st.width, st.height);
+      this.strokeLabel = mode === 'erase' ? 'Gum' : 'Penseel';
+    }
+    this.working = st;
+  }
+
+  get painting() {
+    return !!this.stroke;
+  }
+
+  async strokeTo(x: number, y: number) {
+    if (!this.stroke) return;
+    const need = this.stroke.origIdsAround(x, y).filter((id) => !this.tiles.get(id));
+    if (need.length) await this.tiles.ensure(need);
+    if (!this.stroke) return;
+    const changed = this.stroke.addPoint(x, y);
+    if (!changed.length) return;
+    const rep = this.stroke.replaced;
+    const st = this.history.current;
+    const l = find(st.layers, st.activeLayerId)!.layer;
+    let next: Layer;
+    if (st.editMask && l.mask) next = { ...l, mask: { ...l.mask, tiles: { ...l.mask.tiles, ...rep } } };
+    else next = { ...(l as PixelLayer), tiles: { ...(l as PixelLayer).tiles, ...rep } };
+    this.working = { ...st, layers: mapLayer(st.layers, l.id, () => next) };
+    this.emit();
+  }
+
+  endStroke() {
+    if (!this.stroke) return;
+    const final = this.working;
+    this.stroke.end();
+    this.stroke = null;
+    this.working = null;
+    if (final && final !== this.history.current) this.commit(final, this.strokeLabel);
+    else this.emit();
+  }
+
+  // ---------- laagbewerkingen ----------
+
+  private activeContext() {
+    const f = find(this.state.layers, this.state.activeLayerId);
+    return { parentId: f?.parent?.id ?? null, index: f ? f.index : 0 };
+  }
+
+  addLayer() {
+    const l = newPixelLayer(this.nextName('Laag'));
+    const { parentId, index } = this.activeContext();
+    const st = this.state;
+    this.commit({ ...st, layers: insertLayer(st.layers, parentId, index, l), activeLayerId: l.id, editMask: false }, 'Nieuwe laag');
+  }
+
+  private nextName(base: string) {
+    const names = new Set(flatList(this.state.layers).map((l) => l.name));
+    for (let i = 1; ; i++) if (!names.has(`${base} ${i}`)) return `${base} ${i}`;
+  }
+
+  private cloneLayer(l: Layer): Layer {
+    if (l.kind === 'pixel') return { ...l, id: newId('l'), name: l.name + ' kopie' };
+    return { ...l, id: newId('g'), name: l.name + ' kopie', children: l.children.map((c) => ({ ...this.cloneLayer(c), name: c.name })) } as GroupLayer;
+  }
+
+  duplicateLayer() {
+    const l = this.activeLayer;
+    if (!l) return;
+    const c = this.cloneLayer(l);
+    const { parentId, index } = this.activeContext();
+    const st = this.state;
+    this.commit({ ...st, layers: insertLayer(st.layers, parentId, index, c), activeLayerId: c.id }, 'Laag dupliceren');
+  }
+
+  deleteLayer(id = this.state.activeLayerId) {
+    if (!id) return;
+    const st = this.state;
+    const f = find(st.layers, id);
+    if (!f) return;
+    const layers = removeLayer(st.layers, id);
+    const sib = f.siblings.filter((l) => l.id !== id);
+    const nextActive = sib[Math.min(f.index, sib.length - 1)]?.id ?? f.parent?.id ?? flatList(layers)[0]?.id ?? null;
+    this.commit({ ...st, layers, activeLayerId: nextActive, editMask: false }, 'Laag verwijderen');
+  }
+
+  setLayerProps(id: string, patch: Partial<Layer>, label: string, merge?: string) {
+    this.commit(updateLayer(this.state, id, patch as any), label, merge);
+  }
+
+  renameLayer(id: string, name: string) {
+    if (!name.trim()) return;
+    this.setLayerProps(id, { name: name.trim() }, 'Naam wijzigen');
+  }
+
+  moveLayerTo(id: string, parentId: string | null, index: number) {
+    const next = moveLayer(this.state, id, parentId, index);
+    if (next !== this.state) this.commit(next, 'Laag verplaatsen');
+  }
+
+  raiseLower(dir: -1 | 1) {
+    const f = find(this.state.layers, this.state.activeLayerId);
+    if (!f) return;
+    const target = f.index + (dir < 0 ? -1 : 2);
+    if (target < 0 || target > f.siblings.length) return;
+    this.moveLayerTo(f.layer.id, f.parent?.id ?? null, target);
+  }
+
+  selectNeighbour(dir: -1 | 1) {
+    const flat = flatList(this.state.layers);
+    const i = flat.findIndex((l) => l.id === this.state.activeLayerId);
+    const n = flat[i + dir];
+    if (n) this.setUiState({ activeLayerId: n.id, editMask: false });
+  }
+
+  groupActive() {
+    const f = find(this.state.layers, this.state.activeLayerId);
+    if (!f) return;
+    const g = newGroup(this.nextName('Groep'), [f.layer]);
+    const st = this.state;
+    const without = removeLayer(st.layers, f.layer.id);
+    this.commit({ ...st, layers: insertLayer(without, f.parent?.id ?? null, f.index, g), activeLayerId: g.id }, 'Lagen groeperen');
+  }
+
+  ungroup() {
+    const f = find(this.state.layers, this.state.activeLayerId);
+    if (!f || f.layer.kind !== 'group') return;
+    const g = f.layer;
+    const st = this.state;
+    let layers = removeLayer(st.layers, g.id);
+    g.children.forEach((c, i) => {
+      layers = insertLayer(layers, f.parent?.id ?? null, f.index + i, c);
+    });
+    this.commit({ ...st, layers, activeLayerId: g.children[0]?.id ?? null }, 'Groep opheffen');
+  }
+
+  toggleClip(id = this.state.activeLayerId) {
+    const f = find(this.state.layers, id);
+    if (!f) return;
+    if (!f.layer.clipped && f.index === f.siblings.length - 1) return; // niets eronder
+    this.setLayerProps(f.layer.id, { clipped: !f.layer.clipped }, f.layer.clipped ? 'Uitknipmasker opheffen' : 'Uitknipmasker maken');
+  }
+
+  addMask(hideAll = false) {
+    const l = this.activeLayer;
+    if (!l || l.mask) return;
+    const st = this.state;
+    const next = updateLayer(st, l.id, { mask: { tiles: {}, fill: hideAll ? 0 : 1, enabled: true } });
+    this.commit({ ...next, editMask: true }, hideAll ? 'Masker toevoegen (alles verbergen)' : 'Masker toevoegen');
+  }
+
+  deleteMask() {
+    const l = this.activeLayer;
+    if (!l?.mask) return;
+    this.commit({ ...updateLayer(this.state, l.id, { mask: null }), editMask: false }, 'Masker verwijderen');
+  }
+
+  toggleMaskEnabled() {
+    const l = this.activeLayer;
+    if (!l?.mask) return;
+    this.setLayerProps(l.id, { mask: { ...l.mask, enabled: !l.mask.enabled } }, l.mask.enabled ? 'Masker uitschakelen' : 'Masker inschakelen');
+  }
+
+  async invertMask() {
+    const l = this.activeLayer;
+    if (!l?.mask) return;
+    const ids = Object.values(l.mask.tiles).filter((t): t is string => typeof t === 'string');
+    const map = await invertMaskTiles(this.gpu, this.tiles, ids);
+    const tiles: typeof l.mask.tiles = {};
+    for (const [k, t] of Object.entries(l.mask.tiles)) tiles[k] = typeof t === 'string' ? map.get(t)! : { solid: 1 - t.solid };
+    this.setLayerProps(l.id, { mask: { ...l.mask, tiles, fill: 1 - l.mask.fill } }, 'Masker omkeren');
+  }
+
+  fill(color: [number, number, number], label: string) {
+    const l = this.activeLayer;
+    if (!l) return;
+    const st = this.state;
+    if (st.editMask && l.mask) {
+      const v = (color[0] + color[1] + color[2]) / 3;
+      this.setLayerProps(l.id, { mask: { ...l.mask, tiles: {}, fill: v } }, label);
+      return;
+    }
+    if (l.kind !== 'pixel') return;
+    this.setLayerProps(l.id, { tiles: solidTiles(st, [color[0], color[1], color[2], 1]) }, label);
+  }
+
+  clearLayer() {
+    const l = this.activeLayer;
+    if (!l) return;
+    if (this.state.editMask && l.mask) {
+      this.setLayerProps(l.id, { mask: { ...l.mask, tiles: {}, fill: 1 } }, 'Masker wissen');
+      return;
+    }
+    if (l.kind !== 'pixel') return;
+    this.setLayerProps(l.id, { tiles: {} }, 'Laag wissen');
+  }
+
+  /** Plaatst een geopende afbeelding als nieuwe laag, gecentreerd. */
+  placeImage(img: OpenedImage) {
+    const st = this.state;
+    const ox = Math.round((st.width - img.info.width) / 2);
+    const oy = Math.round((st.height - img.info.height) / 2);
+    const l = this.importPixels(img.name.replace(/\.[^.]+$/, ''), new Uint8Array(img.pixels), img.info.width, img.info.height, ox, oy);
+    const { parentId, index } = this.activeContext();
+    const cur = this.state;
+    this.commit({ ...cur, layers: insertLayer(cur.layers, parentId, index, l), activeLayerId: l.id, editMask: false }, 'Afbeelding plaatsen');
+  }
+
+  /** Profiel toewijzen: alleen het label wijzigt, de getallen blijven (kleuren zien er anders uit). */
+  assignSpace(space: SpaceId) {
+    if (space === this.state.space) return;
+    this.commit({ ...this.state, space }, 'Profiel toewijzen');
+  }
+
+  /** Omzetten naar een andere werkruimte: de kleuren blijven gelijk, de getallen veranderen. */
+  async convertSpace(space: SpaceId, onProgress: (f: number) => void, signal: AbortSignal) {
+    const st = this.history.current;
+    if (space === st.space) return;
+    const from = st.space;
+    const ids = [...tileIds(st)].filter((t) => this.tiles.kind(t) === 'color');
+    const map = new Map<string, string>();
+    for (let i = 0; i < ids.length; i++) {
+      if (signal.aborted) {
+        this.tiles.release([...map.values()]);
+        throw new DOMException('Geannuleerd', 'AbortError');
+      }
+      const data = await this.tiles.readback(ids[i]);
+      const conv = await this.api.convertPixels(from, space, data);
+      map.set(ids[i], this.tiles.upload('color', conv, 0, TILE * 8, TILE, TILE));
+      onProgress((i + 1) / ids.length);
+    }
+    this.tiles.flushMips();
+    const conv = (layers: Layer[]): Layer[] =>
+      layers.map((l) => {
+        if (l.kind === 'group') return { ...l, children: conv(l.children) };
+        const tiles: Record<string, TileRef> = {};
+        for (const [k, t] of Object.entries(l.tiles)) {
+          if (typeof t === 'string') tiles[k] = map.get(t)!;
+          else {
+            const c = convertColor([t.solid[0], t.solid[1], t.solid[2]], from, space);
+            tiles[k] = { solid: [c[0], c[1], c[2], t.solid[3]] };
+          }
+        }
+        return { ...l, tiles };
+      });
+    this.commit({ ...st, space, layers: conv(st.layers) }, 'Profiel omzetten');
+  }
+
+  // ---------- hulplijnen ----------
+
+  setGuides(h: number[], v: number[], label: string, merge?: string) {
+    this.commit({ ...this.state, guides: { h, v } }, label, merge);
+  }
+}

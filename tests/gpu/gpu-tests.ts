@@ -1,0 +1,171 @@
+// Tests die op de echte WebGPU-implementatie draaien (in Electron).
+// Vergelijkt de GPU-compositie met de referentieformules in src/core/blend.ts.
+import { Gpu, TILE } from '../../src/renderer/gpu/gpu';
+import { TileStore } from '../../src/renderer/gpu/tiles';
+import { Compositor, compile } from '../../src/renderer/gpu/compositor';
+import { Stroke, invertMaskTiles } from '../../src/renderer/gpu/brush';
+import { BLEND_MODES, composite, type BlendMode } from '../../src/core/blend';
+import { newDocument, newPixelLayer, newGroup, type DocState, type Layer } from '../../src/core/document';
+
+type Result = { name: string; ok: boolean; detail?: string };
+
+function toHalf(v: number): number {
+  const f = new Float32Array([v]);
+  const i = new Uint32Array(f.buffer)[0];
+  const s = (i >> 16) & 0x8000;
+  let e = ((i >> 23) & 0xff) - 127 + 15;
+  let m = i & 0x7fffff;
+  if (e <= 0) return s;
+  if (e >= 31) return s | 0x7c00;
+  m = m + 0x1000; // afronden
+  if (m & 0x800000) { m = 0; e++; }
+  return s | (e << 10) | (m >> 13);
+}
+function fromHalf(h: number): number {
+  const s = h & 0x8000 ? -1 : 1;
+  const e = (h >> 10) & 0x1f;
+  const m = h & 0x3ff;
+  if (e === 0) return s * m * 2 ** -24;
+  if (e === 31) return s * Infinity;
+  return s * (1 + m / 1024) * 2 ** (e - 15);
+}
+
+function gradientTile(fn: (x: number, y: number) => [number, number, number, number]): Uint16Array {
+  const d = new Uint16Array(TILE * TILE * 4);
+  for (let y = 0; y < TILE; y++)
+    for (let x = 0; x < TILE; x++) {
+      const c = fn(x, y);
+      for (let i = 0; i < 4; i++) d[(y * TILE + x) * 4 + i] = toHalf(c[i]);
+    }
+  return d;
+}
+
+export async function runGpuTests(results: Result[]): Promise<Result[]> {
+  const gpu = await Gpu.create();
+  const disk = new Map<string, ArrayBuffer>();
+  const store = new TileStore(gpu, { write: async (t) => t.forEach((x) => disk.set(x.id, x.data)), read: async (id) => disk.get(id)! });
+  const comp = new Compositor(gpu, store);
+  const W = 600, H = 300; // twee tegels breed, gedeeltelijke rand
+
+  const bgFn = (x: number, y: number): [number, number, number, number] => [x / 511, y / 511, 0.3, 1];
+  const fgFn = (x: number, y: number): [number, number, number, number] => [1 - x / 511, 0.8 * (y / 511), ((x + y) % 97) / 96, 0.25 + 0.75 * (x / 511)];
+  const bgId = store.upload('color', gradientTile(bgFn), 0, TILE * 8, TILE, TILE);
+  const fgId = store.upload('color', gradientTile(fgFn), 0, TILE * 8, TILE, TILE);
+  store.flushMips();
+
+  const read = async (st: DocState) => {
+    const buf = new Uint16Array(await comp.readComposite(st, compile(st)));
+    return (x: number, y: number) => [0, 1, 2, 3].map((i) => fromHalf(buf[(y * W + x) * 4 + i]));
+  };
+  const pts = [[0, 0], [100, 37], [300, 200], [511, 299], [250, 150]];
+
+  for (const b of BLEND_MODES) {
+    if (b.id === 'dissolve') continue;
+    const bg = newPixelLayer('bg', { '0,0': bgId });
+    const fg = { ...newPixelLayer('fg', { '0,0': fgId }), blend: b.id as BlendMode, opacity: 0.8 };
+    const st: DocState = { ...newDocument({ title: 't', width: W, height: H, space: 'srgb', background: null }), layers: [fg, bg] };
+    const px = await read(st);
+    let maxErr = 0;
+    for (const [x, y] of pts) {
+      // harde mix springt bij b + s = 1: punten precies op die grens zijn niet zinvol te vergelijken
+      if (b.id === 'hardMix' && [0, 1, 2].some((i) => Math.abs(bgFn(x, y)[i] + fgFn(x, y)[i] - 1) < 0.01)) continue;
+      const ref = composite(b.id as BlendMode, bgFn(x, y).slice(0, 3) as any, 1, fgFn(x, y).slice(0, 3) as any, fgFn(x, y)[3] * 0.8);
+      const got = px(x, y);
+      for (let i = 0; i < 3; i++) maxErr = Math.max(maxErr, Math.abs(got[i] - ref.c[i]));
+      maxErr = Math.max(maxErr, Math.abs(got[3] - ref.a));
+    }
+    results.push({ name: `overvloeimodus ${b.nl}`, ok: maxErr < 0.004, detail: `max fout ${maxErr.toFixed(5)}` });
+  }
+
+  // groepen, effen tegels, maskers en uitknipmasker
+  {
+    const base = newPixelLayer('basis', { '0,0': { solid: [0, 0, 1, 1] } }); // blauw links
+    const clip = { ...newPixelLayer('rood', { '0,0': { solid: [1, 0, 0, 1] }, '1,0': { solid: [1, 0, 0, 1] } }), clipped: true };
+    const masked = { ...newPixelLayer('groen', { '1,0': { solid: [0, 1, 0, 1] } }), mask: { tiles: {}, fill: 0.5, enabled: true } };
+    const g = { ...newGroup('groep', [masked]), blend: 'normal' as const, opacity: 0.5 };
+    const st: DocState = { ...newDocument({ title: 't', width: W, height: H, space: 'srgb', background: null }), layers: [g, clip, base] as Layer[] };
+    const px = await read(st);
+    const a = px(10, 10); // rood geknipt op blauw
+    const b = px(550, 10); // rechts: geen basis -> rood onzichtbaar; groen 50% masker * 50% groep = 25%
+    results.push({ name: 'uitknipmasker', ok: Math.abs(a[0] - 1) < 0.002 && a[2] < 0.002 && Math.abs(a[3] - 1) < 0.002, detail: a.map((v) => v.toFixed(3)).join(' ') });
+    results.push({ name: 'groep + masker + dekking', ok: Math.abs(b[1] - 1) < 0.002 && Math.abs(b[3] - 0.25) < 0.002 && b[0] < 0.002, detail: b.map((v) => v.toFixed(3)).join(' ') });
+  }
+
+  // doorlaatgroep met dekking: vermenigvuldigen binnen de groep werkt op de achtergrond
+  {
+    const bg = newPixelLayer('bg', { '0,0': { solid: [0.5, 0.5, 0.5, 1] } });
+    const mul = { ...newPixelLayer('mul', { '0,0': { solid: [0.5, 1, 1, 1] } }), blend: 'multiply' as const };
+    const g = { ...newGroup('pt', [mul]), opacity: 0.5 };
+    const st: DocState = { ...newDocument({ title: 't', width: 512, height: 512, space: 'srgb', background: null }), layers: [g, bg] as Layer[] };
+    const p = (await read({ ...st, width: 600, height: 300 }))(5, 5);
+    results.push({ name: 'doorlaatgroep met dekking', ok: Math.abs(p[0] - 0.375) < 0.002 && Math.abs(p[1] - 0.5) < 0.002, detail: p.map((v) => v.toFixed(3)).join(' ') });
+  }
+
+  // penseel: een streek over een tegelgrens, origineel blijft ongewijzigd
+  {
+    const layer = newPixelLayer('l', {});
+    const stroke = new Stroke(gpu, store, { kind: 'pixel', tiles: layer.tiles, color: [1, 0, 0], erase: false }, { size: 40, hardness: 1, opacity: 1, flow: 1, spacing: 0.1 }, 1024, 512);
+    stroke.addPoint(480, 100);
+    stroke.addPoint(560, 100);
+    const rep = stroke.replaced;
+    stroke.end();
+    const st: DocState = { ...newDocument({ title: 't', width: 1024, height: 512, space: 'srgb', background: null }), layers: [{ ...layer, tiles: rep }] };
+    const buf = new Uint16Array(await comp.readComposite(st, compile(st)));
+    const at = (x: number, y: number) => [0, 1, 2, 3].map((i) => fromHalf(buf[(y * 1024 + x) * 4 + i]));
+    const inside = at(520, 100);
+    const outside = at(520, 140);
+    results.push({ name: 'penseel over tegelgrens', ok: Object.keys(rep).length === 2 && inside[3] > 0.99 && inside[0] > 0.99 && outside[3] < 0.01, detail: `${Object.keys(rep).length} tegels, in ${inside.map((v) => v.toFixed(2))}, uit ${outside[3]}` });
+  }
+
+  // maskers schilderen en omkeren
+  {
+    const stroke = new Stroke(gpu, store, { kind: 'mask', tiles: {}, fill: 1, value: 0 }, { size: 100, hardness: 1, opacity: 1, flow: 1, spacing: 0.1 }, 512, 512);
+    stroke.addPoint(100, 100);
+    const rep = stroke.replaced;
+    stroke.end();
+    const inv = await invertMaskTiles(gpu, store, Object.values(rep));
+    const layer = { ...newPixelLayer('w', { '0,0': { solid: [1, 1, 1, 1] } }), mask: { tiles: { '0,0': inv.get(rep['0,0'])! }, fill: 0, enabled: true } };
+    const st: DocState = { ...newDocument({ title: 't', width: 512, height: 512, space: 'srgb', background: null }), layers: [layer] };
+    const buf = new Uint16Array(await comp.readComposite(st, compile(st)));
+    const a = fromHalf(buf[(100 * 512 + 100) * 4 + 3]);
+    const b = fromHalf(buf[(400 * 512 + 400) * 4 + 3]);
+    results.push({ name: 'masker schilderen en omkeren', ok: a > 0.99 && b < 0.01, detail: `binnen ${a}, buiten ${b}` });
+  }
+
+  // naar schijf en terug
+  {
+    await store.persist([fgId]);
+    const before = new Uint16Array(await store.readback(fgId));
+    await store.evict(new Set([fgId]), 0);
+    const st: DocState = { ...newDocument({ title: 't', width: 512, height: 512, space: 'srgb', background: null }), layers: [newPixelLayer('x', { '0,0': fgId })] };
+    await store.ensure([fgId]);
+    const after = new Uint16Array(await store.readback(fgId));
+    let same = before.length === after.length;
+    for (let i = 0; same && i < before.length; i++) if (before[i] !== after[i]) same = false;
+    results.push({ name: 'tegel naar schijf en terug is bit-identiek', ok: same && disk.has(fgId), detail: '' });
+    await comp.readComposite(st, compile(st));
+  }
+
+  // weergave en miniatuur werken zonder validatiefouten
+  {
+    const errors: string[] = [];
+    gpu.device.onuncapturederror = (e) => errors.push(e.error.message);
+    const target = gpu.device.createTexture({ size: [400, 300], format: 'rgba16float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
+    const st: DocState = { ...newDocument({ title: 't', width: W, height: H, space: 'srgb', background: null }), layers: [newPixelLayer('bg', { '0,0': { solid: [1, 0, 0, 1] }, '1,0': fgId })] };
+    for (const zoom of [0.1, 0.5, 1, 3]) comp.render(target, st, compile(st), { view: { zoom, rotation: 0, cx: 300, cy: 150 }, width: 400, height: 300, dpr: 1 }, 'v');
+    // bij zoom 3 is het midden (300,150) zichtbaar; links van het midden (x<256 in document) is rood
+    comp.render(target, st, compile(st), { view: { zoom: 1, rotation: 0, cx: 300, cy: 150 }, width: 400, height: 300, dpr: 1 }, 'v');
+    const px = new Uint16Array(await gpu.readTexture(target, 8, 1, 1, 100, 150)); // document x = 0..: x=100 -> doc 0
+    const red = [0, 1, 2].map((i) => fromHalf(px[i]));
+    // sRGB-rood in Display P3 is ongeveer (0.917, 0.200, 0.139)
+    const p3ok = Math.abs(red[0] - 0.917) < 0.01 && Math.abs(red[1] - 0.2) < 0.01 && Math.abs(red[2] - 0.139) < 0.01;
+    results.push({ name: 'weergave zet sRGB-rood correct om naar Display P3', ok: p3ok, detail: red.map((v) => v.toFixed(3)).join(' ') });
+    comp.render(target, st, compile(st), { view: { zoom: 0.5, rotation: 0, cx: 300, cy: 150 }, width: 400, height: 300, dpr: 1 }, 'v');
+    const pb = new Uint16Array(await gpu.readTexture(target, 8, 1, 1, 5, 5)); // documentpunt (-90, -140)
+    results.push({ name: 'achtergrond buiten het document', ok: Math.abs(fromHalf(pb[0]) - 0.105) < 0.01, detail: fromHalf(pb[0]).toFixed(3) });
+    const th = await comp.thumbnail(st, compile(st), 64, 'th');
+    await gpu.device.queue.onSubmittedWorkDone();
+    results.push({ name: 'weergave en miniatuur', ok: errors.length === 0 && !!th && th.width === 64, detail: errors.join('; ') });
+  }
+  return results;
+}

@@ -244,7 +244,7 @@ struct O { @builtin(position) pos: vec4f, @location(0) local: vec2f, @location(1
 @fragment fn fs(i: O) -> @location(0) vec4f {
   let dist = length(i.local);
   let h = clamp(i.hf.x, 0.0, 0.999);
-  // harde kern tot `h`, daarna een zachte (smoothstep) afloop tot de rand
+  // harde kern tot h, daarna een zachte (smoothstep) afloop tot de rand
   var a = 1.0 - smoothstep(h, 1.0, dist);
   if (dist > 1.0) { a = 0.0; }
   return vec4f(a * i.hf.y, 0.0, 0.0, 1.0);
@@ -269,6 +269,9 @@ struct A { color: vec4f, mode: u32, hasOrig: u32, opacity: f32, _p: f32, solid: 
   }
   if (a.mode == 1u) { // gummen
     return vec4f(o.rgb, o.a * (1.0 - k));
+  }
+  if (a.mode == 3u) { // masker omkeren
+    return vec4f(1.0 - o.r, 0.0, 0.0, 1.0);
   }
   // masker: grijswaarde
   return vec4f(mix(o.r, a.color.r, k), 0.0, 0.0, 1.0);

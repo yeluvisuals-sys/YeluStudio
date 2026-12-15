@@ -49,20 +49,30 @@ export class Gpu {
     this.lost = device.lost;
     const d = device;
     const vs = d.createShaderModule({ code: FULLSCREEN_VS });
-    const frag = (code: string, format: GPUTextureFormat, blend?: GPUBlendState) =>
+    const T = (binding: number): GPUBindGroupLayoutEntry => ({ binding, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'unfilterable-float' } });
+    const B = (binding: number): GPUBindGroupLayoutEntry => ({ binding, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } });
+    const layout = (...entries: GPUBindGroupLayoutEntry[]) =>
+      d.createPipelineLayout({ bindGroupLayouts: [d.createBindGroupLayout({ entries })] });
+    const layouts = {
+      composite: layout(B(0), T(1), T(2), T(3), T(4)),
+      copy: layout(T(0)),
+      mip: layout(T(0), B(1)),
+      apply: layout(B(0), T(1), T(2)),
+    };
+    const frag = (code: string, format: GPUTextureFormat, kind: keyof typeof layouts) =>
       d.createRenderPipeline({
-        layout: 'auto',
+        layout: layouts[kind],
         vertex: { module: vs, entryPoint: 'vs' },
-        fragment: { module: d.createShaderModule({ code }), entryPoint: 'fs', targets: [{ format, blend }] },
+        fragment: { module: d.createShaderModule({ code }), entryPoint: 'fs', targets: [{ format }] },
         primitive: { topology: 'triangle-list' },
       });
-    this.compositePipeline = frag(COMPOSITE_WGSL, ACC_FORMAT);
-    this.copyToCache = frag(COPY_WGSL, COLOR_FORMAT);
-    this.copyToAcc = frag(COPY_WGSL, ACC_FORMAT);
-    this.mipColor = frag(MIP_WGSL, COLOR_FORMAT);
-    this.mipMask = frag(MIP_WGSL, MASK_FORMAT);
-    this.applyColor = frag(APPLY_WGSL, COLOR_FORMAT);
-    this.applyMask = frag(APPLY_WGSL, MASK_FORMAT);
+    this.compositePipeline = frag(COMPOSITE_WGSL, ACC_FORMAT, 'composite');
+    this.copyToCache = frag(COPY_WGSL, COLOR_FORMAT, 'copy');
+    this.copyToAcc = frag(COPY_WGSL, ACC_FORMAT, 'copy');
+    this.mipColor = frag(MIP_WGSL, COLOR_FORMAT, 'mip');
+    this.mipMask = frag(MIP_WGSL, MASK_FORMAT, 'mip');
+    this.applyColor = frag(APPLY_WGSL, COLOR_FORMAT, 'apply');
+    this.applyMask = frag(APPLY_WGSL, MASK_FORMAT, 'apply');
     const dabModule = d.createShaderModule({ code: DAB_WGSL });
     this.dabPipeline = d.createRenderPipeline({
       layout: 'auto',
@@ -154,11 +164,11 @@ export class Gpu {
   }
 
   /** Leest niveau 0 van een tegel terug naar het geheugen. */
-  async readTexture(t: GPUTexture, bytesPerPixel: number, w = t.width, h = t.height): Promise<ArrayBuffer> {
+  async readTexture(t: GPUTexture, bytesPerPixel: number, w = t.width, h = t.height, x = 0, y = 0): Promise<ArrayBuffer> {
     const bpr = Math.ceil((w * bytesPerPixel) / 256) * 256;
     const buf = this.device.createBuffer({ size: bpr * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
     const enc = this.device.createCommandEncoder();
-    enc.copyTextureToBuffer({ texture: t }, { buffer: buf, bytesPerRow: bpr }, [w, h]);
+    enc.copyTextureToBuffer({ texture: t, origin: [x, y] }, { buffer: buf, bytesPerRow: bpr }, [w, h]);
     this.device.queue.submit([enc.finish()]);
     await buf.mapAsync(GPUMapMode.READ);
     const src = new Uint8Array(buf.getMappedRange());
@@ -184,6 +194,9 @@ export class UniformRing {
   }
   get full() {
     return this.slot >= this.slots;
+  }
+  get used() {
+    return this.slot;
   }
   /** Geeft een offset terug; vul de bytes via de teruggegeven views. */
   alloc(): { offset: number; f32: Float32Array; u32: Uint32Array } {

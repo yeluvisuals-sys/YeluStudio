@@ -1,0 +1,588 @@
+// Compositie: alle lagen per tegel samenvoegen op de videokaart, met een cache per
+// detailniveau, en het resultaat tonen met zoom, verschuiving, rotatie en kleuromzetting.
+import { ACC_FORMAT, COLOR_FORMAT, Gpu, TILE, UniformRing } from './gpu';
+import type { TileStore } from './tiles';
+import { BLEND_BY_ID } from '../../core/blend';
+import { TILE as DOC_TILE, type DocState, type GroupLayer, type Layer, type Mask, type PixelLayer, tileKey, tilesX, tilesY, parseKey } from '../../core/document';
+import { linearMatrix, SPACES, trcCode } from '../../core/color';
+import { lodForZoom, screenToDoc, type View } from '../../core/viewport';
+import type { SpaceId } from '../../shared/api';
+
+type Op =
+  | { k: 'layer'; l: PixelLayer; clipped: boolean; mode: number; opacity: number; mask: Mask | null }
+  | { k: 'push' }
+  | { k: 'pushCopy' }
+  | { k: 'merge'; mode: number; opacity: number; mask: Mask | null; sig: string }
+  | { k: 'lerp'; opacity: number; mask: Mask | null; sig: string }
+  | { k: 'maskView'; mask: Mask };
+
+export interface Program {
+  ops: Op[];
+}
+
+const modeCode = (b: string) => (b === 'passThrough' ? 0 : BLEND_BY_ID[b as keyof typeof BLEND_BY_ID].code);
+const activeMask = (l: Layer) => (l.mask && l.mask.enabled ? l.mask : null);
+
+function emitLayer(l: Layer, ops: Op[], over?: { mode: number; opacity: number; noMask?: boolean }, clipped = false) {
+  const mask = over?.noMask ? null : activeMask(l);
+  if (l.kind === 'pixel') {
+    ops.push({ k: 'layer', l, clipped, mode: over?.mode ?? modeCode(l.blend), opacity: over?.opacity ?? l.opacity, mask });
+    return;
+  }
+  const g = l as GroupLayer;
+  const opacity = over?.opacity ?? g.opacity;
+  if (g.blend === 'passThrough' && !clipped && !over) {
+    if (opacity >= 1 && !mask) {
+      emitList(g.children, ops);
+      return;
+    }
+    ops.push({ k: 'pushCopy' });
+    emitList(g.children, ops);
+    ops.push({ k: 'lerp', opacity, mask, sig: `${g.id}:${opacity}` });
+    return;
+  }
+  ops.push({ k: 'push' });
+  emitList(g.children, ops);
+  const mode = over?.mode ?? (g.blend === 'passThrough' ? 0 : modeCode(g.blend));
+  ops.push({ k: 'merge', mode: clipped ? -1 - mode : mode, opacity, mask, sig: `${g.id}:${mode}:${opacity}:${clipped}` });
+}
+
+/** Lagen van onder naar boven, met uitknipgroepen. */
+function emitList(layers: Layer[], ops: Op[]) {
+  for (let i = layers.length - 1; i >= 0; i--) {
+    const l = layers[i];
+    if (l.clipped && i < layers.length - 1 && hasBase(layers, i)) continue; // wordt bij de basis verwerkt
+    const clippers: Layer[] = [];
+    for (let j = i - 1; j >= 0 && layers[j].clipped; j--) clippers.push(layers[j]);
+    if (!l.visible) continue;
+    const visibleClippers = clippers.filter((c) => c.visible);
+    if (!visibleClippers.length) {
+      emitLayer(l, ops);
+      continue;
+    }
+    ops.push({ k: 'push' });
+    emitLayer(l, ops, { mode: 0, opacity: 1 });
+    for (const c of visibleClippers) emitLayer(c, ops, undefined, true);
+    ops.push({ k: 'merge', mode: l.kind === 'group' && l.blend === 'passThrough' ? 0 : modeCode(l.blend), opacity: l.opacity, mask: null, sig: `clip:${l.id}:${l.blend}:${l.opacity}` });
+  }
+}
+function hasBase(layers: Layer[], i: number) {
+  for (let j = i + 1; j < layers.length; j++) if (!layers[j].clipped) return true;
+  return false;
+}
+
+const progCache = new WeakMap<object, Program>();
+export function compile(state: DocState, opts: { maskView?: string | null; solo?: string | null } = {}): Program {
+  const key = opts.maskView || opts.solo ? null : state.layers;
+  if (key && progCache.has(key)) return progCache.get(key)!;
+  const ops: Op[] = [];
+  if (opts.maskView) {
+    const find = (ls: Layer[]): Layer | null => {
+      for (const l of ls) {
+        if (l.id === opts.maskView) return l;
+        if (l.kind === 'group') {
+          const f = find(l.children);
+          if (f) return f;
+        }
+      }
+      return null;
+    };
+    const l = find(state.layers);
+    if (l?.mask) ops.push({ k: 'maskView', mask: l.mask });
+  } else if (opts.solo) {
+    const find = (ls: Layer[]): Layer | null => {
+      for (const l of ls) {
+        if (l.id === opts.solo) return l;
+        if (l.kind === 'group') {
+          const f = find(l.children);
+          if (f) return f;
+        }
+      }
+      return null;
+    };
+    const l = find(state.layers);
+    if (l) emitLayer({ ...l, visible: true } as Layer, ops, { mode: 0, opacity: 1, noMask: true });
+  } else emitList(state.layers, ops);
+  const p = { ops };
+  if (key) progCache.set(key, p);
+  return p;
+}
+
+const refStr = (r: unknown) => (r === undefined ? '-' : typeof r === 'string' ? r : JSON.stringify(r));
+const maskRef = (m: Mask | null, key: string) => (m ? refStr(m.tiles[key] ?? { solid: m.fill }) : '');
+
+/** Een sleutel die verandert zodra iets dat deze tegel beïnvloedt verandert. */
+export function tileSignature(p: Program, key: string): string {
+  let s = '';
+  for (const op of p.ops) {
+    switch (op.k) {
+      case 'layer': {
+        const t = op.l.tiles[key];
+        if (t === undefined) continue;
+        s += `L${refStr(t)}|${op.mode}|${op.opacity}|${op.clipped ? 1 : 0}|${maskRef(op.mask, key)};`;
+        break;
+      }
+      case 'push': s += 'P;'; break;
+      case 'pushCopy': s += 'C;'; break;
+      case 'merge': s += `M${op.sig}|${maskRef(op.mask, key)};`; break;
+      case 'lerp': s += `X${op.sig}|${maskRef(op.mask, key)};`; break;
+      case 'maskView': s += `V${maskRef(op.mask, key)};`; break;
+    }
+  }
+  return s;
+}
+
+/** Alle tegel-id's die nodig zijn om deze tegel samen te stellen. */
+export function tilesNeeded(p: Program, key: string): string[] {
+  const out: string[] = [];
+  const addMask = (m: Mask | null) => {
+    const r = m?.tiles[key];
+    if (typeof r === 'string') out.push(r);
+  };
+  for (const op of p.ops) {
+    if (op.k === 'layer') {
+      const t = op.l.tiles[key];
+      if (t === undefined) continue;
+      if (typeof t === 'string') out.push(t);
+      addMask(op.mask);
+    } else if (op.k === 'merge' || op.k === 'lerp') addMask(op.mask);
+    else if (op.k === 'maskView') addMask(op.mask);
+  }
+  return out;
+}
+
+interface CacheEntry {
+  tex: GPUTexture;
+  sig: string;
+  lastUse: number;
+}
+
+export interface DisplayTarget {
+  view: View;
+  /** CSS-pixels */
+  width: number;
+  height: number;
+  dpr: number;
+}
+
+export class Compositor {
+  private ring: UniformRing;
+  private pool = new Map<number, GPUTexture[]>();
+  private refs = new Map<GPUTexture, number>();
+  private cache = new Map<string, CacheEntry>();
+  private clock = 0;
+  private cacheBytes = 0;
+  private cacheBudget = 768 * 1024 * 1024;
+
+  constructor(private gpu: Gpu, private tiles: TileStore) {
+    this.ring = new UniformRing(gpu, 8192);
+  }
+
+  // ---------- hulptexturen voor tussenresultaten ----------
+  private acquire(size: number): GPUTexture {
+    const list = this.pool.get(size) ?? [];
+    const t = list.pop() ?? this.gpu.tex(ACC_FORMAT, size, size);
+    this.refs.set(t, 1);
+    return t;
+  }
+  private retain(t: GPUTexture) {
+    this.refs.set(t, (this.refs.get(t) ?? 0) + 1);
+  }
+  private releaseAcc(t: GPUTexture) {
+    const n = (this.refs.get(t) ?? 1) - 1;
+    if (n > 0) {
+      this.refs.set(t, n);
+      return;
+    }
+    this.refs.delete(t);
+    const list = this.pool.get(t.width) ?? [];
+    if (list.length < 24) {
+      list.push(t);
+      this.pool.set(t.width, list);
+    } else t.destroy();
+  }
+
+  private submit(enc: GPUCommandEncoder) {
+    this.ring.flush();
+    this.gpu.device.queue.submit([enc.finish()]);
+  }
+
+  /**
+   * Stelt één documenttegel samen op detailniveau `lod`.
+   * Geeft een rgba32float-textuur terug (vrijgeven met releaseAcc) of null als tegels nog laden.
+   */
+  private composeTile(enc: GPUCommandEncoder, p: Program, key: string, lod: number): GPUTexture | null {
+    const size = Math.max(1, TILE >> lod);
+    const [tx, ty] = parseKey(key);
+    const d = this.gpu.device;
+    const stack: GPUTexture[] = [];
+    const fresh = () => {
+      const t = this.acquire(size);
+      const pass = enc.beginRenderPass({ colorAttachments: [{ view: t.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] });
+      pass.end();
+      return t;
+    };
+    stack.push(fresh());
+
+    const maskBinding = (m: Mask | null): { view: GPUTextureView; has: number; solid: number } | null => {
+      if (!m) return { view: this.gpu.dummyMask.createView(), has: 0, solid: 1 };
+      const r = m.tiles[key];
+      if (r === undefined) return { view: this.gpu.dummyMask.createView(), has: 0, solid: m.fill };
+      if (typeof r !== 'string') return { view: this.gpu.dummyMask.createView(), has: 0, solid: r.solid };
+      const t = this.tiles.get(r);
+      if (!t) return null;
+      return { view: t.createView(), has: 1, solid: 0 };
+    };
+
+    const pass = (o: { op: number; mode: number; srcLevel?: number; acc: GPUTexture; src?: GPUTextureView; srcSolid?: number[]; hasSrc: number; mask: { view: GPUTextureView; has: number; solid: number }; opacity: number; below?: GPUTexture }) => {
+      if (this.ring.full) throw new Error('ring');
+      const out = this.acquire(size);
+      const u = this.ring.alloc();
+      u.u32[0] = o.op;
+      u.u32[1] = o.mode;
+      u.u32[2] = o.srcLevel ?? lod;
+      u.u32[3] = lod;
+      u.u32[4] = o.hasSrc;
+      u.u32[5] = o.mask.has;
+      u.u32[6] = tx;
+      u.u32[7] = ty;
+      const sc = o.srcSolid ?? [0, 0, 0, 0];
+      u.f32[8] = sc[0];
+      u.f32[9] = sc[1];
+      u.f32[10] = sc[2];
+      u.f32[11] = sc[3];
+      u.f32[12] = o.opacity;
+      u.f32[13] = o.mask.solid;
+      u.f32[14] = 1 << lod;
+      const bg = d.createBindGroup({
+        layout: this.gpu.compositePipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: this.ring.buffer, offset: u.offset, size: 64 } },
+          { binding: 1, resource: o.acc.createView() },
+          { binding: 2, resource: o.src ?? this.gpu.dummyColor.createView() },
+          { binding: 3, resource: o.mask.view },
+          { binding: 4, resource: (o.below ?? this.gpu.dummyAcc).createView() },
+        ],
+      });
+      const rp = enc.beginRenderPass({ colorAttachments: [{ view: out.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] });
+      rp.setPipeline(this.gpu.compositePipeline);
+      rp.setBindGroup(0, bg);
+      rp.draw(3);
+      rp.end();
+      return out;
+    };
+
+    for (const op of p.ops) {
+      if (op.k === 'push') stack.push(fresh());
+      else if (op.k === 'pushCopy') {
+        const top = stack[stack.length - 1];
+        this.retain(top);
+        stack.push(top);
+      } else if (op.k === 'layer') {
+        const r = op.l.tiles[key];
+        if (r === undefined) continue;
+        const m = maskBinding(op.mask);
+        if (!m) return this.abort(stack);
+        let src: GPUTextureView | undefined;
+        let solid: number[] | undefined;
+        if (typeof r === 'string') {
+          const t = this.tiles.get(r);
+          if (!t) return this.abort(stack);
+          src = t.createView();
+        } else solid = r.solid;
+        const top = stack.pop()!;
+        stack.push(pass({ op: op.clipped ? 1 : 0, mode: op.mode, acc: top, src, srcSolid: solid, hasSrc: src ? 1 : 0, mask: m, opacity: op.opacity }));
+        this.releaseAcc(top);
+      } else if (op.k === 'merge' || op.k === 'lerp') {
+        const m = maskBinding(op.mask);
+        if (!m) return this.abort(stack);
+        const top = stack.pop()!;
+        const below = stack.pop()!;
+        let out: GPUTexture;
+        if (op.k === 'lerp') out = pass({ op: 3, mode: 0, acc: top, hasSrc: 0, mask: m, opacity: op.opacity, below });
+        else if (op.mode < 0) {
+          // geknipte groep: resultaat als geknipte laag over de achtergrond
+          const mode = -1 - op.mode;
+          out = pass({ op: 1, mode, srcLevel: 0, acc: below, src: top.createView(), hasSrc: 1, mask: m, opacity: op.opacity });
+        } else out = pass({ op: 2, mode: op.mode, acc: top, hasSrc: 0, mask: m, opacity: op.opacity, below });
+        this.releaseAcc(top);
+        this.releaseAcc(below);
+        stack.push(out);
+      } else if (op.k === 'maskView') {
+        const m = maskBinding(op.mask);
+        if (!m) return this.abort(stack);
+        const top = stack.pop()!;
+        stack.push(pass({ op: 4, mode: 0, acc: top, hasSrc: 0, mask: m, opacity: 1 }));
+        this.releaseAcc(top);
+      }
+    }
+    while (stack.length > 1) this.releaseAcc(stack.shift()!);
+    return stack[0];
+  }
+
+  private abort(stack: GPUTexture[]): null {
+    for (const t of stack) this.releaseAcc(t);
+    return null;
+  }
+
+  private copyTo(enc: GPUCommandEncoder, src: GPUTexture, dst: GPUTexture) {
+    const bg = this.gpu.device.createBindGroup({ layout: this.gpu.copyToCache.getBindGroupLayout(0), entries: [{ binding: 0, resource: src.createView() }] });
+    const rp = enc.beginRenderPass({ colorAttachments: [{ view: dst.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] });
+    rp.setPipeline(this.gpu.copyToCache);
+    rp.setBindGroup(0, bg);
+    rp.draw(3);
+    rp.end();
+  }
+
+  /** Zorgt dat de cache-tegel up-to-date is; geeft false als tegels nog van schijf komen. */
+  private ensureCached(enc: GPUCommandEncoder, p: Program, key: string, lod: number, cacheTag: string): CacheEntry | null {
+    const sig = tileSignature(p, key);
+    const ck = `${cacheTag}|${lod}|${key}`;
+    let e = this.cache.get(ck);
+    if (e && e.sig === sig) {
+      e.lastUse = ++this.clock;
+      return e;
+    }
+    const acc = this.composeTile(enc, p, key, lod);
+    if (!acc) return e ?? null; // nog aan het laden: oude versie tonen als die er is
+    const size = Math.max(1, TILE >> lod);
+    if (!e) {
+      e = { tex: this.gpu.tex(COLOR_FORMAT, size, size), sig, lastUse: ++this.clock };
+      this.cache.set(ck, e);
+      this.cacheBytes += size * size * 8;
+    }
+    this.copyTo(enc, acc, e.tex);
+    this.releaseAcc(acc);
+    e.sig = sig;
+    e.lastUse = ++this.clock;
+    return e;
+  }
+
+  private trimCache(keep: Set<string>) {
+    if (this.cacheBytes <= this.cacheBudget) return;
+    const entries = [...this.cache.entries()].filter(([k]) => !keep.has(k)).sort((a, b) => a[1].lastUse - b[1].lastUse);
+    for (const [k, e] of entries) {
+      if (this.cacheBytes <= this.cacheBudget * 0.8) break;
+      e.tex.destroy();
+      this.cache.delete(k);
+      this.cacheBytes -= e.tex.width * e.tex.height * 8;
+    }
+  }
+
+  clearCache(tag?: string) {
+    for (const [k, e] of this.cache) {
+      if (tag && !k.startsWith(tag + '|')) continue;
+      e.tex.destroy();
+      this.cacheBytes -= e.tex.width * e.tex.height * 8;
+      this.cache.delete(k);
+    }
+  }
+
+  private displayUniforms(space: SpaceId, out: SpaceId, m: number[], checkerPx: number, f32: Float32Array) {
+    f32.set([m[0], m[1], m[2], 0, m[3], m[4], m[5], 0], 0);
+    const c = linearMatrix(space, out);
+    f32.set([c[0], c[1], c[2], 0, c[3], c[4], c[5], 0, c[6], c[7], c[8], 0], 8);
+    const ti = trcCode(SPACES[space].trc);
+    const to = trcCode(SPACES[out].trc);
+    f32.set([ti[0], ti[1], 0, 0, to[0], to[1], 0, 0], 20);
+    f32.set([checkerPx, 0.8, 0.62, 0], 28);
+  }
+
+  /**
+   * Tekent het document in een canvas. Geeft true terug als alles klaar is,
+   * false als er nog tegels laden (dan later opnieuw tekenen).
+   */
+  render(target: GPUTexture, state: DocState, p: Program, t: DisplayTarget, cacheTag: string): boolean {
+    const outFormat = target.format;
+    const { view, width, height, dpr } = t;
+    const lod = lodForZoom(view.zoom * dpr);
+    const corners = [
+      [0, 0],
+      [width, 0],
+      [0, height],
+      [width, height],
+    ].map(([x, y]) => screenToDoc(view, width, height, x, y));
+    const minX = Math.max(0, Math.min(...corners.map((c) => c[0])));
+    const maxX = Math.min(state.width, Math.max(...corners.map((c) => c[0])));
+    const minY = Math.max(0, Math.min(...corners.map((c) => c[1])));
+    const maxY = Math.min(state.height, Math.max(...corners.map((c) => c[1])));
+    const keys: string[] = [];
+    if (maxX > minX && maxY > minY) {
+      for (let ty = Math.floor(minY / DOC_TILE); ty <= Math.min(tilesY(state) - 1, Math.floor(maxY / DOC_TILE)); ty++)
+        for (let tx = Math.floor(minX / DOC_TILE); tx <= Math.min(tilesX(state) - 1, Math.floor(maxX / DOC_TILE)); tx++) keys.push(tileKey(tx, ty));
+    }
+    const d = this.gpu.device;
+    let complete = true;
+    const ready: [string, CacheEntry][] = [];
+    const keep = new Set<string>();
+    let enc = d.createCommandEncoder();
+    for (const k of keys) {
+      if (this.ring.slots - this.ring.used < p.ops.length + 4) {
+        this.submit(enc);
+        enc = d.createCommandEncoder();
+      }
+      const e = this.ensureCached(enc, p, k, lod, cacheTag);
+      if (!e || e.sig !== tileSignature(p, k)) complete = false;
+      if (e) {
+        ready.push([k, e]);
+        keep.add(`${cacheTag}|${lod}|${k}`);
+      }
+    }
+    // weergave
+    const pipe = this.gpu.displayPipeline(outFormat);
+    const c = Math.cos(view.rotation);
+    const s = Math.sin(view.rotation);
+    const z = view.zoom;
+    // document -> CSS-scherm -> clipruimte
+    const ax = (2 / width) * z * c;
+    const bx = (2 / width) * -z * s;
+    const cxv = (2 / width) * (width / 2 - z * (view.cx * c - view.cy * s)) - 1;
+    const ay = -(2 / height) * z * s;
+    const by = -(2 / height) * z * c;
+    const cyv = 1 - (2 / height) * (height / 2 - z * (view.cx * s + view.cy * c));
+    const vu = this.ring.alloc();
+    this.displayUniforms(state.space, 'displayp3', [ax, bx, cxv, ay, by, cyv], 8 * dpr, vu.f32);
+    const sampler = view.zoom * dpr >= 1.5 ? this.gpu.nearestSampler : this.gpu.linearSampler;
+    const g0 = d.createBindGroup({
+      layout: pipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: this.ring.buffer, offset: vu.offset, size: 128 } },
+        { binding: 1, resource: sampler },
+      ],
+    });
+    const rp = enc.beginRenderPass({
+      colorAttachments: [{ view: target.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0.105, 0.105, 0.105, 1] }],
+    });
+    rp.setPipeline(pipe);
+    rp.setBindGroup(0, g0);
+    for (const [k, e] of ready) {
+      const [tx, ty] = parseKey(k);
+      const x = tx * DOC_TILE;
+      const y = ty * DOC_TILE;
+      const tu = this.ring.alloc();
+      tu.f32.set([x, y, Math.min(DOC_TILE, state.width - x), Math.min(DOC_TILE, state.height - y)], 0);
+      const g1 = d.createBindGroup({
+        layout: pipe.getBindGroupLayout(1),
+        entries: [
+          { binding: 0, resource: { buffer: this.ring.buffer, offset: tu.offset, size: 16 } },
+          { binding: 1, resource: e.tex.createView() },
+        ],
+      });
+      rp.setBindGroup(1, g1);
+      rp.draw(6);
+    }
+    rp.end();
+    this.submit(enc);
+    this.trimCache(keep);
+    return complete;
+  }
+
+  /** Stelt het hele document samen op volle resolutie en geeft RGBA half float terug. */
+  async readComposite(state: DocState, p: Program, onProgress?: (f: number) => void, signal?: AbortSignal): Promise<ArrayBuffer> {
+    const W = state.width;
+    const H = state.height;
+    const out = new Uint8Array(W * H * 8);
+    const keys: string[] = [];
+    for (let ty = 0; ty < tilesY(state); ty++) for (let tx = 0; tx < tilesX(state); tx++) keys.push(tileKey(tx, ty));
+    const tmp = this.gpu.tex(COLOR_FORMAT, TILE, TILE);
+    try {
+      for (let i = 0; i < keys.length; i++) {
+        if (signal?.aborted) throw new DOMException('Geannuleerd', 'AbortError');
+        const k = keys[i];
+        await this.tiles.ensure(tilesNeeded(p, k));
+        const enc = this.gpu.device.createCommandEncoder();
+        const acc = this.composeTile(enc, p, k, 0);
+        if (!acc) throw new Error('tegel kon niet geladen worden');
+        this.copyTo(enc, acc, tmp);
+        this.submit(enc);
+        this.releaseAcc(acc);
+        const [tx, ty] = parseKey(k);
+        const x0 = tx * TILE;
+        const y0 = ty * TILE;
+        const w = Math.min(TILE, W - x0);
+        const h = Math.min(TILE, H - y0);
+        const data = new Uint8Array(await this.gpu.readTexture(tmp, 8, w, h));
+        for (let y = 0; y < h; y++) out.set(data.subarray(y * w * 8, (y + 1) * w * 8), ((y0 + y) * W + x0) * 8);
+        onProgress?.((i + 1) / keys.length);
+      }
+    } finally {
+      tmp.destroy();
+    }
+    return out.buffer;
+  }
+
+  /** De samengestelde kleur (werkruimte, 32-bit) van één documentpixel. */
+  async samplePixel(p: Program, x: number, y: number): Promise<[number, number, number, number]> {
+    const tx = Math.floor(x / TILE);
+    const ty = Math.floor(y / TILE);
+    const k = tileKey(tx, ty);
+    await this.tiles.ensure(tilesNeeded(p, k));
+    const enc = this.gpu.device.createCommandEncoder();
+    const acc = this.composeTile(enc, p, k, 0);
+    this.submit(enc);
+    if (!acc) return [0, 0, 0, 0];
+    const data = new Float32Array(await this.gpu.readTexture(acc, 16, 1, 1, Math.floor(x) - tx * TILE, Math.floor(y) - ty * TILE));
+    this.releaseAcc(acc);
+    return [data[0], data[1], data[2], data[3]];
+  }
+
+  /** Een kleine sRGB-afbeelding (miniatuur) van een programma, met dambord. */
+  async thumbnail(state: DocState, p: Program, maxSize: number, cacheTag: string): Promise<ImageData | null> {
+    const scale = Math.min(maxSize / state.width, maxSize / state.height, 1);
+    const w = Math.max(1, Math.round(state.width * scale));
+    const h = Math.max(1, Math.round(state.height * scale));
+    const lod = lodForZoom(scale);
+    const keys: string[] = [];
+    for (let ty = 0; ty < tilesY(state); ty++) for (let tx = 0; tx < tilesX(state); tx++) keys.push(tileKey(tx, ty));
+    for (const k of keys) await this.tiles.ensure(tilesNeeded(p, k));
+    const target = this.gpu.device.createTexture({ size: [w, h], format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
+    const d = this.gpu.device;
+    let enc = d.createCommandEncoder();
+    const entries: [string, CacheEntry][] = [];
+    for (const k of keys) {
+      if (this.ring.slots - this.ring.used < p.ops.length + 8) {
+        this.submit(enc);
+        enc = d.createCommandEncoder();
+      }
+      const e = this.ensureCached(enc, p, k, lod, cacheTag);
+      if (!e) {
+        target.destroy();
+        this.submit(enc);
+        return null;
+      }
+      entries.push([k, e]);
+    }
+    const pipe = this.gpu.displayPipeline('rgba8unorm');
+    const vu = this.ring.alloc();
+    // document -> clipruimte voor een rechte, passende weergave
+    this.displayUniforms(state.space, 'srgb', [(2 / w) * scale, 0, -1, 0, -(2 / h) * scale, 1], 4, vu.f32);
+    const g0 = d.createBindGroup({
+      layout: pipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: this.ring.buffer, offset: vu.offset, size: 128 } },
+        { binding: 1, resource: this.gpu.linearSampler },
+      ],
+    });
+    const rp = enc.beginRenderPass({ colorAttachments: [{ view: target.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }] });
+    rp.setPipeline(pipe);
+    rp.setBindGroup(0, g0);
+    for (const [k, e] of entries) {
+      const [tx, ty] = parseKey(k);
+      const tu = this.ring.alloc();
+      tu.f32.set([tx * TILE, ty * TILE, Math.min(TILE, state.width - tx * TILE), Math.min(TILE, state.height - ty * TILE)], 0);
+      rp.setBindGroup(1, d.createBindGroup({ layout: pipe.getBindGroupLayout(1), entries: [{ binding: 0, resource: { buffer: this.ring.buffer, offset: tu.offset, size: 16 } }, { binding: 1, resource: e.tex.createView() }] }));
+      rp.draw(6);
+    }
+    rp.end();
+    this.submit(enc);
+    const data = await this.gpu.readTexture(target, 4);
+    target.destroy();
+    return new ImageData(new Uint8ClampedArray(data), w, h);
+  }
+
+  destroy() {
+    this.clearCache();
+    for (const list of this.pool.values()) for (const t of list) t.destroy();
+    this.pool.clear();
+  }
+}
