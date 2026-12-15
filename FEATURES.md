@@ -2,12 +2,12 @@
 
 Legende: **klaar** = werkt en getest · **deels** = werkt met beperkingen (staat erbij) · **niet gestart**
 
-Laatst bijgewerkt: 15 december 2026. Er is nog geen code: het plan wacht op akkoord.
+Laatst bijgewerkt: 15 december 2026. Plan goedgekeurd; fase 1 is gestart.
 
 | Fase | Functie | Status | Beperkingen |
 |---|---|---|---|
 | 1 | Openen/exporteren JPEG, PNG, TIFF, WebP | niet gestart | |
-| 1 | Eigen projectformaat (.lbk) | niet gestart | |
+| 1 | Eigen projectformaat (.yelu) | niet gestart | |
 | 1 | Canvas: zoomen, pannen, roteren, linialen, hulplijnen | niet gestart | |
 | 1 | Lagen, groepen, dekking, overvloeimodi | niet gestart | |
 | 1 | Laagmaskers, uitknipmaskers | niet gestart | |

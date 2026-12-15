@@ -1,9 +1,9 @@
-# PLAN.md — Lichtbak (werknaam)
+# PLAN.md — YeluStudio
 
 Eigen desktop-foto-editor voor auto- en vastgoedfotografie.
-Versie 1 van het plan, 15 december 2026. **Status: wacht op akkoord van Yenthe.**
+Versie 1 van het plan, 15 december 2026. **Status: goedgekeurd door Yenthe op 15 december 2026.**
 
-"Lichtbak" is een werknaam. Je mag de naam vrij kiezen; hij komt dan in de app, de iconen en de installer.
+Naam gekozen door Yenthe op 15 december 2026.
 
 ---
 
@@ -82,7 +82,7 @@ De app bestaat uit vier delen die los van elkaar draaien. Als één deel crasht,
 - **Ongedaan maken**: elke stap bewaart alleen de tegels die veranderden. Daardoor kan de geschiedenis heel lang zijn. De limiet is instelbaar (standaard 4 GB, oudste stappen eerst naar schijf).
 - **Autosave en herstel**: elke wijziging komt in een logboek op schijf. Na een crash vraagt de app bij opstart of je het werk wilt herstellen.
 
-### Eigen projectformaat (.lbk)
+### Eigen projectformaat (.yelu)
 
 Een zip-bestand met daarin:
 - een leesbaar JSON-bestand met de lagenstructuur, instellingen, aanpassingslagen en geschiedenis
@@ -207,7 +207,7 @@ Zie hoofdstuk 3. Generatief vullen/uitbreiden en bewerken via tekst bouw ik als 
 
 ## 5. Hoe het bij jou komt en hoe ik test
 
-- **Code**: privé GitHub-repository `lichtbak` op jouw account. Elke werkende stap is een commit.
+- **Code**: privé GitHub-repository `yeluvisuals-sys/YeluStudio`. Elke werkende stap is een commit.
 - **Installers**: GitHub bouwt bij elke fase automatisch een Windows-installer (.exe) die je downloadt en dubbelklikt. Je hoeft zelf niets te installeren of te bouwen. Gratis binnen de limieten van een privé-repository.
 - **Mijn tests**: automatische tests bij elke stap; ik start de app zelf in mijn (Linux-)omgeving en test met echte foto's van jou. Ik vraag je daarvoor 3 à 5 voorbeeldfoto's (JPEG + ARW) en, voor fase 5, een HDR-reeks.
 - **Jouw test**: na elke fase een korte testlijst van 5 à 10 punten op je eigen laptop.
@@ -230,10 +230,10 @@ Zie hoofdstuk 3. Generatief vullen/uitbreiden en bewerken via tekst bouw ik als 
 
 ---
 
-## 7. Nog open punten
+## 7. Beslissingen (15 december 2026)
 
-1. **Akkoord op dit plan** (en de werknaam Lichtbak, of je eigen naam).
-2. **GitHub-repository**: mijn omgeving mag zelf geen nieuwe repository aanmaken. Maak op github.com een lege privé-repository aan met de naam van de app, en voeg ze toe aan het project via de projectinstellingen.
-3. **Scherm en druk** (vraag 5 van eerder): heb je een gekalibreerd scherm, en lever je ook voor druk?
-4. **Vrije schijfruimte** op je laptop (Verkenner → Deze pc).
-5. **Voorbeeldfoto's**: 3 à 5 typische foto's (JPEG én ARW, auto én vastgoed). Die kan ik van je laptop halen als je me toegang geeft tot één map.
+- Plan goedgekeurd. Naam: **YeluStudio**. Projectbestanden krijgen de extensie **.yelu**.
+- Yenthe levert ook voor druk; scherm is (waarschijnlijk) gekalibreerd. Exportpresets voor druk en softproofing krijgen dus aandacht in fase 3 en 5.
+- 400 GB vrije schijfruimte: ruim genoeg voor tegelcache, autosave en AI-modellen.
+- Geen eigen testfoto's beschikbaar: ik test met vrij gelicentieerde foto's (auto en vastgoed) tot Yenthe eigen JPEG's en ARW's aanlevert.
+- Geen cloud-reserve voor AI (kosteloos blijven).
