@@ -192,6 +192,9 @@ Criteria: RAW-ontwikkeling is niet-destructief en altijd opnieuw aanpasbaar; aan
 - Slimme objecten en bewerkbare slimme filters
 - Tekst, vormen, laagstijlen (slagschaduw, gloed, lijn, …)
 - Gaussiaanse vervaging, bewegingsonscherpte, lensvervaging, onscherp masker/verscherpen, korrel
+- Op vraag van Yenthe (16 december 2026), als eerste deel van fase 4:
+  - RAW-venster uitbreiden met tooncurve (parametrisch en met punten, ook per kanaal), kleurmixer (kleurtoon, verzadiging en luminantie per kleur), puntkleur en kleurgradatie (schaduwen, middentonen, hooglichten)
+  - Bibliotheek met voorinstellingen: Lightroom-presets (.xmp, en oudere .lrtemplate) importeren, met een voorbeeld toepassen in het RAW-venster, eigen voorinstellingen bewaren. Ook de Lightroom-instellingen in een .xmp naast een ARW overnemen. Met een duidelijke melding van wat niet exact overgenomen wordt (bijvoorbeeld maskers en AI-functies van Lightroom)
 
 ### Fase 5: Workflow voor auto en vastgoed
 - HDR samenvoegen en belichtingen mengen met maskers
