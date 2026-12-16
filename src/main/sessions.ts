@@ -120,6 +120,13 @@ export class SessionStore {
     await this.writeJsonAtomic(path.join(this.dir(id), 'meta.json'), { ...meta, sourcePath, sourceName: name });
   }
 
+  async sourcePath(id: string): Promise<string | null> {
+    const meta = await this.readMeta(id);
+    if (!meta?.sourceName) return null;
+    const p = path.join(this.dir(id), 'source', meta.sourceName);
+    return fs.existsSync(p) ? p : null;
+  }
+
   async isSource(id: string, p: string): Promise<boolean> {
     const meta = await this.readMeta(id);
     if (!meta?.sourcePath) return false;

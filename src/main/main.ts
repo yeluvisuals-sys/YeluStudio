@@ -4,7 +4,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { Engine } from './engine';
 import { SessionStore } from './sessions';
-import { DEFAULT_PREFS, ENGINE_OPS, type Prefs, type EncodeOptions } from '../shared/api';
+import { DEFAULT_PREFS, ENGINE_OPS, RAW_DEFAULTS, RAW_EXT, isRawPath, type Prefs, type EncodeOptions, type RawSettings, type SpaceId } from '../shared/api';
 
 if (process.env.YELU_SOFTWARE_GPU === '1') {
   // Alleen voor automatische tests zonder videokaart.
@@ -23,7 +23,7 @@ let sessions: SessionStore;
 let win: BrowserWindow | null = null;
 let closeConfirmed = false;
 
-const IMAGE_EXT = ['jpg', 'jpeg', 'png', 'tif', 'tiff', 'webp'];
+const IMAGE_EXT = ['jpg', 'jpeg', 'png', 'tif', 'tiff', 'webp', ...RAW_EXT];
 
 // Prestatietest: YeluStudio.exe --bench <uitvoer.json> [foto]
 const benchIdx = process.argv.indexOf('--bench');
@@ -151,7 +151,8 @@ if (process.argv.includes('--self-test')) {
       title: 'Afbeelding openen',
       properties: ['openFile', 'multiSelections'],
       filters: [
-        { name: 'Afbeeldingen', extensions: IMAGE_EXT },
+        { name: 'Afbeeldingen en RAW', extensions: IMAGE_EXT },
+        { name: 'Camera-RAW', extensions: RAW_EXT },
         { name: 'Alle bestanden', extensions: ['*'] },
       ],
     });
@@ -171,6 +172,18 @@ if (process.argv.includes('--self-test')) {
   });
   handle('decodeImage', async (p: string, target: string) => {
     const prefs = readPrefs();
+    if (isRawPath(p)) {
+      // RAW als gewone afbeelding (bv. plaatsen): ontwikkeld met de standaardinstellingen.
+      const space = (target === 'auto' ? prefs.defaultSpace : target) as SpaceId;
+      const { head: info } = await engine.request({ op: 'raw_open', path: p });
+      const { head, payload } = await engine.request({ op: 'raw_render', path: p, settings: RAW_DEFAULTS, space });
+      return {
+        path: p,
+        name: path.basename(p),
+        info: { width: head.w, height: head.h, format: 'raw', sourceBitDepth: 14, sourceFloat: false, hasAlpha: false, embeddedProfile: `${info.info.make} ${info.info.model}`.trim(), matchedSpace: null, space, converted: false },
+        pixels: toArrayBuffer(payload),
+      };
+    }
     const { head, payload } = await engine.request({ op: 'decode', path: p, target, fallback: prefs.defaultSpace });
     const recent = [p, ...prefs.recentFiles.filter((f) => f !== p)].slice(0, 10);
     writePrefs({ ...prefs, recentFiles: recent });
@@ -180,6 +193,17 @@ if (process.argv.includes('--self-test')) {
     const { head } = await engine.request({ op: 'encode', options: opts }, Buffer.from(pixels));
     return head.info;
   });
+  handle('rawOpen', async (p: string) => {
+    const { head } = await engine.request({ op: 'raw_open', path: p });
+    const prefs = readPrefs();
+    writePrefs({ ...prefs, recentFiles: [p, ...prefs.recentFiles.filter((f) => f !== p)].slice(0, 10) });
+    return head.info;
+  });
+  handle('rawRender', async (p: string, settings: RawSettings, space: SpaceId, maxLong: number | null) => {
+    const { head, payload } = await engine.request({ op: 'raw_render', path: p, settings, space, maxLong });
+    return { w: head.w, h: head.h, pixels: toArrayBuffer(payload) };
+  });
+  handle('sessionSourcePath', (id: string) => sessions.sourcePath(id));
   handle('convertPixels', async (from: string, to: string, pixels: ArrayBuffer) => {
     const { payload } = await engine.request({ op: 'convert', from, to }, Buffer.from(pixels));
     return toArrayBuffer(payload);

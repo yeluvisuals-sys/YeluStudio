@@ -1043,3 +1043,122 @@ kbd {
 .paths-panel .panel-empty {
   padding: 12px;
 }
+
+/* ---------- RAW ontwikkelen ---------- */
+.modal.raw-dialog {
+  width: min(1500px, 96vw);
+  height: 92vh;
+  max-height: 92vh;
+}
+.modal.raw-dialog h2 .dim {
+  color: var(--text-dim);
+  font-weight: 400;
+}
+.raw-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 12px;
+  padding: 10px 12px 0 16px;
+}
+.raw-preview {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  background: var(--bg-0);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.raw-preview canvas {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.raw-badges {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  display: flex;
+  gap: 6px;
+}
+.badge {
+  background: rgba(0, 0, 0, 0.65);
+  color: var(--text);
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-size: 11px;
+}
+.raw-side {
+  width: 340px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+}
+.histogram {
+  width: 100%;
+  height: 96px;
+  background: var(--bg-0);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.raw-clip {
+  display: flex;
+  justify-content: space-between;
+  color: var(--text-dim);
+  font-size: 11px;
+}
+.raw-clip .warn {
+  color: var(--warn);
+}
+.raw-camera {
+  margin: 0;
+}
+.raw-controls {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.raw-controls section {
+  border-top: 1px solid var(--line);
+  padding: 6px 0 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.raw-controls h3 {
+  font-size: 12px;
+  font-weight: 600;
+  margin: 0 0 2px;
+}
+.slider.raw-slider {
+  grid-template-columns: 112px minmax(0, 1fr) 66px 20px;
+}
+.slider.raw-slider select {
+  grid-column: 2 / span 3;
+}
+.hint.error {
+  color: var(--danger);
+}
+.raw-footer {
+  display: flex;
+  gap: 8px;
+  padding: 10px 16px 12px;
+  align-items: center;
+}
+.raw-footer .spacer {
+  flex: 1;
+}
+.raw-footer button.active {
+  background: var(--accent-bg);
+  color: #fff;
+}
+.slider.raw-slider input[type='number'] {
+  width: 66px;
+}

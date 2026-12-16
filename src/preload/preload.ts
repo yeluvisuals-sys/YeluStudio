@@ -26,6 +26,9 @@ const api: YeluApi = {
   projectOpen: invoke('projectOpen') as YeluApi['projectOpen'],
   openProjectDialog: invoke('openProjectDialog') as YeluApi['openProjectDialog'],
   isSourceFile: invoke('isSourceFile') as YeluApi['isSourceFile'],
+  rawOpen: invoke('rawOpen') as YeluApi['rawOpen'],
+  rawRender: invoke('rawRender') as YeluApi['rawRender'],
+  sessionSourcePath: invoke('sessionSourcePath') as YeluApi['sessionSourcePath'],
   getPrefs: invoke('getPrefs') as YeluApi['getPrefs'],
   setPrefs: invoke('setPrefs') as YeluApi['setPrefs'],
   onCloseRequest: (cb) => {

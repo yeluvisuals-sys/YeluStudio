@@ -7,6 +7,7 @@ import { ACTIONS, ACTION_BY_ID, conflicts, effectiveKeymap, eventToChord, pretty
 import type { EncodeOptions, SpaceId } from '../../shared/api';
 import { Icon, Logo } from './icons';
 import { SelectionDialogs } from './SelectionDialogs';
+import { RawDialog } from './RawDialog';
 
 const SPACES: SpaceId[] = ['srgb', 'adobergb', 'displayp3', 'prophoto'];
 const api = () => window.yelu;
@@ -529,6 +530,7 @@ export function Dialogs() {
       {d === 'recovery' && <RecoveryDialog />}
       {d === 'prefs' && <PrefsDialog />}
       {d === 'about' && <AboutDialog />}
+      {d === 'raw' && <RawDialog />}
       <SelectionDialogs />
       <Confirm />
       <TaskOverlay />

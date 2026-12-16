@@ -1,10 +1,10 @@
 // Alle acties van menu's, knoppen en sneltoetsen op één plek.
-import { BRUSH_KEY, activeDoc, confirmDialog, isBrushTool, runTask, setUi, toast, ui } from './store';
+import { BRUSH_KEY, activeDoc, confirmDialog, isBrushTool, runTask, setUi, toast, ui, useUi } from './store';
 import { DocSession } from '../doc/session';
 import { convertColor, hexToRgb } from '../../core/color';
 import { nextZoom, zoomAt } from '../../core/viewport';
 import { newId, type Rgba } from '../../core/document';
-import type { EncodeOptions, SpaceId } from '../../shared/api';
+import { isRawPath, type EncodeOptions, type SpaceId } from '../../shared/api';
 import { chooseTool, groupKey } from './tools';
 import { fillPath, pathToSelection, strokePath } from '../doc/paths';
 import { deselect, invertSelection, reselect, selectAll, selectionToLayer, type ModifyKind } from '../doc/selectionOps';
@@ -35,6 +35,19 @@ async function openPaths(paths: string[]) {
     if (p.toLowerCase().endsWith('.yelu')) {
       const d = await runTask(`Project openen`, () => DocSession.fromProject(gpu, api(), p), false);
       if (d) addDoc(d);
+      continue;
+    }
+    if (isRawPath(p)) {
+      // RAW: eerst ontwikkelen in het RAW-venster (één bestand tegelijk)
+      setUi({ dialog: 'raw', rawJob: { mode: 'open', path: p } });
+      await new Promise<void>((res) => {
+        const unsub = useUi.subscribe((s) => {
+          if (s.dialog !== 'raw' && !s.task) {
+            unsub();
+            res();
+          }
+        });
+      });
       continue;
     }
     const d = await runTask(`${p.split(/[\\/]/).pop()} openen`, async () => {
@@ -260,6 +273,11 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     d.setPaths(rest, null, 'Pad verwijderen');
   }),
   'path.hide': requireDoc((d) => d.setUiState({ activePathId: null })),
+  'layer.rawEdit': requireDoc((d) => {
+    const l = d.activeLayer;
+    if (!l || l.kind !== 'pixel' || !l.raw) return toast('Kies eerst een RAW-laag (de achtergrond van een geopend RAW-bestand).', 'warning');
+    setUi({ dialog: 'raw', rawJob: { mode: 'edit', docId: d.id, layerId: l.id } });
+  }),
   'layer.freqSep': requireDoc((d) => {
     const l = d.activeLayer;
     if (!l || l.kind !== 'pixel' || !Object.keys(l.tiles).length) return toast('Frequentiescheiding werkt op een pixellaag met inhoud. Kies eerst zo\'n laag.', 'warning');

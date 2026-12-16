@@ -4,6 +4,7 @@
 import type { SpaceId } from '../shared/api';
 import type { VectorPath } from './path';
 import type { BlendMode } from './blend';
+import type { RawSettings } from '../shared/api';
 
 export const TILE = 512;
 
@@ -32,6 +33,8 @@ interface LayerBase {
 export interface PixelLayer extends LayerBase {
   kind: 'pixel';
   tiles: Record<string, TileRef>;
+  /** RAW-laag: ontwikkeld uit het originele RAW-bestand van de sessie, altijd opnieuw te ontwikkelen */
+  raw?: { settings: RawSettings };
 }
 
 export interface GroupLayer extends LayerBase {

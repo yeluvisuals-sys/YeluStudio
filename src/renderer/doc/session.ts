@@ -15,7 +15,7 @@ import {
 import { convertColor } from '../../core/color';
 import { fitView, type View } from '../../core/viewport';
 import { clearSelection, fillSelection, maskFromSelection, selectionToLayer } from './selectionOps';
-import type { OpenedImage, SpaceId, YeluApi } from '../../shared/api';
+import type { OpenedImage, RawRender, RawSettings, SpaceId, YeluApi } from '../../shared/api';
 
 declare global {
   interface Window {
@@ -90,6 +90,33 @@ export class DocSession {
     s.savedState = null;
     s.scheduleAutosave();
     return s;
+  }
+
+  /** Nieuw document uit een ontwikkeld RAW-bestand; de achtergrond is een RAW-laag. */
+  static async fromRaw(gpu: Gpu, api: YeluApi, path: string, r: RawRender, space: SpaceId, settings: RawSettings) {
+    const id = newId('s');
+    const name = path.split(/[\\/]/).pop() ?? 'RAW';
+    await api.sessionCreate(id, { title: name, width: r.w, height: r.h });
+    await api.sessionAttachSource(id, path);
+    const base = newDocument({ title: name, width: r.w, height: r.h, space, background: null });
+    const s = new DocSession(gpu, api, id, base, 'RAW ontwikkelen');
+    const layer = s.importPixels('Achtergrond', new Uint8Array(r.pixels), r.w, r.h, 0, 0);
+    const state: DocState = { ...base, layers: [{ ...layer, raw: { settings } }], activeLayerId: layer.id };
+    s.history.reset(state, 'RAW ontwikkelen');
+    s.sourcePath = path;
+    s.savedState = null;
+    s.scheduleAutosave();
+    return s;
+  }
+
+  /** Vervangt de pixels van een RAW-laag door een nieuwe ontwikkeling (ongedaan te maken). */
+  applyRaw(layerId: string, r: RawRender, settings: RawSettings) {
+    const cur = this.state;
+    const f = find(cur.layers, layerId);
+    if (!f || f.layer.kind !== 'pixel') throw new Error('de RAW-laag bestaat niet meer');
+    if (r.w !== cur.width || r.h !== cur.height) throw new Error('het RAW-beeld heeft een ander formaat dan het document');
+    const fresh = this.importPixels(f.layer.name, new Uint8Array(r.pixels), r.w, r.h, 0, 0);
+    this.commit(updateLayer(cur, layerId, { tiles: fresh.tiles, raw: { settings } } as Partial<PixelLayer>), 'RAW-instellingen');
   }
 
   static async fromProject(gpu: Gpu, api: YeluApi, path: string) {

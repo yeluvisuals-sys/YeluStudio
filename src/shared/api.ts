@@ -72,6 +72,74 @@ export const DEFAULT_PREFS: Prefs = {
   recentFiles: [],
 };
 
+/** Bestandsextensies van camera-RAW-bestanden die YeluStudio kan ontwikkelen. */
+export const RAW_EXT = ['arw', 'srf', 'sr2', 'dng', 'nef', 'nrw', 'cr2', 'cr3', 'crw', 'raf', 'orf', 'rw2', 'rwl', 'pef', 'srw', 'erf', 'mef', 'mrw', '3fr', 'fff'];
+export const isRawPath = (p: string) => RAW_EXT.includes((p.split('.').pop() ?? '').toLowerCase());
+
+/** Instellingen van het RAW-ontwikkelvenster (zie engine/src/raw.rs). */
+export interface RawSettings {
+  /** kelvin; 0 = zoals opgenomen */
+  temperature: number;
+  tint: number;
+  exposure: number;
+  contrast: number;
+  highlights: number;
+  shadows: number;
+  whites: number;
+  blacks: number;
+  texture: number;
+  clarity: number;
+  dehaze: number;
+  vibrance: number;
+  saturation: number;
+  sharpenAmount: number;
+  sharpenRadius: number;
+  sharpenDetail: number;
+  sharpenMasking: number;
+  noiseLuminance: number;
+  noiseColor: number;
+}
+
+export const RAW_DEFAULTS: RawSettings = {
+  temperature: 0,
+  tint: 0,
+  exposure: 0,
+  contrast: 0,
+  highlights: 0,
+  shadows: 0,
+  whites: 0,
+  blacks: 0,
+  texture: 0,
+  clarity: 0,
+  dehaze: 0,
+  vibrance: 0,
+  saturation: 0,
+  sharpenAmount: 25,
+  sharpenRadius: 1,
+  sharpenDetail: 25,
+  sharpenMasking: 0,
+  noiseLuminance: 0,
+  noiseColor: 25,
+};
+
+export interface RawInfo {
+  width: number;
+  height: number;
+  make: string;
+  model: string;
+  asShotTemperature: number;
+  asShotTint: number;
+  genericColor: boolean;
+  reconstructed: number;
+}
+
+export interface RawRender {
+  w: number;
+  h: number;
+  /** RGBA half float, zoals OpenedImage */
+  pixels: ArrayBuffer;
+}
+
 /** Bewerkingen die de beeldmotor op een gebied uitvoert (alleen deze zijn toegestaan). */
 export const ENGINE_OPS = ['mask_blur', 'mask_grow', 'mask_shrink', 'mask_border', 'mask_smooth', 'mask_refine', 'wand', 'color_range', 'blur_rgba', 'heal', 'spot_heal', 'freq_sep'] as const;
 export type EngineOp = (typeof ENGINE_OPS)[number];
@@ -82,6 +150,12 @@ export interface YeluApi {
   decodeImage(path: string, target: SpaceId | 'auto'): Promise<OpenedImage>;
   saveDialog(opts: { title: string; defaultPath: string; filters: { name: string; extensions: string[] }[] }): Promise<string | null>;
   encodeImage(opts: EncodeOptions, pixels: ArrayBuffer): Promise<EncodeResult>;
+  /** RAW-bestand inlezen (blijft in de beeldmotor klaarliggen voor snel ontwikkelen). */
+  rawOpen(path: string): Promise<RawInfo>;
+  /** RAW ontwikkelen; maxLong geeft een kleinere voorvertoning. */
+  rawRender(path: string, settings: RawSettings, space: SpaceId, maxLong: number | null): Promise<RawRender>;
+  /** het originele bestand dat bij de sessie bewaard wordt (RAW opnieuw ontwikkelen) */
+  sessionSourcePath(sessionId: string): Promise<string | null>;
   convertPixels(from: SpaceId, to: SpaceId, pixels: ArrayBuffer): Promise<ArrayBuffer>;
   /** Rekenwerk op pixels of maskers in de beeldmotor; gegevens in en uit als half float. */
   engineOp(op: EngineOp, params: Record<string, unknown>, payload: ArrayBuffer): Promise<ArrayBuffer>;

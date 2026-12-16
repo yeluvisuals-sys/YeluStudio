@@ -1,4 +1,5 @@
 // Toestand van de interface (niet van een document): gereedschap, kleuren, open documenten.
+import type { RawJob } from '../components/RawDialog';
 import { create } from 'zustand';
 import type { Gpu } from '../gpu/gpu';
 import type { DocSession } from '../doc/session';
@@ -56,7 +57,7 @@ export interface Task {
   cancel: (() => void) | null;
 }
 
-export type DialogId = null | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange' | 'freqSep' | 'makePath';
+export type DialogId = null | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange' | 'freqSep' | 'makePath' | 'raw';
 
 export interface ConfirmRequest {
   title: string;
@@ -101,6 +102,8 @@ interface UiState {
   toasts: Toast[];
   task: Task | null;
   dialog: DialogId;
+  /** wat het RAW-venster moet doen */
+  rawJob: RawJob | null;
   confirm: ConfirmRequest | null;
   cursorDoc: [number, number] | null;
   recoverable: RecoverableSession[];
@@ -137,6 +140,7 @@ export const useUi = create<UiState>(() => ({
   toasts: [],
   task: null,
   dialog: null,
+  rawJob: null,
   confirm: null,
   cursorDoc: null,
   recoverable: [],
