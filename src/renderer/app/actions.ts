@@ -232,6 +232,15 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     if (d.view.rotation !== 0) d.setView({ ...d.view, rotation: 0 });
   }),
   'view.rulers': () => setUi({ showRulers: !ui().showRulers }),
+  'view.clipping': () => {
+    setUi({ clipWarn: !ui().clipWarn });
+    if (ui().clipWarn) toast('Clippingwaarschuwing aan: rood is uitgebeten wit, blauw is dichtgelopen zwart. Druk J om uit te zetten.');
+  },
+  'view.before': requireDoc((d) => {
+    d.beforeView = !d.beforeView;
+    d.emit();
+    setUi({ rev: ui().rev + 1 });
+  }),
   'view.guides': () => setUi({ showGuides: !ui().showGuides }),
   'view.lockGuides': () => setUi({ lockGuides: !ui().lockGuides }),
   'view.clearGuides': requireDoc((d) => {

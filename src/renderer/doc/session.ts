@@ -217,8 +217,11 @@ export class DocSession {
     for (const l of this.listeners) l();
   }
 
+  /** "Voor"-weergave: de foto zonder aanpassingslagen (alleen op het scherm). */
+  beforeView = false;
+
   get program() {
-    return compile(this.state, { maskView: this.maskViewLayer, selectionView: this.selectionView });
+    return compile(this.state, { maskView: this.maskViewLayer, selectionView: this.selectionView, before: this.beforeView });
   }
 
   /**

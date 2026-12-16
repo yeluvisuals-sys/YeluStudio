@@ -164,6 +164,40 @@ ok((await win.locator('.adjust-props dd').first().textContent()) === 'omkeren', 
 await ev(() => window.__yelu.run('layer.delete'));
 await settle();
 
+// ---------- voor/na, clipping en histogram ----------
+const withC = await compositePixel(win, ...probe);
+await win.locator('.canvas-host').click({ position: { x: 5, y: 5 } }).catch(() => {});
+await ev(() => window.__yelu.setUi({ tool: 'hand' }));
+await win.locator('.canvas-host').hover();
+await win.keyboard.press('\\');
+await settle();
+ok(Math.abs(lum(await compositePixel(win, ...probe)) - lum(base)) < 0.004, '\\ toont "voor": de foto zonder aanpassingslagen');
+ok(await win.locator('.view-badges').isVisible(), 'een label op het canvas zegt dat je "voor" ziet');
+await win.keyboard.press('\\');
+await settle();
+ok(Math.abs(lum(await compositePixel(win, ...probe)) - lum(withC)) < 0.004, 'nogmaals \\: terug naar "na"');
+await win.keyboard.press('j');
+await settle();
+ok(await ev(() => window.__yelu.ui().clipWarn), 'J zet de clippingwaarschuwing aan');
+await shot(win, 'adjust-04-clipping');
+await win.keyboard.press('j');
+await win.locator('.dv-default-tab:has-text("Histogram"), .dv-tab:has-text("Histogram")').first().click();
+await win.waitForFunction(() => /\d/.test(document.querySelector('.histo-stats')?.textContent ?? ''), null, { timeout: 30000 });
+const stats = await win.locator('.histo-stats').textContent();
+ok(/Uitgebeten: [\d<]/.test(stats), `histogrampaneel toont de clipping (${stats.trim()})`);
+// zwartpunt hoog: veel dichtgelopen schaduwen
+await ev(() => window.__yelu.run('adjust.levels'));
+await ev(() => { const d = window.__yelu.activeDoc(); const l = d.activeLayer; d.setAdjust(l.id, { ...l.adjust, levels: { ...l.adjust.levels, rgb: { ...l.adjust.levels.rgb, inBlack: 0.6 } } }, null); });
+await win.locator('.dv-default-tab:has-text("Histogram"), .dv-tab:has-text("Histogram")').first().click();
+await win.waitForFunction((prev) => (document.querySelector('.histo-stats')?.textContent ?? '') !== prev && !/bijwerken/.test(document.querySelector('.histo-stats')?.textContent ?? ''), stats, { timeout: 30000 });
+await win.waitForTimeout(800);
+const stats2 = await win.locator('.histo-stats').textContent();
+const low = Number(/Dichtgelopen: ([\d,]+)/.exec(stats2)?.[1]?.replace(',', '.') ?? 0);
+ok(low > 5, `histogram werkt live bij: zwartpunt omhoog geeft ${low} % dichtgelopen`);
+await shot(win, 'adjust-05-histogram');
+await ev(() => window.__yelu.run('layer.delete'));
+await settle();
+
 // ---------- bewaren en heropenen ----------
 const withCurve = await compositePixel(win, ...probe);
 const proj = path.join(os.tmpdir(), `yelu-adj-${process.pid}.yelu`);

@@ -95,6 +95,8 @@ interface UiState {
   fg: string; // sRGB hex
   bg: string;
   showRulers: boolean;
+  /** clippingwaarschuwing op het canvas */
+  clipWarn: boolean;
   showGuides: boolean;
   lockGuides: boolean;
   prefs: Prefs;
@@ -133,6 +135,7 @@ export const useUi = create<UiState>(() => ({
   fg: '#000000',
   bg: '#ffffff',
   showRulers: true,
+  clipWarn: false,
   showGuides: true,
   lockGuides: false,
   prefs: DEFAULT_PREFS,

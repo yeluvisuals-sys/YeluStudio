@@ -1,6 +1,6 @@
 // Menubalk (eigen ontwerp, in de titelbalk van het venster).
 import { useEffect, useRef, useState } from 'react';
-import { useUi } from '../app/store';
+import { useUi, activeDoc } from '../app/store';
 import { run, openFiles } from '../app/actions';
 import { ACTION_BY_ID, prettyChord } from '../../core/keymap';
 import { Icon, Logo } from './icons';
@@ -61,6 +61,8 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
     en: 'View',
     items: [
       { id: 'view.zoomIn' }, { id: 'view.zoomOut' }, { id: 'view.fit' }, { id: 'view.actual' }, { id: 'view.resetRotation' }, 'sep',
+      { id: 'view.clipping', check: () => useUi.getState().clipWarn },
+      { id: 'view.before', check: () => !!activeDoc()?.beforeView }, 'sep',
       { id: 'view.rulers', check: () => useUi.getState().showRulers },
       { id: 'view.guides', check: () => useUi.getState().showGuides },
       { id: 'view.lockGuides', check: () => useUi.getState().lockGuides },

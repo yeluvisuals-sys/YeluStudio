@@ -69,6 +69,8 @@ export const ACTIONS: ActionDef[] = [
   { id: 'view.fit', nl: 'Passend in venster', en: 'Fit on Screen', group: 'Weergave', keys: ['Ctrl+0'] },
   { id: 'view.actual', nl: '100 % (ware grootte)', en: 'Actual Pixels', group: 'Weergave', keys: ['Ctrl+1'] },
   { id: 'view.resetRotation', nl: 'Rotatie herstellen', en: 'Reset Rotation', group: 'Weergave', keys: ['Escape'] },
+  { id: 'view.clipping', nl: 'Clippingwaarschuwing', en: 'Clipping Warning', group: 'Weergave', keys: ['J'] },
+  { id: 'view.before', nl: 'Voor/na (zonder aanpassingslagen)', en: 'Before/After', group: 'Weergave', keys: ['\\'] },
   { id: 'view.rulers', nl: 'Linialen tonen/verbergen', en: 'Show/Hide Rulers', group: 'Weergave', keys: ['Ctrl+R'] },
   { id: 'view.guides', nl: 'Hulplijnen tonen/verbergen', en: 'Show/Hide Guides', group: 'Weergave', keys: ['Ctrl+;'] },
   { id: 'view.lockGuides', nl: 'Hulplijnen vergrendelen', en: 'Lock Guides', group: 'Weergave', keys: ['Ctrl+Alt+;'] },

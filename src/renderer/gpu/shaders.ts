@@ -177,7 +177,7 @@ export const DISPLAY_WGSL = /* wgsl */ `
 struct V {
   m0: vec4f, m1: vec4f,          // documentpixels -> clipruimte (2x3 affiene matrix)
   conv0: vec4f, conv1: vec4f, conv2: vec4f, // lineaire werkruimte -> lineaire uitvoerruimte
-  inTrc: vec4f,                  // x = soort (0 sRGB, 1 gamma, 2 ROMM), y = gamma
+  inTrc: vec4f,                  // x = soort (0 sRGB, 1 gamma, 2 ROMM), y = gamma, z = 1: clipping tonen
   outTrc: vec4f,
   checker: vec4f,                // x = grootte in schermpixels, y = licht, z = donker, w = 1 = geen dambord
 };
@@ -214,7 +214,12 @@ fn encodeTrc(k: vec4f, x: f32) -> f32 {
   let c = textureSample(tex, samp, i.uv);
   let lin = vec3f(decodeTrc(v.inTrc, c.r), decodeTrc(v.inTrc, c.g), decodeTrc(v.inTrc, c.b));
   let o = vec3f(dot(v.conv0.xyz, lin), dot(v.conv1.xyz, lin), dot(v.conv2.xyz, lin));
-  let enc = clamp(vec3f(encodeTrc(v.outTrc, o.r), encodeTrc(v.outTrc, o.g), encodeTrc(v.outTrc, o.b)), vec3f(0.0), vec3f(1.0));
+  var enc = clamp(vec3f(encodeTrc(v.outTrc, o.r), encodeTrc(v.outTrc, o.g), encodeTrc(v.outTrc, o.b)), vec3f(0.0), vec3f(1.0));
+  if (v.inTrc.z > 0.5 && c.a > 0.5) {
+    // clippingwaarschuwing: uitgebeten hooglichten rood, dichtgelopen schaduwen blauw
+    if (max(c.r, max(c.g, c.b)) >= 0.998) { enc = vec3f(1.0, 0.12, 0.12); }
+    else if (min(c.r, min(c.g, c.b)) <= 0.002) { enc = vec3f(0.15, 0.4, 1.0); }
+  }
   var bg = v.checker.y;
   if (v.checker.w < 0.5) {
     let cell = vec2i(floor(i.pos.xy / v.checker.x));

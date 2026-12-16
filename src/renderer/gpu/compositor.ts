@@ -96,9 +96,16 @@ function hasBase(layers: Layer[], i: number) {
 }
 
 const progCache = new WeakMap<object, Program & { space: SpaceId }>();
-export function compile(state: DocState, opts: { maskView?: string | null; solo?: string | null; selectionView?: boolean } = {}): Program {
+const progCacheBefore = new WeakMap<object, Program & { space: SpaceId }>();
+/** Lagen zonder aanpassingslagen: de "voor"-weergave. */
+function withoutAdjust(ls: Layer[]): Layer[] {
+  return ls.filter((l) => l.kind !== 'adjust').map((l) => (l.kind === 'group' ? { ...l, children: withoutAdjust(l.children) } : l));
+}
+
+export function compile(state: DocState, opts: { maskView?: string | null; solo?: string | null; selectionView?: boolean; before?: boolean } = {}): Program {
   const key = opts.maskView || opts.solo || opts.selectionView ? null : state.layers;
-  const cached = key && progCache.get(key);
+  const cache = opts.before ? progCacheBefore : progCache;
+  const cached = key && cache.get(key);
   if (cached && cached.space === state.space) return cached;
   emitSpace = state.space;
   const ops: Op[] = [];
@@ -131,9 +138,9 @@ export function compile(state: DocState, opts: { maskView?: string | null; solo?
     };
     const l = find(state.layers);
     if (l) emitLayer({ ...l, visible: true } as Layer, ops, { mode: 0, opacity: 1, noMask: true });
-  } else emitList(state.layers, ops);
+  } else emitList(opts.before ? withoutAdjust(state.layers) : state.layers, ops);
   const p = { ops, space: state.space };
-  if (key) progCache.set(key, p);
+  if (key) cache.set(key, p);
   return p;
 }
 
@@ -194,6 +201,8 @@ export interface DisplayTarget {
   width: number;
   height: number;
   dpr: number;
+  /** clippingwaarschuwing tonen */
+  clip?: boolean;
 }
 
 export class Compositor {
@@ -476,13 +485,13 @@ export class Compositor {
     }
   }
 
-  private displayUniforms(space: SpaceId, out: SpaceId, m: number[], checkerPx: number, f32: Float32Array) {
+  private displayUniforms(space: SpaceId, out: SpaceId, m: number[], checkerPx: number, f32: Float32Array, clip = false) {
     f32.set([m[0], m[1], m[2], 0, m[3], m[4], m[5], 0], 0);
     const c = linearMatrix(space, out);
     f32.set([c[0], c[1], c[2], 0, c[3], c[4], c[5], 0, c[6], c[7], c[8], 0], 8);
     const ti = trcCode(SPACES[space].trc);
     const to = trcCode(SPACES[out].trc);
-    f32.set([ti[0], ti[1], 0, 0, to[0], to[1], 0, 0], 20);
+    f32.set([ti[0], ti[1], clip ? 1 : 0, 0, to[0], to[1], 0, 0], 20);
     f32.set([checkerPx, 0.8, 0.62, 0], 28);
   }
 
@@ -541,7 +550,7 @@ export class Compositor {
     const by = -(2 / height) * z * c;
     const cyv = 1 - (2 / height) * (height / 2 - z * (view.cx * s + view.cy * c));
     const vu = this.ring.alloc();
-    this.displayUniforms(state.space, 'displayp3', [ax, bx, cxv, ay, by, cyv], 8 * dpr, vu.f32);
+    this.displayUniforms(state.space, 'displayp3', [ax, bx, cxv, ay, by, cyv], 8 * dpr, vu.f32, !!t.clip);
     const sampler = view.zoom * dpr >= 1.5 ? this.gpu.nearestSampler : this.gpu.linearSampler;
     const g0 = d.createBindGroup({
       layout: pipe.getBindGroupLayout(0),
@@ -661,7 +670,7 @@ export class Compositor {
   }
 
   /** Een kleine sRGB-afbeelding (miniatuur) van een programma, met dambord. */
-  async thumbnail(state: DocState, p: Program, maxSize: number, cacheTag: string): Promise<ImageData | null> {
+  async thumbnail(state: DocState, p: Program, maxSize: number, cacheTag: string, outSpace: SpaceId = 'srgb'): Promise<ImageData | null> {
     const scale = Math.min(maxSize / state.width, maxSize / state.height, 1);
     const w = Math.max(1, Math.round(state.width * scale));
     const h = Math.max(1, Math.round(state.height * scale));
@@ -689,7 +698,7 @@ export class Compositor {
     const pipe = this.gpu.displayPipeline('rgba8unorm');
     const vu = this.ring.alloc();
     // document -> clipruimte voor een rechte, passende weergave
-    this.displayUniforms(state.space, 'srgb', [(2 / w) * scale, 0, -1, 0, -(2 / h) * scale, 1], 4, vu.f32);
+    this.displayUniforms(state.space, outSpace, [(2 / w) * scale, 0, -1, 0, -(2 / h) * scale, 1], 4, vu.f32);
     const g0 = d.createBindGroup({
       layout: pipe.getBindGroupLayout(0),
       entries: [

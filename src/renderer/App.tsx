@@ -21,20 +21,23 @@ import { LayersPanel } from './panels/LayersPanel';
 import { PropertiesPanel } from './panels/PropertiesPanel';
 import { HistoryPanel } from './panels/HistoryPanel';
 import { PathsPanel } from './panels/PathsPanel';
+import { HistogramPanel } from './panels/HistogramPanel';
 
 const PANELS: Record<string, React.FunctionComponent<IDockviewPanelProps>> = {
   layers: () => <LayersPanel />,
   properties: () => <PropertiesPanel />,
   history: () => <HistoryPanel />,
   paths: () => <PathsPanel />,
+  histogram: () => <HistogramPanel />,
 };
-const TITLES: Record<string, string> = { layers: 'Lagen', properties: 'Eigenschappen', history: 'Geschiedenis', paths: 'Paden' };
+const TITLES: Record<string, string> = { layers: 'Lagen', properties: 'Eigenschappen', history: 'Geschiedenis', paths: 'Paden', histogram: 'Histogram' };
 const LAYOUT_KEY = 'yelu.layout.v1';
 
 function defaultLayout(api: DockviewApi) {
   api.clear();
   api.addPanel({ id: 'properties', component: 'properties', title: TITLES.properties });
   api.addPanel({ id: 'history', component: 'history', title: TITLES.history, position: { referencePanel: 'properties', direction: 'within' } });
+  api.addPanel({ id: 'histogram', component: 'histogram', title: TITLES.histogram, position: { referencePanel: 'properties', direction: 'within' } });
   api.addPanel({ id: 'layers', component: 'layers', title: TITLES.layers, position: { referencePanel: 'properties', direction: 'below' } });
   api.addPanel({ id: 'paths', component: 'paths', title: TITLES.paths, position: { referencePanel: 'layers', direction: 'within' } });
   api.getPanel('layers')?.api.setActive();
@@ -58,7 +61,8 @@ function RightDock() {
     for (const id of Object.keys(PANELS))
       if (!e.api.getPanel(id)) {
         // nieuw paneel na een update: naast Lagen zetten als dat er is
-        const nextTo = e.api.getPanel('layers') ? { referencePanel: 'layers', direction: 'within' as const } : undefined;
+        const ref = id === 'histogram' && e.api.getPanel('properties') ? 'properties' : 'layers';
+        const nextTo = e.api.getPanel(ref) ? { referencePanel: ref, direction: 'within' as const } : undefined;
         e.api.addPanel({ id, component: id, title: TITLES[id], position: nextTo });
         e.api.getPanel('layers')?.api.setActive();
       }
