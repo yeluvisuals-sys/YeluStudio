@@ -31,7 +31,7 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
   {
     nl: 'Afbeelding',
     en: 'Image',
-    items: [{ id: 'image.convert' }],
+    items: [{ id: 'image.convert' }, 'sep', { id: 'image.geometry' }],
   },
   {
     nl: 'Laag',

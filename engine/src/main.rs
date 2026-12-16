@@ -5,6 +5,10 @@
 //! Pixels worden uitgewisseld als RGBA half float (f16), little-endian, niet-voorvermenigvuldigd.
 
 mod codecs;
+mod geom;
+
+/// De foto die nu in het venster Lens en perspectief open staat.
+static GEO: std::sync::Mutex<Option<std::sync::Arc<geom::GeoBase>>> = std::sync::Mutex::new(None);
 mod color;
 mod ops;
 mod raw;
@@ -140,8 +144,35 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             let settings: raw::Settings = serde_json::from_value(cmd["settings"].clone()).unwrap_or_default();
             let max_long = cmd["maxLong"].as_u64().map(|v| v.max(64) as usize);
             let base = raw::load(Path::new(path))?;
-            let (w, h, px) = raw::render(&base, &settings, space, max_long, &|| false)?;
-            Ok((json!({"ok": true, "w": w, "h": h}), pixels_to_f16(&px)))
+            let (w, h, px, plan) = raw::render(&base, &settings, space, max_long, &|| false)?;
+            Ok((json!({"ok": true, "w": w, "h": h, "geometry": plan.summary()}), pixels_to_f16(&px)))
+        }
+        "geom_load" => {
+            let w = cmd["w"].as_u64().ok_or_else(|| anyhow!("breedte ontbreekt"))? as usize;
+            let h = cmd["h"].as_u64().ok_or_else(|| anyhow!("hoogte ontbreekt"))? as usize;
+            let px = f16_to_pixels(&payload)?;
+            if px.len() != w * h {
+                return Err(anyhow!("pixelgegevens passen niet bij {w} x {h}"));
+            }
+            let focal35 = cmd["path"].as_str().and_then(|p| std::fs::read(p).ok()).and_then(|b| raw::focal35(&b));
+            let base = geom::GeoBase::new(px, w, h, geom::LensInfo { distortion: None, focal35 });
+            if let Ok(mut slot) = GEO.lock() {
+                *slot = Some(std::sync::Arc::new(base));
+            }
+            Ok((json!({"ok": true, "focal35": focal35}), vec![]))
+        }
+        "geom_render" => {
+            let g: geom::Geometry = serde_json::from_value(cmd["geometry"].clone()).unwrap_or_default();
+            let max_long = cmd["maxLong"].as_u64().map(|v| v.max(64) as usize);
+            let base = GEO.lock().ok().and_then(|s| s.clone()).ok_or_else(|| anyhow!("geen foto geladen om recht te zetten"))?;
+            let (w, h, px, plan) = base.render(&g, max_long, &|| false).ok_or_else(|| anyhow!("geannuleerd"))?;
+            Ok((json!({"ok": true, "w": w, "h": h, "geometry": plan.summary()}), pixels_to_f16(&px)))
+        }
+        "geom_unload" => {
+            if let Ok(mut slot) = GEO.lock() {
+                *slot = None;
+            }
+            Ok((json!({"ok": true}), vec![]))
         }
         "encode" => {
             let opts: codecs::EncodeOptions = serde_json::from_value(cmd["options"].clone())?;

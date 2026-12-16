@@ -979,6 +979,7 @@ dependencies = [
  "anyhow",
  "craft-color-transform",
  "craft-develop",
+ "craft-metadata",
  "craft-raw",
  "half",
  "image",

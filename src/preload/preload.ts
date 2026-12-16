@@ -30,6 +30,9 @@ const api: YeluApi = {
   rawOpen: invoke('rawOpen') as YeluApi['rawOpen'],
   rawRender: invoke('rawRender') as YeluApi['rawRender'],
   sessionSourcePath: invoke('sessionSourcePath') as YeluApi['sessionSourcePath'],
+  geomLoad: invoke('geomLoad') as YeluApi['geomLoad'],
+  geomRender: invoke('geomRender') as YeluApi['geomRender'],
+  geomUnload: invoke('geomUnload') as YeluApi['geomUnload'],
   getPrefs: invoke('getPrefs') as YeluApi['getPrefs'],
   setPrefs: invoke('setPrefs') as YeluApi['setPrefs'],
   onCloseRequest: (cb) => {

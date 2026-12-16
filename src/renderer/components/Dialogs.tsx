@@ -1,4 +1,5 @@
 // Dialoogvensters, meldingen en de voortgangsbalk met annuleerknop.
+import { GeometryDialog } from './GeometryDialog';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useUi, setUi, ui, activeDoc, toast, runTask } from '../app/store';
 import { addDoc, exportDoc, newDocument, spaceName } from '../app/actions';
@@ -531,6 +532,7 @@ export function Dialogs() {
       {d === 'prefs' && <PrefsDialog />}
       {d === 'about' && <AboutDialog />}
       {d === 'raw' && <RawDialog />}
+      {d === 'geometry' && <GeometryDialog />}
       <SelectionDialogs />
       <Confirm />
       <TaskOverlay />

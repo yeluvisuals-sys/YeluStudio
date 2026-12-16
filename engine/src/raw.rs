@@ -20,6 +20,7 @@ use craft_raw::{ColorData, Orientation};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+use crate::geom::{self, Geometry, LensInfo, Plan};
 use std::sync::{Arc, Mutex};
 
 /// Sensorwaarde waarboven een kanaal als overbelicht geldt (genormaliseerd).
@@ -40,6 +41,10 @@ pub struct RawInfo {
     pub generic_color: bool,
     /// Aantal pixels met een overbelicht kanaal dat is gereconstrueerd.
     pub reconstructed: usize,
+    /// Het bestand bevat een lensprofiel (vervormingstabel) dat YeluStudio kan toepassen.
+    pub lens_profile: bool,
+    /// Brandpuntsafstand omgerekend naar kleinbeeld, als die bekend is.
+    pub focal35: Option<f32>,
 }
 
 pub struct RawBase {
@@ -52,6 +57,10 @@ pub struct RawBase {
     as_shot: Xy,
     /// De laatst gemaakte verkleinde kopie (lange zijde, pixels, breedte, hoogte).
     proxy: Mutex<Option<Proxy>>,
+    /// Wat de camera over de lens vastlegde.
+    lens: LensInfo,
+    /// Vaste kleine kopie voor de lijnzoeker, zodat voorvertoning en eindresultaat hetzelfde rechtzetten.
+    detect: Mutex<Option<Proxy>>,
 }
 
 type Proxy = Arc<(usize, Vec<[f32; 3]>, usize, usize)>;
@@ -99,6 +108,8 @@ pub struct Settings {
     pub sharpen_masking: f32,
     pub noise_luminance: f32,
     pub noise_color: f32,
+    /// Lens en perspectief.
+    pub geometry: Geometry,
 }
 
 static CACHE: Mutex<Option<(String, Arc<RawBase>)>> = Mutex::new(None);
@@ -157,6 +168,7 @@ fn decode(bytes: &[u8]) -> Result<RawBase> {
     });
     let (px, w, h) = orient(px, w, h, raw.orientation);
     let (temp, tint) = xy_to_temp_tint(as_shot);
+    let lens = LensInfo { distortion: sony_distortion(&raw), focal35: focal35(bytes) };
     Ok(RawBase {
         info: RawInfo {
             width: w,
@@ -167,6 +179,8 @@ fn decode(bytes: &[u8]) -> Result<RawBase> {
             as_shot_tint: tint.round(),
             generic_color: t.matrix_is_fallback,
             reconstructed,
+            lens_profile: lens.distortion.is_some(),
+            focal35: lens.focal35,
         },
         w,
         h,
@@ -174,7 +188,50 @@ fn decode(bytes: &[u8]) -> Result<RawBase> {
         color: raw.color.clone(),
         as_shot,
         proxy: Mutex::new(None),
+        lens,
+        detect: Mutex::new(None),
     })
+}
+
+/// De vervormingstabel van een Sony-bestand (16 punten, volledig 3:2-beeld), ook als de camera
+/// de correctie zelf uit had staan: de tabel beschrijft de lens, niet de instelling.
+fn sony_distortion(raw: &craft_raw::RawImage) -> Option<[i16; 16]> {
+    let s = raw.lens_metadata.sony.as_ref()?;
+    if !s.geometry.native_3_2 || s.geometry.linear_ycbcr {
+        return None;
+    }
+    let t = s.distortion.table.value?;
+    (t.iter().any(|v| *v != 0) && t.iter().all(|v| (-4096..=4096).contains(v))).then_some(t)
+}
+
+/// Kleinbeeld-brandpuntsafstand uit de EXIF-gegevens.
+pub fn focal35(bytes: &[u8]) -> Option<f32> {
+    let m = craft_metadata::extract(bytes);
+    m.focal_length_35mm.or(m.focal_length.map(|f| f * 1.5)).filter(|f| *f > 1.0).map(|f| f as f32)
+}
+
+/// Het lensplan voor deze instellingen; de lijnzoeker kijkt altijd naar dezelfde kleine kopie.
+fn geometry_plan(base: &RawBase, g: &Geometry) -> Plan {
+    let detect = |pl: &Plan| {
+        let d = {
+            let mut slot = base.detect.lock().ok();
+            match slot.as_mut().and_then(|s| s.clone()) {
+                Some(d) => d,
+                None => {
+                    let (px, w, h) = downscale(&base.px, base.w, base.h, 1800);
+                    let d = Arc::new((1800, px, w, h));
+                    if let Some(s) = slot.as_mut() {
+                        **s = Some(d.clone());
+                    }
+                    d
+                }
+            }
+        };
+        let luma = |p: &[f32; 3]| (0.2627 * p[0] + 0.678 * p[1] + 0.0593 * p[2]).max(0.0).powf(1.0 / 2.4).min(1.0);
+        let (l, dw, dh) = geom::detection_image(pl, &d.1, d.2, d.3, &luma);
+        geom::detect_segments(&l, dw, dh)
+    };
+    geom::plan(g, &base.lens, base.w, base.h, &detect)
 }
 
 fn mat(m: &[[f32; 3]; 3], c: [f32; 3]) -> [f32; 3] {
@@ -259,26 +316,26 @@ fn into_gamut(c: [f32; 3], y: f32) -> [f32; 3] {
 }
 
 /// Een verkleinde kopie (gemiddelde van blokken) voor een snelle voorvertoning.
-fn downscale(px: &[[f32; 3]], w: usize, h: usize, max_long: usize) -> (Vec<[f32; 3]>, usize, usize) {
+pub fn downscale<const C: usize>(px: &[[f32; C]], w: usize, h: usize, max_long: usize) -> (Vec<[f32; C]>, usize, usize) {
     let k = w.max(h).div_ceil(max_long.max(1)).max(1);
     if k == 1 {
         return (px.to_vec(), w, h);
     }
     let (nw, nh) = (w / k, h / k);
-    let mut out = vec![[0f32; 3]; nw * nh];
+    let mut out = vec![[0f32; C]; nw * nh];
     out.par_chunks_mut(nw).enumerate().for_each(|(y, row)| {
         for (x, p) in row.iter_mut().enumerate() {
-            let mut s = [0f32; 3];
+            let mut s = [0f32; C];
             for dy in 0..k {
                 let base = (y * k + dy) * w + x * k;
                 for q in &px[base..base + k] {
-                    s[0] += q[0];
-                    s[1] += q[1];
-                    s[2] += q[2];
+                    for c in 0..C {
+                        s[c] += q[c];
+                    }
                 }
             }
             let n = (k * k) as f32;
-            *p = [s[0] / n, s[1] / n, s[2] / n];
+            *p = s.map(|v| v / n);
         }
     });
     (out, nw, nh)
@@ -286,7 +343,7 @@ fn downscale(px: &[[f32; 3]], w: usize, h: usize, max_long: usize) -> (Vec<[f32;
 
 /// Ontwikkelt het basisbeeld met `s` naar `space`. `max_long` maakt een kleinere voorvertoning.
 /// Geeft breedte, hoogte en RGBA-pixels (gecodeerd in de werkruimte, zoals de rest van de app).
-pub fn render(base: &RawBase, s: &Settings, space: Space, max_long: Option<usize>, stop: &dyn Fn() -> bool) -> Result<(usize, usize, Vec<[f32; 4]>)> {
+pub fn render(base: &RawBase, s: &Settings, space: Space, max_long: Option<usize>, stop: &dyn Fn() -> bool) -> Result<(usize, usize, Vec<[f32; 4]>, Plan)> {
     let proxy = match max_long {
         Some(m) if base.w.max(base.h) > m => Some(base.proxy(m)),
         _ => None,
@@ -296,6 +353,10 @@ pub fn render(base: &RawBase, s: &Settings, space: Space, max_long: Option<usize
         None => (&base.px, base.w, base.h),
     };
     let pixel_scale = w as f32 / base.w as f32;
+    // 0. Lens en perspectief, in lineair licht en vóór het verscherpen.
+    let plan = geometry_plan(base, &s.geometry);
+    let warped = if plan.is_identity() { None } else { Some(geom::apply(&plan, src, w, h, stop).ok_or_else(|| anyhow!("geannuleerd"))?) };
+    let src: &[[f32; 3]] = warped.as_ref().map_or(src, |w| &w.0);
 
     // 1. Witbalans: het hele kleurmodel van de camera opnieuw uitrekenen voor het nieuwe wit.
     let wbm = if s.temperature > 0.0 {
@@ -356,7 +417,10 @@ pub fn render(base: &RawBase, s: &Settings, space: Space, max_long: Option<usize
     if !camera_raw::develop_until(&mut out, w, h, &p, &inputs, false, stop) {
         return Err(anyhow!("geannuleerd"));
     }
-    Ok((w, h, out))
+    if let Some((_, alpha)) = &warped {
+        out.par_iter_mut().zip(alpha.par_iter()).for_each(|(p, a)| p[3] = *a);
+    }
+    Ok((w, h, out, plan))
 }
 
 #[cfg(test)]
@@ -424,7 +488,7 @@ pub mod tests {
     fn grijs_blijft_grijs_bij_opnamewitbalans() {
         let dng = synthetic_dng(64, 48, gray_scene);
         let base = decode(&dng).expect("decode");
-        let (w, h, px) = render(&base, &Settings::default(), Space::Srgb, None, &|| false).expect("render");
+        let (w, h, px, _) = render(&base, &Settings::default(), Space::Srgb, None, &|| false).expect("render");
         assert_eq!((w, h), (64, 48));
         let p = px[24 * w + 32];
         assert!((p[0] - p[1]).abs() < 0.02 && (p[2] - p[1]).abs() < 0.02, "{p:?}");
@@ -437,7 +501,7 @@ pub mod tests {
         let dng = synthetic_dng(64, 48, gray_scene);
         let base = decode(&dng).expect("decode");
         let at = |s: &Settings| {
-            let (w, _, px) = render(&base, s, Space::Srgb, None, &|| false).expect("render");
+            let (w, _, px, _) = render(&base, s, Space::Srgb, None, &|| false).expect("render");
             px[24 * w + 20]
         };
         let normal = at(&Settings::default());
@@ -453,9 +517,9 @@ pub mod tests {
     fn voorvertoning_is_kleiner_en_lijkt_op_het_geheel() {
         let dng = synthetic_dng(256, 128, gray_scene);
         let base = decode(&dng).expect("decode");
-        let (w, h, small) = render(&base, &Settings::default(), Space::Srgb, Some(64), &|| false).expect("render");
+        let (w, h, small, _) = render(&base, &Settings::default(), Space::Srgb, Some(64), &|| false).expect("render");
         assert_eq!((w, h), (64, 32));
-        let (fw, _, full) = render(&base, &Settings::default(), Space::Srgb, None, &|| false).expect("render");
+        let (fw, _, full, _) = render(&base, &Settings::default(), Space::Srgb, None, &|| false).expect("render");
         let a = small[16 * w + 32][1];
         let b = full[64 * fw + 128][1];
         assert!((a - b).abs() < 0.03, "{a} {b}");
@@ -540,7 +604,20 @@ mod echte_bestanden {
                 }
             };
             let read = t.elapsed();
-            let (w, h, px) = render(&base, &Settings::default(), Space::Srgb, Some(max), &|| false).expect("render");
+            let settings: Settings = std::env::var("YELU_RAW_SETTINGS").ok().and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+            let (w, h, px, plan) = render(&base, &settings, Space::Srgb, Some(max), &|| false).expect("render");
+            // hoe recht staan de verticale lijnen? (gewogen gemiddelde afwijking van lange lijnen)
+            let lum: Vec<f32> = px.iter().map(|q| 0.2126 * q[0] + 0.7152 * q[1] + 0.0722 * q[2]).collect();
+            let segs = crate::geom::detect_segments(&lum, w, h);
+            let (mut sw, mut sd) = (0.0, 0.0);
+            for sg in segs.iter().filter(|sg| sg.len > 0.08) {
+                let dev = (sg.b[0] - sg.a[0]).abs().atan2((sg.b[1] - sg.a[1]).abs()).to_degrees();
+                if dev < 20.0 {
+                    sw += sg.len;
+                    sd += sg.len * dev;
+                }
+            }
+            println!("  verticalen: gemiddeld {:.2}° afwijking ({:.1} lijnlengte); {}", sd / sw.max(1e-9), sw, plan.report.message);
             let bytes: Vec<u8> = px.iter().flat_map(|q| [q[0], q[1], q[2]].map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8)).collect();
             let name = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
             image::save_buffer(format!("{out}/{name}.jpg"), &bytes, w as u32, h as u32, image::ColorType::Rgb8).expect("jpeg");

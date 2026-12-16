@@ -57,7 +57,7 @@ export interface Task {
   cancel: (() => void) | null;
 }
 
-export type DialogId = null | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange' | 'freqSep' | 'makePath' | 'raw';
+export type DialogId = null | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange' | 'freqSep' | 'makePath' | 'raw' | 'geometry';
 
 export interface ConfirmRequest {
   title: string;

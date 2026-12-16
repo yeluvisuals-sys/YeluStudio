@@ -212,7 +212,18 @@ if (process.argv.includes('--self-test')) {
   });
   handle('rawRender', async (p: string, settings: RawSettings, space: SpaceId, maxLong: number | null) => {
     const { head, payload } = await engine.request({ op: 'raw_render', path: p, settings, space, maxLong });
-    return { w: head.w, h: head.h, pixels: toArrayBuffer(payload) };
+    return { w: head.w, h: head.h, pixels: toArrayBuffer(payload), geometry: head.geometry };
+  });
+  handle('geomLoad', async (w: number, h: number, sourcePath: string | null, pixels: ArrayBuffer) => {
+    const { head } = await engine.request({ op: 'geom_load', w, h, path: sourcePath }, Buffer.from(pixels));
+    return { focal35: head.focal35 ?? null };
+  });
+  handle('geomRender', async (geometry: unknown, maxLong: number | null) => {
+    const { head, payload } = await engine.request({ op: 'geom_render', geometry, maxLong });
+    return { w: head.w, h: head.h, pixels: toArrayBuffer(payload), geometry: head.geometry };
+  });
+  handle('geomUnload', async () => {
+    await engine.request({ op: 'geom_unload' });
   });
   handle('sessionSourcePath', (id: string) => sessions.sourcePath(id));
   handle('convertPixels', async (from: string, to: string, pixels: ArrayBuffer) => {

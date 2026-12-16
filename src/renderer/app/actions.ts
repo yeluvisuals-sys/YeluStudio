@@ -218,6 +218,12 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   'layer.selectUp': requireDoc((d) => d.selectNeighbour(-1)),
   'layer.selectDown': requireDoc((d) => d.selectNeighbour(1)),
   'image.convert': requireDoc(() => setUi({ dialog: 'convert' })),
+  'image.geometry': requireDoc((d) => {
+    const l = d.activeLayer;
+    if (l?.kind === 'pixel' && l.raw) return setUi({ dialog: 'raw', rawJob: { mode: 'edit', docId: d.id, layerId: l.id } });
+    if (!l || l.kind !== 'pixel' || !Object.keys(l.tiles).length) return toast('Lens en perspectief werkt op een pixellaag met inhoud. Kies eerst zo\'n laag.', 'warning');
+    setUi({ dialog: 'geometry' });
+  }),
   'view.zoomIn': () => zoomStep(1),
   'view.zoomOut': () => zoomStep(-1),
   'view.fit': requireDoc((d) => {

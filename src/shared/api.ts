@@ -77,6 +77,48 @@ export const RAW_EXT = ['arw', 'srf', 'sr2', 'dng', 'nef', 'nrw', 'cr2', 'cr3', 
 export const isRawPath = (p: string) => RAW_EXT.includes((p.split('.').pop() ?? '').toLowerCase());
 
 /** Instellingen van het RAW-ontwikkelvenster (zie engine/src/raw.rs). */
+/** Lens en perspectief (zie engine/src/geom.rs). */
+export interface GeometrySettings {
+  lensProfile: boolean;
+  distortion: number;
+  vignette: number;
+  vignetteMid: number;
+  upright: 'off' | 'auto' | 'vertical' | 'full' | 'guided';
+  /** hulplijnen (x1, y1, x2, y2), genormaliseerd: midden = 0, hoek op afstand 1 */
+  guides: [number, number, number, number][];
+  vertical: number;
+  horizontal: number;
+  rotate: number;
+  aspect: number;
+  scale: number;
+  autoCrop: boolean;
+}
+
+export const GEOMETRY_DEFAULTS: GeometrySettings = {
+  lensProfile: true,
+  distortion: 0,
+  vignette: 0,
+  vignetteMid: 50,
+  upright: 'off',
+  guides: [],
+  vertical: 0,
+  horizontal: 0,
+  rotate: 0,
+  aspect: 0,
+  scale: 100,
+  autoCrop: true,
+};
+
+/** Hoe de beeldmotor de geometrie toepaste: nodig om hulplijnen mee te tekenen. */
+export interface GeometrySummary {
+  /** 3x3, rij voor rij: lensgecorrigeerd punt -> resultaat (vóór zoom) */
+  h: number[];
+  zoom: number;
+  center: [number, number];
+  aspect: number;
+  report: { lines: number; applied: boolean; message: string };
+}
+
 export interface RawSettings {
   /** kelvin; 0 = zoals opgenomen */
   temperature: number;
@@ -98,6 +140,7 @@ export interface RawSettings {
   sharpenMasking: number;
   noiseLuminance: number;
   noiseColor: number;
+  geometry: GeometrySettings;
 }
 
 export const RAW_DEFAULTS: RawSettings = {
@@ -120,6 +163,7 @@ export const RAW_DEFAULTS: RawSettings = {
   sharpenMasking: 0,
   noiseLuminance: 0,
   noiseColor: 25,
+  geometry: GEOMETRY_DEFAULTS,
 };
 
 export interface RawInfo {
@@ -131,6 +175,9 @@ export interface RawInfo {
   asShotTint: number;
   genericColor: boolean;
   reconstructed: number;
+  /** het bestand heeft een lensprofiel (vervormingstabel) */
+  lensProfile: boolean;
+  focal35: number | null;
 }
 
 export interface RawRender {
@@ -138,6 +185,7 @@ export interface RawRender {
   h: number;
   /** RGBA half float, zoals OpenedImage */
   pixels: ArrayBuffer;
+  geometry?: GeometrySummary;
 }
 
 /** Bewerkingen die de beeldmotor op een gebied uitvoert (alleen deze zijn toegestaan). */
@@ -158,6 +206,10 @@ export interface YeluApi {
   rawRender(path: string, settings: RawSettings, space: SpaceId, maxLong: number | null): Promise<RawRender>;
   /** het originele bestand dat bij de sessie bewaard wordt (RAW opnieuw ontwikkelen) */
   sessionSourcePath(sessionId: string): Promise<string | null>;
+  /** Lens en perspectief voor een gewone foto: eerst de pixels laden, dan zo vaak renderen als nodig. */
+  geomLoad(w: number, h: number, sourcePath: string | null, pixels: ArrayBuffer): Promise<{ focal35: number | null }>;
+  geomRender(geometry: GeometrySettings, maxLong: number | null): Promise<RawRender>;
+  geomUnload(): Promise<void>;
   convertPixels(from: SpaceId, to: SpaceId, pixels: ArrayBuffer): Promise<ArrayBuffer>;
   /** Rekenwerk op pixels of maskers in de beeldmotor; gegevens in en uit als half float. */
   engineOp(op: EngineOp, params: Record<string, unknown>, payload: ArrayBuffer): Promise<ArrayBuffer>;

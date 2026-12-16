@@ -7,7 +7,8 @@ import { addDoc } from '../app/actions';
 import { DocSession } from '../doc/session';
 import { find } from '../../core/document';
 import { fromHalf } from '../../core/half';
-import { RAW_DEFAULTS, type RawInfo, type RawRender, type RawSettings } from '../../shared/api';
+import { RAW_DEFAULTS, type GeometrySettings, type GeometrySummary, type RawInfo, type RawRender, type RawSettings } from '../../shared/api';
+import { GeometryControls, GuideOverlay } from './GeometryPanel';
 import { Icon } from './icons';
 
 const api = () => window.yelu;
@@ -101,7 +102,7 @@ export function HistogramView({ h, height = 96 }: { h: Histogram | null; height?
 }
 
 interface SliderDef {
-  key: keyof RawSettings;
+  key: Exclude<keyof RawSettings, 'geometry'>;
   label: string;
   en: string;
   min: number;
@@ -199,6 +200,8 @@ export function RawDialog() {
   const [before, setBefore] = useState<ImageData | null>(null);
   const [showBefore, setShowBefore] = useState(false);
   const [clipping, setClipping] = useState(false);
+  const [grid, setGrid] = useState(false);
+  const [summary, setSummary] = useState<GeometrySummary | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -217,7 +220,7 @@ export function RawDialog() {
         const d = ui().docs.find((x) => x.id === job.docId);
         const f = d && find(d.state.layers, job.layerId);
         if (!d || !f || f.layer.kind !== 'pixel' || !f.layer.raw) return close();
-        start = { ...RAW_DEFAULTS, ...f.layer.raw.settings };
+        start = { ...RAW_DEFAULTS, ...f.layer.raw.settings, geometry: { ...RAW_DEFAULTS.geometry, ...f.layer.raw.settings.geometry } };
         p = await api().sessionSourcePath(d.id);
         if (!p) {
           toast('Het originele RAW-bestand is niet meer bij dit document bewaard.', 'error');
@@ -242,6 +245,7 @@ export function RawDialog() {
         const r = await api().rawRender(path, settings, 'srgb', PREVIEW_LONG);
         if (my !== seq.current) return;
         setImg(toImageData(r));
+        setSummary(r.geometry);
         setError(null);
       } catch (e: any) {
         if (my === seq.current) setError(e?.message ?? String(e));
@@ -302,6 +306,9 @@ export function RawDialog() {
       } else if (e.key.toLowerCase() === 'j' && !e.ctrlKey) {
         e.preventDefault();
         setClipping((v) => !v);
+      } else if (e.key.toLowerCase() === 'g' && !e.ctrlKey) {
+        e.preventDefault();
+        setGrid((v) => !v);
       }
     };
     window.addEventListener('keydown', key, true);
@@ -310,6 +317,7 @@ export function RawDialog() {
 
   if (!job) return null;
   const set = (patch: Partial<RawSettings>) => setSettings((s) => ({ ...s, ...patch }));
+  const setGeo = (patch: Partial<GeometrySettings>) => setSettings((s) => ({ ...s, geometry: { ...s.geometry, ...patch } }));
   const temp = settings.temperature || info?.asShotTemperature || 5500;
   const tint = settings.temperature ? settings.tint : (info?.asShotTint ?? 0);
   const preset =
@@ -354,7 +362,12 @@ export function RawDialog() {
         </header>
         <div className="raw-body">
           <div className="raw-preview">
-            {img ? <canvas ref={canvas} /> : <p className="hint">{info ? 'Voorvertoning wordt gemaakt…' : 'RAW-bestand wordt ingelezen…'}</p>}
+            {img ? (
+              <div className="preview-stack">
+                <canvas ref={canvas} />
+                {!showBefore && <GuideOverlay w={img.width} h={img.height} g={settings.geometry} summary={summary} grid={grid} onGuides={(guides) => setGeo({ guides })} />}
+              </div>
+            ) : <p className="hint">{info ? 'Voorvertoning wordt gemaakt…' : 'RAW-bestand wordt ingelezen…'}</p>}
             <div className="raw-badges">
               {showBefore && <span className="badge">Voor</span>}
               {busy && <span className="badge">Bezig…</span>}
@@ -415,6 +428,7 @@ export function RawDialog() {
                   ))}
                 </section>
               ))}
+              <GeometryControls g={settings.geometry} set={setGeo} lensProfile={info?.lensProfile ?? false} summary={summary} />
             </div>
             {job.mode === 'edit' && (
               <p className="hint">Opnieuw ontwikkelen vervangt de pixels van deze RAW-laag. Retoucheer daarom op een eigen laag erboven.</p>
@@ -428,6 +442,9 @@ export function RawDialog() {
           </button>
           <button type="button" className={clipping ? 'active' : ''} onClick={() => setClipping((v) => !v)} title="Clippingwaarschuwing (Clipping warning) — J">
             Clipping tonen
+          </button>
+          <button type="button" className={grid ? 'active' : ''} onClick={() => setGrid((v) => !v)} title="Raster om rechte lijnen te controleren (Grid) — G">
+            Raster
           </button>
           <span className="spacer" />
           <button type="button" onClick={() => setSettings(RAW_DEFAULTS)} title="Alle instellingen terugzetten (Reset)">
