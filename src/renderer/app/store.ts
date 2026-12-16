@@ -17,11 +17,27 @@ export interface GradientSettings {
   dither: boolean;
 }
 
+/** gereedschappen die met een penseelpunt werken, en waar hun penseelinstellingen staan */
+export const BRUSH_KEY = { brush: 'brush', eraser: 'eraser', clone: 'stamp', heal: 'stamp', dodge: 'toneBrush', burn: 'toneBrush' } as const;
+export type BrushTool = keyof typeof BRUSH_KEY;
+export const isBrushTool = (t: string): t is BrushTool => t in BRUSH_KEY;
+
+export interface CloneSettings {
+  /** uitgelijnd: de afstand tussen bron en penseel blijft gelijk over streken heen */
+  aligned: boolean;
+  allLayers: boolean;
+}
+
+export interface ToneSettings {
+  range: 0 | 1 | 2; // schaduwen, middentonen, hooglichten
+  exposure: number; // 0..1
+}
+
 export interface BucketSettings extends WandSettings {
   opacity: number; // 0..1
 }
 
-export type ToolId = 'marquee' | 'ellipse' | 'lasso' | 'polylasso' | 'wand' | 'gradient' | 'bucket' | 'brush' | 'eraser' | 'eyedropper' | 'hand' | 'zoom' | 'rotate';
+export type ToolId = 'marquee' | 'ellipse' | 'lasso' | 'polylasso' | 'wand' | 'gradient' | 'bucket' | 'clone' | 'heal' | 'dodge' | 'burn' | 'brush' | 'eraser' | 'eyedropper' | 'hand' | 'zoom' | 'rotate';
 
 export interface SelectSettings {
   mode: SelectMode;
@@ -59,6 +75,12 @@ interface UiState {
   tool: ToolId;
   brush: BrushSettings;
   eraser: BrushSettings;
+  stamp: BrushSettings;
+  toneBrush: BrushSettings;
+  clone: CloneSettings;
+  /** bronpunt van kloonstempel/retoucheerpenseel (Alt+klik), per document */
+  cloneSrc: { docId: string; point: [number, number]; offset: [number, number] | null } | null;
+  tone: ToneSettings;
   select: SelectSettings;
   wand: WandSettings;
   gradient: GradientSettings;
@@ -93,6 +115,11 @@ export const useUi = create<UiState>(() => ({
   tool: 'brush',
   brush: { size: 60, hardness: 0.8, opacity: 1, flow: 1, spacing: 0.1, smoothing: 0.1 },
   eraser: { size: 80, hardness: 0.8, opacity: 1, flow: 1, spacing: 0.1, smoothing: 0.1 },
+  stamp: { size: 60, hardness: 0.7, opacity: 1, flow: 1, spacing: 0.1, smoothing: 0 },
+  toneBrush: { size: 150, hardness: 0, opacity: 1, flow: 1, spacing: 0.1, smoothing: 0 },
+  clone: { aligned: true, allLayers: false },
+  cloneSrc: null,
+  tone: { range: 1, exposure: 0.3 },
   select: { mode: 'replace', antiAlias: true },
   wand: { tolerance: 32, contiguous: true, antiAlias: true, allLayers: false },
   gradient: { type: 'linear', colors: 'fgbg', reverse: false, opacity: 1, dither: true },

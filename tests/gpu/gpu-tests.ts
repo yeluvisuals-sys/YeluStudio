@@ -7,6 +7,7 @@ import { Stroke, invertMaskTiles } from '../../src/renderer/gpu/brush';
 import { BLEND_MODES, composite, type BlendMode } from '../../src/core/blend';
 import { newDocument, newPixelLayer, newGroup, type DocState, type Layer, type MaskTileRef } from '../../src/core/document';
 import { MaskOps } from '../../src/renderer/gpu/maskops';
+import { CloneSource } from '../../src/renderer/gpu/clone';
 import { rasterize, rectPoly, ellipsePoly } from '../../src/core/selection';
 
 type Result = { name: string; ok: boolean; detail?: string };
@@ -294,6 +295,68 @@ export async function runGpuTests(results: Result[]): Promise<Result[]> {
       r0[0] < 0.01 && Math.abs(r1[0] - 0.5) < 0.01 &&
       Math.abs(m - (1 - 128.5 / 512)) < 3e-3;
     results.push({ name: 'verloop: lineair, dekking, naar transparant, radiaal, op masker', ok, detail: `lin ${l[0].toFixed(4)} half ${h.slice(0, 2).map((v) => v.toFixed(3))} trans ${tr.map((v) => v.toFixed(3))} rad ${r0[0].toFixed(3)}/${r1[0].toFixed(3)} masker ${m.toFixed(4)}` });
+  }
+  {
+    // kloonstempel: bron = doel + verschuiving, ook over tegelgrenzen en uit een effen tegel
+    const tiles = { '0,0': bgId, '1,0': { solid: [0, 0, 1, 1] as [number, number, number, number] } };
+    const strokeAt = async (offset: [number, number], x: number, y: number) => {
+      const clone = new CloneSource(gpu, store, comp, { kind: 'layer', tiles }, 1024, 512, offset);
+      const stroke = new Stroke(gpu, store, { kind: 'pixel', tiles, color: [0, 0, 0], erase: false, clone }, { size: 20, hardness: 1, opacity: 1, flow: 1, spacing: 0.1 }, 1024, 512);
+      stroke.addPoint(x, y);
+      const rep = stroke.replaced;
+      await gpu.device.queue.onSubmittedWorkDone();
+      stroke.end();
+      return rep;
+    };
+    const px = async (id: string, x: number, y: number) => {
+      const b = new Uint16Array(await store.readback(id));
+      return [0, 1, 2, 3].map((i) => fromHalf(b[(y * TILE + x) * 4 + i]));
+    };
+    const r1 = await strokeAt([30, 5], 100, 100);
+    const a = await px(r1['0,0'], 100, 100); // verwacht bg op (130, 105)
+    const want = bgFn(130, 105);
+    const r2 = await strokeAt([500, 0], 100, 100);
+    const b = await px(r2['0,0'], 100, 100); // bron (600, 100) ligt in de effen blauwe tegel
+    const r3 = await strokeAt([-200, 0], 100, 100);
+    const c = await px(r3['0,0'], 100, 100); // bron buiten het document: transparant, dus niets verandert
+    const okA = a.every((v, i) => Math.abs(v - want[i]) < 2e-3);
+    const okB = b[0] < 1e-3 && b[2] > 0.999 && b[3] === 1;
+    const origC = bgFn(100, 100);
+    const okC = c.every((v, i) => Math.abs(v - origC[i]) < 2e-3);
+    results.push({ name: 'kloonstempel: verschuiving, effen brontegel, buiten het document', ok: okA && okB && okC, detail: `a ${a.map((v) => v.toFixed(3))} b ${b.map((v) => v.toFixed(2))} c ${c.map((v) => v.toFixed(3))}` });
+
+    // retoucheren: de bron wordt na de streek vervangen door wat de oplosser teruggeeft
+    const clone = new CloneSource(gpu, store, comp, { kind: 'layer', tiles }, 1024, 512, [30, 0]);
+    const stroke = new Stroke(gpu, store, { kind: 'pixel', tiles, color: [0, 0, 0], erase: false, clone }, { size: 20, hardness: 1, opacity: 1, flow: 1, spacing: 0.1 }, 1024, 512);
+    stroke.addPoint(200, 200);
+    let seen = { w: 0, h: 0, masked: 0 };
+    await stroke.heal(async (w, h, payload) => {
+      let m = 0;
+      for (let i = 0; i < w * h; i++) if (fromHalf(payload[i]) > 0.5) m++;
+      seen = { w, h, masked: m };
+      const out = new Uint16Array(w * h * 4);
+      for (let i = 0; i < w * h; i++) out.set([toHalf(0), toHalf(1), toHalf(0), toHalf(1)], i * 4);
+      return out;
+    });
+    const h = await px(stroke.replaced['0,0'], 200, 200);
+    stroke.end();
+    results.push({ name: 'retoucheerpenseel: resultaat van de oplosser wordt toegepast', ok: seen.w === 512 && seen.h === 512 && seen.masked > 250 && seen.masked < 400 && h[1] > 0.999 && h[0] < 1e-3, detail: `${JSON.stringify(seen)} ${h.map((v) => v.toFixed(3))}` });
+  }
+  {
+    // tegenhouden en doordrukken: middentonen lichter/donkerder, kleurtoon (verhouding) blijft
+    const tiles = { '0,0': { solid: [0.4, 0.5, 0.2, 1] as [number, number, number, number] } };
+    const run = async (mode: 'dodge' | 'burn') => {
+      const stroke = new Stroke(gpu, store, { kind: 'pixel', tiles, color: [0, 0, 0], erase: false, tone: { mode, exposure: 0.5, range: 1 } }, { size: 40, hardness: 1, opacity: 1, flow: 1, spacing: 0.1 }, 512, 512);
+      stroke.addPoint(100, 100);
+      const b = new Uint16Array(await store.readback(stroke.replaced['0,0']));
+      stroke.end();
+      return [0, 1, 2].map((i) => fromHalf(b[(100 * TILE + 100) * 4 + i]));
+    };
+    const d = await run('dodge');
+    const bu = await run('burn');
+    const ratio = (v: number[]) => v[0] / v[1];
+    const ok = d[1] > 0.6 && bu[1] < 0.42 && Math.abs(ratio(d) - 0.8) < 0.01 && Math.abs(ratio(bu) - 0.8) < 0.01;
+    results.push({ name: 'tegenhouden/doordrukken: lichter/donkerder, zelfde kleurtoon', ok, detail: `tegenhouden ${d.map((v) => v.toFixed(3))} doordrukken ${bu.map((v) => v.toFixed(3))}` });
   }
   return results;
 }

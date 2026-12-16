@@ -1,5 +1,5 @@
 // Alle acties van menu's, knoppen en sneltoetsen op één plek.
-import { activeDoc, confirmDialog, runTask, setUi, toast, ui } from './store';
+import { BRUSH_KEY, activeDoc, confirmDialog, isBrushTool, runTask, setUi, toast, ui } from './store';
 import { DocSession } from '../doc/session';
 import { convertColor, hexToRgb } from '../../core/color';
 import { nextZoom, zoomAt } from '../../core/viewport';
@@ -207,6 +207,8 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   'tool.lasso': () => groupKey('lasso'),
   'tool.wand': () => groupKey('wand'),
   'tool.brush': () => groupKey('brush'),
+  'tool.stamp': () => groupKey('stamp'),
+  'tool.tone': () => groupKey('tone'),
   'tool.gradient': () => groupKey('gradient'),
   'tool.eraser': () => groupKey('eraser'),
   'tool.eyedropper': () => groupKey('eyedropper'),
@@ -242,7 +244,8 @@ function modify(d: DocSession, kind: ModifyKind) {
 }
 
 function resizeBrush(dir: 1 | -1) {
-  const key = ui().tool === 'eraser' ? 'eraser' : 'brush';
+  const t = ui().tool;
+  const key = isBrushTool(t) ? BRUSH_KEY[t] : 'brush';
   const b = ui()[key];
   const step = b.size < 10 ? 1 : b.size < 50 ? 5 : b.size < 200 ? 10 : 50;
   setUi({ [key]: { ...b, size: Math.max(1, Math.min(2500, b.size + dir * step)) } } as any);

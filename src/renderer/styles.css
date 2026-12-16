@@ -143,7 +143,11 @@ kbd {
   height: 100%;
 }
 .canvas-host.tool-brush,
-.canvas-host.tool-eraser {
+.canvas-host.tool-eraser,
+.canvas-host.tool-clone,
+.canvas-host.tool-heal,
+.canvas-host.tool-dodge,
+.canvas-host.tool-burn {
   cursor: none;
 }
 .canvas-host.tool-eyedropper,
@@ -288,6 +292,17 @@ kbd {
 .opt-title {
   font-weight: 600;
   min-width: 70px;
+  flex-shrink: 0;
+}
+.options-bar > .opt,
+.options-bar > .seg,
+.options-bar > button {
+  flex-shrink: 0;
+}
+.opt-note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 .opt {
   display: flex;

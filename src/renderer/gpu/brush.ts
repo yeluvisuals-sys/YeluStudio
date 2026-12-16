@@ -3,6 +3,8 @@
 // ongewijzigd bestaan voor ongedaan maken.
 import { Gpu, MASK_FORMAT, TILE } from './gpu';
 import type { TileStore } from './tiles';
+import type { CloneSource } from './clone';
+import { toHalf } from '../../core/half';
 import { TILE as DOC_TILE, tileKey, type MaskTileRef, type TileRef } from '../../core/document';
 
 export interface BrushSettings {
@@ -16,7 +18,16 @@ export interface BrushSettings {
 }
 
 export type StrokeTarget = (
-  | { kind: 'pixel'; tiles: Record<string, TileRef>; color: [number, number, number]; erase: boolean }
+  | {
+      kind: 'pixel';
+      tiles: Record<string, TileRef>;
+      color: [number, number, number];
+      erase: boolean;
+      /** kloonstempel / retoucheerpenseel: pixels uit deze bron */
+      clone?: CloneSource;
+      /** tegenhouden / doordrukken; range 0 = schaduwen, 1 = middentonen, 2 = hooglichten */
+      tone?: { mode: 'dodge' | 'burn'; exposure: number; range: 0 | 1 | 2 };
+    }
   | { kind: 'mask'; tiles: Record<string, MaskTileRef>; fill: number; value: number }
 ) & {
   /** alleen binnen deze selectie schilderen (null = overal) */
@@ -29,6 +40,8 @@ interface StrokeTile {
   orig: TileRef | MaskTileRef | undefined;
   newId: string;
   newTex: GPUTexture;
+  /** verschoven kloonbron voor deze tegel */
+  src?: GPUTexture;
 }
 
 export class Stroke {
@@ -52,7 +65,11 @@ export class Stroke {
     const u = new Uint32Array(a);
     if (target.kind === 'pixel') {
       f.set([...target.color, 1], 0);
-      u[4] = target.erase ? 1 : 0;
+      u[4] = target.erase ? 1 : target.clone ? 4 : target.tone ? (target.tone.mode === 'dodge' ? 5 : 6) : 0;
+      if (target.tone) {
+        f[13] = target.tone.exposure;
+        f[14] = target.tone.range;
+      }
     } else {
       f.set([target.value, 0, 0, 1], 0);
       u[4] = 2;
@@ -71,12 +88,14 @@ export class Stroke {
   origIdsAround(x: number, y: number): string[] {
     const r = this.settings.size / 2 + 2;
     const ids: string[] = [];
-    for (const k of this.keysIn(x - r, y - r, x + r, y + r)) {
+    const keys = this.keysIn(x - r, y - r, x + r, y + r);
+    for (const k of keys) {
       const o = this.target.tiles[k];
       if (typeof o === 'string') ids.push(o);
       const sr = this.target.sel?.[k];
       if (typeof sr === 'string') ids.push(sr);
     }
+    if (this.target.kind === 'pixel' && this.target.clone) ids.push(...this.target.clone.neededIds(keys));
     return ids;
   }
 
@@ -169,10 +188,16 @@ export class Stroke {
     if (typeof orig === 'string' && !this.store.get(orig)) return null; // origineel nog niet geladen
     const sr = this.target.sel?.[k];
     if (typeof sr === 'string' && !this.store.get(sr)) return null; // selectie nog niet geladen
+    let src: GPUTexture | undefined;
+    if (this.target.kind === 'pixel' && this.target.clone) {
+      const s = this.target.clone.shifted(k);
+      if (!s) return null; // bron nog niet geladen
+      src = s;
+    }
     const stroke = this.gpu.tex(MASK_FORMAT, TILE, TILE);
     const kind = this.target.kind === 'pixel' ? 'color' : 'mask';
     const { id, tex } = this.store.create(kind);
-    t = { key: k, stroke, orig, newId: id, newTex: tex };
+    t = { key: k, stroke, orig, newId: id, newTex: tex, src };
     this.tiles.set(k, t);
     return t;
   }
@@ -217,6 +242,7 @@ export class Stroke {
         { binding: 1, resource: origView },
         { binding: 2, resource: t.stroke.createView() },
         { binding: 3, resource: selView },
+        { binding: 4, resource: (t.src ?? this.gpu.dummyColor).createView() },
       ],
     });
     const rp = enc.beginRenderPass({ colorAttachments: [{ view: t.newTex.createView({ baseMipLevel: 0, mipLevelCount: 1 }), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] });
@@ -230,9 +256,60 @@ export class Stroke {
     queueMicrotask(() => this.gpu.device.queue.onSubmittedWorkDone().then(() => u.destroy()));
   }
 
+  /**
+   * Retoucheerpenseel: na de streek de gekloonde pixels aanpassen aan de omgeving.
+   * `solve` rekent (in de beeldmotor) met masker + bestemming + bron en geeft de nieuwe bron terug.
+   */
+  async heal(solve: (w: number, h: number, payload: Uint16Array) => Promise<Uint16Array>) {
+    if (this.target.kind !== 'pixel' || !this.target.clone) return;
+    const tiles = [...this.tiles.values()];
+    if (!tiles.length) return;
+    const pos = tiles.map((t) => t.key.split(',').map(Number) as [number, number]);
+    const tx0 = Math.min(...pos.map((p) => p[0])), ty0 = Math.min(...pos.map((p) => p[1]));
+    const tx1 = Math.max(...pos.map((p) => p[0])), ty1 = Math.max(...pos.map((p) => p[1]));
+    const X = tx0 * DOC_TILE, Y = ty0 * DOC_TILE;
+    const W = Math.min(this.docW, (tx1 + 1) * DOC_TILE) - X, H = Math.min(this.docH, (ty1 + 1) * DOC_TILE) - Y;
+    const n = W * H;
+    const buf = new Uint16Array(n * 9); // masker, bestemming (4), bron (4)
+    const dest = buf.subarray(n, n * 5), src = buf.subarray(n * 5);
+    await Promise.all(
+      tiles.map(async (t, i) => {
+        const x0 = pos[i][0] * DOC_TILE - X, y0 = pos[i][1] * DOC_TILE - Y;
+        const w = Math.min(DOC_TILE, W - x0), h = Math.min(DOC_TILE, H - y0);
+        const m = new Uint16Array(await this.gpu.readTexture(t.stroke, 2, w, h));
+        const s = new Uint16Array(await this.gpu.readTexture(t.src!, 8, w, h));
+        let o: Uint16Array | null = null;
+        if (typeof t.orig === 'string') o = new Uint16Array(await this.gpu.readTexture(this.store.get(t.orig)!, 8, w, h));
+        for (let y = 0; y < h; y++) {
+          const row = (y0 + y) * W + x0;
+          buf.set(m.subarray(y * w, (y + 1) * w), row);
+          src.set(s.subarray(y * w * 4, (y + 1) * w * 4), row * 4);
+          if (o) dest.set(o.subarray(y * w * 4, (y + 1) * w * 4), row * 4);
+          else if (t.orig && typeof t.orig === 'object') {
+            const c = (t.orig.solid as number[]).map(halfBits);
+            for (let x = 0; x < w; x++) dest.set(c, (row + x) * 4);
+          }
+        }
+      }),
+    );
+    const healed = await solve(W, H, buf);
+    const d = this.gpu.device;
+    const enc = d.createCommandEncoder();
+    tiles.forEach((t, i) => {
+      const x0 = pos[i][0] * DOC_TILE - X, y0 = pos[i][1] * DOC_TILE - Y;
+      const w = Math.min(DOC_TILE, W - x0), h = Math.min(DOC_TILE, H - y0);
+      const part = new Uint16Array(w * h * 4);
+      for (let y = 0; y < h; y++) part.set(healed.subarray(((y0 + y) * W + x0) * 4, ((y0 + y) * W + x0 + w) * 4), y * w * 4);
+      d.queue.writeTexture({ texture: t.src! }, part, { bytesPerRow: w * 8 }, [w, h]);
+      this.apply(enc, t);
+    });
+    d.queue.submit([enc.finish()]);
+  }
+
   end() {
     for (const t of this.tiles.values()) t.stroke.destroy();
     this.dabBuf?.destroy();
+    if (this.target.kind === 'pixel') this.target.clone?.destroy();
   }
 
   /** Streek afbreken: nieuwe tegels weggooien. */
@@ -240,6 +317,10 @@ export class Stroke {
     this.store.release([...this.tiles.values()].map((t) => t.newId));
     this.end();
   }
+}
+
+function halfBits(v: number): number {
+  return toHalf(v);
 }
 
 /** Keert maskertegels om (wit wordt zwart). Geeft per oud id het nieuwe id. */
@@ -266,6 +347,7 @@ export async function invertMaskTiles(gpu: Gpu, store: TileStore, ids: string[])
         { binding: 1, resource: src.createView({ baseMipLevel: 0, mipLevelCount: 1 }) },
         { binding: 2, resource: gpu.dummyMask.createView() },
         { binding: 3, resource: gpu.dummyMask.createView() },
+        { binding: 4, resource: gpu.dummyColor.createView() },
       ],
     });
     const rp = enc.beginRenderPass({ colorAttachments: [{ view: tex.createView({ baseMipLevel: 0, mipLevelCount: 1 }), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] });

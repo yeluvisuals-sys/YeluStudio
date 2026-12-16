@@ -184,6 +184,50 @@ await win.waitForFunction(() => !window.__yelu.activeDoc().painting, null, { tim
 const s1 = await compositePixel(win, 2490, 1520);
 ok(s1[1] > 0.99 && s1[0] < 0.01, 'met vloeiing loopt de streek door tot het loslaatpunt');
 
+// ---------- kloonstempel, retoucheerpenseel, tegenhouden/doordrukken ----------
+// terug naar de achtergrondlaag (alleen de foto zichtbaar)
+await ev(() => {
+  const d = window.__yelu.activeDoc();
+  const bg = d.state.layers.find((l) => l.name === 'Achtergrond');
+  for (const l of d.state.layers) if (l !== bg) d.setLayerProps(l.id, { visible: false }, 'verbergen');
+  d.setUiState({ activeLayerId: bg.id, editMask: false });
+});
+await win.keyboard.press('s');
+ok((await ev(() => window.__yelu.ui().tool)) === 'clone', 'S kiest de kloonstempel');
+await ev(() => window.__yelu.setUi({ stamp: { size: 40, hardness: 1, opacity: 1, flow: 1, spacing: 0.1, smoothing: 0 } }));
+const srcPx = await compositePixel(win, 1000, 1700);
+await clickDoc(1000, 1700, ['Alt']);
+ok(!!(await ev(() => window.__yelu.ui().cloneSrc)), 'Alt+klik kiest de bron');
+await dragDoc(win, [[2000, 1124], [2002, 1124]], { steps: 2 });
+await waitLabel('Kloonstempel');
+const cl = await compositePixel(win, 2000, 1124);
+ok((await last()) === 'Kloonstempel' && cl.every((v, i) => Math.abs(v - srcPx[i]) < 0.02), `kloonstempel kopieert de bron (${cl.map((v) => v.toFixed(3))} ~ ${srcPx.map((v) => v.toFixed(3))})`);
+
+await win.keyboard.press('s');
+ok((await ev(() => window.__yelu.ui().tool)) === 'heal', 'nogmaals S kiest het retoucheerpenseel');
+const lum = (p) => 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
+const tree = await compositePixel(win, 2600, 1100);
+const water = await compositePixel(win, 3000, 1800);
+await clickDoc(2600, 1100, ['Alt']);
+await dragDoc(win, [[3000, 1800], [3010, 1800]], { steps: 3 });
+await waitLabel('Retoucheerpenseel');
+const he = await compositePixel(win, 3005, 1800);
+console.log(`     boom ${lum(tree).toFixed(3)} water ${lum(water).toFixed(3)} geretoucheerd ${lum(he).toFixed(3)}`);
+ok((await last()) === 'Retoucheerpenseel' && Math.abs(lum(he) - lum(water)) < Math.abs(lum(tree) - lum(water)) * 0.35, 'retoucheerpenseel past kleur en licht aan de omgeving aan');
+await shot(win, 'f2b-07-retoucheren');
+
+await win.keyboard.press('o');
+ok((await ev(() => window.__yelu.ui().tool)) === 'dodge', 'O kiest tegenhouden');
+const before = await compositePixel(win, 1500, 1900);
+await dragDoc(win, [[1450, 1900], [1550, 1900]], { steps: 5 });
+await waitLabel('Tegenhouden');
+const after = await compositePixel(win, 1500, 1900);
+ok(lum(after) > lum(before) + 0.01, `tegenhouden maakt lichter (${lum(before).toFixed(3)} -> ${lum(after).toFixed(3)})`);
+await win.keyboard.press('o');
+await dragDoc(win, [[1450, 2000], [1550, 2000]], { steps: 5 });
+await waitLabel('Doordrukken');
+ok((await last()) === 'Doordrukken', 'doordrukken werkt');
+
 ok(errors.length === 0, `geen fouten in de console${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);
 app.process().kill('SIGKILL');
 console.log(failed() ? `${failed()} controle(s) mislukt` : 'Alle controles van fase 2 (deel 2) geslaagd.');

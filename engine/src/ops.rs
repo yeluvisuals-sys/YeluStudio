@@ -434,6 +434,123 @@ pub fn color_range(px: &[[f32; 4]], colors: &[[f32; 3]], fuzz: f32) -> Vec<f32> 
         .collect()
 }
 
+// ---------- retoucheren (membraan / naadloos klonen) ----------
+
+/// Glad "membraan" D over de onbekende pixels: harmonisch (Laplace = 0) en gelijk aan de
+/// gegeven waarden op de bekende pixels. Opgelost met SOR, met een beginschatting uit een
+/// grovere schaal (cascadisch). Zelfde idee als "Coordinates for Instant Image Cloning"
+/// (Farbman e.a. 2009) en Poisson-beeldbewerking (Pérez e.a. 2003).
+pub fn membrane(known: &[bool], val: &[[f32; 4]], w: usize, h: usize) -> Vec<[f32; 4]> {
+    let n = w * h;
+    let mut d: Vec<[f32; 4]> = (0..n).map(|i| if known[i] { val[i] } else { [0.0; 4] }).collect();
+    let unknown: Vec<usize> = (0..n).filter(|&i| !known[i]).collect();
+    if unknown.is_empty() {
+        return d;
+    }
+    if unknown.len() == n {
+        return d; // niets bekend: geen correctie
+    }
+    let iters;
+    if w > 24 && h > 24 {
+        // grovere schaal: bekend als een van de vier kinderen bekend is (gemiddelde daarvan)
+        let (cw, chh) = ((w + 1) / 2, (h + 1) / 2);
+        let mut ck = vec![false; cw * chh];
+        let mut cv = vec![[0f32; 4]; cw * chh];
+        for cy in 0..chh {
+            for cx in 0..cw {
+                let mut s = [0f32; 4];
+                let mut c = 0f32;
+                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    let (x, y) = (cx * 2 + dx, cy * 2 + dy);
+                    if x < w && y < h && known[y * w + x] {
+                        let v = val[y * w + x];
+                        for k in 0..4 {
+                            s[k] += v[k];
+                        }
+                        c += 1.0;
+                    }
+                }
+                if c > 0.0 {
+                    ck[cy * cw + cx] = true;
+                    cv[cy * cw + cx] = [s[0] / c, s[1] / c, s[2] / c, s[3] / c];
+                }
+            }
+        }
+        let cd = membrane(&ck, &cv, cw, chh);
+        for &i in &unknown {
+            let (x, y) = (i % w, i / w);
+            d[i] = cd[(y / 2).min(chh - 1) * cw + (x / 2).min(cw - 1)];
+        }
+        iters = 40;
+    } else {
+        // klein: begin met het gemiddelde van de bekende waarden
+        let mut s = [0f32; 4];
+        let mut c = 0f32;
+        for i in 0..n {
+            if known[i] {
+                for k in 0..4 {
+                    s[k] += val[i][k];
+                }
+                c += 1.0;
+            }
+        }
+        for &i in &unknown {
+            d[i] = [s[0] / c, s[1] / c, s[2] / c, s[3] / c];
+        }
+        iters = 300;
+    }
+    let omega = 1.85f32;
+    for _ in 0..iters {
+        for &i in &unknown {
+            let (x, y) = (i % w, i / w);
+            let mut s = [0f32; 4];
+            let mut c = 0f32;
+            let mut add = |j: usize| {
+                let v = d[j];
+                for k in 0..4 {
+                    s[k] += v[k];
+                }
+                c += 1.0;
+            };
+            if x > 0 { add(i - 1); }
+            if x + 1 < w { add(i + 1); }
+            if y > 0 { add(i - w); }
+            if y + 1 < h { add(i + w); }
+            if c > 0.0 {
+                let cur = &mut d[i];
+                for k in 0..4 {
+                    cur[k] += omega * (s[k] / c - cur[k]);
+                }
+            }
+        }
+    }
+    d
+}
+
+/// Retoucheren: neemt de structuur van `src` maar past kleur en helderheid aan de omgeving
+/// in `dest` aan. Binnen het masker (> 0) komt src + membraan(dest - src).
+pub fn heal(mask: &[f32], dest: &[[f32; 4]], src: &[[f32; 4]], w: usize, h: usize) -> Vec<[f32; 4]> {
+    let n = w * h;
+    let known: Vec<bool> = mask.iter().map(|&m| m <= 1e-3).collect();
+    let diff: Vec<[f32; 4]> = (0..n)
+        .map(|i| {
+            let (a, b) = (dest[i], src[i]);
+            [a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3] - b[3]]
+        })
+        .collect();
+    let d = membrane(&known, &diff, w, h);
+    (0..n)
+        .map(|i| {
+            if known[i] {
+                dest[i]
+            } else {
+                let (s, c) = (src[i], d[i]);
+                [s[0] + c[0], s[1] + c[1], s[2] + c[2], (s[3] + c[3]).clamp(0.0, 1.0)]
+            }
+        })
+        .collect()
+}
+
 // ---------- kleur vervagen (frequentiescheiding) ----------
 
 /// Gaussische vervaging van RGBA met voorvermenigvuldigde alfa (geen donkere randen).
@@ -538,6 +655,25 @@ mod tests {
         blur_rgba(&mut px, w, h, 3.0);
         let p = px[10 * w + 21];
         assert!(p[3] > 0.1 && p[3] < 0.9 && (p[0] - 1.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn retoucheren_past_kleur_aan_omgeving() {
+        // bestemming: verloop van 0.2 naar 0.6; bron: vlak 0.9 met een donker stipje in het midden
+        let (w, h) = (60, 40);
+        let dest: Vec<[f32; 4]> = (0..w * h).map(|i| { let v = 0.2 + 0.4 * (i % w) as f32 / w as f32; [v, v, v, 1.0] }).collect();
+        let src: Vec<[f32; 4]> = (0..w * h).map(|i| { let (x, y) = (i % w, i / w); if x == 30 && y == 20 { [0.5, 0.5, 0.5, 1.0] } else { [0.9, 0.9, 0.9, 1.0] } }).collect();
+        let mask: Vec<f32> = (0..w * h).map(|i| { let (x, y) = ((i % w) as f32 - 30.0, (i / w) as f32 - 20.0); if x * x + y * y < 100.0 { 1.0 } else { 0.0 } }).collect();
+        let out = heal(&mask, &dest, &src, w, h);
+        // rond het stipje sluit het resultaat aan op het verloop
+        let at = |x: usize, y: usize| out[y * w + x][0];
+        let want = |x: usize| 0.2 + 0.4 * x as f32 / w as f32;
+        assert!((at(25, 20) - want(25)).abs() < 0.02, "links {} {}", at(25, 20), want(25));
+        assert!((at(35, 20) - want(35)).abs() < 0.02, "rechts {} {}", at(35, 20), want(35));
+        // de structuur (het stipje) blijft: 0.4 donkerder dan de omgeving
+        assert!((at(31, 20) - at(30, 20) - 0.4).abs() < 0.03, "stip {} {}", at(30, 20), at(31, 20));
+        // buiten het masker ongewijzigd
+        assert_eq!(out[0], dest[0]);
     }
 
     #[test]

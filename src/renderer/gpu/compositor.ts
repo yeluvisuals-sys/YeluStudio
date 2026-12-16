@@ -333,6 +333,17 @@ export class Compositor {
     return null;
   }
 
+  /** Stelt één tegel samen in `dst` (COLOR_FORMAT, TILE×TILE). De tegels moeten geladen zijn. */
+  composeInto(p: Program, key: string, dst: GPUTexture): boolean {
+    const enc = this.gpu.device.createCommandEncoder();
+    const acc = this.composeTile(enc, p, key, 0);
+    if (!acc) return false;
+    this.copyTo(enc, acc, dst);
+    this.submit(enc);
+    this.releaseAcc(acc);
+    return true;
+  }
+
   private copyTo(enc: GPUCommandEncoder, src: GPUTexture, dst: GPUTexture) {
     const bg = this.gpu.device.createBindGroup({ layout: this.gpu.copyToCache.getBindGroupLayout(0), entries: [{ binding: 0, resource: src.createView() }] });
     const rp = enc.beginRenderPass({ colorAttachments: [{ view: dst.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] });

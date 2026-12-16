@@ -61,6 +61,8 @@ export const ACTIONS: ActionDef[] = [
   { id: 'tool.lasso', nl: 'Lasso (vrij/veelhoek)', en: 'Lasso Tool', group: 'Gereedschap', keys: ['L'] },
   { id: 'tool.wand', nl: 'Toverstaf', en: 'Magic Wand Tool', group: 'Gereedschap', keys: ['W'] },
   { id: 'tool.brush', nl: 'Penseel', en: 'Brush Tool', group: 'Gereedschap', keys: ['B'] },
+  { id: 'tool.stamp', nl: 'Kloonstempel/retoucheerpenseel', en: 'Clone Stamp / Healing Brush Tool', group: 'Gereedschap', keys: ['S'] },
+  { id: 'tool.tone', nl: 'Tegenhouden/doordrukken', en: 'Dodge / Burn Tool', group: 'Gereedschap', keys: ['O'] },
   { id: 'tool.gradient', nl: 'Verloop/emmer', en: 'Gradient / Paint Bucket Tool', group: 'Gereedschap', keys: ['G'] },
   { id: 'tool.eraser', nl: 'Gum', en: 'Eraser Tool', group: 'Gereedschap', keys: ['E'] },
   { id: 'tool.eyedropper', nl: 'Pipet', en: 'Eyedropper Tool', group: 'Gereedschap', keys: ['I'] },

@@ -37,6 +37,22 @@ export const TOOL_GROUPS: ToolGroup[] = [
   { id: 'wand', action: 'tool.wand', tools: [{ id: 'wand', nl: 'Toverstaf', en: 'Magic Wand Tool', icon: 'wand' }] },
   { id: 'brush', action: 'tool.brush', tools: [{ id: 'brush', nl: 'Penseel', en: 'Brush Tool', icon: 'brush' }] },
   {
+    id: 'stamp',
+    action: 'tool.stamp',
+    tools: [
+      { id: 'clone', nl: 'Kloonstempel', en: 'Clone Stamp Tool', icon: 'stamp' },
+      { id: 'heal', nl: 'Retoucheerpenseel', en: 'Healing Brush Tool', icon: 'heal' },
+    ],
+  },
+  {
+    id: 'tone',
+    action: 'tool.tone',
+    tools: [
+      { id: 'dodge', nl: 'Tegenhouden', en: 'Dodge Tool', icon: 'dodge' },
+      { id: 'burn', nl: 'Doordrukken', en: 'Burn Tool', icon: 'burn' },
+    ],
+  },
+  {
     id: 'gradient',
     action: 'tool.gradient',
     tools: [

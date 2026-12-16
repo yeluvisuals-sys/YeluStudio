@@ -7,8 +7,8 @@ import { docToScreen, screenToDoc, zoomAt, clampZoom } from '../../core/viewport
 import { convertColor, rgbToHex } from '../../core/color';
 import { ellipsePoly, rectPoly, type Pt, type SelectMode } from '../../core/selection';
 import { selectShape, deselect, magicWand, bucketFill, applyGradient } from '../doc/selectionOps';
-import { SELECTION_TOOLS } from '../app/tools';
-import { runTask } from '../app/store';
+import { SELECTION_TOOLS, TOOL_BY_ID } from '../app/tools';
+import { runTask, BRUSH_KEY, isBrushTool } from '../app/store';
 import { PulledString } from '../../core/smoothing';
 
 const RULER = 20;
@@ -40,7 +40,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const gpuCanvas = useRef<HTMLCanvasElement>(null);
   const overlay = useRef<HTMLCanvasElement>(null);
-  const state = useRef({ needs: true, raf: 0, ctx: null as GPUCanvasContext | null, offscreen: null as GPUTexture | null, size: [1, 1] as [number, number], dpr: 1, mouse: null as [number, number] | null, space: false, drag: null as Drag | null, lastPaint: null as [number, number] | null, guideHover: null as { axis: 'h' | 'v'; index: number } | null, poly: null as { points: Pt[]; mode: SelectMode } | null, antsPhase: 0, modifiers: { shift: false, alt: false }, string: null as PulledString | null, rawPaint: null as [number, number] | null });
+  const state = useRef({ needs: true, raf: 0, ctx: null as GPUCanvasContext | null, offscreen: null as GPUTexture | null, size: [1, 1] as [number, number], dpr: 1, mouse: null as [number, number] | null, space: false, drag: null as Drag | null, lastPaint: null as [number, number] | null, guideHover: null as { axis: 'h' | 'v'; index: number } | null, poly: null as { points: Pt[]; mode: SelectMode } | null, antsPhase: 0, modifiers: { shift: false, alt: false }, cloneOffset: null as [number, number] | null, string: null as PulledString | null, rawPaint: null as [number, number] | null });
   const gpu = useUi((s) => s.gpu)!;
   const rev = useUi((s) => s.rev);
   const tool = useUi((s) => s.tool);
@@ -48,7 +48,8 @@ export function CanvasView({ doc }: { doc: DocSession }) {
   const showGuides = useUi((s) => s.showGuides);
   const lockGuides = useUi((s) => s.lockGuides);
   const picking = useUi((s) => !!s.pickHandler);
-  const brushSize = useUi((s) => (s.tool === 'eraser' ? s.eraser.size : s.brush.size));
+  const brushSize = useUi((s) => (isBrushTool(s.tool) ? s[BRUSH_KEY[s.tool]].size : s.brush.size));
+  const cloneSrc = useUi((s) => s.cloneSrc);
 
   // ---------- tekenen ----------
   const request = () => {
@@ -221,7 +222,31 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     }
     // penseelcursor
     const t = ui().tool;
-    if ((t === 'brush' || t === 'eraser') && st.mouse && !st.space) {
+    // bronpunt van kloonstempel/retoucheerpenseel: een kruisje
+    const cs = ui().cloneSrc;
+    if ((t === 'clone' || t === 'heal') && cs && cs.docId === doc.id && !st.space) {
+      let src: [number, number] | null = null;
+      const off = st.drag?.kind === 'paint' ? st.cloneOffset : ui().clone.aligned ? cs.offset : null;
+      if (off && st.mouse) {
+        const m = toDoc(st.mouse);
+        src = [m[0] + off[0], m[1] + off[1]];
+      } else if (!off) src = cs.point;
+      if (src) {
+        const [sx, sy] = docToScreen(v, w, h, src[0], src[1]);
+        const r = Math.max(4, (brushSize / 2) * v.zoom);
+        for (const [col, lw] of [['rgba(0,0,0,0.7)', 3], ['rgba(255,255,255,0.9)', 1]] as const) {
+          g.strokeStyle = col;
+          g.lineWidth = lw;
+          g.beginPath();
+          g.arc(sx, sy, r, 0, Math.PI * 2);
+          g.moveTo(sx - 6, sy); g.lineTo(sx + 6, sy);
+          g.moveTo(sx, sy - 6); g.lineTo(sx, sy + 6);
+          g.stroke();
+        }
+        g.lineWidth = 1;
+      }
+    }
+    if (isBrushTool(t) && st.mouse && !st.space) {
       const r = (brushSize / 2) * v.zoom;
       g.strokeStyle = 'rgba(0,0,0,0.7)';
       g.beginPath();
@@ -337,7 +362,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     };
   }, [doc]);
 
-  useEffect(request, [rev, doc, showRulers, showGuides, brushSize, tool]);
+  useEffect(request, [rev, doc, showRulers, showGuides, brushSize, tool, cloneSrc]);
 
   // ---------- invoer ----------
   const local = (e: { clientX: number; clientY: number }): [number, number] => {
@@ -455,15 +480,41 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       st.drag = { kind: 'gradient', startX: p[0], startY: p[1], view: doc.view, docStart: dp };
       return;
     }
-    if (t === 'brush' || t === 'eraser') {
+    if ((t === 'clone' || t === 'heal') && e.altKey) {
+      // Alt+klik: bron kiezen
+      setUi({ cloneSrc: { docId: doc.id, point: toDoc(p), offset: null } });
+      request();
+      return;
+    }
+    if (isBrushTool(t)) {
       const why = doc.canPaint();
       if (why) {
         toast(why, 'warning');
         return;
       }
-      const settings = t === 'eraser' ? ui().eraser : ui().brush;
-      doc.beginStroke(settings, t === 'eraser' ? 'erase' : 'paint', fgWorking());
+      const retouch = t === 'clone' || t === 'heal' || t === 'dodge' || t === 'burn';
+      if (retouch && doc.state.editMask) {
+        toast(`${TOOL_BY_ID[t].nl} werkt op de pixels van een laag, niet op een masker. Klik op de laagminiatuur.`, 'warning');
+        return;
+      }
+      const settings = ui()[BRUSH_KEY[t]];
       const dp = toDoc(p);
+      let extra: Parameters<DocSession['beginStroke']>[3] = {};
+      if (t === 'clone' || t === 'heal') {
+        const cs = ui().cloneSrc;
+        if (!cs || cs.docId !== doc.id) {
+          toast('Kies eerst de bron: Alt+klik op de plek die je wilt kopiëren.', 'warning');
+          return;
+        }
+        const aligned = ui().clone.aligned;
+        const offset: [number, number] = aligned && cs.offset ? cs.offset : [cs.point[0] - dp[0], cs.point[1] - dp[1]];
+        if (aligned && !cs.offset) setUi({ cloneSrc: { ...cs, offset } });
+        st.cloneOffset = offset;
+        extra = { clone: { offset, allLayers: ui().clone.allLayers, heal: t === 'heal' } };
+      } else if (t === 'dodge' || t === 'burn') {
+        extra = { tone: { mode: t, exposure: ui().tone.exposure, range: ui().tone.range } };
+      }
+      doc.beginStroke(settings, t === 'eraser' ? 'erase' : 'paint', fgWorking(), extra);
       // vloeiing: tot 120 schermpixels "touwtje" bij 100 %
       st.string = new PulledString(((settings.smoothing ?? 0) * 120) / doc.view.zoom);
       st.string.push(dp);

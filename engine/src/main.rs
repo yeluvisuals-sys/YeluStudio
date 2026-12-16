@@ -168,6 +168,17 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             let m = ops::color_range(&px, &colors, num(cmd, "fuzz", 0.1) as f32);
             Ok((json!({"ok": true}), mono_to_f16(&m)))
         }
+        "heal" => {
+            let (w, h) = dims(cmd)?;
+            let n = w * h;
+            if payload.len() != n * 18 {
+                return Err(anyhow!("ongeldige gegevens voor retoucheren"));
+            }
+            let mask = f16_to_mono(&payload[..n * 2]);
+            let dest = f16_to_pixels(&payload[n * 2..n * 10])?;
+            let src = f16_to_pixels(&payload[n * 10..])?;
+            Ok((json!({"ok": true}), pixels_to_f16(&ops::heal(&mask, &dest, &src, w, h))))
+        }
         "blur_rgba" => {
             let (w, h) = dims(cmd)?;
             let mut px = f16_to_pixels(&payload)?;

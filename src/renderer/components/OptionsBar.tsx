@@ -1,5 +1,5 @@
 // Optiebalk boven het canvas: instellingen van het gekozen gereedschap.
-import { useUi, setUi, activeDoc } from '../app/store';
+import { useUi, setUi, activeDoc, BRUSH_KEY, isBrushTool } from '../app/store';
 import { run } from '../app/actions';
 import type { BrushSettings } from '../gpu/brush';
 import { GRADIENT_TYPES, type GradientType } from '../gpu/maskops';
@@ -147,25 +147,62 @@ function Num({ label, en, value, min, max, unit, onChange }: { label: string; en
 
 export function OptionsBar() {
   const tool = useUi((s) => s.tool);
-  const brush = useUi((s) => s.brush);
-  const eraser = useUi((s) => s.eraser);
+  const all = {
+    brush: useUi((s) => s.brush),
+    eraser: useUi((s) => s.eraser),
+    stamp: useUi((s) => s.stamp),
+    toneBrush: useUi((s) => s.toneBrush),
+    clone: useUi((s) => s.clone),
+    tone: useUi((s) => s.tone),
+    cloneSrc: useUi((s) => s.cloneSrc),
+  };
   useUi((s) => s.rev);
   const doc = activeDoc();
 
-  if (tool === 'brush' || tool === 'eraser') {
-    const key = tool;
-    const b = tool === 'brush' ? brush : eraser;
+  if (isBrushTool(tool)) {
+    const key = BRUSH_KEY[tool];
+    const b = all[key];
     const set = (p: Partial<BrushSettings>) => setUi({ [key]: { ...b, ...p } } as any);
     const target = doc?.activeLayer?.mask && doc.state.editMask ? 'masker' : 'laag';
+    const isStamp = tool === 'clone' || tool === 'heal';
+    const isTone = tool === 'dodge' || tool === 'burn';
+    const c = all.clone;
+    const tn = all.tone;
     return (
       <div className="options-bar">
-        <span className="opt-title">{tool === 'brush' ? 'Penseel' : 'Gum'}</span>
+        <span className="opt-title">{TOOL_BY_ID[tool].nl}</span>
         <Num label="Grootte" en="Size" value={b.size} min={1} max={2500} unit="px" onChange={(v) => set({ size: v })} />
         <Num label="Hardheid" en="Hardness" value={Math.round(b.hardness * 100)} min={0} max={100} unit="%" onChange={(v) => set({ hardness: v / 100 })} />
-        <Num label="Dekking" en="Opacity" value={Math.round(b.opacity * 100)} min={1} max={100} unit="%" onChange={(v) => set({ opacity: v / 100 })} />
-        <Num label="Stroom" en="Flow" value={Math.round(b.flow * 100)} min={1} max={100} unit="%" onChange={(v) => set({ flow: v / 100 })} />
+        {!isTone && <Num label="Dekking" en="Opacity" value={Math.round(b.opacity * 100)} min={1} max={100} unit="%" onChange={(v) => set({ opacity: v / 100 })} />}
+        {!isTone && tool !== 'heal' && <Num label="Stroom" en="Flow" value={Math.round(b.flow * 100)} min={1} max={100} unit="%" onChange={(v) => set({ flow: v / 100 })} />}
+        {isTone && (
+          <>
+            <label className="opt" title="Bereik (Range)">
+              <span>Bereik</span>
+              <select value={tn.range} onChange={(e) => setUi({ tone: { ...tn, range: Number(e.target.value) as 0 | 1 | 2 } })}>
+                <option value={0}>Schaduwen</option>
+                <option value={1}>Middentonen</option>
+                <option value={2}>Hooglichten</option>
+              </select>
+            </label>
+            <Num label="Belichting" en="Exposure" value={Math.round(tn.exposure * 100)} min={1} max={100} unit="%" onChange={(v) => setUi({ tone: { ...tn, exposure: v / 100 } })} />
+          </>
+        )}
         <Num label="Vloeiing" en="Smoothing" value={Math.round((b.smoothing ?? 0) * 100)} min={0} max={100} unit="%" onChange={(v) => set({ smoothing: v / 100 })} />
-        {doc?.activeLayer?.mask && (
+        {isStamp && (
+          <>
+            <label className="opt" title="Uitgelijnd (Aligned)">
+              <input type="checkbox" checked={c.aligned} onChange={(e) => setUi({ clone: { ...c, aligned: e.target.checked } })} />
+              <span>Uitgelijnd</span>
+            </label>
+            <label className="opt" title="Alle lagen bemonsteren (Sample All Layers)">
+              <input type="checkbox" checked={c.allLayers} onChange={(e) => setUi({ clone: { ...c, allLayers: e.target.checked } })} />
+              <span>Alle lagen</span>
+            </label>
+            <span className="opt-note" title={tool === 'heal' ? 'Kleur en licht passen zich aan de omgeving aan zodra je de muis loslaat.' : undefined}>{all.cloneSrc && all.cloneSrc.docId === doc?.id ? 'Bron gekozen (Alt+klik: andere bron).' : 'Alt+klik om de bron te kiezen.'}</span>
+          </>
+        )}
+        {!isStamp && !isTone && doc?.activeLayer?.mask && (
           <span className="opt-note" title="Schilderen op laag of masker (Ctrl+\)">
             Je schildert op het <b>{target}</b>.
           </span>

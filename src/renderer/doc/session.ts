@@ -3,6 +3,7 @@ import { Gpu, TILE } from '../gpu/gpu';
 import { TileStore } from '../gpu/tiles';
 import { Compositor, compile } from '../gpu/compositor';
 import { Stroke, invertMaskTiles, type BrushSettings } from '../gpu/brush';
+import { CloneSource } from '../gpu/clone';
 import { History } from '../../core/history';
 import {
   type DocState, type Selection, type Layer, type PixelLayer, type GroupLayer, type Rgba, type TileRef,
@@ -344,7 +345,16 @@ export class DocSession {
     return null;
   }
 
-  beginStroke(settings: BrushSettings, mode: 'paint' | 'erase', fgWorking: [number, number, number]) {
+  beginStroke(
+    settings: BrushSettings,
+    mode: 'paint' | 'erase',
+    fgWorking: [number, number, number],
+    extra: {
+      /** kloonstempel/retoucheerpenseel: bron = doel + offset; heal = retoucheren na de streek */
+      clone?: { offset: [number, number]; allLayers: boolean; heal: boolean };
+      tone?: { mode: 'dodge' | 'burn'; exposure: number; range: 0 | 1 | 2 };
+    } = {},
+  ) {
     const l = this.activeLayer!;
     const st = this.history.current;
     if (st.editMask && l.mask) {
@@ -353,8 +363,12 @@ export class DocSession {
       this.strokeLabel = 'Masker schilderen';
     } else {
       const pl = l as PixelLayer;
-      this.stroke = new Stroke(this.gpu, this.tiles, { kind: 'pixel', tiles: pl.tiles, color: fgWorking, erase: mode === 'erase', sel: st.selection?.tiles ?? null }, settings, st.width, st.height);
-      this.strokeLabel = mode === 'erase' ? 'Gum' : 'Penseel';
+      const clone = extra.clone
+        ? new CloneSource(this.gpu, this.tiles, this.compositor, extra.clone.allLayers ? { kind: 'all', program: compile(st) } : { kind: 'layer', tiles: pl.tiles }, st.width, st.height, extra.clone.offset)
+        : undefined;
+      this.stroke = new Stroke(this.gpu, this.tiles, { kind: 'pixel', tiles: pl.tiles, color: fgWorking, erase: mode === 'erase', clone, tone: extra.tone, sel: st.selection?.tiles ?? null }, settings, st.width, st.height);
+      this.strokeLabel = extra.clone ? (extra.clone.heal ? 'Retoucheerpenseel' : 'Kloonstempel') : extra.tone ? (extra.tone.mode === 'dodge' ? 'Tegenhouden' : 'Doordrukken') : mode === 'erase' ? 'Gum' : 'Penseel';
+      this.strokeHeal = !!extra.clone?.heal;
     }
     this.working = st;
   }
@@ -393,8 +407,18 @@ export class DocSession {
     return this.strokeChain;
   }
 
-  private finishStroke() {
+  private strokeHeal = false;
+
+  private async finishStroke() {
     if (!this.stroke) return;
+    if (this.strokeHeal) {
+      try {
+        await this.stroke.heal(async (w, h, payload) => new Uint16Array(await this.api.engineOp('heal', { w, h }, payload.buffer as ArrayBuffer)));
+      } catch (e) {
+        console.error(e);
+      }
+      this.strokeHeal = false;
+    }
     const final = this.working;
     this.stroke.end();
     this.stroke = null;

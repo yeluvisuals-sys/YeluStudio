@@ -253,11 +253,12 @@ struct O { @builtin(position) pos: vec4f, @location(0) local: vec2f, @location(1
 
 // Streekbuffer toepassen op een tegel: verven, gummen of maskerwaarde zetten.
 export const APPLY_WGSL = /* wgsl */ `
-struct A { color: vec4f, mode: u32, hasOrig: u32, opacity: f32, hasSel: u32, solid: vec4f, selSolid: f32, _a: f32, _b: f32, _c: f32 };
+struct A { color: vec4f, mode: u32, hasOrig: u32, opacity: f32, hasSel: u32, solid: vec4f, selSolid: f32, exposure: f32, range: f32, _c: f32 };
 @group(0) @binding(0) var<uniform> a: A;
 @group(0) @binding(1) var orig: texture_2d<f32>;
 @group(0) @binding(2) var stroke: texture_2d<f32>;
 @group(0) @binding(3) var sel: texture_2d<f32>;
+@group(0) @binding(4) var src: texture_2d<f32>; // kloonbron, al verschoven naar deze tegel
 @fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let p = vec2i(pos.xy);
   var o = a.solid;
@@ -275,6 +276,23 @@ struct A { color: vec4f, mode: u32, hasOrig: u32, opacity: f32, hasSel: u32, sol
   }
   if (a.mode == 3u) { // masker omkeren
     return vec4f(1.0 - o.r, 0.0, 0.0, 1.0);
+  }
+  if (a.mode == 4u) { // klonen: bronpixel "normaal" erover
+    let s = textureLoad(src, p, 0);
+    let ks = k * s.a;
+    let ao = ks + o.a * (1.0 - ks);
+    if (ao <= 0.0) { return vec4f(0.0); }
+    return vec4f((s.rgb * ks + o.rgb * o.a * (1.0 - ks)) / ao, ao);
+  }
+  if (a.mode == 5u || a.mode == 6u) { // tegenhouden (lichter) / doordrukken (donkerder)
+    let l = clamp(dot(o.rgb, vec3f(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+    var w = 1.0 - abs(2.0 * l - 1.0);                 // middentonen
+    if (a.range < 0.5) { w = (1.0 - l) * (1.0 - l); }  // schaduwen
+    if (a.range > 1.5) { w = l * l; }                  // hooglichten
+    var f = exp2(k * a.exposure * w);
+    if (a.mode == 6u) { f = 1.0 / f; }
+    // alle kanalen even sterk: kleurtoon blijft gelijk
+    return vec4f(o.rgb * f, o.a);
   }
   // masker: grijswaarde
   return vec4f(mix(o.r, a.color.r, k), 0.0, 0.0, 1.0);
