@@ -33,9 +33,17 @@ export const TOOL_GROUPS: ToolGroup[] = [
     tools: [
       { id: 'lasso', nl: 'Lasso', en: 'Lasso Tool', icon: 'lasso' },
       { id: 'polylasso', nl: 'Veelhoeklasso', en: 'Polygonal Lasso Tool', icon: 'polylasso' },
+      { id: 'maglasso', nl: 'Magnetische lasso', en: 'Magnetic Lasso Tool', icon: 'magLasso' },
     ],
   },
-  { id: 'wand', action: 'tool.wand', tools: [{ id: 'wand', nl: 'Toverstaf', en: 'Magic Wand Tool', icon: 'wand' }] },
+  {
+    id: 'wand',
+    action: 'tool.wand',
+    tools: [
+      { id: 'quicksel', nl: 'Snelle selectie', en: 'Quick Selection Tool', icon: 'quickSel' },
+      { id: 'wand', nl: 'Toverstaf', en: 'Magic Wand Tool', icon: 'wand' },
+    ],
+  },
   { id: 'eyedropper', action: 'tool.eyedropper', tools: [{ id: 'eyedropper', nl: 'Pipet', en: 'Eyedropper Tool', icon: 'eyedropper' }] },
   {
     id: 'retouch',
@@ -106,7 +114,7 @@ export const TOOL_GROUPS: ToolGroup[] = [
 export const TOOL_BY_ID = Object.fromEntries(TOOL_GROUPS.flatMap((g) => g.tools.map((t) => [t.id, t]))) as Record<ToolId, ToolDef>;
 export const GROUP_OF = Object.fromEntries(TOOL_GROUPS.flatMap((g) => g.tools.map((t) => [t.id, g]))) as Record<ToolId, ToolGroup>;
 
-export const SELECTION_TOOLS: ToolId[] = ['marquee', 'ellipse', 'circle', 'lasso', 'polylasso', 'wand'];
+export const SELECTION_TOOLS: ToolId[] = ['marquee', 'ellipse', 'circle', 'lasso', 'polylasso', 'maglasso', 'quicksel', 'wand'];
 
 /** Het gereedschap dat een groep nu toont. */
 export function currentOf(g: ToolGroup): ToolDef {

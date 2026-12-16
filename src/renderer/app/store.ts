@@ -8,6 +8,7 @@ import { effectiveKeymap, type Keymap } from '../../core/keymap';
 import type { BrushSettings } from '../gpu/brush';
 import type { SelectMode } from '../../core/selection';
 import type { ModifyKind, WandSettings } from '../doc/selectionOps';
+import type { MagneticSettings } from '../doc/smartSelect';
 import type { GradientType } from '../gpu/maskops';
 
 export interface GradientSettings {
@@ -81,6 +82,8 @@ export type ToolId =
   | 'bgeraser'
   | 'magiceraser'
   | 'sponge'
+  | 'maglasso'
+  | 'quicksel'
   | 'marquee' | 'ellipse' | 'lasso' | 'polylasso' | 'wand' | 'gradient' | 'bucket' | 'clone' | 'heal' | 'spot' | 'dodge' | 'burn' | 'brush' | 'eraser' | 'pen' | 'direct' | 'eyedropper' | 'hand' | 'zoom' | 'rotate';
 
 export interface SelectSettings {
@@ -137,6 +140,8 @@ interface UiState {
   tone: ToneSettings;
   select: SelectSettings;
   wand: WandSettings;
+  magnetic: MagneticSettings;
+  quickSel: { size: number };
   gradient: GradientSettings;
   bucket: BucketSettings;
   /** welke wijziging het venster Selectie wijzigen toont */
@@ -189,6 +194,8 @@ export const useUi = create<UiState>(() => ({
   tone: { range: 1, exposure: 0.3 },
   select: { mode: 'replace', antiAlias: true },
   wand: { tolerance: 32, contiguous: true, antiAlias: true, allLayers: false },
+  magnetic: { width: 10, contrast: 10, frequency: 57 },
+  quickSel: { size: 30 },
   gradient: { type: 'linear', colors: 'fgbg', reverse: false, opacity: 1, dither: true },
   bucket: { tolerance: 32, contiguous: true, antiAlias: true, allLayers: false, opacity: 1 },
   modifyKind: 'feather',

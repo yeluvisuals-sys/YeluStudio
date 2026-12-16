@@ -13,6 +13,7 @@ static GEO: std::sync::Mutex<Option<std::sync::Arc<geom::GeoBase>>> = std::sync:
 mod color;
 mod ops;
 mod raw;
+mod smart;
 
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
@@ -222,6 +223,14 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             let m = ops::wand(&px, w, h, x, y, num(cmd, "tolerance", 0.1) as f32, cmd["contiguous"].as_bool().unwrap_or(true), cmd["antiAlias"].as_bool().unwrap_or(true));
             Ok((json!({"ok": true}), mono_to_f16(&m)))
         }
+        "img_cache" => {
+            let (w, h) = dims(cmd)?;
+            Ok((smart::cache(cmd, w, h, &payload)?, Vec::new()))
+        }
+        "img_has" => Ok((json!({"ok": true, "has": smart::has(cmd)}), Vec::new())),
+        "magnetic_snap" => Ok((json!({"ok": true}), smart::snap(cmd)?)),
+        "magnetic_trace" => Ok((json!({"ok": true}), smart::trace(cmd)?)),
+        "quick_select" => Ok((json!({"ok": true}), smart::quick(cmd)?)),
         "color_range" => {
             let px = f16_to_pixels(&payload)?;
             let colors: Vec<[f32; 3]> = serde_json::from_value(cmd["colors"].clone())?;

@@ -357,7 +357,7 @@ function modify(d: DocSession, kind: ModifyKind) {
 
 function resizeBrush(dir: 1 | -1) {
   const t = ui().tool;
-  const key = isBrushTool(t) ? BRUSH_KEY[t] : 'brush';
+  const key = isBrushTool(t) ? BRUSH_KEY[t] : t === 'quicksel' ? 'quickSel' : 'brush';
   const b = ui()[key];
   const step = b.size < 10 ? 1 : b.size < 50 ? 5 : b.size < 200 ? 10 : 50;
   setUi({ [key]: { ...b, size: Math.max(1, Math.min(2500, b.size + dir * step)) } } as any);

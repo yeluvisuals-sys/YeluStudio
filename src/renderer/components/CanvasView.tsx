@@ -12,6 +12,7 @@ import { SELECTION_TOOLS, TOOL_BY_ID } from '../app/tools';
 import { runTask, BRUSH_KEY, isBrushTool } from '../app/store';
 import { PulledString } from '../../core/smoothing';
 import { PenController } from './penTool';
+import { MagneticLasso, prepareImage, quickSelect } from '../doc/smartSelect';
 
 const RULER = 20;
 
@@ -26,7 +27,7 @@ function gradientEnd(a: Pt, b: Pt, snap: boolean): Pt {
 const TEST_READBACK = new URLSearchParams(location.search).has('readback');
 
 interface Drag {
-  kind: 'pan' | 'rotate' | 'zoom' | 'paint' | 'guide' | 'marquee' | 'lasso' | 'gradient' | 'pen';
+  kind: 'pan' | 'rotate' | 'zoom' | 'paint' | 'guide' | 'marquee' | 'lasso' | 'gradient' | 'pen' | 'quick';
   mode?: SelectMode;
   docStart?: Pt;
   points?: Pt[];
@@ -42,7 +43,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const gpuCanvas = useRef<HTMLCanvasElement>(null);
   const overlay = useRef<HTMLCanvasElement>(null);
-  const state = useRef({ needs: true, raf: 0, ctx: null as GPUCanvasContext | null, offscreen: null as GPUTexture | null, size: [1, 1] as [number, number], dpr: 1, mouse: null as [number, number] | null, space: false, drag: null as Drag | null, lastPaint: null as [number, number] | null, guideHover: null as { axis: 'h' | 'v'; index: number } | null, poly: null as { points: Pt[]; mode: SelectMode } | null, antsPhase: 0, modifiers: { shift: false, alt: false }, cloneOffset: null as [number, number] | null, string: null as PulledString | null, rawPaint: null as [number, number] | null, down: false, pending: null as [number, number][] | null });
+  const state = useRef({ needs: true, raf: 0, ctx: null as GPUCanvasContext | null, offscreen: null as GPUTexture | null, size: [1, 1] as [number, number], dpr: 1, mouse: null as [number, number] | null, space: false, drag: null as Drag | null, lastPaint: null as [number, number] | null, guideHover: null as { axis: 'h' | 'v'; index: number } | null, poly: null as { points: Pt[]; mode: SelectMode } | null, antsPhase: 0, modifiers: { shift: false, alt: false }, cloneOffset: null as [number, number] | null, string: null as PulledString | null, rawPaint: null as [number, number] | null, down: false, pending: null as [number, number][] | null, mag: null as MagneticLasso | null });
   const gpu = useUi((s) => s.gpu)!;
   const rev = useUi((s) => s.rev);
   const tool = useUi((s) => s.tool);
@@ -51,7 +52,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
   const showGuides = useUi((s) => s.showGuides);
   const lockGuides = useUi((s) => s.lockGuides);
   const picking = useUi((s) => !!s.pickHandler);
-  const brushSize = useUi((s) => (isBrushTool(s.tool) ? s[BRUSH_KEY[s.tool]].size : s.brush.size));
+  const brushSize = useUi((s) => (isBrushTool(s.tool) ? s[BRUSH_KEY[s.tool]].size : s.tool === 'quicksel' ? s.quickSel.size : s.brush.size));
   const cloneSrc = useUi((s) => s.cloneSrc);
   const penRef = useRef<{ doc: DocSession; pen: PenController } | null>(null);
   if (!penRef.current || penRef.current.doc !== doc) penRef.current = { doc, pen: new PenController(doc) };
@@ -114,6 +115,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     if (d?.kind === 'marquee' && d.docStart && st.mouse && d.moved) return marqueePoly(d.docStart, toDoc(st.mouse), ui().tool === 'ellipse' || ui().tool === 'circle');
     if (d?.kind === 'lasso' && d.points) return d.points;
     if (st.poly) return st.mouse ? [...st.poly.points, toDoc(st.mouse)] : st.poly.points;
+    if (st.mag) return st.mag.shape(st.mouse ? toDoc(st.mouse) : null);
     return null;
   };
 
@@ -209,7 +211,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     const shape = pendingShape();
     if (shape && shape.length > 1) {
       const pts = shape.map(([x, y]) => docToScreen(v, w, h, x, y));
-      const open = !!st.poly || st.drag?.kind === 'lasso';
+      const open = !!st.poly || !!st.mag || st.drag?.kind === 'lasso';
       g.lineWidth = 1;
       for (const [col, off] of [['#000', 0], ['#fff', 4]] as const) {
         g.strokeStyle = col;
@@ -225,6 +227,16 @@ export function CanvasView({ doc }: { doc: DocSession }) {
         const [fx, fy] = docToScreen(v, w, h, st.poly.points[0][0], st.poly.points[0][1]);
         g.strokeStyle = '#fff';
         g.strokeRect(fx - 3.5, fy - 3.5, 7, 7);
+      }
+      if (st.mag) {
+        // vaste punten als kleine vierkantjes
+        for (const [i, a] of st.mag.anchors.entries()) {
+          const [ax, ay] = docToScreen(v, w, h, a.p[0], a.p[1]);
+          g.fillStyle = i === 0 ? '#fff' : 'rgba(255,255,255,0.85)';
+          g.strokeStyle = '#000';
+          g.fillRect(ax - 2.5, ay - 2.5, 5, 5);
+          g.strokeRect(ax - 2.5, ay - 2.5, 5, 5);
+        }
       }
     }
     // actief pad: met punten en handgrepen als de pen gekozen is
@@ -256,7 +268,22 @@ export function CanvasView({ doc }: { doc: DocSession }) {
         g.lineWidth = 1;
       }
     }
-    if (isBrushTool(t) && st.mouse && !st.space) {
+    if (st.drag?.kind === 'quick' && st.drag.points && st.drag.points.length > 1) {
+      g.strokeStyle = st.drag.mode === 'subtract' ? 'rgba(255,90,90,0.35)' : 'rgba(80,160,255,0.35)';
+      g.lineWidth = Math.max(1, brushSize * v.zoom);
+      g.lineCap = 'round';
+      g.lineJoin = 'round';
+      g.beginPath();
+      st.drag.points.forEach(([x, y], i) => {
+        const [sx, sy] = docToScreen(v, w, h, x, y);
+        if (i) g.lineTo(sx, sy);
+        else g.moveTo(sx, sy);
+      });
+      g.stroke();
+      g.lineWidth = 1;
+      g.lineCap = 'butt';
+    }
+    if ((isBrushTool(t) || t === 'quicksel') && st.mouse && !st.space) {
       const r = (brushSize / 2) * v.zoom;
       g.strokeStyle = 'rgba(0,0,0,0.7)';
       g.beginPath();
@@ -465,6 +492,32 @@ export function CanvasView({ doc }: { doc: DocSession }) {
         runTask('Toverstaf', (pr, signal) => magicWand(doc, dp[0], dp[1], ui().wand, mode, pr, signal));
         return;
       }
+      if (t === 'quicksel') {
+        // na de eerste streek voegt elke streek toe; Alt trekt af
+        const qmode: SelectMode = e.altKey ? 'subtract' : e.shiftKey ? 'add' : base !== 'replace' ? base : doc.state.selection ? 'add' : 'replace';
+        st.drag = { kind: 'quick', startX: p[0], startY: p[1], view: doc.view, mode: qmode, points: [dp] };
+        request();
+        return;
+      }
+      if (t === 'maglasso') {
+        if (!st.mag) {
+          const m = new MagneticLasso(doc, mode, { ...ui().magnetic }, request);
+          st.mag = m;
+          const ok = await runTask('Magnetische lasso voorbereiden', (pr, signal) => prepareImage(doc, pr, signal));
+          if (ok === null || st.mag !== m) {
+            if (st.mag === m) st.mag = null;
+            return request();
+          }
+          await m.start(dp);
+        } else {
+          const first = st.mag.anchors[0]?.p;
+          const fs = first ? docToScreen(doc.view, st.size[0], st.size[1], first[0], first[1]) : null;
+          if (e.detail >= 2 || (fs && st.mag.anchors.length >= 2 && Math.hypot(fs[0] - p[0], fs[1] - p[1]) < 7)) void finishMag();
+          else void st.mag.fasten(dp);
+        }
+        request();
+        return;
+      }
       if (t === 'polylasso') {
         if (!st.poly) st.poly = { points: [dp], mode };
         else {
@@ -634,6 +687,17 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       if (Math.hypot(p[0] - d.startX, p[1] - d.startY) > 2) d.moved = true;
       st.modifiers = { shift: e.shiftKey && !(d as any).startShift, alt: e.altKey && !(d as any).startAlt };
       request();
+    } else if (d?.kind === 'quick') {
+      const events = (e.nativeEvent as PointerEvent).getCoalescedEvents?.() ?? [e.nativeEvent];
+      for (const ev of events) {
+        const q = toDoc(local(ev));
+        const last = d.points![d.points!.length - 1];
+        if (Math.hypot(q[0] - last[0], q[1] - last[1]) * doc.view.zoom >= 2) d.points!.push(q);
+      }
+      request();
+    } else if (!d && st.mag) {
+      st.mag.move(toDoc(p), doc.view.zoom);
+      request();
     } else if (d?.kind === 'lasso') {
       const events = (e.nativeEvent as PointerEvent).getCoalescedEvents?.() ?? [e.nativeEvent];
       for (const ev of events) {
@@ -692,6 +756,10 @@ export function CanvasView({ doc }: { doc: DocSession }) {
         const poly = marqueePoly(d.docStart!, toDoc(p), ell);
         runTask('Selecteren', () => selectShape(doc, [poly], d.mode!, ell ? 'Ovale selectie' : 'Rechthoekige selectie', ui().select.antiAlias), false);
       }
+    } else if (d.kind === 'quick') {
+      const pts = d.points!;
+      const size = ui().quickSel.size;
+      runTask('Snelle selectie', (pr, signal) => quickSelect(doc, pts, size, d.mode!, pr, signal));
     } else if (d.kind === 'lasso') {
       if (d.moved && d.points!.length >= 3) runTask('Selecteren', () => selectShape(doc, [d.points!], d.mode!, 'Lassoselectie', ui().select.antiAlias), false);
       else if (d.mode === 'replace') deselect(doc);
@@ -743,6 +811,39 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     request();
   };
 
+  const finishMag = async () => {
+    const st = state.current;
+    const m = st.mag;
+    if (!m) return;
+    const poly = await m.close();
+    if (st.mag === m) st.mag = null;
+    if (poly) await runTask('Selecteren', () => selectShape(doc, [poly], m.mode, 'Magnetische lasso', ui().select.antiAlias), false);
+    request();
+  };
+
+  // magnetische lasso: Enter sluit, Esc stopt, Backspace haalt het laatste punt weg
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const st = state.current;
+      if (!st.mag || isTyping(e)) return;
+      if (e.key === 'Escape') {
+        st.mag.closed = true;
+        st.mag = null;
+      } else if (e.key === 'Backspace' || e.key === 'Delete') {
+        if (!st.mag.undoPoint()) {
+          st.mag.closed = true;
+          st.mag = null;
+        }
+      } else if (e.key === 'Enter') void finishMag();
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+      request();
+    };
+    window.addEventListener('keydown', key, true);
+    return () => window.removeEventListener('keydown', key, true);
+  }, [doc]);
+
   // veelhoeklasso: toetsen tijdens het klikken
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -765,6 +866,10 @@ export function CanvasView({ doc }: { doc: DocSession }) {
   // ander gereedschap gekozen: halve veelhoek vergeten
   useEffect(() => {
     if (tool !== 'polylasso') state.current.poly = null;
+    if (tool !== 'maglasso' && state.current.mag) {
+      state.current.mag.closed = true;
+      state.current.mag = null;
+    }
     if (tool !== 'pen') pen.drawing = null;
     if (!isPenTool) pen.selected = [];
   }, [tool]);

@@ -12,11 +12,14 @@ out = [
     "Gegevens: de spectrale camerakromming in craft-develop is afgeleid van rawtoaces-data",
     "(Academy Software Foundation, Apache-2.0; CIE 1931 kleurafstemmingsfuncties CC-BY-4.0).",
     "Logo-letters naar TeX Gyre Heros (GUST Font License).",
+    "Magnetische lasso en snelle selectie: photocraft-algo (MIT OR Apache-2.0); de naam en het merk",
+    "ArtCraft/PhotoCraft worden niet gebruikt.",
     "",
 ]
 
 def license_texts(d):
-    files = sorted(f for f in glob.glob(os.path.join(d, '*')) if os.path.basename(f).upper().startswith(('LICENSE', 'LICENCE', 'COPYING', 'NOTICE')) and os.path.isfile(f))
+    # ook licenties van meegeleverde gegevens (bv. data/LICENSE-libfacedetection.txt)
+    files = sorted(f for f in glob.glob(os.path.join(d, '*')) + glob.glob(os.path.join(d, 'data', '*')) if os.path.basename(f).upper().startswith(('LICENSE', 'LICENCE', 'COPYING', 'NOTICE')) and os.path.isfile(f))
     for f in files:
         try:
             yield os.path.basename(f), open(f, encoding='utf-8', errors='replace').read().strip()

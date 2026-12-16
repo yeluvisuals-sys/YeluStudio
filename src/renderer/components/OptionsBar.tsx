@@ -13,12 +13,17 @@ function SelectOptions() {
   const sel = useUi((s) => s.select);
   const wand = useUi((s) => s.wand);
   const setWand = (p: Partial<typeof wand>) => setUi({ wand: { ...wand, ...p } });
+  const mag = useUi((s) => s.magnetic);
+  const setMag = (p: Partial<typeof mag>) => setUi({ magnetic: { ...mag, ...p } });
+  const qs = useUi((s) => s.quickSel);
   const hint: Record<string, string> = {
     marquee: 'Sleep een rechthoek. Shift tijdens het slepen: vierkant. Alt: vanuit het midden.',
     ellipse: 'Sleep een ovaal. Shift tijdens het slepen: cirkel. Alt: vanuit het midden.',
     circle: 'Sleep een cirkel. Alt: vanuit het midden.',
     lasso: 'Teken vrij rond het onderwerp; loslaten sluit de selectie.',
     polylasso: 'Klik punt per punt. Dubbelklik of klik op het eerste punt om te sluiten. Backspace: laatste punt weg, Esc: stoppen.',
+    maglasso: 'Klik om te beginnen en volg de rand: de lijn kleeft vanzelf aan randen. Klik om een punt vast te zetten. Dubbelklik, Enter of klik op het eerste punt om te sluiten. Backspace: laatste punt weg, Esc: stoppen.',
+    quicksel: 'Schilder over wat je wilt selecteren: de selectie groeit tot aan de randen. Nog eens schilderen voegt toe, Alt trekt af. [ en ]: penseelgrootte.',
     wand: 'Klik op een kleur. Shift+klik: toevoegen, Alt+klik: aftrekken.',
   };
   return (
@@ -31,7 +36,19 @@ function SelectOptions() {
           </button>
         ))}
       </div>
-      {tool === 'wand' ? (
+      {tool === 'maglasso' ? (
+        <>
+          <Num label="Breedte" en="Width" value={mag.width} min={1} max={256} unit="px" onChange={(v) => setMag({ width: v })} />
+          <Num label="Contrast" en="Contrast" value={mag.contrast} min={1} max={100} unit="%" onChange={(v) => setMag({ contrast: v })} />
+          <Num label="Frequentie" en="Frequency" value={mag.frequency} min={0} max={100} unit="" onChange={(v) => setMag({ frequency: v })} />
+          <label className="opt" title="Vloeiende randen (Anti-alias)">
+            <input type="checkbox" checked={sel.antiAlias} onChange={(e) => setUi({ select: { ...sel, antiAlias: e.target.checked } })} />
+            <span>Vloeiende randen</span>
+          </label>
+        </>
+      ) : tool === 'quicksel' ? (
+        <Num label="Grootte" en="Size" value={qs.size} min={1} max={1000} unit="px" onChange={(v) => setUi({ quickSel: { size: v } })} />
+      ) : tool === 'wand' ? (
         <>
           <Num label="Tolerantie" en="Tolerance" value={wand.tolerance} min={0} max={255} unit="" onChange={(v) => setWand({ tolerance: v })} />
           <label className="opt" title="Vloeiende randen (Anti-alias)">
