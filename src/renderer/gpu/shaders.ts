@@ -298,3 +298,32 @@ struct A { color: vec4f, mode: u32, hasOrig: u32, opacity: f32, hasSel: u32, sol
   return vec4f(mix(o.r, a.color.r, k), 0.0, 0.0, 1.0);
 }
 `;
+
+// Aanpassingslaag: de kleur eronder door een 3D-opzoektabel, gemengd met dekking × masker
+// en de overvloeimodus van de laag. De doorzichtigheid eronder blijft gelijk.
+export const ADJUST_WGSL = /* wgsl */ `
+struct U {
+  mode: u32, hasMask: u32, maskLevel: u32, _p: u32,
+  opacity: f32, maskSolid: f32, lutN: f32, _q: f32,
+};
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var acc: texture_2d<f32>;
+@group(0) @binding(2) var msk: texture_2d<f32>;
+@group(0) @binding(3) var lut: texture_3d<f32>;
+@group(0) @binding(4) var smp: sampler;
+${BLEND_WGSL}
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  let p = vec2i(pos.xy);
+  let b = textureLoad(acc, p, 0);
+  var m = u.maskSolid;
+  if (u.hasMask == 1u) { m = textureLoad(msk, p, i32(u.maskLevel)).r; }
+  let k = clamp(u.opacity * m, 0.0, 1.0);
+  let c = clamp(b.rgb, vec3f(0.0), vec3f(1.0));
+  let coord = c * ((u.lutN - 1.0) / u.lutN) + vec3f(0.5 / u.lutN);
+  let adj = textureSampleLevel(lut, smp, coord, 0.0).rgb;
+  var mode = u.mode;
+  if (mode == 1u) { mode = 0u; }
+  let bl = blendColor(mode, b.rgb, adj);
+  return vec4f(mix(b.rgb, bl, k), b.a);
+}
+`;

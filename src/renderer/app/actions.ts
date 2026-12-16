@@ -1,5 +1,7 @@
 // Alle acties van menu's, knoppen en sneltoetsen op één plek.
-import { BRUSH_KEY, activeDoc, confirmDialog, isBrushTool, runTask, setUi, toast, ui, useUi } from './store';
+import { BRUSH_KEY, activeDoc, confirmDialog, isBrushTool, panels, runTask, setUi, toast, ui, useUi } from './store';
+import { defaultAdjustment, lutFromCube, type AdjustType } from '../../core/adjust';
+import { toHalf } from '../../core/half';
 import { DocSession } from '../doc/session';
 import { convertColor, hexToRgb } from '../../core/color';
 import { nextZoom, zoomAt } from '../../core/viewport';
@@ -129,6 +131,23 @@ export async function closeDoc(id?: string): Promise<boolean> {
 export async function quitApp() {
   for (const d of [...ui().docs]) if (!(await closeDoc(d.id))) return;
   api().confirmClose();
+}
+
+function newAdjust(d: DocSession, type: AdjustType) {
+  d.addAdjustment(defaultAdjustment(type));
+  panels.show('properties');
+}
+
+/** Laat een .cube-bestand kiezen en maakt er een LUT-aanpassing van (null bij annuleren of fout). */
+export async function loadCube() {
+  try {
+    const f = await api().openCubeDialog();
+    if (!f) return null;
+    return lutFromCube(f.name, f.text, toHalf);
+  } catch (e: any) {
+    toast('Dit LUT-bestand kan YeluStudio niet lezen: ' + (e?.message ?? e), 'error');
+    return null;
+  }
 }
 
 function requireDoc(fn: (d: DocSession) => unknown) {
@@ -277,6 +296,18 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     const l = d.activeLayer;
     if (!l || l.kind !== 'pixel' || !l.raw) return toast('Kies eerst een RAW-laag (de achtergrond van een geopend RAW-bestand).', 'warning');
     setUi({ dialog: 'raw', rawJob: { mode: 'edit', docId: d.id, layerId: l.id } });
+  }),
+  'adjust.curves': requireDoc((d) => newAdjust(d, 'curves')),
+  'adjust.levels': requireDoc((d) => newAdjust(d, 'levels')),
+  'adjust.exposure': requireDoc((d) => newAdjust(d, 'exposure')),
+  'adjust.hsl': requireDoc((d) => newAdjust(d, 'hsl')),
+  'adjust.colorBalance': requireDoc((d) => newAdjust(d, 'colorBalance')),
+  'adjust.blackWhite': requireDoc((d) => newAdjust(d, 'blackWhite')),
+  'adjust.lut': requireDoc(async (d) => {
+    const lut = await loadCube();
+    if (!lut) return;
+    d.addAdjustment(lut, lut.type === 'lut' ? lut.name : undefined);
+    panels.show('properties');
   }),
   'layer.freqSep': requireDoc((d) => {
     const l = d.activeLayer;

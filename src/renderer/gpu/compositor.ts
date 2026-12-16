@@ -5,7 +5,9 @@ import type { TileStore } from './tiles';
 import { MaskOps } from './maskops';
 import type { Selection } from '../../core/document';
 import { BLEND_BY_ID } from '../../core/blend';
-import { TILE as DOC_TILE, type DocState, type GroupLayer, type Layer, type Mask, type PixelLayer, tileKey, tilesX, tilesY, parseKey } from '../../core/document';
+import { TILE as DOC_TILE, type AdjustLayer, type DocState, type GroupLayer, type Layer, type Mask, type PixelLayer, tileKey, tilesX, tilesY, parseKey } from '../../core/document';
+import { buildLut, LUT_N } from '../../core/adjust';
+import { toHalf } from '../../core/half';
 import { linearMatrix, SPACES, trcCode } from '../../core/color';
 import { lodForZoom, screenToDoc, type View } from '../../core/viewport';
 import type { SpaceId } from '../../shared/api';
@@ -16,7 +18,8 @@ type Op =
   | { k: 'pushCopy' }
   | { k: 'merge'; mode: number; opacity: number; mask: Mask | null; sig: string }
   | { k: 'lerp'; opacity: number; mask: Mask | null; sig: string }
-  | { k: 'maskView'; mask: Mask };
+  | { k: 'maskView'; mask: Mask }
+  | { k: 'adjust'; l: AdjustLayer; space: SpaceId; lutKey: string; mode: number; opacity: number; mask: Mask | null; sig: string };
 
 export interface Program {
   ops: Op[];
@@ -25,8 +28,27 @@ export interface Program {
 const modeCode = (b: string) => (b === 'passThrough' ? 0 : BLEND_BY_ID[b as keyof typeof BLEND_BY_ID].code);
 const activeMask = (l: Layer) => (l.mask && l.mask.enabled ? l.mask : null);
 
+/** Korte, stabiele hash van een tekst (FNV-1a), voor de cachesleutels van aanpassingen. */
+function hash(s: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(36) + s.length.toString(36);
+}
+
+let emitSpace: SpaceId = 'srgb';
+
 function emitLayer(l: Layer, ops: Op[], over?: { mode: number; opacity: number; noMask?: boolean }, clipped = false) {
   const mask = over?.noMask ? null : activeMask(l);
+  if (l.kind === 'adjust') {
+    const mode = over?.mode ?? modeCode(l.blend);
+    const opacity = over?.opacity ?? l.opacity;
+    const lutKey = `${emitSpace}:${hash(JSON.stringify(l.adjust))}`;
+    ops.push({ k: 'adjust', l, space: emitSpace, lutKey, mode, opacity, mask, sig: `${lutKey}:${mode}:${opacity}` });
+    return;
+  }
   if (l.kind === 'pixel') {
     ops.push({ k: 'layer', l, clipped, mode: over?.mode ?? modeCode(l.blend), opacity: over?.opacity ?? l.opacity, mask });
     return;
@@ -73,10 +95,12 @@ function hasBase(layers: Layer[], i: number) {
   return false;
 }
 
-const progCache = new WeakMap<object, Program>();
+const progCache = new WeakMap<object, Program & { space: SpaceId }>();
 export function compile(state: DocState, opts: { maskView?: string | null; solo?: string | null; selectionView?: boolean } = {}): Program {
   const key = opts.maskView || opts.solo || opts.selectionView ? null : state.layers;
-  if (key && progCache.has(key)) return progCache.get(key)!;
+  const cached = key && progCache.get(key);
+  if (cached && cached.space === state.space) return cached;
+  emitSpace = state.space;
   const ops: Op[] = [];
   if (opts.selectionView) {
     // selectie als grijswaarden: wit = geselecteerd
@@ -108,7 +132,7 @@ export function compile(state: DocState, opts: { maskView?: string | null; solo?
     const l = find(state.layers);
     if (l) emitLayer({ ...l, visible: true } as Layer, ops, { mode: 0, opacity: 1, noMask: true });
   } else emitList(state.layers, ops);
-  const p = { ops };
+  const p = { ops, space: state.space };
   if (key) progCache.set(key, p);
   return p;
 }
@@ -133,6 +157,7 @@ export function tileSignature(p: Program, key: string, ver?: Ver): string {
       case 'merge': s += `M${op.sig}|${maskRef(op.mask, key, ver)};`; break;
       case 'lerp': s += `X${op.sig}|${maskRef(op.mask, key, ver)};`; break;
       case 'maskView': s += `V${maskRef(op.mask, key, ver)};`; break;
+      case 'adjust': s += `A${op.sig}|${maskRef(op.mask, key, ver)};`; break;
     }
   }
   return s;
@@ -151,7 +176,7 @@ export function tilesNeeded(p: Program, key: string): string[] {
       if (t === undefined) continue;
       if (typeof t === 'string') out.push(t);
       addMask(op.mask);
-    } else if (op.k === 'merge' || op.k === 'lerp') addMask(op.mask);
+    } else if (op.k === 'merge' || op.k === 'lerp' || op.k === 'adjust') addMask(op.mask);
     else if (op.k === 'maskView') addMask(op.mask);
   }
   return out;
@@ -181,6 +206,30 @@ export class Compositor {
   private cacheBudget = 768 * 1024 * 1024;
 
   private ver: Ver = (id) => this.tiles.version(id);
+  private luts = new Map<string, { tex: GPUTexture; lastUse: number }>();
+
+  /** De 3D-opzoektabel van een aanpassing (gemaakt bij het eerste gebruik, daarna hergebruikt). */
+  private lutTexture(op: Extract<Op, { k: 'adjust' }>): GPUTexture {
+    const hit = this.luts.get(op.lutKey);
+    if (hit) {
+      hit.lastUse = ++this.clock;
+      return hit.tex;
+    }
+    const n = LUT_N;
+    const data = buildLut(op.l.adjust, op.space, n, toHalf);
+    const tex = this.gpu.device.createTexture({ size: [n, n, n], dimension: '3d', format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+    this.gpu.device.queue.writeTexture({ texture: tex }, data, { bytesPerRow: n * 8, rowsPerImage: n }, [n, n, n]);
+    this.luts.set(op.lutKey, { tex, lastUse: ++this.clock });
+    // oude tabellen opruimen (bij het schuiven ontstaan er veel)
+    if (this.luts.size > 24) {
+      const old = [...this.luts.entries()].sort((a, b) => a[1].lastUse - b[1].lastUse).slice(0, this.luts.size - 16);
+      for (const [k, v] of old) {
+        v.tex.destroy();
+        this.luts.delete(k);
+      }
+    }
+    return tex;
+  }
 
   constructor(private gpu: Gpu, private tiles: TileStore) {
     this.ring = new UniformRing(gpu, 8192);
@@ -315,6 +364,36 @@ export class Compositor {
         } else out = pass({ op: 2, mode: op.mode, acc: top, hasSrc: 0, mask: m, opacity: op.opacity, below });
         this.releaseAcc(top);
         this.releaseAcc(below);
+        stack.push(out);
+      } else if (op.k === 'adjust') {
+        const m = maskBinding(op.mask);
+        if (!m) return this.abort(stack);
+        if (this.ring.full) throw new Error('ring');
+        const top = stack.pop()!;
+        const out = this.acquire(size);
+        const u = this.ring.alloc();
+        u.u32[0] = op.mode;
+        u.u32[1] = m.has;
+        u.u32[2] = lod;
+        u.f32[4] = op.opacity;
+        u.f32[5] = m.solid;
+        u.f32[6] = LUT_N;
+        const bg = d.createBindGroup({
+          layout: this.gpu.adjustPipeline.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: this.ring.buffer, offset: u.offset, size: 32 } },
+            { binding: 1, resource: top.createView() },
+            { binding: 2, resource: m.view },
+            { binding: 3, resource: this.lutTexture(op).createView({ dimension: '3d' }) },
+            { binding: 4, resource: this.gpu.lutSampler },
+          ],
+        });
+        const rp = enc.beginRenderPass({ colorAttachments: [{ view: out.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] });
+        rp.setPipeline(this.gpu.adjustPipeline);
+        rp.setBindGroup(0, bg);
+        rp.draw(3);
+        rp.end();
+        this.releaseAcc(top);
         stack.push(out);
       } else if (op.k === 'maskView') {
         const m = maskBinding(op.mask);
@@ -638,6 +717,8 @@ export class Compositor {
   destroy() {
     this.antsScratch?.destroy();
     this.clearCache();
+    for (const v of this.luts.values()) v.tex.destroy();
+    this.luts.clear();
     for (const list of this.pool.values()) for (const t of list) t.destroy();
     this.pool.clear();
   }

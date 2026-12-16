@@ -6,7 +6,9 @@ import type { DocSession } from '../doc/session';
 import { BLEND_GROUPS } from '../../core/blend';
 import { compile } from '../gpu/compositor';
 import type { Layer, Mask } from '../../core/document';
-import { Icon } from '../components/icons';
+import { Icon, AdjustIcon } from '../components/icons';
+import { ADJUST_INFO, type AdjustType } from '../../core/adjust';
+import { panels } from '../app/store';
 
 // ---------- miniaturen ----------
 const thumbCache = new WeakMap<object, string>();
@@ -84,7 +86,8 @@ function Row({ doc, layer, depth, parentId, index }: { doc: DocSession; layer: L
   const [editing, setEditing] = useState(false);
   const [drop, setDrop] = useState<'before' | 'after' | 'into' | null>(null);
 
-  const select = (mask: boolean) => doc.setUiState({ activeLayerId: layer.id, editMask: mask && !!layer.mask });
+  // een aanpassingslaag heeft geen pixels: schilderen gaat altijd naar haar masker
+  const select = (mask: boolean) => doc.setUiState({ activeLayerId: layer.id, editMask: (mask || layer.kind === 'adjust') && !!layer.mask });
 
   const onDragOver = (e: DragEvent) => {
     if (!dragging || dragging.id === layer.id) return;
@@ -146,6 +149,18 @@ function Row({ doc, layer, depth, parentId, index }: { doc: DocSession; layer: L
             {layer.expanded ? <Icon.chevronDown size={14} /> : <Icon.chevronRight size={14} />}
             {layer.expanded ? <Icon.folderOpen size={16} /> : <Icon.folder size={16} />}
           </button>
+        ) : layer.kind === 'adjust' ? (
+          <span
+            className="thumb adjust-thumb"
+            title={`${ADJUST_INFO[layer.adjust.type].nl} (${ADJUST_INFO[layer.adjust.type].en}) — klik voor de instellingen`}
+            onClick={(e) => {
+              e.stopPropagation();
+              select(true);
+              panels.show('properties');
+            }}
+          >
+            <AdjustIcon type={layer.adjust.type} />
+          </span>
         ) : (
           <Thumb doc={doc} layer={layer} kind="layer" active={active && !st.editMask} onClick={(e) => { e.stopPropagation(); select(false); }} />
         )}
@@ -261,10 +276,49 @@ export function LayersPanel() {
       <div className="layer-buttons">
         <button className="icon-btn" title="Uitknipmasker maken/opheffen (Clipping Mask)" onClick={() => run('layer.clip')}><Icon.clip /></button>
         <button className="icon-btn" title="Laagmasker toevoegen (Add Layer Mask) — Alt: alles verbergen" onClick={(e) => run(e.altKey ? 'layer.addMaskHide' : 'layer.addMask')}><Icon.mask /></button>
+        <AdjustMenu />
         <button className="icon-btn" title="Nieuwe groep (New Group)" onClick={() => run('layer.group')}><Icon.group /></button>
         <button className="icon-btn" title="Nieuwe laag (New Layer)" onClick={() => run('layer.new')}><Icon.plus /></button>
         <button className="icon-btn" title="Laag verwijderen (Delete Layer)" onClick={() => run('layer.delete')}><Icon.trash /></button>
       </div>
     </div>
+  );
+}
+
+const ADJUST_ORDER: AdjustType[] = ['curves', 'levels', 'exposure', 'hsl', 'colorBalance', 'blackWhite', 'lut'];
+
+/** Knop met een lijstje: nieuwe aanpassingslaag kiezen. */
+function AdjustMenu() {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const close = () => setOpen(false);
+    window.addEventListener('pointerdown', close);
+    return () => window.removeEventListener('pointerdown', close);
+  }, [open]);
+  return (
+    <span className="adjust-menu-wrap">
+      <button className="icon-btn" title="Nieuwe aanpassingslaag (New Adjustment Layer)" onClick={() => setOpen(!open)} onPointerDown={(e) => e.stopPropagation()}>
+        <AdjustIcon type="hsl" />
+      </button>
+      {open && (
+        <div className="adjust-menu" role="menu" onPointerDown={(e) => e.stopPropagation()}>
+          {ADJUST_ORDER.map((t) => (
+            <button
+              key={t}
+              role="menuitem"
+              title={ADJUST_INFO[t].en}
+              onClick={() => {
+                setOpen(false);
+                run('adjust.' + t);
+              }}
+            >
+              <AdjustIcon type={t} size={16} />
+              <span>{ADJUST_INFO[t].nl}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </span>
   );
 }

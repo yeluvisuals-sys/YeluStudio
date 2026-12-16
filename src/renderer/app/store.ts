@@ -147,6 +147,9 @@ export const useUi = create<UiState>(() => ({
 }));
 
 export const ui = () => useUi.getState();
+
+/** Brug naar de panelen rechts (wordt ingevuld zodra de panelen klaar zijn). */
+export const panels = { show: (_id: string) => {} };
 export const setUi = (p: Partial<UiState>) => useUi.setState(p);
 
 export function activeDoc(): DocSession | null {

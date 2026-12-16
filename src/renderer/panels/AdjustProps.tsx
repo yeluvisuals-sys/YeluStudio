@@ -1,0 +1,411 @@
+// Instellingen van een aanpassingslaag in het Eigenschappenpaneel. Elke wijziging is meteen
+// zichtbaar op de foto; één sleepbeweging wordt één stap in de geschiedenis.
+import { useRef, useState } from 'react';
+import type { DocSession } from '../doc/session';
+import type { AdjustLayer } from '../../core/document';
+import { ADJUST_INFO, BW_NAMES, BW_NAMES_EN, HSL_BANDS, HSL_BANDS_EN, curveFn, defaultAdjustment, type Adjustment, type Channel, type Levels, type Pt } from '../../core/adjust';
+import { loadCube } from '../app/actions';
+import { AdjustIcon } from '../components/icons';
+
+type Of<T extends Adjustment['type']> = Extract<Adjustment, { type: T }>;
+
+let gesture = 0;
+
+interface SliderProps {
+  label: string;
+  en: string;
+  min: number;
+  max: number;
+  step?: number;
+  value: number;
+  def: number;
+  unit?: string;
+  track?: string;
+  onChange: (v: number) => void;
+}
+
+export function NumSlider({ label, en, min, max, step = 1, value, def, unit, track, onChange }: SliderProps) {
+  const digits = step < 0.1 ? 2 : step < 1 ? 1 : 0;
+  return (
+    <label className="slider raw-slider adj-slider" title={`${label} (${en}). Dubbelklik om terug te zetten.`} onDoubleClick={() => onChange(def)}>
+      <span className="slider-label">{label}</span>
+      <input type="range" min={min} max={max} step={step} value={value} style={track ? { background: track } : undefined} className={track ? 'colored' : undefined} onChange={(e) => onChange(Number(e.target.value))} />
+      <input
+        type="number"
+        min={min}
+        max={max}
+        step={step}
+        value={Number(value.toFixed(digits))}
+        onChange={(e) => {
+          const v = Number(e.target.value);
+          if (Number.isFinite(v)) onChange(Math.min(max, Math.max(min, v)));
+        }}
+      />
+      <span className="unit">{unit ?? ''}</span>
+    </label>
+  );
+}
+
+const CHANNELS: { id: Channel; nl: string; en: string }[] = [
+  { id: 'rgb', nl: 'RGB', en: 'RGB' },
+  { id: 'r', nl: 'Rood', en: 'Red' },
+  { id: 'g', nl: 'Groen', en: 'Green' },
+  { id: 'b', nl: 'Blauw', en: 'Blue' },
+];
+const CH_COLOR: Record<Channel, string> = { rgb: '#d8d8d8', r: '#ff5d5d', g: '#5dd35d', b: '#6a8dff' };
+
+function ChannelSelect({ value, onChange }: { value: Channel; onChange: (c: Channel) => void }) {
+  return (
+    <label className="adj-row" title="Kanaal (Channel)">
+      <span>Kanaal</span>
+      <select value={value} onChange={(e) => onChange(e.target.value as Channel)}>
+        {CHANNELS.map((c) => (
+          <option key={c.id} value={c.id} title={c.en}>
+            {c.nl}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+// ---------- curven ----------
+
+const SZ = 236;
+
+function CurvesEditor({ a, set }: { a: Of<'curves'>; set: (a: Adjustment) => void }) {
+  const [ch, setCh] = useState<Channel>('rgb');
+  const [sel, setSel] = useState<number | null>(null);
+  const svg = useRef<SVGSVGElement>(null);
+  const pts = a.curves[ch];
+  const put = (p: Pt[]) => set({ ...a, curves: { ...a.curves, [ch]: p } });
+  const toPt = (e: { clientX: number; clientY: number }): Pt => {
+    const r = svg.current!.getBoundingClientRect();
+    return [(e.clientX - r.left) / r.width, 1 - (e.clientY - r.top) / r.height];
+  };
+  const clamp = (v: number) => Math.min(1, Math.max(0, v));
+
+  /** Sleept punt i; `start` is de puntenlijst bij het begin (ook net na het toevoegen van een punt). */
+  const drag = (i: number, e: React.PointerEvent, start: Pt[]) => {
+    e.stopPropagation();
+    e.preventDefault();
+    setSel(i);
+    const el = svg.current!;
+    el.setPointerCapture(e.pointerId);
+    el.focus();
+    const cur = start;
+    const move = (m: PointerEvent) => {
+      const [x, y] = toPt(m);
+      const lo = i > 0 ? cur[i - 1][0] + 0.01 : 0;
+      const hi = i < cur.length - 1 ? cur[i + 1][0] - 0.01 : 1;
+      const out = cur.length > 2 && i > 0 && i < cur.length - 1 && (y < -0.12 || y > 1.12 || x < -0.12 || x > 1.12);
+      const np = cur.map((p) => [...p] as Pt);
+      np[i] = [Math.min(hi, Math.max(lo, x)), clamp(y)];
+      put(out ? np.filter((_, k) => k !== i) : np);
+      setSel(out ? null : i);
+      if (!out) cur.splice(0, cur.length, ...np);
+    };
+    const up = () => {
+      el.removeEventListener('pointermove', move);
+      el.removeEventListener('pointerup', up);
+      el.removeEventListener('pointercancel', up);
+      gesture++;
+    };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+  };
+
+  const addAt = (e: React.PointerEvent) => {
+    const [x] = toPt(e);
+    if (x <= 0.005 || x >= 0.995) return;
+    const near = pts.findIndex((p) => Math.abs(p[0] - x) < 0.025);
+    if (near >= 0) return drag(near, e, pts.map((p) => [...p] as Pt));
+    const y = clamp(curveFn(pts)(x));
+    const np = [...pts.map((p) => [...p] as Pt), [x, y] as Pt].sort((p, q) => p[0] - q[0]);
+    put(np);
+    drag(np.findIndex((p) => p[0] === x), e, np);
+  };
+
+  const f = curveFn(pts);
+  let d = '';
+  for (let k = 0; k <= 128; k++) {
+    const x = k / 128;
+    d += `${k ? 'L' : 'M'}${(x * SZ).toFixed(1)} ${((1 - clamp(f(x))) * SZ).toFixed(1)}`;
+  }
+  const isIdent = (q: Pt[]) => q.length === 2 && q[0][0] === 0 && q[0][1] === 0 && q[1][0] === 1 && q[1][1] === 1;
+  const others = CHANNELS.filter((c) => c.id !== ch && c.id !== 'rgb' && !isIdent(a.curves[c.id]));
+  return (
+    <>
+      <ChannelSelect value={ch} onChange={(c) => { setCh(c); setSel(null); }} />
+      <svg
+        ref={svg}
+        className="curves"
+        width={SZ}
+        height={SZ}
+        viewBox={`0 0 ${SZ} ${SZ}`}
+        tabIndex={0}
+        onPointerDown={addAt}
+        onKeyDown={(e) => {
+          if ((e.key === 'Delete' || e.key === 'Backspace') && sel != null && sel > 0 && sel < pts.length - 1) {
+            put(pts.filter((_, k) => k !== sel));
+            setSel(null);
+          }
+        }}
+      >
+        {[1, 2, 3].map((k) => (
+          <g key={k} className="grid">
+            <line x1={(k * SZ) / 4} y1={0} x2={(k * SZ) / 4} y2={SZ} />
+            <line x1={0} y1={(k * SZ) / 4} x2={SZ} y2={(k * SZ) / 4} />
+          </g>
+        ))}
+        <line className="diag" x1={0} y1={SZ} x2={SZ} y2={0} />
+        {others.map((c) => {
+          const g = curveFn(a.curves[c.id]);
+          let p = '';
+          for (let k = 0; k <= 64; k++) p += `${k ? 'L' : 'M'}${((k / 64) * SZ).toFixed(1)} ${((1 - clamp(g(k / 64))) * SZ).toFixed(1)}`;
+          return <path key={c.id} d={p} stroke={CH_COLOR[c.id]} strokeOpacity={0.4} fill="none" />;
+        })}
+        <path d={d} stroke={CH_COLOR[ch]} strokeWidth={1.6} fill="none" />
+        {pts.map((p, i) => (
+          <rect
+            key={i}
+            className={'pt' + (sel === i ? ' sel' : '')}
+            x={p[0] * SZ - 4.5}
+            y={(1 - p[1]) * SZ - 4.5}
+            width={9}
+            height={9}
+            onPointerDown={(e) => drag(i, e, pts.map((q) => [...q] as Pt))}
+          />
+        ))}
+      </svg>
+      <p className="hint">Klik op de lijn om een punt te zetten en sleep het. Sleep een punt uit het vak of druk op Delete om het weg te halen.</p>
+      {sel != null && pts[sel] && (
+        <div className="adj-io">
+          <span title="Input">Invoer {Math.round(pts[sel][0] * 255)}</span>
+          <span title="Output">Uitvoer {Math.round(pts[sel][1] * 255)}</span>
+        </div>
+      )}
+    </>
+  );
+}
+
+// ---------- niveaus ----------
+
+function LevelsEditor({ a, set }: { a: Of<'levels'>; set: (a: Adjustment) => void }) {
+  const [ch, setCh] = useState<Channel>('rgb');
+  const l = a.levels[ch];
+  const put = (p: Partial<Levels>) => {
+    const n = { ...l, ...p };
+    if (n.inWhite <= n.inBlack + 2 / 255) {
+      if ('inBlack' in p) n.inBlack = n.inWhite - 2 / 255;
+      else n.inWhite = n.inBlack + 2 / 255;
+    }
+    set({ ...a, levels: { ...a.levels, [ch]: n } });
+  };
+  return (
+    <>
+      <ChannelSelect value={ch} onChange={setCh} />
+      <h4 title="Input Levels">Invoer</h4>
+      <NumSlider label="Zwartpunt" en="Input Black" min={0} max={253} value={Math.round(l.inBlack * 255)} def={0} onChange={(v) => put({ inBlack: v / 255 })} />
+      <NumSlider label="Middentonen" en="Gamma" min={0.1} max={9.99} step={0.01} value={l.gamma} def={1} onChange={(v) => put({ gamma: v })} />
+      <NumSlider label="Witpunt" en="Input White" min={2} max={255} value={Math.round(l.inWhite * 255)} def={255} onChange={(v) => put({ inWhite: v / 255 })} />
+      <h4 title="Output Levels">Uitvoer</h4>
+      <NumSlider label="Zwart" en="Output Black" min={0} max={255} value={Math.round(l.outBlack * 255)} def={0} onChange={(v) => put({ outBlack: v / 255 })} />
+      <NumSlider label="Wit" en="Output White" min={0} max={255} value={Math.round(l.outWhite * 255)} def={255} onChange={(v) => put({ outWhite: v / 255 })} />
+    </>
+  );
+}
+
+// ---------- HSL ----------
+
+const BAND_HUES = [0, 30, 60, 120, 180, 240, 270, 300];
+
+function HslEditor({ a, set }: { a: Of<'hsl'>; set: (a: Adjustment) => void }) {
+  const [band, setBand] = useState(-1);
+  const arr = (k: 'hue' | 'sat' | 'lum', v: number) => {
+    const n = [...a[k]];
+    n[band] = v;
+    set({ ...a, [k]: n });
+  };
+  const hueTrack = 'linear-gradient(to right, hsl(180 70% 50%), hsl(270 70% 50%), hsl(0 70% 50%), hsl(90 70% 50%), hsl(180 70% 50%))';
+  const h = BAND_HUES[band] ?? 0;
+  return (
+    <>
+      <div className="band-chips" role="tablist">
+        <button className={band < 0 ? 'on' : ''} onClick={() => setBand(-1)} title="Master">Alle</button>
+        {HSL_BANDS.map((n, i) => (
+          <button key={n} className={band === i ? 'on' : ''} onClick={() => setBand(i)} title={`${n} (${HSL_BANDS_EN[i]})`}>
+            <span className="chip" style={{ background: `hsl(${BAND_HUES[i]} 80% 50%)` }} />
+          </button>
+        ))}
+      </div>
+      <h4>{band < 0 ? 'Alle kleuren' : HSL_BANDS[band]}</h4>
+      {band < 0 ? (
+        <>
+          <NumSlider label="Kleurtoon" en="Hue" min={-180} max={180} value={a.master.hue} def={0} unit="°" track={hueTrack} onChange={(v) => set({ ...a, master: { ...a.master, hue: v } })} />
+          <NumSlider label="Verzadiging" en="Saturation" min={-100} max={100} value={a.master.sat} def={0} onChange={(v) => set({ ...a, master: { ...a.master, sat: v } })} />
+          <NumSlider label="Lichtheid" en="Lightness" min={-100} max={100} value={a.master.lum} def={0} onChange={(v) => set({ ...a, master: { ...a.master, lum: v } })} />
+        </>
+      ) : (
+        <>
+          <NumSlider label="Kleurtoon" en="Hue" min={-100} max={100} value={a.hue[band]} def={0} track={`linear-gradient(to right, hsl(${h - 30} 80% 50%), hsl(${h} 80% 50%), hsl(${h + 30} 80% 50%))`} onChange={(v) => arr('hue', v)} />
+          <NumSlider label="Verzadiging" en="Saturation" min={-100} max={100} value={a.sat[band]} def={0} track={`linear-gradient(to right, hsl(${h} 0% 50%), hsl(${h} 90% 50%))`} onChange={(v) => arr('sat', v)} />
+          <NumSlider label="Luminantie" en="Luminance" min={-100} max={100} value={a.lum[band]} def={0} track={`linear-gradient(to right, hsl(${h} 70% 15%), hsl(${h} 70% 50%), hsl(${h} 70% 85%))`} onChange={(v) => arr('lum', v)} />
+        </>
+      )}
+    </>
+  );
+}
+
+// ---------- kleurbalans ----------
+
+const TONES = [
+  { k: 'shadows', nl: 'Schaduwen', en: 'Shadows' },
+  { k: 'midtones', nl: 'Middentonen', en: 'Midtones' },
+  { k: 'highlights', nl: 'Hooglichten', en: 'Highlights' },
+] as const;
+const AXES = [
+  { nl: 'Cyaan – Rood', en: 'Cyan – Red', track: 'linear-gradient(to right, #20c0c0, #808080, #e04040)' },
+  { nl: 'Magenta – Groen', en: 'Magenta – Green', track: 'linear-gradient(to right, #d040d0, #808080, #40c040)' },
+  { nl: 'Geel – Blauw', en: 'Yellow – Blue', track: 'linear-gradient(to right, #d0c020, #808080, #4060e0)' },
+];
+
+function ColorBalanceEditor({ a, set }: { a: Of<'colorBalance'>; set: (a: Adjustment) => void }) {
+  const [tone, setTone] = useState<(typeof TONES)[number]['k']>('midtones');
+  const v = a[tone];
+  return (
+    <>
+      <label className="adj-row" title="Tone">
+        <span>Toon</span>
+        <select value={tone} onChange={(e) => setTone(e.target.value as any)}>
+          {TONES.map((t) => (
+            <option key={t.k} value={t.k} title={t.en}>
+              {t.nl}
+            </option>
+          ))}
+        </select>
+      </label>
+      {AXES.map((ax, i) => (
+        <NumSlider
+          key={ax.nl}
+          label={ax.nl}
+          en={ax.en}
+          min={-100}
+          max={100}
+          value={v[i]}
+          def={0}
+          track={ax.track}
+          onChange={(x) => {
+            const n = [...v] as [number, number, number];
+            n[i] = x;
+            set({ ...a, [tone]: n });
+          }}
+        />
+      ))}
+      <label className="adj-check" title="Preserve Luminosity">
+        <input type="checkbox" checked={a.preserveLum} onChange={(e) => set({ ...a, preserveLum: e.target.checked })} /> Helderheid behouden
+      </label>
+    </>
+  );
+}
+
+// ---------- zwart-wit ----------
+
+const BW_HUES = [0, 60, 120, 180, 240, 300];
+const BW_DEF = [40, 60, 40, 60, 20, 80];
+
+function BlackWhiteEditor({ a, set }: { a: Of<'blackWhite'>; set: (a: Adjustment) => void }) {
+  return (
+    <>
+      {BW_NAMES.map((n, i) => (
+        <NumSlider
+          key={n}
+          label={n}
+          en={BW_NAMES_EN[i]}
+          min={-200}
+          max={300}
+          value={a.weights[i]}
+          def={BW_DEF[i]}
+          unit="%"
+          track={`linear-gradient(to right, #000, hsl(${BW_HUES[i]} 80% 50%), #fff)`}
+          onChange={(v) => {
+            const w = [...a.weights] as Of<'blackWhite'>['weights'];
+            w[i] = v;
+            set({ ...a, weights: w });
+          }}
+        />
+      ))}
+      <label className="adj-check" title="Tint">
+        <input type="checkbox" checked={a.tint} onChange={(e) => set({ ...a, tint: e.target.checked })} /> Inkleuren
+      </label>
+      {a.tint && (
+        <>
+          <NumSlider label="Kleurtoon" en="Hue" min={0} max={360} value={a.tintHue} def={35} unit="°" track="linear-gradient(to right, hsl(0 80% 50%), hsl(60 80% 50%), hsl(120 80% 50%), hsl(180 80% 50%), hsl(240 80% 50%), hsl(300 80% 50%), hsl(360 80% 50%))" onChange={(v) => set({ ...a, tintHue: v })} />
+          <NumSlider label="Verzadiging" en="Saturation" min={0} max={100} value={a.tintSat} def={25} unit="%" onChange={(v) => set({ ...a, tintSat: v })} />
+        </>
+      )}
+    </>
+  );
+}
+
+// ---------- paneel ----------
+
+export function AdjustProps({ doc, layer }: { doc: DocSession; layer: AdjustLayer }) {
+  const a = layer.adjust;
+  const set = (n: Adjustment) => doc.setAdjust(layer.id, n, `adjust:${layer.id}:${gesture}`);
+  const info = ADJUST_INFO[a.type];
+  return (
+    <section
+      className="adjust-props"
+      onPointerDownCapture={() => gesture++}
+      onKeyDownCapture={(e) => {
+        if (e.key === 'Enter' || e.key === 'Tab') gesture++;
+      }}
+    >
+      <h3 title={info.en}>
+        <AdjustIcon type={a.type} size={16} /> {info.nl}
+      </h3>
+      {a.type === 'curves' && <CurvesEditor key={layer.id} a={a} set={set} />}
+      {a.type === 'levels' && <LevelsEditor key={layer.id} a={a} set={set} />}
+      {a.type === 'exposure' && (
+        <>
+          <NumSlider label="Belichting" en="Exposure" min={-5} max={5} step={0.05} value={a.exposure} def={0} unit="EV" onChange={(v) => set({ ...a, exposure: v })} />
+          <NumSlider label="Verschuiving" en="Offset" min={-0.5} max={0.5} step={0.005} value={a.offset} def={0} onChange={(v) => set({ ...a, offset: v })} />
+          <NumSlider label="Gamma" en="Gamma Correction" min={0.1} max={9.99} step={0.01} value={a.gamma} def={1} onChange={(v) => set({ ...a, gamma: v })} />
+        </>
+      )}
+      {a.type === 'hsl' && <HslEditor key={layer.id} a={a} set={set} />}
+      {a.type === 'colorBalance' && <ColorBalanceEditor key={layer.id} a={a} set={set} />}
+      {a.type === 'blackWhite' && <BlackWhiteEditor a={a} set={set} />}
+      {a.type === 'lut' && (
+        <dl>
+          <dt>Bestand</dt>
+          <dd>{a.name || '–'}</dd>
+          <dt title="Grid Size">Rastergrootte</dt>
+          <dd>
+            {a.size} × {a.size} × {a.size}
+          </dd>
+        </dl>
+      )}
+      <div className="btn-row">
+        {a.type === 'lut' ? (
+          <button
+            title="Load 3D LUT"
+            onClick={async () => {
+              const n = await loadCube();
+              if (n) doc.setAdjust(layer.id, n, null);
+            }}
+          >
+            Ander LUT-bestand…
+          </button>
+        ) : (
+          <button title="Reset" onClick={() => doc.setAdjust(layer.id, defaultAdjustment(a.type), null)}>
+            Standaard
+          </button>
+        )}
+      </div>
+      <p className="hint">Deze laag verandert de pixels eronder niet. Schilder zwart in het masker om de aanpassing plaatselijk weg te halen.</p>
+    </section>
+  );
+}

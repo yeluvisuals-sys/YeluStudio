@@ -2,6 +2,7 @@
 import { useActiveDoc, setUi } from '../app/store';
 import { run, spaceName } from '../app/actions';
 import { BLEND_BY_ID } from '../../core/blend';
+import { AdjustProps } from './AdjustProps';
 
 export function PropertiesPanel() {
   const doc = useActiveDoc();
@@ -10,6 +11,7 @@ export function PropertiesPanel() {
   const l = doc.activeLayer;
   return (
     <div className="props-panel">
+      {l?.kind === 'adjust' && <AdjustProps doc={doc} layer={l} />}
       <section>
         <h3 title="Document">Document</h3>
         <dl>
@@ -37,7 +39,7 @@ export function PropertiesPanel() {
       </section>
       {l && (
         <section>
-          <h3 title={l.kind === 'group' ? 'Group' : 'Layer'}>{l.kind === 'group' ? 'Groep' : 'Laag'}</h3>
+          <h3 title={l.kind === 'group' ? 'Group' : l.kind === 'adjust' ? 'Adjustment Layer' : 'Layer'}>{l.kind === 'group' ? 'Groep' : l.kind === 'adjust' ? 'Aanpassingslaag' : 'Laag'}</h3>
           <dl>
             <dt>Naam</dt>
             <dd>

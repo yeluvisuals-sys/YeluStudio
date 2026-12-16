@@ -7,9 +7,10 @@ import { CloneSource } from '../gpu/clone';
 import { gatherColor, regionAround } from './region';
 import { History } from '../../core/history';
 import type { VectorPath } from '../../core/path';
+import { ADJUST_INFO, type Adjustment } from '../../core/adjust';
 import {
   type DocState, type Selection, type Layer, type PixelLayer, type GroupLayer, type Rgba, type TileRef,
-  newDocument, newPixelLayer, newGroup, newId, find, updateLayer, removeLayer, insertLayer, moveLayer,
+  newDocument, newPixelLayer, newGroup, newAdjustLayer, newId, find, updateLayer, removeLayer, insertLayer, moveLayer,
   tileIds, tileKey, tilesX, tilesY, solidTiles, flatList, mapLayer,
 } from '../../core/document';
 import { convertColor } from '../../core/color';
@@ -393,6 +394,7 @@ export class DocSession {
       return null;
     }
     if (l.kind === 'group') return 'Op een groep kun je niet schilderen. Kies een laag of het groepsmasker.';
+    if (l.kind === 'adjust') return 'Een aanpassingslaag heeft geen pixels. Klik op haar masker om te schilderen waar de aanpassing werkt.';
     return null;
   }
 
@@ -528,6 +530,20 @@ export class DocSession {
     this.commit({ ...st, layers: insertLayer(st.layers, parentId, index, l), activeLayerId: l.id, editMask: false }, 'Nieuwe laag');
   }
 
+  /** Nieuwe aanpassingslaag boven de actieve laag; schilderen gaat daarna naar haar masker. */
+  addAdjustment(adjust: Adjustment, name?: string) {
+    const l = newAdjustLayer(name ?? this.nextName(ADJUST_INFO[adjust.type].nl.replace(/ \(.*\)$/, '')), adjust);
+    const { parentId, index } = this.activeContext();
+    const st = this.state;
+    this.commit({ ...st, layers: insertLayer(st.layers, parentId, index, l), activeLayerId: l.id, editMask: true }, `Aanpassingslaag: ${ADJUST_INFO[adjust.type].nl}`);
+    return l;
+  }
+
+  /** Wijzigt de instellingen van een aanpassingslaag; opeenvolgende wijzigingen worden één stap. */
+  setAdjust(id: string, adjust: Adjustment, mergeKey: string | null = 'adjust:' + id) {
+    this.commit(updateLayer(this.state, id, { adjust }), `${ADJUST_INFO[adjust.type].nl} wijzigen`, mergeKey ?? undefined);
+  }
+
   private nextName(base: string) {
     const names = new Set(flatList(this.state.layers).map((l) => l.name));
     for (let i = 1; ; i++) if (!names.has(`${base} ${i}`)) return `${base} ${i}`;
@@ -535,6 +551,7 @@ export class DocSession {
 
   private cloneLayer(l: Layer): Layer {
     if (l.kind === 'pixel') return { ...l, id: newId('l'), name: l.name + ' kopie' };
+    if (l.kind === 'adjust') return { ...l, id: newId('a'), name: l.name + ' kopie' };
     return { ...l, id: newId('g'), name: l.name + ' kopie', children: l.children.map((c) => ({ ...this.cloneLayer(c), name: c.name })) } as GroupLayer;
   }
 
@@ -714,6 +731,7 @@ export class DocSession {
     const conv = (layers: Layer[]): Layer[] =>
       layers.map((l) => {
         if (l.kind === 'group') return { ...l, children: conv(l.children) };
+        if (l.kind === 'adjust') return l;
         const tiles: Record<string, TileRef> = {};
         for (const [k, t] of Object.entries(l.tiles)) {
           if (typeof t === 'string') tiles[k] = map.get(t)!;

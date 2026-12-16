@@ -52,6 +52,22 @@ export const Icon = {
 
 /** Het YeluStudio-logo: "Ys." in TeX Gyre Heros Bold (vrije Helvetica-variant, GUST-licentie), omgezet naar vormen; zelfde ontwerp als build/icon.svg. */
 const YS_PATH = 'M121.4 81H100L82.3 122L63.3 81H42L72.8 139.5V173.9H91.9V139.5Z M182.1 153.5V152.6C182.1 144.7 177.7 138.8 168.6 136.2L146.1 129.7C141.1 128.3 139.8 127.1 139.8 124.3C139.8 120.5 143.9 117.9 150.2 117.9C158.7 117.9 162.9 121 163 127.2H180.2C180 112.7 168.8 103.9 150.3 103.9C132.8 103.9 122 112.7 122 126.9C122 135.3 124.3 139.8 137 143.8L158.3 150.4C162.8 151.8 164.3 153.2 164.3 155.1C164.3 159.3 159.3 161 151.1 161C142.9 161 138.6 159.5 137 152.1H119.6C120.1 167.1 131.2 175 152.1 175C171.4 175 182.1 167.4 182.1 153.5Z M214 173.9V155.3H194.9V173.9Z';
+/** Eigen pictogrammen per soort aanpassingslaag. */
+export const ADJUST_ICONS = {
+  curves: P(<><rect x="3" y="3" width="14" height="14" rx="1" /><path d="M3.5 16.5C8 16 7 5 16.5 3.5" /></>),
+  levels: P(<><path d="M3 15.5h14" /><path d="M4 15.5L8 9l3 3 2.5-6 2.5 9.5" strokeOpacity={0.55} /><path d="M4 17.5l1-1.5 1 1.5zM9.5 17.5l1-1.5 1 1.5zM14.5 17.5l1-1.5 1 1.5z" fill="currentColor" /></>),
+  exposure: P(<><rect x="3" y="3" width="14" height="14" rx="1" /><path d="M3.5 16.5l13-13" /><path d="M5.5 7.5h4M7.5 5.5v4M11.5 13.5h3" /></>),
+  hsl: P(<><circle cx="10" cy="10" r="6.5" /><path d="M10 3.5v6.5l5.6 3.2M10 10l-5.6 3.2" /></>),
+  colorBalance: P(<><path d="M10 3v14M6 17h8" /><path d="M3.5 6.5h13" /><path d="M3.5 6.5L2 11a1.8 1.8 0 003 0zM16.5 6.5L15 11a1.8 1.8 0 003 0z" /></>),
+  blackWhite: P(<><rect x="3" y="3" width="14" height="14" rx="1" /><path d="M3.5 16.5L16.5 3.5V16.5z" fill="currentColor" stroke="none" /></>),
+  lut: P(<><path d="M10 2.8l6.3 3.6v7.2L10 17.2l-6.3-3.6V6.4z" /><path d="M3.7 6.4L10 10l6.3-3.6M10 10v7.2" /></>),
+};
+
+export function AdjustIcon({ type, size }: { type: keyof typeof ADJUST_ICONS; size?: number }) {
+  const C = ADJUST_ICONS[type];
+  return <C size={size} />;
+}
+
 export function Logo({ size = 56 }: { size?: number }) {
   const id = useId().replace(/:/g, '');
   return (

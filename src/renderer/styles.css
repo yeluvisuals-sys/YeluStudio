@@ -1162,3 +1162,140 @@ kbd {
 .slider.raw-slider input[type='number'] {
   width: 66px;
 }
+
+/* aanpassingslagen */
+.thumb.adjust-thumb {
+  display: grid;
+  place-items: center;
+  background: var(--bg-3);
+  color: var(--text);
+  cursor: pointer;
+}
+.adjust-menu-wrap {
+  position: relative;
+  display: inline-flex;
+}
+.adjust-menu {
+  position: absolute;
+  bottom: 32px;
+  right: 0;
+  z-index: 50;
+  min-width: 240px;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+}
+.adjust-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: none;
+  border: none;
+  text-align: left;
+  padding: 6px 8px;
+  border-radius: var(--radius);
+}
+.adjust-menu button:hover {
+  background: var(--bg-4);
+}
+.adjust-props h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.adjust-props h4 {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-dim);
+  margin: 10px 0 4px;
+}
+.slider.adj-slider {
+  grid-template-columns: 92px minmax(0, 1fr) 58px 18px;
+  margin: 3px 0;
+}
+.slider.adj-slider input[type='number'] {
+  width: 58px;
+}
+.slider.adj-slider input[type='range'].colored {
+  height: 6px;
+  border-radius: 3px;
+  appearance: none;
+}
+.adj-row {
+  display: grid;
+  grid-template-columns: 92px 1fr;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 8px;
+}
+.adj-row span {
+  color: var(--text-dim);
+}
+.adj-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0;
+}
+.curves {
+  display: block;
+  width: 100%;
+  max-width: 260px;
+  height: auto;
+  aspect-ratio: 1;
+  background: var(--bg-0);
+  border: 1px solid var(--line);
+  cursor: crosshair;
+  touch-action: none;
+}
+.curves:focus {
+  outline: 1px solid var(--accent);
+}
+.curves .grid line,
+.curves .diag {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+.curves .diag {
+  stroke-dasharray: 3 3;
+}
+.curves .pt {
+  fill: var(--bg-1);
+  stroke: var(--text);
+  stroke-width: 1.2;
+  cursor: grab;
+}
+.curves .pt.sel {
+  fill: var(--text);
+}
+.adj-io {
+  display: flex;
+  gap: 16px;
+  color: var(--text-dim);
+  margin: 4px 0;
+}
+.band-chips {
+  display: flex;
+  gap: 3px;
+  margin: 2px 0 6px;
+}
+.band-chips button {
+  padding: 3px 6px;
+  min-width: 0;
+  display: grid;
+  place-items: center;
+}
+.band-chips button.on {
+  background: var(--accent-bg);
+  border-color: var(--accent);
+}
+.band-chips .chip {
+  display: block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+}

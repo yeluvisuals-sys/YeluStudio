@@ -5,6 +5,7 @@ import type { SpaceId } from '../shared/api';
 import type { VectorPath } from './path';
 import type { BlendMode } from './blend';
 import type { RawSettings } from '../shared/api';
+import type { Adjustment } from './adjust';
 
 export const TILE = 512;
 
@@ -43,7 +44,13 @@ export interface GroupLayer extends LayerBase {
   expanded: boolean;
 }
 
-export type Layer = PixelLayer | GroupLayer;
+/** Aanpassingslaag: past de kleuren van alles eronder aan, zonder eigen pixels. */
+export interface AdjustLayer extends LayerBase {
+  kind: 'adjust';
+  adjust: Adjustment;
+}
+
+export type Layer = PixelLayer | GroupLayer | AdjustLayer;
 
 export interface Guides {
   h: number[]; // y-posities in documentpixels
@@ -102,6 +109,11 @@ export function allTileKeys(s: { width: number; height: number }): string[] {
 
 export function newPixelLayer(name: string, tiles: Record<string, TileRef> = {}): PixelLayer {
   return { kind: 'pixel', id: newId('l'), name, visible: true, opacity: 1, blend: 'normal', clipped: false, mask: null, tiles };
+}
+
+export function newAdjustLayer(name: string, adjust: Adjustment): AdjustLayer {
+  // met een wit masker, zodat je meteen kunt schilderen waar de aanpassing moet werken
+  return { kind: 'adjust', id: newId('a'), name, visible: true, opacity: 1, blend: 'normal', clipped: false, mask: { tiles: {}, fill: 1, enabled: true }, adjust };
 }
 
 export function newGroup(name: string, children: Layer[]): GroupLayer {
@@ -195,7 +207,7 @@ export function mapLayer(layers: Layer[], id: string, fn: (l: Layer) => Layer): 
   return changed ? out : layers;
 }
 
-export function updateLayer(s: DocState, id: string, patch: Partial<PixelLayer> | Partial<GroupLayer>): DocState {
+export function updateLayer(s: DocState, id: string, patch: Partial<PixelLayer> | Partial<GroupLayer> | Partial<AdjustLayer>): DocState {
   return { ...s, layers: mapLayer(s.layers, id, (l) => ({ ...l, ...patch }) as Layer) };
 }
 

@@ -1,5 +1,5 @@
 // Videokaart: apparaat, pijplijnen en hulpfuncties.
-import { COMPOSITE_WGSL, COPY_WGSL, DAB_WGSL, DISPLAY_WGSL, FULLSCREEN_VS, MIP_WGSL, APPLY_WGSL } from './shaders';
+import { COMPOSITE_WGSL, COPY_WGSL, DAB_WGSL, DISPLAY_WGSL, FULLSCREEN_VS, MIP_WGSL, APPLY_WGSL, ADJUST_WGSL } from './shaders';
 
 export const TILE = 512;
 export const MIP_LEVELS = 10; // 512 .. 1
@@ -12,6 +12,8 @@ export class Gpu {
   readonly device: GPUDevice;
   readonly adapterInfo: string;
   readonly compositePipeline: GPURenderPipeline;
+  readonly adjustPipeline: GPURenderPipeline;
+  readonly lutSampler: GPUSampler;
   readonly copyToCache: GPURenderPipeline;
   readonly copyToAcc: GPURenderPipeline;
   readonly mipColor: GPURenderPipeline;
@@ -58,6 +60,13 @@ export class Gpu {
       copy: layout(T(0)),
       mip: layout(T(0), B(1)),
       apply: layout(B(0), T(1), T(2), T(3), T(4)),
+      adjust: layout(
+        B(0),
+        T(1),
+        T(2),
+        { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float', viewDimension: '3d' } },
+        { binding: 4, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
+      ),
     };
     const frag = (code: string, format: GPUTextureFormat, kind: keyof typeof layouts) =>
       d.createRenderPipeline({
@@ -67,6 +76,8 @@ export class Gpu {
         primitive: { topology: 'triangle-list' },
       });
     this.compositePipeline = frag(COMPOSITE_WGSL, ACC_FORMAT, 'composite');
+    this.adjustPipeline = frag(ADJUST_WGSL, ACC_FORMAT, 'adjust');
+    this.lutSampler = d.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge', addressModeW: 'clamp-to-edge' });
     this.copyToCache = frag(COPY_WGSL, COLOR_FORMAT, 'copy');
     this.copyToAcc = frag(COPY_WGSL, ACC_FORMAT, 'copy');
     this.mipColor = frag(MIP_WGSL, COLOR_FORMAT, 'mip');

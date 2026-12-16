@@ -40,6 +40,7 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
       { id: 'layer.new' }, { id: 'layer.duplicate' }, { id: 'layer.delete' }, 'sep',
       { id: 'layer.group' }, { id: 'layer.ungroup' }, { id: 'layer.clip' }, 'sep',
       { id: 'layer.addMask' }, { id: 'layer.addMaskHide' }, { id: 'layer.toggleMask' }, { id: 'layer.invertMask' }, { id: 'layer.toggleMaskTarget' }, { id: 'layer.deleteMask' }, 'sep',
+      { id: 'adjust.curves' }, { id: 'adjust.levels' }, { id: 'adjust.exposure' }, { id: 'adjust.hsl' }, { id: 'adjust.colorBalance' }, { id: 'adjust.blackWhite' }, { id: 'adjust.lut' }, 'sep',
       { id: 'layer.rawEdit' }, { id: 'layer.freqSep' }, 'sep',
       { id: 'layer.raise' }, { id: 'layer.lower' }, { id: 'layer.selectUp' }, { id: 'layer.selectDown' },
     ],

@@ -193,6 +193,17 @@ if (process.argv.includes('--self-test')) {
     const { head } = await engine.request({ op: 'encode', options: opts }, Buffer.from(pixels));
     return head.info;
   });
+  handle('openCubeDialog', async () => {
+    const r = await dialog.showOpenDialog(win!, {
+      title: 'LUT laden (.cube)',
+      properties: ['openFile'],
+      filters: [{ name: '3D-LUT', extensions: ['cube'] }],
+    });
+    if (r.canceled || !r.filePaths[0]) return null;
+    const p = r.filePaths[0];
+    if (fs.statSync(p).size > 64 * 1024 * 1024) throw new Error('Dit LUT-bestand is groter dan 64 MB.');
+    return { name: path.basename(p, path.extname(p)), text: fs.readFileSync(p, 'utf8') };
+  });
   handle('rawOpen', async (p: string) => {
     const { head } = await engine.request({ op: 'raw_open', path: p });
     const prefs = readPrefs();

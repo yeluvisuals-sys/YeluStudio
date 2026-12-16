@@ -151,6 +151,8 @@ export interface YeluApi {
   saveDialog(opts: { title: string; defaultPath: string; filters: { name: string; extensions: string[] }[] }): Promise<string | null>;
   encodeImage(opts: EncodeOptions, pixels: ArrayBuffer): Promise<EncodeResult>;
   /** RAW-bestand inlezen (blijft in de beeldmotor klaarliggen voor snel ontwikkelen). */
+  /** Kiest een .cube-bestand en geeft naam en tekst terug. */
+  openCubeDialog(): Promise<{ name: string; text: string } | null>;
   rawOpen(path: string): Promise<RawInfo>;
   /** RAW ontwikkelen; maxLong geeft een kleinere voorvertoning. */
   rawRender(path: string, settings: RawSettings, space: SpaceId, maxLong: number | null): Promise<RawRender>;

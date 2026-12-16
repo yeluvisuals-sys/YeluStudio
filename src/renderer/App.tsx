@@ -1,7 +1,7 @@
 // Hoofdvenster: menubalk, optiebalk, gereedschap links, canvas in het midden, panelen rechts.
 import { useEffect, useRef, useState } from 'react';
 import { DockviewReact, themeDark, type DockviewReadyEvent, type IDockviewPanelProps, type DockviewApi } from 'dockview-react';
-import { useUi, setUi, ui, toast, activeDoc } from './app/store';
+import { useUi, setUi, ui, toast, activeDoc, panels } from './app/store';
 import { run, openFiles, quitApp, saveDoc, exportDoc, closeDoc } from './app/actions';
 import { chordIndex, eventToChord, effectiveKeymap } from '../core/keymap';
 import { screenToDoc, docToScreen } from '../core/viewport';
@@ -15,6 +15,8 @@ import { Toolbar } from './components/Toolbar';
 import { DocTabs, StatusBar } from './components/DocTabs';
 import { Dialogs } from './components/Dialogs';
 import { Logo } from './components/icons';
+import { lutFromCube } from '../core/adjust';
+import { toHalf } from '../core/half';
 import { LayersPanel } from './panels/LayersPanel';
 import { PropertiesPanel } from './panels/PropertiesPanel';
 import { HistoryPanel } from './panels/HistoryPanel';
@@ -44,6 +46,7 @@ function RightDock() {
   const [width, setWidth] = useState(() => Number(localStorage.getItem('yelu.dockWidth')) || 320);
   const onReady = (e: DockviewReadyEvent) => {
     apiRef.current = e.api;
+    panels.show = (id) => e.api.getPanel(id)?.api.setActive();
     try {
       const saved = localStorage.getItem(LAYOUT_KEY);
       if (saved) e.api.fromJSON(JSON.parse(saved));
@@ -240,6 +243,7 @@ export function App() {
 // handig bij testen vanuit de ontwikkelconsole
 (window as any).__yelu = {
   ui, setUi, activeDoc, run, openFiles, saveDoc, exportDoc, closeDoc, compile,
+  lutFromCube: (name: string, text: string) => lutFromCube(name, text, toHalf),
   /** documentcoördinaat van een punt in het canvas (fracties van de breedte/hoogte) */
   toDoc(fx: number, fy: number) {
     const d = activeDoc();
