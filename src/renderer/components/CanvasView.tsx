@@ -11,7 +11,7 @@ import { compile } from '../gpu/compositor';
 import { SELECTION_TOOLS, TOOL_BY_ID } from '../app/tools';
 import { runTask, BRUSH_KEY, isBrushTool } from '../app/store';
 import { PulledString } from '../../core/smoothing';
-import { PenController } from './penTool';
+import { PenController, isPenToolId } from './penTool';
 import { MagneticLasso, prepareImage, quickSelect } from '../doc/smartSelect';
 import { contentAwareMove, patch, redEye, selectionBounds, type Rect } from '../doc/retouchOps';
 import type { Selection } from '../../core/document';
@@ -61,7 +61,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
   const penRef = useRef<{ doc: DocSession; pen: PenController } | null>(null);
   if (!penRef.current || penRef.current.doc !== doc) penRef.current = { doc, pen: new PenController(doc) };
   const pen = penRef.current.pen;
-  const isPenTool = tool === 'pen' || tool === 'direct';
+  const isPenTool = isPenToolId(tool);
 
   // ---------- tekenen ----------
   const request = () => {
@@ -245,7 +245,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     }
     // actief pad: met punten en handgrepen als de pen gekozen is
     const t = ui().tool;
-    if (t === 'pen' || t === 'direct') pen.draw(g, (q) => docToScreen(v, w, h, q[0], q[1]), st.mouse && !st.space ? st.mouse : null, t === 'pen');
+    if (isPenToolId(t)) pen.draw(g, (q) => docToScreen(v, w, h, q[0], q[1]), st.mouse && !st.space ? st.mouse : null, t === 'pen');
     else if (doc.activePath) pen.drawLine(g, (q) => docToScreen(v, w, h, q[0], q[1]));
     // penseelcursor
     // bronpunt van kloonstempel/retoucheerpenseel: een kruisje
@@ -502,8 +502,8 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       sampleColor(p);
       return;
     }
-    if (t === 'pen' || t === 'direct') {
-      pen.down(toDoc(p), 6 / doc.view.zoom, { ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey }, t === 'direct');
+    if (isPenToolId(t)) {
+      pen.down(toDoc(p), 6 / doc.view.zoom, { ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey }, t);
       st.drag = { kind: 'pen', startX: p[0], startY: p[1], view: doc.view };
       request();
       return;
@@ -799,7 +799,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       st.rawPaint = null;
       doc.endStroke();
     }
-    else if (d.kind === 'pen') pen.up();
+    else if (d.kind === 'pen') pen.up(6 / doc.view.zoom);
     else if (d.kind === 'gradient') {
       const a = d.docStart!;
       const b = gradientEnd(a, toDoc(p), e.shiftKey);
@@ -957,6 +957,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       state.current.mag = null;
     }
     if (tool !== 'pen') pen.drawing = null;
+    if (tool !== 'curvpen') pen.curv = null;
     if (!isPenTool) pen.selected = [];
   }, [tool]);
 
@@ -964,7 +965,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const t = ui().tool;
-      if ((t !== 'pen' && t !== 'direct') || isTyping(e) || state.current.drag) return;
+      if (!isPenToolId(t) || isTyping(e) || state.current.drag) return;
       if (pen.key(e)) {
         e.preventDefault();
         e.stopPropagation();

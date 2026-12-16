@@ -11,6 +11,7 @@ import { chooseTool, groupKey } from './tools';
 import { fillPath, pathToSelection, strokePath } from '../doc/paths';
 import { deselect, invertSelection, reselect, selectAll, selectionToLayer, type ModifyKind } from '../doc/selectionOps';
 import { contentAwareFill } from '../doc/retouchOps';
+import { isPenToolId } from '../components/penTool';
 
 const api = () => window.yelu;
 
@@ -276,6 +277,7 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   'select.reselect': requireDoc((d) => reselect(d)),
   'select.invert': requireDoc((d) => runTask('Selectie omkeren', () => invertSelection(d), false)),
   'tool.pen': () => groupKey('pen'),
+  'tool.pathsel': () => groupKey('pathsel'),
   'path.toSelection': requireDoc((d) => {
     const p = d.activePath;
     if (!p) return toast('Er is geen pad. Teken er een met de pen (P) of kies er een in het paneel Paden.', 'warning');
@@ -305,7 +307,7 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     while (names.has(`Pad ${n}`)) n++;
     const p = { id: newId('p'), name: `Pad ${n}`, subpaths: [] };
     d.setPaths([...d.paths, p], p.id, 'Nieuw pad');
-    if (ui().tool !== 'pen' && ui().tool !== 'direct') chooseTool('pen');
+    if (!isPenToolId(ui().tool)) chooseTool('pen');
   }),
   'path.delete': requireDoc((d) => {
     const p = d.activePath;

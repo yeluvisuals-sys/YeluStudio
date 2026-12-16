@@ -14,6 +14,7 @@ import {
 import { Icon } from './icons';
 import { FreqSepDialog } from './FreqSepDialog';
 import { selectionToPath } from '../doc/paths';
+import { isPenToolId } from './penTool';
 
 export function Floating({ title, en, children, onClose }: { title: string; en: string; children: ReactNode; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -338,7 +339,7 @@ export function MakePathDialog() {
     if (p) {
       doc.setPaths([...doc.paths, p], p.id, 'Pad maken van selectie');
       const tool = ui().tool;
-      if (tool !== 'pen' && tool !== 'direct') setUi({ tool: 'direct', toolInGroup: { ...ui().toolInGroup, pen: 'direct' } });
+      if (!isPenToolId(tool)) setUi({ tool: 'direct', toolInGroup: { ...ui().toolInGroup, pathsel: 'direct' } });
     }
   };
   return (

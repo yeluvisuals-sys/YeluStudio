@@ -61,3 +61,28 @@ describe('paden', () => {
     expect(toggleCorner(s, 1).anchors[1]).toEqual(corner([30, 0]));
   });
 });
+
+import { fitFreehand, simplifyPoints, throughPoints, flatten as flat2 } from './path';
+
+describe('vrije pen en krommingspen', () => {
+  it('vereenvoudigt een rechte lijn tot twee punten', () => {
+    const pts: [number, number][] = Array.from({ length: 50 }, (_, k) => [k, 2 * k + (k % 2) * 0.1]);
+    expect(simplifyPoints(pts, 0.5)).toHaveLength(2);
+  });
+  it('krommingspen gaat door alle punten', () => {
+    const pts: [number, number][] = [[0, 0], [100, 50], [200, 0], [300, 60]];
+    const a = throughPoints(pts, false);
+    expect(a.map((x) => x.p)).toEqual(pts);
+    // glad: in- en uitgaande handgreep op één lijn
+    const m = a[1];
+    const cross = (m.i[0] - m.p[0]) * (m.o[1] - m.p[1]) - (m.i[1] - m.p[1]) * (m.o[0] - m.p[0]);
+    expect(Math.abs(cross)).toBeLessThan(1e-6);
+  });
+  it('vrije hand: een cirkel wordt een gesloten pad dat dicht bij de cirkel blijft', () => {
+    const pts: [number, number][] = Array.from({ length: 200 }, (_, k) => [100 + 50 * Math.cos((k / 200) * Math.PI * 2), 100 + 50 * Math.sin((k / 200) * Math.PI * 2)]);
+    const sp = fitFreehand(pts, 1, true)!;
+    expect(sp.closed).toBe(true);
+    expect(sp.anchors.length).toBeLessThan(40);
+    for (const p of flat2(sp, 0.5)) expect(Math.abs(Math.hypot(p[0] - 100, p[1] - 100) - 50)).toBeLessThan(2.5);
+  });
+});

@@ -142,8 +142,9 @@ p = await activePath();
 const s0 = p.subpaths[0].anchors[0];
 ok(p.name === 'Pad 2' && p.subpaths[0].anchors.length === 2 && Math.abs(s0.o[0] - 800) < 4 && Math.abs(s0.i[0] - 200) < 4, 'slepen maakt een vloeiend punt met gespiegelde handgrepen');
 // handgreep los verslepen met Alt (direct selecteren)
-await win.keyboard.press('p');
-ok((await ev(() => window.__yelu.ui().tool)) === 'direct', 'nogmaals P kiest direct selecteren');
+await win.keyboard.press('a');
+await win.keyboard.press('a');
+ok((await ev(() => window.__yelu.ui().tool)) === 'direct', 'A, A kiest direct selecteren');
 await clickDoc(500, 1800);
 await dragDoc(win, [[800, 1700], [800, 1500]], { steps: 6, modifiers: ['Alt'] });
 await waitLabel('Handgreep verplaatsen');

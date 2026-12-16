@@ -106,6 +106,18 @@ export const TOOL_GROUPS: ToolGroup[] = [
     action: 'tool.pen',
     tools: [
       { id: 'pen', nl: 'Pen', en: 'Pen Tool', icon: 'pen' },
+      { id: 'freepen', nl: 'Vrije pen', en: 'Freeform Pen Tool', icon: 'freePen' },
+      { id: 'curvpen', nl: 'Krommingspen', en: 'Curvature Pen Tool', icon: 'curvPen' },
+      { id: 'addanchor', nl: 'Ankerpunt toevoegen', en: 'Add Anchor Point Tool', icon: 'addAnchor' },
+      { id: 'delanchor', nl: 'Ankerpunt verwijderen', en: 'Delete Anchor Point Tool', icon: 'delAnchor' },
+      { id: 'convert', nl: 'Punt omzetten', en: 'Convert Point Tool', icon: 'convertPoint' },
+    ],
+  },
+  {
+    id: 'pathsel',
+    action: 'tool.pathsel',
+    tools: [
+      { id: 'pathsel', nl: 'Padselectie', en: 'Path Selection Tool', icon: 'pathSel' },
       { id: 'direct', nl: 'Direct selecteren', en: 'Direct Selection Tool', icon: 'direct' },
     ],
   },

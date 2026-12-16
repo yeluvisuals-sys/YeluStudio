@@ -5,7 +5,7 @@
 import type { DocSession } from '../doc/session';
 import { newId } from '../../core/document';
 import {
-  corner, deleteAnchor, hitTest, insertAnchor, moveAnchor, moveHandle, segments, smooth, toggleCorner,
+  corner, deleteAnchor, fitFreehand, hitTest, insertAnchor, moveAnchor, moveHandle, segments, smooth, throughPoints, toggleCorner,
   type Anchor, type SubPath, type Vec, type VectorPath,
 } from '../../core/path';
 
@@ -15,7 +15,14 @@ type PenDrag =
   | { kind: 'close'; sub: number; start: Vec; moved: boolean }
   | { kind: 'move'; start: Vec; orig: VectorPath; refs: Ref[]; moved: boolean }
   | { kind: 'handle'; sub: number; idx: number; which: 'in' | 'out'; linked: boolean; moved: boolean }
-  | { kind: 'convert'; sub: number; idx: number; start: Vec; moved: boolean };
+  | { kind: 'convert'; sub: number; idx: number; start: Vec; moved: boolean }
+  | { kind: 'free'; points: Vec[] }
+  | { kind: 'curv'; k: number; moved: boolean };
+
+/** De gereedschappen die met paden werken. */
+export type PenToolId = 'pen' | 'freepen' | 'curvpen' | 'addanchor' | 'delanchor' | 'convert' | 'pathsel' | 'direct';
+export const PEN_TOOLS: PenToolId[] = ['pen', 'freepen', 'curvpen', 'addanchor', 'delanchor', 'convert', 'pathsel', 'direct'];
+export const isPenToolId = (t: string): t is PenToolId => (PEN_TOOLS as string[]).includes(t);
 
 const copyPath = (p: VectorPath): VectorPath => ({
   ...p,
@@ -40,6 +47,8 @@ export class PenController {
   drawing: { sub: number } | null = null;
   selected: Ref[] = [];
   drag: PenDrag | null = null;
+  /** krommingspen: de punten waar de lijn door gaat */
+  curv: { sub: number; pts: Vec[]; corners: boolean[] } | null = null;
   private label = '';
 
   constructor(private doc: DocSession) {}
@@ -54,6 +63,7 @@ export class PenController {
     this.drag = null;
     this.drawing = null;
     this.selected = [];
+    this.curv = null;
   }
 
   /** Controleert dat de verwijzingen nog bestaan (bv. na ongedaan maken). */
@@ -63,6 +73,10 @@ export class PenController {
     if (this.drawing) {
       const sp = p.subpaths[this.drawing.sub];
       if (!sp || sp.closed) this.drawing = null;
+    }
+    if (this.curv) {
+      const sp = p.subpaths[this.curv.sub];
+      if (!sp || sp.closed || sp.anchors.length !== this.curv.pts.length) this.curv = null;
     }
     this.selected = this.selected.filter((r) => !!p.subpaths[r.sub]?.anchors[r.idx]);
   }
@@ -111,8 +125,18 @@ export class PenController {
   /**
    * Muis omlaag. `r` = vangstraal in documentpixels. Geeft true als de pentool het klikken afhandelde.
    */
-  down(dp: Vec, r: number, mods: { ctrl: boolean; alt: boolean; shift: boolean }, direct: boolean): boolean {
+  down(dp: Vec, r: number, mods: { ctrl: boolean; alt: boolean; shift: boolean }, tool: PenToolId | boolean): boolean {
+    const t: PenToolId = tool === true ? 'direct' : tool === false ? 'pen' : tool;
+    const direct = t === 'direct';
     const path = this.doc.activePath;
+    if (t === 'pathsel' && !mods.ctrl) return this.downPathSel(dp, r, mods.shift);
+    if (t === 'freepen' && !mods.ctrl) {
+      this.drawing = null;
+      this.drag = { kind: 'free', points: [dp] };
+      return true;
+    }
+    if (t === 'curvpen' && !mods.ctrl) return this.downCurv(dp, r, mods.alt);
+    if ((t === 'addanchor' || t === 'delanchor' || t === 'convert') && !mods.ctrl) return this.downEdit(t, dp, r);
     if (direct || mods.ctrl) {
       if (!path) return true;
       const hit = hitTest(path, dp, r, this.handleOwners());
@@ -211,8 +235,21 @@ export class PenController {
 
   move(dp: Vec, r: number, mods: { shift: boolean }) {
     const g = this.drag;
+    if (g?.kind === 'free') {
+      const last = g.points[g.points.length - 1];
+      if (Math.hypot(dp[0] - last[0], dp[1] - last[1]) > r * 0.15) g.points.push(dp);
+      return;
+    }
     const d = this.draft;
     if (!g || !d) return;
+    if (g.kind === 'curv') {
+      if (!g.moved && Math.hypot(dp[0] - this.curv!.pts[g.k][0], dp[1] - this.curv!.pts[g.k][1]) < r * 0.5) return;
+      g.moved = true;
+      const c = this.curv!;
+      c.pts[g.k] = dp;
+      d.subpaths[c.sub] = { closed: d.subpaths[c.sub].closed, anchors: throughPoints(c.pts, d.subpaths[c.sub].closed, c.corners) };
+      return;
+    }
     const far = (a: Vec) => Math.hypot(dp[0] - a[0], dp[1] - a[1]) > r * 0.5;
     if (g.kind === 'newAnchor' || g.kind === 'close' || g.kind === 'convert') {
       if (!g.moved && !far(g.start)) return;
@@ -236,10 +273,34 @@ export class PenController {
     }
   }
 
-  up() {
+  up(r = 1) {
     const g = this.drag;
     this.drag = null;
+    if (g?.kind === 'free') {
+      const pts = g.points;
+      const first = pts[0], last = pts[pts.length - 1];
+      const closed = pts.length > 8 && Math.hypot(first[0] - last[0], first[1] - last[1]) <= r * 1.5;
+      const sp = fitFreehand(pts, Math.max(0.5, r * 0.35), closed);
+      if (!sp || sp.anchors.length < 2) return;
+      const d = this.begin('Vrije pen');
+      d.subpaths.push(sp);
+      this.selected = [];
+      this.commit();
+      return;
+    }
     if (!g || !this.draft) return;
+    if (g.kind === 'curv') {
+      // klik op een punt zonder slepen: hoekpunt ↔ glad
+      const c = this.curv!;
+      if (!g.moved) {
+        c.corners[g.k] = !c.corners[g.k];
+        const sp = this.draft.subpaths[c.sub];
+        this.draft.subpaths[c.sub] = { closed: sp.closed, anchors: throughPoints(c.pts, sp.closed, c.corners) };
+        this.label = 'Punt omzetten';
+      }
+      this.commit();
+      return;
+    }
     if (g.kind === 'convert' && !g.moved) this.draft.subpaths[g.sub] = toggleCorner(this.draft.subpaths[g.sub], g.idx);
     if ((g.kind === 'move' || g.kind === 'handle') && !g.moved) {
       this.draft = null;
@@ -248,12 +309,103 @@ export class PenController {
     this.commit();
   }
 
+  /** Padselectie: klik op een pad kiest het hele subpad (Shift: erbij), slepen verplaatst het. */
+  private downPathSel(dp: Vec, r: number, shift: boolean): boolean {
+    const path = this.doc.activePath;
+    if (!path) return true;
+    const hit = hitTest(path, dp, r);
+    let sub = hit ? hit.sub : -1;
+    if (sub < 0) {
+      // binnen een gesloten subpad klikken telt ook
+      sub = path.subpaths.findIndex((sp) => sp.closed && inside(sp, dp));
+    }
+    if (sub < 0) {
+      if (!shift) this.selected = [];
+      return true;
+    }
+    const all = path.subpaths[sub].anchors.map((_, idx) => ({ sub, idx }));
+    const already = this.selected.some((s) => s.sub === sub);
+    if (shift) this.selected = already ? this.selected.filter((s) => s.sub !== sub) : [...this.selected, ...all];
+    else if (!already) this.selected = all;
+    const d = this.begin('Pad verplaatsen');
+    this.drag = { kind: 'move', start: dp, orig: copyPath(d), refs: [...this.selected], moved: false };
+    return true;
+  }
+
+  /** Ankerpunt toevoegen, verwijderen of omzetten. */
+  private downEdit(t: 'addanchor' | 'delanchor' | 'convert', dp: Vec, r: number): boolean {
+    const path = this.doc.activePath;
+    if (!path) return true;
+    const hit = hitTest(path, dp, r, t === 'convert' ? this.handleOwners() : undefined);
+    if (!hit) return true;
+    if (t === 'addanchor' && hit.kind === 'segment') {
+      const d = this.begin('Ankerpunt toevoegen');
+      d.subpaths[hit.sub] = insertAnchor(d.subpaths[hit.sub], hit.idx, hit.t);
+      this.selected = [{ sub: hit.sub, idx: hit.idx + 1 }];
+      this.commit();
+    } else if (t === 'delanchor' && hit.kind === 'anchor') {
+      const d = this.begin('Ankerpunt verwijderen');
+      const ns = deleteAnchor(d.subpaths[hit.sub], hit.idx);
+      if (ns) d.subpaths[hit.sub] = ns;
+      else d.subpaths.splice(hit.sub, 1);
+      this.selected = [];
+      this.commit();
+    } else if (t === 'convert' && hit.kind === 'anchor') {
+      this.begin('Punt omzetten');
+      this.drag = { kind: 'convert', sub: hit.sub, idx: hit.idx, start: path.subpaths[hit.sub].anchors[hit.idx].p, moved: false };
+      this.selected = [{ sub: hit.sub, idx: hit.idx }];
+    } else if (t === 'convert' && (hit.kind === 'in' || hit.kind === 'out')) {
+      // een handgreep los van de andere verslepen
+      this.begin('Handgreep verplaatsen');
+      this.drag = { kind: 'handle', sub: hit.sub, idx: hit.idx, which: hit.kind, linked: false, moved: false };
+    }
+    return true;
+  }
+
+  /** Krommingspen: elke klik is een punt waar de lijn vloeiend door gaat. */
+  private downCurv(dp: Vec, r: number, alt: boolean): boolean {
+    const path = this.doc.activePath;
+    const c = this.curv && path?.subpaths[this.curv.sub] ? this.curv : null;
+    if (c) {
+      // een bestaand punt: verslepen, of klikken = hoekpunt ↔ glad
+      const k = c.pts.findIndex((q) => Math.hypot(q[0] - dp[0], q[1] - dp[1]) <= r);
+      if (k === 0 && c.pts.length >= 3 && !alt) {
+        const d = this.begin('Pad sluiten');
+        d.subpaths[c.sub] = { closed: true, anchors: throughPoints(c.pts, true, c.corners) };
+        this.curv = null;
+        this.selected = [];
+        this.commit();
+        return true;
+      }
+      if (k >= 0) {
+        this.begin('Ankerpunt verplaatsen');
+        this.drag = { kind: 'curv', k, moved: false };
+        return true;
+      }
+      const d = this.begin('Ankerpunt toevoegen');
+      c.pts.push(dp);
+      c.corners.push(alt);
+      d.subpaths[c.sub] = { closed: false, anchors: throughPoints(c.pts, false, c.corners) };
+      this.drag = { kind: 'curv', k: c.pts.length - 1, moved: false };
+      // een nieuw punt dat niet versleept wordt blijft zoals het is (geen omzetten bij loslaten)
+      this.drag.moved = true;
+      return true;
+    }
+    const d = this.begin('Ankerpunt toevoegen');
+    d.subpaths.push({ closed: false, anchors: [corner(dp)] });
+    this.curv = { sub: d.subpaths.length - 1, pts: [dp], corners: [alt] };
+    this.selected = [];
+    this.drag = { kind: 'curv', k: 0, moved: true };
+    return true;
+  }
+
   /** Toetsen terwijl de pentool actief is; true = afgehandeld. */
   key(e: KeyboardEvent): boolean {
     if (e.ctrlKey || e.metaKey) return false;
     const path = this.doc.activePath;
     if (e.key === 'Enter' || e.key === 'Escape') {
-      if (!this.drawing && !this.selected.length) return false;
+      if (!this.drawing && !this.selected.length && !this.curv) return false;
+      this.curv = null;
       this.drawing = null;
       this.selected = [];
       return true;
@@ -313,7 +465,7 @@ export class PenController {
 
   /** Tekent het actieve pad, de punten en handgrepen; `ts` zet documentcoördinaten om naar het scherm. */
   draw(g: CanvasRenderingContext2D, ts: (p: Vec) => Vec, mouse: Vec | null, showRubber: boolean) {
-    const path = this.path;
+    const path = this.path ?? (this.drag?.kind === 'free' ? { id: '', name: '', subpaths: [] } : null);
     if (!path) return;
     const line = (col: string, lw: number) => {
       g.strokeStyle = col;
@@ -328,6 +480,14 @@ export class PenController {
           g.bezierCurveTo(c1[0], c1[1], c2[0], c2[1], p1[0], p1[1]);
         }
         if (sp.closed) g.closePath();
+      }
+      // vrije pen: de lijn zoals ze getekend wordt
+      if (this.drag?.kind === 'free') {
+        this.drag.points.forEach((q, k) => {
+          const s = ts(q);
+          if (k) g.lineTo(s[0], s[1]);
+          else g.moveTo(s[0], s[1]);
+        });
       }
       // elastiek van het laatste punt naar de muis
       if (showRubber && this.drawing && mouse && !this.drag) {
@@ -380,4 +540,19 @@ export class PenController {
       }),
     );
   }
+}
+
+/** Ligt q binnen een gesloten subpad (even-oneven regel op de afgevlakte lijn)? */
+function inside(sp: SubPath, q: Vec): boolean {
+  const pts: Vec[] = [];
+  for (const seg of segments(sp)) for (let k = 0; k < 8; k++) {
+    const t = k / 8, u = 1 - t;
+    pts.push([u * u * u * seg[0][0] + 3 * u * u * t * seg[1][0] + 3 * u * t * t * seg[2][0] + t * t * t * seg[3][0], u * u * u * seg[0][1] + 3 * u * u * t * seg[1][1] + 3 * u * t * t * seg[2][1] + t * t * t * seg[3][1]]);
+  }
+  let c = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [xi, yi] = pts[i], [xj, yj] = pts[j];
+    if (yi > q[1] !== yj > q[1] && q[0] < ((xj - xi) * (q[1] - yi)) / (yj - yi) + xi) c = !c;
+  }
+  return c;
 }

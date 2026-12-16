@@ -5,6 +5,7 @@ import type { BrushSettings } from '../gpu/brush';
 import { GRADIENT_TYPES, type GradientType } from '../gpu/maskops';
 import { SELECT_MODES } from '../../core/selection';
 import { SELECTION_TOOLS, TOOL_BY_ID } from '../app/tools';
+import { isPenToolId } from './penTool';
 
 const MODE_ICON: Record<string, string> = { replace: '▭', add: '+', subtract: '−', intersect: '∩' };
 
@@ -142,6 +143,17 @@ function BucketOptions() {
     </div>
   );
 }
+
+const PEN_HINT: Record<string, string> = {
+  pen: 'Klik: hoekpunt, slepen: vloeiend punt, klik op het eerste punt: sluiten. Op een lijn klikken voegt een punt toe, op een punt klikken haalt het weg. Alt: punt omzetten, Ctrl: punten verslepen, Enter: stoppen.',
+  freepen: 'Teken vrij: de lijn wordt een pad met zo weinig mogelijk punten. Eindig bij het begin om te sluiten.',
+  curvpen: 'Klik punt per punt: de lijn loopt vloeiend door elk punt. Alt+klik: hoekpunt. Klik op een punt: hoek ↔ vloeiend, slepen: verplaatsen. Klik op het eerste punt om te sluiten, Enter: stoppen.',
+  addanchor: 'Klik op een lijn van het pad om er een ankerpunt bij te zetten.',
+  delanchor: 'Klik op een ankerpunt om het weg te halen.',
+  convert: 'Klik op een punt: hoekpunt ↔ vloeiend. Sleep vanaf een punt: nieuwe handgrepen. Sleep een handgreep: los van de andere.',
+  pathsel: 'Klik op een pad om het hele (sub)pad te kiezen en te verslepen. Shift+klik: meer kiezen. Delete: weg.',
+  direct: 'Sleep punten, lijnen of handgrepen. Shift+klik: meer punten kiezen, Alt+sleep een handgreep: los van de andere. Delete: punt weg.',
+};
 
 function RetouchMoveOptions() {
   const tool = useUi((s) => s.tool);
@@ -357,18 +369,14 @@ export function OptionsBar() {
   if (tool === 'bucket') return <BucketOptions />;
   if (tool === 'magiceraser') return <MagicEraserOptions />;
   if (tool === 'patch' || tool === 'camove' || tool === 'redeye') return <RetouchMoveOptions />;
-  if (tool === 'pen' || tool === 'direct') {
+  if (isPenToolId(tool)) {
     return (
       <div className="options-bar">
         <span className="opt-title">{TOOL_BY_ID[tool].nl}</span>
         <button onClick={() => run('path.toSelection')} title="Pad naar selectie (Make Selection) — Ctrl+Enter">Selectie</button>
         <button onClick={() => run('path.fill')} title="Pad vullen met voorgrondkleur (Fill Path)">Vullen</button>
         <button onClick={() => run('path.stroke')} title="Pad omlijnen met het penseel (Stroke Path)">Omlijnen</button>
-        <span className="opt-note">
-          {tool === 'pen'
-            ? 'Klik: hoekpunt, slepen: vloeiend punt, klik op het eerste punt: sluiten. Op een lijn klikken voegt een punt toe, op een punt klikken haalt het weg. Alt: punt omzetten, Ctrl: punten verslepen, Enter: stoppen.'
-            : 'Sleep punten, lijnen of handgrepen. Shift+klik: meer punten kiezen, Alt+sleep een handgreep: los van de andere. Delete: punt weg.'}
-        </span>
+        <span className="opt-note">{PEN_HINT[tool]}</span>
       </div>
     );
   }

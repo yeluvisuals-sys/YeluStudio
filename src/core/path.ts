@@ -185,3 +185,69 @@ export function pathBounds(path: VectorPath): [number, number, number, number] |
     }
   return x0 <= x1 ? [x0, y0, x1, y1] : null;
 }
+
+/** Ramer–Douglas–Peucker: laat punten weg die minder dan `tol` van de lijn liggen. */
+export function simplifyPoints(pts: Vec[], tol: number): Vec[] {
+  if (pts.length <= 2) return pts.slice();
+  const keep = new Uint8Array(pts.length);
+  keep[0] = keep[pts.length - 1] = 1;
+  const stack: [number, number][] = [[0, pts.length - 1]];
+  while (stack.length) {
+    const [a, b] = stack.pop()!;
+    const [ax, ay] = pts[a], [bx, by] = pts[b];
+    const dx = bx - ax, dy = by - ay;
+    const len = Math.hypot(dx, dy);
+    let best = -1, far = tol;
+    for (let k = a + 1; k < b; k++) {
+      const d = len < 1e-9 ? Math.hypot(pts[k][0] - ax, pts[k][1] - ay) : Math.abs(dy * pts[k][0] - dx * pts[k][1] + bx * ay - by * ax) / len;
+      if (d > far) {
+        far = d;
+        best = k;
+      }
+    }
+    if (best >= 0) {
+      keep[best] = 1;
+      stack.push([a, best], [best, b]);
+    }
+  }
+  return pts.filter((_, k) => keep[k]);
+}
+
+/**
+ * Een vloeiende lijn door alle punten (Catmull-Rom als Bézier), zoals de krommingspen.
+ * `corners[k]` maakt van punt k een hoekpunt.
+ */
+export function throughPoints(pts: Vec[], closed: boolean, corners: boolean[] = []): Anchor[] {
+  const n = pts.length;
+  return pts.map((p, k) => {
+    if (corners[k] || n < 2) return corner(p);
+    const prev = closed ? pts[(k - 1 + n) % n] : pts[Math.max(0, k - 1)];
+    const next = closed ? pts[(k + 1) % n] : pts[Math.min(n - 1, k + 1)];
+    if (!closed && (k === 0 || k === n - 1)) {
+      // uiteinde: handgreep naar de buur toe, een derde van de afstand, zodat de lijn vloeiend vertrekt
+      if (n === 2) return corner(p);
+      return k === 0 ? { p: [p[0], p[1]], i: [p[0], p[1]], o: [p[0] + (next[0] - p[0]) / 3, p[1] + (next[1] - p[1]) / 3] } : { p: [p[0], p[1]], i: [p[0] + (prev[0] - p[0]) / 3, p[1] + (prev[1] - p[1]) / 3], o: [p[0], p[1]] };
+    }
+    const tx = (next[0] - prev[0]) / 6, ty = (next[1] - prev[1]) / 6;
+    return { p: [p[0], p[1]], i: [p[0] - tx, p[1] - ty], o: [p[0] + tx, p[1] + ty] };
+  });
+}
+
+/** Een uit de vrije hand getekende lijn als pad met weinig punten (`tol` = toegestane afwijking). */
+export function fitFreehand(pts: Vec[], tol: number, closed: boolean): SubPath | null {
+  const clean: Vec[] = [];
+  for (const p of pts) if (!clean.length || Math.hypot(p[0] - clean[clean.length - 1][0], p[1] - clean[clean.length - 1][1]) > 1e-6) clean.push(p);
+  if (clean.length < 2) return null;
+  let keep = simplifyPoints(clean, tol);
+  if (closed && keep.length > 3 && Math.hypot(keep[0][0] - keep[keep.length - 1][0], keep[0][1] - keep[keep.length - 1][1]) < tol * 4) keep = keep.slice(0, -1);
+  // scherpe knikken blijven hoekpunten
+  const n = keep.length;
+  const corners = keep.map((p, k) => {
+    if (!closed && (k === 0 || k === n - 1)) return false;
+    const a = keep[(k - 1 + n) % n], b = keep[(k + 1) % n];
+    const v1 = [p[0] - a[0], p[1] - a[1]], v2 = [b[0] - p[0], b[1] - p[1]];
+    const cos = (v1[0] * v2[0] + v1[1] * v2[1]) / (Math.hypot(v1[0], v1[1]) * Math.hypot(v2[0], v2[1]) || 1);
+    return cos < 0.2;
+  });
+  return { closed: closed && n > 2, anchors: throughPoints(keep, closed && n > 2, corners) };
+}
