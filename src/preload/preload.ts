@@ -34,6 +34,7 @@ const api: YeluApi = {
   onOpenFiles: (cb) => {
     ipcRenderer.on('open-files', (_e, files: string[]) => cb(files));
   },
+  benchDone: (r) => ipcRenderer.send('benchDone', r),
   confirmClose: () => ipcRenderer.send('confirmClose'),
   setTitle: (t) => ipcRenderer.send('setTitle', t),
   getPathForFile: (f) => webUtils.getPathForFile(f),

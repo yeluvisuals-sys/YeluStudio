@@ -100,6 +100,8 @@ export interface YeluApi {
   /** bestanden waarmee het programma gestart is (eenmalig) */
   takeLaunchFiles(): Promise<string[]>;
   onOpenFiles(cb: (files: string[]) => void): void;
+  /** einde van de prestatietest (--bench) */
+  benchDone(result: unknown): void;
   confirmClose(): void;
   setTitle(title: string): void;
   getPathForFile(file: File): string;

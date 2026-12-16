@@ -25,6 +25,10 @@ let closeConfirmed = false;
 
 const IMAGE_EXT = ['jpg', 'jpeg', 'png', 'tif', 'tiff', 'webp'];
 
+// Prestatietest: YeluStudio.exe --bench <uitvoer.json> [foto]
+const benchIdx = process.argv.indexOf('--bench');
+const bench = benchIdx >= 0 ? { out: process.argv[benchIdx + 1], photo: process.argv[benchIdx + 2] ?? '' } : null;
+
 /** Bestanden die via de Verkenner (dubbelklik, "Openen met") meegegeven zijn. */
 function filesFromArgv(argv: string[]): string[] {
   return argv.slice(1).filter((a) => {
@@ -33,10 +37,10 @@ function filesFromArgv(argv: string[]): string[] {
     return (ext === 'yelu' || IMAGE_EXT.includes(ext)) && fs.existsSync(a);
   });
 }
-let launchFiles = filesFromArgv(process.argv);
+let launchFiles = bench ? [] : filesFromArgv(process.argv);
 
 // Eén venster: een tweede start geeft zijn bestanden door aan het open venster.
-if (!process.env.YELU_USER_DATA && !process.argv.includes('--self-test') && !app.requestSingleInstanceLock()) app.quit();
+if (!process.env.YELU_USER_DATA && !bench && !process.argv.includes('--self-test') && !app.requestSingleInstanceLock()) app.quit();
 app.on('second-instance', (_e, argv) => {
   const files = filesFromArgv(argv);
   if (!win) return;
@@ -94,7 +98,13 @@ function createWindow() {
     e.preventDefault();
     win?.webContents.send('close-request');
   });
-  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'), process.env.YELU_READBACK === '1' ? { search: 'readback' } : undefined);
+  const search = new URLSearchParams();
+  if (process.env.YELU_READBACK === '1') search.set('readback', '1');
+  if (bench) {
+    search.set('bench', '1');
+    if (bench.photo) search.set('photo', bench.photo);
+  }
+  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'), { search: search.toString() });
 }
 
 function handle(channel: string, fn: (...args: any[]) => any) {
@@ -202,6 +212,18 @@ if (process.argv.includes('--self-test')) {
   ipcMain.on('confirmClose', () => {
     closeConfirmed = true;
     win?.close();
+  });
+  ipcMain.on('benchDone', async (_e, result: unknown) => {
+    if (!bench) return;
+    try {
+      const img = await win!.webContents.capturePage();
+      fs.writeFileSync(bench.out.replace(/\.json$/i, '') + '.png', img.toPNG());
+    } catch {
+      /* schermafdruk is optioneel */
+    }
+    fs.writeFileSync(bench.out, JSON.stringify(result, null, 2));
+    engine.stop();
+    app.exit(0);
   });
   ipcMain.on('setTitle', (_e, t: string) => win?.setTitle(t));
 

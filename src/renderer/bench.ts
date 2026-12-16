@@ -1,0 +1,115 @@
+// Prestatietest op de echte videokaart (YeluStudio.exe --bench <uitvoer.json> [foto]).
+// Opent een foto (of maakt een leeg document van 33 MP), maakt 10 lagen, schildert, zoomt en
+// meet hoe lang elk beeld duurt. Het resultaat gaat naar het hoofdproces, dat het wegschrijft.
+import { ui, setUi } from './app/store';
+import { newDocument, openFiles } from './app/actions';
+import type { DocSession } from './doc/session';
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const until = async (fn: () => boolean, ms = 120000) => {
+  const t0 = performance.now();
+  while (!fn()) {
+    if (performance.now() - t0 > ms) throw new Error('tijd verstreken');
+    await sleep(20);
+  }
+};
+
+function stats(v: number[]) {
+  if (!v.length) return null;
+  const s = [...v].sort((a, b) => a - b);
+  const q = (p: number) => +s[Math.min(s.length - 1, Math.floor(p * s.length))].toFixed(1);
+  return { n: s.length, p50: q(0.5), p95: q(0.95), max: +s[s.length - 1].toFixed(1) };
+}
+
+/** Meet de tijd tussen opeenvolgende beelden zolang `work` loopt. */
+async function frames<T>(work: () => Promise<T>): Promise<{ result: T; frameMs: ReturnType<typeof stats> }> {
+  const gaps: number[] = [];
+  let last = performance.now();
+  let run = true;
+  const loop = () => {
+    const now = performance.now();
+    gaps.push(now - last);
+    last = now;
+    if (run) requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+  const result = await work();
+  run = false;
+  await sleep(50);
+  return { result, frameMs: stats(gaps.slice(1)) };
+}
+
+export async function runBench(photo: string | null) {
+  const out: Record<string, unknown> = { version: '0.1.0', when: new Date().toISOString(), photo };
+  try {
+    await until(() => !!ui().gpu || !!ui().gpuError);
+    if (ui().gpuError) throw new Error('videokaart: ' + ui().gpuError);
+    out.gpu = ui().gpu!.adapterInfo;
+    out.screen = { w: screen.width, h: screen.height, dpr: devicePixelRatio };
+    out.memoryGB = (navigator as any).deviceMemory ?? null;
+
+    let t0 = performance.now();
+    if (photo) await openFiles([photo]);
+    else await newDocument({ title: 'bench', width: 7008, height: 4672, space: 'adobergb', background: 'white' });
+    await until(() => ui().docs.length > 0 && !ui().task);
+    const d = ui().docs[0] as DocSession;
+    out.openMs = Math.round(performance.now() - t0);
+    out.doc = { w: d.state.width, h: d.state.height, space: d.state.space };
+    await sleep(1500);
+
+    for (let i = 0; i < 9; i++) d.addLayer();
+    out.layers = d.state.layers.length;
+    await sleep(500);
+
+    // schilderen: 3 streken van 80 punten, grootte 200 px
+    const host = document.querySelector('.canvas-host') as HTMLElement;
+    const W = d.state.width, H = d.state.height;
+    setUi({ fg: '#e09020' });
+    const dabMs: number[] = [];
+    const paint = await frames(async () => {
+      for (let s = 0; s < 3; s++) {
+        d.beginStroke({ size: 200, hardness: 0.6, opacity: 1, flow: 1, spacing: 0.1 }, 'paint', [0.88, 0.56, 0.13]);
+        for (let i = 0; i <= 80; i++) {
+          const x = W * (0.15 + 0.7 * (i / 80));
+          const y = H * (0.3 + 0.2 * s + 0.1 * Math.sin(i / 8));
+          const a = performance.now();
+          await d.strokeTo(x, y);
+          dabMs.push(performance.now() - a);
+          await new Promise((r) => requestAnimationFrame(r));
+        }
+        await d.endStroke();
+      }
+    });
+    out.paint = { pointMs: stats(dabMs), frameMs: paint.frameMs };
+
+    // zoomen en pannen
+    const zoom = await frames(async () => {
+      for (let i = 0; i < 60; i++) {
+        const z = 0.1 + (i / 60) * 1.2;
+        d.setView({ ...d.view, zoom: z, cx: W / 2 + Math.sin(i / 6) * W * 0.2, cy: H / 2 });
+        await new Promise((r) => requestAnimationFrame(r));
+      }
+      d.fit(host.clientWidth, host.clientHeight);
+      await sleep(300);
+    });
+    out.zoomPan = { frameMs: zoom.frameMs };
+
+    // ongedaan maken / opnieuw
+    t0 = performance.now();
+    for (let i = 0; i < 3; i++) d.undo();
+    for (let i = 0; i < 3; i++) d.redo();
+    out.undoRedoMs = Math.round(performance.now() - t0);
+
+    // samenvoegen op volle resolutie (zoals bij exporteren)
+    t0 = performance.now();
+    const px = await d.compositePixels();
+    out.compositeFullMs = Math.round(performance.now() - t0);
+    out.compositeBytes = px.byteLength;
+    out.ok = true;
+  } catch (e: any) {
+    out.ok = false;
+    out.error = String(e?.stack ?? e);
+  }
+  await sleep(1000);
+  window.yelu.benchDone(out);
+}

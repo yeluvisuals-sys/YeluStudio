@@ -7,6 +7,7 @@ import { chordIndex, eventToChord, effectiveKeymap } from '../core/keymap';
 import { screenToDoc } from '../core/viewport';
 import { Gpu } from './gpu/gpu';
 import { compile } from './gpu/compositor';
+import { runBench } from './bench';
 import { CanvasView, isTyping } from './components/CanvasView';
 import { MenuBar } from './components/MenuBar';
 import { OptionsBar } from './components/OptionsBar';
@@ -138,6 +139,11 @@ export function App() {
         setUi({ gpu: g });
       } catch (e: any) {
         setUi({ gpuError: String(e?.message ?? e) });
+        return;
+      }
+      const q = new URLSearchParams(location.search);
+      if (q.has('bench')) {
+        runBench(q.get('photo') || null);
         return;
       }
       const rec = await window.yelu.sessionListRecoverable();
