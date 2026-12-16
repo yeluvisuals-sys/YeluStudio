@@ -74,11 +74,16 @@ function ChannelSelect({ value, onChange }: { value: Channel; onChange: (c: Chan
 const SZ = 236;
 
 function CurvesEditor({ a, set }: { a: Of<'curves'>; set: (a: Adjustment) => void }) {
+  return <CurveBox curves={a.curves} onChange={(curves) => set({ ...a, curves })} onGestureEnd={() => gesture++} />;
+}
+
+/** Curve-editor met kanalen (RGB, rood, groen, blauw); punten van 0…1. Ook gebruikt in het RAW-venster. */
+export function CurveBox({ curves, onChange, onGestureEnd }: { curves: Record<Channel, Pt[]>; onChange: (c: Record<Channel, Pt[]>) => void; onGestureEnd?: () => void }) {
   const [ch, setCh] = useState<Channel>('rgb');
   const [sel, setSel] = useState<number | null>(null);
   const svg = useRef<SVGSVGElement>(null);
-  const pts = a.curves[ch];
-  const put = (p: Pt[]) => set({ ...a, curves: { ...a.curves, [ch]: p } });
+  const pts = curves[ch];
+  const put = (p: Pt[]) => onChange({ ...curves, [ch]: p });
   const toPt = (e: { clientX: number; clientY: number }): Pt => {
     const r = svg.current!.getBoundingClientRect();
     return [(e.clientX - r.left) / r.width, 1 - (e.clientY - r.top) / r.height];
@@ -92,7 +97,7 @@ function CurvesEditor({ a, set }: { a: Of<'curves'>; set: (a: Adjustment) => voi
     setSel(i);
     const el = svg.current!;
     el.setPointerCapture(e.pointerId);
-    el.focus();
+    el.focus({ preventScroll: true });
     const cur = start;
     const move = (m: PointerEvent) => {
       const [x, y] = toPt(m);
@@ -109,7 +114,7 @@ function CurvesEditor({ a, set }: { a: Of<'curves'>; set: (a: Adjustment) => voi
       el.removeEventListener('pointermove', move);
       el.removeEventListener('pointerup', up);
       el.removeEventListener('pointercancel', up);
-      gesture++;
+      onGestureEnd?.();
     };
     el.addEventListener('pointermove', move);
     el.addEventListener('pointerup', up);
@@ -134,7 +139,7 @@ function CurvesEditor({ a, set }: { a: Of<'curves'>; set: (a: Adjustment) => voi
     d += `${k ? 'L' : 'M'}${(x * SZ).toFixed(1)} ${((1 - clamp(f(x))) * SZ).toFixed(1)}`;
   }
   const isIdent = (q: Pt[]) => q.length === 2 && q[0][0] === 0 && q[0][1] === 0 && q[1][0] === 1 && q[1][1] === 1;
-  const others = CHANNELS.filter((c) => c.id !== ch && c.id !== 'rgb' && !isIdent(a.curves[c.id]));
+  const others = CHANNELS.filter((c) => c.id !== ch && c.id !== 'rgb' && !isIdent(curves[c.id]));
   return (
     <>
       <ChannelSelect value={ch} onChange={(c) => { setCh(c); setSel(null); }} />
@@ -161,7 +166,7 @@ function CurvesEditor({ a, set }: { a: Of<'curves'>; set: (a: Adjustment) => voi
         ))}
         <line className="diag" x1={0} y1={SZ} x2={SZ} y2={0} />
         {others.map((c) => {
-          const g = curveFn(a.curves[c.id]);
+          const g = curveFn(curves[c.id]);
           let p = '';
           for (let k = 0; k <= 64; k++) p += `${k ? 'L' : 'M'}${((k / 64) * SZ).toFixed(1)} ${((1 - clamp(g(k / 64))) * SZ).toFixed(1)}`;
           return <path key={c.id} d={p} stroke={CH_COLOR[c.id]} strokeOpacity={0.4} fill="none" />;

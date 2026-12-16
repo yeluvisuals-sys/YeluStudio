@@ -9,6 +9,7 @@ import { find } from '../../core/document';
 import { fromHalf } from '../../core/half';
 import { RAW_DEFAULTS, type GeometrySettings, type GeometrySummary, type RawInfo, type RawRender, type RawSettings } from '../../shared/api';
 import { GeometryControls, GuideOverlay } from './GeometryPanel';
+import { CalibrationPanel, EffectsPanel, GradingPanel, MixerPanel, PointColorPanel, ToneCurvePanel } from './RawLook';
 import { Icon } from './icons';
 
 const api = () => window.yelu;
@@ -101,8 +102,10 @@ export function HistogramView({ h, height = 96 }: { h: Histogram | null; height?
   return <canvas ref={ref} className="histogram" width={256} height={height} />;
 }
 
+type NumKey = { [K in keyof RawSettings]: RawSettings[K] extends number ? K : never }[keyof RawSettings];
+
 interface SliderDef {
-  key: Exclude<keyof RawSettings, 'geometry'>;
+  key: NumKey;
   label: string;
   en: string;
   min: number;
@@ -150,7 +153,9 @@ const GROUPS: { title: string; en: string; sliders: SliderDef[] }[] = [
     en: 'Noise Reduction',
     sliders: [
       { key: 'noiseLuminance', label: 'Luminantie', en: 'Luminance', min: 0, max: 100 },
+      { key: 'noiseLuminanceDetail', label: 'Detail luminantie', en: 'Luminance Detail', min: 0, max: 100 },
       { key: 'noiseColor', label: 'Kleur', en: 'Color', min: 0, max: 100 },
+      { key: 'noiseColorDetail', label: 'Detail kleur', en: 'Color Detail', min: 0, max: 100 },
     ],
   },
 ];
@@ -206,6 +211,33 @@ export function RawDialog() {
   const [error, setError] = useState<string | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const seq = useRef(0);
+  const [picker, setPicker] = useState<((lch: [number, number, number]) => void) | null>(null);
+  const pickRef = useRef(false);
+  const onPick = (cb: ((lch: [number, number, number]) => void) | null) => {
+    pickRef.current = !!cb;
+    setPicker(() => cb);
+  };
+  /** klik op de voorvertoning tijdens 'Kleur kiezen': gemiddelde van 5×5 pixels, als OkLCh */
+  const pickAt = async (e: React.PointerEvent<HTMLDivElement>) => {
+    const c = canvas.current;
+    if (!c || !img || !picker) return;
+    const r = c.getBoundingClientRect();
+    const x = Math.round(((e.clientX - r.left) / r.width) * img.width);
+    const y = Math.round(((e.clientY - r.top) / r.height) * img.height);
+    const acc = [0, 0, 0];
+    let n = 0;
+    for (let dy = -2; dy <= 2; dy++)
+      for (let dx = -2; dx <= 2; dx++) {
+        const px = Math.min(img.width - 1, Math.max(0, x + dx));
+        const py = Math.min(img.height - 1, Math.max(0, y + dy));
+        const i = (py * img.width + px) * 4;
+        for (let k = 0; k < 3; k++) acc[k] += img.data[i + k];
+        n++;
+      }
+    const out = await api().engineOp('oklch', { space: 'srgb', r: acc[0] / n / 255, g: acc[1] / n / 255, b: acc[2] / n / 255 }, new ArrayBuffer(0));
+    const f = new Float32Array(out);
+    picker([f[0], f[1], f[2]]);
+  };
 
   const close = () => setUi({ dialog: null, rawJob: null });
 
@@ -299,7 +331,10 @@ export function RawDialog() {
       if ((e.target as HTMLElement)?.tagName === 'INPUT' && (e.target as HTMLInputElement).type === 'number') return;
       if (e.key === 'Escape') {
         e.stopPropagation();
-        close();
+        if (pickRef.current) {
+          pickRef.current = false;
+          setPicker(null);
+        } else close();
       } else if (e.key === '\\') {
         e.preventDefault();
         setShowBefore((v) => !v);
@@ -366,6 +401,7 @@ export function RawDialog() {
               <div className="preview-stack">
                 <canvas ref={canvas} />
                 {!showBefore && <GuideOverlay w={img.width} h={img.height} g={settings.geometry} summary={summary} grid={grid} onGuides={(guides) => setGeo({ guides })} />}
+                {picker && <div className="pick-overlay" title="Klik op de kleur die je wilt aanpassen (Esc om te stoppen)" onPointerDown={pickAt} />}
               </div>
             ) : <p className="hint">{info ? 'Voorvertoning wordt gemaakt…' : 'RAW-bestand wordt ingelezen…'}</p>}
             <div className="raw-badges">
@@ -428,6 +464,12 @@ export function RawDialog() {
                   ))}
                 </section>
               ))}
+              <ToneCurvePanel s={settings} set={set} />
+              <MixerPanel s={settings} set={set} />
+              <PointColorPanel s={settings} set={set} picking={!!picker} onPick={onPick} />
+              <GradingPanel s={settings} set={set} />
+              <EffectsPanel s={settings} set={set} />
+              <CalibrationPanel s={settings} set={set} />
               <GeometryControls g={settings.geometry} set={setGeo} lensProfile={info?.lensProfile ?? false} summary={summary} />
             </div>
             {job.mode === 'edit' && (

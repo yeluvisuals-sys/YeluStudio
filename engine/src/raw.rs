@@ -14,6 +14,8 @@ use anyhow::{Result, anyhow};
 use craft_color_transform::cct::{temp_tint_to_xy, xy_to_temp_tint};
 use craft_color_transform::{ADOBE_RGB, D50, D65, DISPLAY_P3, Mat3, PROPHOTO, REC2020, SRGB, Xy, bradford};
 use craft_develop::camera_raw::{self, CameraRaw, DevelopInputs};
+use craft_develop::colorops::PointK;
+use craft_color_transform::oklab::OkLab;
 use craft_develop::sensor::{Method, RawDevelopExt, color as scolor, highlight, spectral};
 use craft_develop::tone::ToneMap;
 use craft_raw::{ColorData, Orientation};
@@ -84,7 +86,7 @@ impl RawBase {
 
 /// De instellingen van het ontwikkelvenster. Schuifregelaars in de eenheden die fotografen kennen
 /// (−100…100, belichting in stops, temperatuur in kelvin).
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     /// Kelvin; 0 = zoals opgenomen.
@@ -108,8 +110,143 @@ pub struct Settings {
     pub sharpen_masking: f32,
     pub noise_luminance: f32,
     pub noise_color: f32,
+    pub noise_luminance_detail: f32,
+    pub noise_color_detail: f32,
     /// Lens en perspectief.
     pub geometry: Geometry,
+    /// Tooncurve: vier gebieden (−100…100) met hun grenzen (0…100), en curven met punten (0…255).
+    pub curve_highlights: f32,
+    pub curve_lights: f32,
+    pub curve_darks: f32,
+    pub curve_shadows: f32,
+    pub curve_splits: [f32; 3],
+    pub point_curve: Vec<[f32; 2]>,
+    pub point_curve_red: Vec<[f32; 2]>,
+    pub point_curve_green: Vec<[f32; 2]>,
+    pub point_curve_blue: Vec<[f32; 2]>,
+    /// Kleurmixer: rood, oranje, geel, groen, aqua, blauw, paars, magenta (−100…100).
+    pub hsl_hue: [f32; 8],
+    pub hsl_sat: [f32; 8],
+    pub hsl_lum: [f32; 8],
+    /// Kleurgradatie.
+    pub grade_shadows: Wheel,
+    pub grade_midtones: Wheel,
+    pub grade_highlights: Wheel,
+    pub grade_global: Wheel,
+    pub grade_blending: f32,
+    pub grade_balance: f32,
+    /// Puntkleur: tot 8 gekozen kleuren met hun verschuiving.
+    pub point_colors: Vec<PointColorSetting>,
+    /// Effecten.
+    pub vignette_amount: f32,
+    pub vignette_midpoint: f32,
+    pub vignette_roundness: f32,
+    pub vignette_feather: f32,
+    pub vignette_highlights: f32,
+    pub grain_amount: f32,
+    pub grain_size: f32,
+    pub grain_roughness: f32,
+    /// Gloed: lichte delen stralen zacht uit (0…100).
+    pub glow: f32,
+    /// Kalibratie (vooral voor overgenomen presets): schaduwtint en de drie primaire kleuren.
+    pub shadow_tint: f32,
+    pub calibration_hue: [f32; 3],
+    pub calibration_sat: [f32; 3],
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Wheel {
+    /// graden 0…360
+    pub hue: f32,
+    /// 0…100
+    pub sat: f32,
+    /// −100…100
+    pub lum: f32,
+}
+
+/// Eén puntkleur: de gekozen kleur in OkLCh (lichtheid 0…1, chroma, kleurtoon in graden) en wat
+/// ermee gebeurt (−100…100), met de breedte van het bereik (0…100).
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PointColorSetting {
+    pub lum: f32,
+    pub chroma: f32,
+    pub hue: f32,
+    pub hue_shift: f32,
+    pub sat_shift: f32,
+    pub lum_shift: f32,
+    pub variance: f32,
+    pub range: f32,
+    pub hue_range: f32,
+    pub sat_range: f32,
+    pub lum_range: f32,
+}
+
+impl Default for PointColorSetting {
+    fn default() -> Self {
+        PointColorSetting { lum: 0.5, chroma: 0.1, hue: 0.0, hue_shift: 0.0, sat_shift: 0.0, lum_shift: 0.0, variance: 0.0, range: 50.0, hue_range: 50.0, sat_range: 50.0, lum_range: 50.0 }
+    }
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            temperature: 0.0,
+            tint: 0.0,
+            exposure: 0.0,
+            contrast: 0.0,
+            highlights: 0.0,
+            shadows: 0.0,
+            whites: 0.0,
+            blacks: 0.0,
+            texture: 0.0,
+            clarity: 0.0,
+            dehaze: 0.0,
+            vibrance: 0.0,
+            saturation: 0.0,
+            sharpen_amount: 0.0,
+            sharpen_radius: None,
+            sharpen_detail: None,
+            sharpen_masking: 0.0,
+            noise_luminance: 0.0,
+            noise_color: 0.0,
+            noise_luminance_detail: 50.0,
+            noise_color_detail: 50.0,
+            geometry: Geometry::default(),
+            curve_highlights: 0.0,
+            curve_lights: 0.0,
+            curve_darks: 0.0,
+            curve_shadows: 0.0,
+            curve_splits: [25.0, 50.0, 75.0],
+            point_curve: Vec::new(),
+            point_curve_red: Vec::new(),
+            point_curve_green: Vec::new(),
+            point_curve_blue: Vec::new(),
+            hsl_hue: [0.0; 8],
+            hsl_sat: [0.0; 8],
+            hsl_lum: [0.0; 8],
+            grade_shadows: Wheel::default(),
+            grade_midtones: Wheel::default(),
+            grade_highlights: Wheel::default(),
+            grade_global: Wheel::default(),
+            grade_blending: 50.0,
+            grade_balance: 0.0,
+            point_colors: Vec::new(),
+            vignette_amount: 0.0,
+            vignette_midpoint: 50.0,
+            vignette_roundness: 0.0,
+            vignette_feather: 50.0,
+            vignette_highlights: 0.0,
+            grain_amount: 0.0,
+            grain_size: 25.0,
+            grain_roughness: 50.0,
+            glow: 0.0,
+            shadow_tint: 0.0,
+            calibration_hue: [0.0; 3],
+            calibration_sat: [0.0; 3],
+        }
+    }
 }
 
 static CACHE: Mutex<Option<(String, Arc<RawBase>)>> = Mutex::new(None);
@@ -300,6 +437,158 @@ fn romm_encode(v: f32) -> f32 {
     if v < 1.0 / 512.0 { v * 16.0 } else { v.powf(1.0 / 1.8) }
 }
 
+fn srgb_decode(v: f32) -> f32 {
+    if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+}
+fn adobe_decode(v: f32) -> f32 {
+    v.max(0.0).powf(563.0 / 256.0)
+}
+fn romm_decode(v: f32) -> f32 {
+    if v < 16.0 / 512.0 { v / 16.0 } else { v.powf(1.8) }
+}
+
+/// Het lineaire RGB van `space`, met de omzetting naar en van de gecodeerde waarden.
+fn linear_of(space: Space) -> (&'static craft_color_transform::RgbSpace, fn(f32) -> f32, fn(f32) -> f32) {
+    match space {
+        Space::Srgb => (&SRGB, srgb_decode, srgb_encode),
+        Space::DisplayP3 => (&DISPLAY_P3, srgb_decode, srgb_encode),
+        Space::AdobeRgb => (&ADOBE_RGB, adobe_decode, adobe_encode),
+        Space::ProPhoto => (&PROPHOTO, romm_decode, romm_encode),
+    }
+}
+
+/// Een gecodeerde kleur in `space` als OkLCh (lichtheid, chroma, kleurtoon in graden).
+pub fn oklch(space: Space, c: [f32; 3]) -> [f32; 3] {
+    let (rgb, dec, _) = linear_of(space);
+    let lab = OkLab::for_space(rgb).from_rgb(c.map(dec));
+    [lab[0], (lab[1] * lab[1] + lab[2] * lab[2]).sqrt(), lab[2].atan2(lab[1]).to_degrees().rem_euclid(360.0)]
+}
+
+/// Puntkleur: elke gekozen kleur (in OkLCh) verschuift alleen de kleuren die erop lijken.
+fn point_colors(px: &mut [[f32; 4]], pts: &[PointColorSetting], space: Space) {
+    let ks: Vec<PointK> = pts
+        .iter()
+        .take(8)
+        .filter(|p| p.hue_shift != 0.0 || p.sat_shift != 0.0 || p.lum_shift != 0.0 || p.variance != 0.0)
+        .map(|p| {
+            let mut c = craft_develop_model::settings::PointColor::default();
+            c.lum = f64::from(p.lum);
+            c.chroma = f64::from(p.chroma);
+            c.hue = f64::from(p.hue);
+            c.hue_shift = f64::from(p.hue_shift);
+            c.sat_shift = f64::from(p.sat_shift);
+            c.lum_shift = f64::from(p.lum_shift);
+            c.variance = f64::from(p.variance);
+            c.range = f64::from(p.range);
+            c.hue_range = f64::from(p.hue_range);
+            c.sat_range = f64::from(p.sat_range);
+            c.lum_range = f64::from(p.lum_range);
+            PointK::new(&c)
+        })
+        .collect();
+    if ks.is_empty() {
+        return;
+    }
+    let (rgb, dec, enc) = linear_of(space);
+    let ok = OkLab::for_space(rgb);
+    px.par_iter_mut().for_each(|q| {
+        let lin = [dec(q[0]), dec(q[1]), dec(q[2])];
+        let lab = ok.from_rgb(lin);
+        let mut lch = [lab[0], (lab[1] * lab[1] + lab[2] * lab[2]).sqrt(), lab[2].atan2(lab[1])];
+        for k in &ks {
+            lch = k.apply(lch);
+        }
+        let (sn, cs) = lch[2].sin_cos();
+        let out = ok.to_rgb([lch[0], lch[1] * cs, lch[1] * sn]);
+        let y = 0.2126 * out[0] + 0.7152 * out[1] + 0.0722 * out[2];
+        let g = into_gamut(out, y);
+        q[0] = enc(g[0]);
+        q[1] = enc(g[1]);
+        q[2] = enc(g[2]);
+    });
+}
+
+/// Gloed: de lichtste delen, zacht vervaagd, worden er lineair bij opgeteld (zoals licht dat in de
+/// lens straalt). De straal schaalt met de beeldgrootte, zodat voorvertoning en eindresultaat gelijk zijn.
+fn glow(px: &mut [[f32; 4]], w: usize, h: usize, amount: f32, space: Space) {
+    let (_, dec, enc) = linear_of(space);
+    let amt = (amount.clamp(0.0, 100.0) / 100.0) * 0.6;
+    // 1. lichte delen boven een drempel, in lineair licht, op een verkleind raster (snel)
+    let k = (w.max(h) / 400).max(1);
+    let (sw, sh) = (w.div_ceil(k), h.div_ceil(k));
+    let mut small = vec![[0f32; 3]; sw * sh];
+    small.par_chunks_mut(sw).enumerate().for_each(|(y, row)| {
+        for (x, o) in row.iter_mut().enumerate() {
+            let mut acc = [0f32; 3];
+            let mut n = 0.0f32;
+            for yy in y * k..((y + 1) * k).min(h) {
+                for xx in x * k..((x + 1) * k).min(w) {
+                    let q = px[yy * w + xx];
+                    for c in 0..3 {
+                        acc[c] += dec(q[c]);
+                    }
+                    n += 1.0;
+                }
+            }
+            let c = acc.map(|v| v / n.max(1.0));
+            let l = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+            let t = ((l - 0.35) / 0.65).clamp(0.0, 1.0);
+            *o = c.map(|v| v * t * t);
+        }
+    });
+    // 2. drie keer een kastvervaging ≈ gauss, straal ~2 % van de lange zijde
+    let r = ((sw.max(sh) as f32) * 0.02).round().max(1.0) as usize;
+    for _ in 0..3 {
+        box_blur(&mut small, sw, sh, r);
+    }
+    // 3. optellen (bilineair terug naar volle grootte)
+    px.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        let fy = ((y as f32 + 0.5) / k as f32 - 0.5).clamp(0.0, (sh - 1) as f32);
+        let (y0, ty) = (fy.floor() as usize, fy.fract());
+        let y1 = (y0 + 1).min(sh - 1);
+        for (x, q) in row.iter_mut().enumerate() {
+            let fx = ((x as f32 + 0.5) / k as f32 - 0.5).clamp(0.0, (sw - 1) as f32);
+            let (x0, tx) = (fx.floor() as usize, fx.fract());
+            let x1 = (x0 + 1).min(sw - 1);
+            for c in 0..3 {
+                let a = small[y0 * sw + x0][c] * (1.0 - tx) + small[y0 * sw + x1][c] * tx;
+                let b = small[y1 * sw + x0][c] * (1.0 - tx) + small[y1 * sw + x1][c] * tx;
+                let v = dec(q[c]) + amt * (a * (1.0 - ty) + b * ty);
+                q[c] = enc(v.min(1.0));
+            }
+        }
+    });
+}
+
+fn box_blur(img: &mut [[f32; 3]], w: usize, h: usize, r: usize) {
+    let pass = |src: &[[f32; 3]], len: usize, stride: usize, count: usize, step: usize| -> Vec<[f32; 3]> {
+        let mut out = vec![[0f32; 3]; src.len()];
+        for line in 0..count {
+            let base = line * step;
+            let mut acc = [0f32; 3];
+            let at = |i: isize| src[base + (i.clamp(0, len as isize - 1) as usize) * stride];
+            for i in -(r as isize)..=(r as isize) {
+                let v = at(i);
+                for c in 0..3 {
+                    acc[c] += v[c];
+                }
+            }
+            let n = (2 * r + 1) as f32;
+            for i in 0..len {
+                out[base + i * stride] = acc.map(|v| v / n);
+                let (add, sub) = (at(i as isize + r as isize + 1), at(i as isize - r as isize));
+                for c in 0..3 {
+                    acc[c] += add[c] - sub[c];
+                }
+            }
+        }
+        out
+    };
+    let horiz = pass(img, w, 1, h, w);
+    let vert = pass(&horiz, h, w, w, 1);
+    img.copy_from_slice(&vert);
+}
+
 /// Houdt een kleur binnen 0…1 door hem naar zijn eigen grijswaarde te trekken (helderheid blijft).
 fn into_gamut(c: [f32; 3], y: f32) -> [f32; 3] {
     let y = y.clamp(0.0, 1.0);
@@ -413,8 +702,49 @@ pub fn render(base: &RawBase, s: &Settings, space: Space, max_long: Option<usize
     p.sharpen_masking = s.sharpen_masking;
     p.noise_luminance = s.noise_luminance;
     p.noise_color = s.noise_color;
+    p.noise_luminance_detail = s.noise_luminance_detail;
+    p.noise_color_detail = s.noise_color_detail;
+    p.curve_highlights = s.curve_highlights;
+    p.curve_lights = s.curve_lights;
+    p.curve_darks = s.curve_darks;
+    p.curve_shadows = s.curve_shadows;
+    p.curve_splits = s.curve_splits;
+    let curve = |c: &Vec<[f32; 2]>| if camera_raw::validate_curve(c).is_ok() { c.clone() } else { Vec::new() };
+    p.point_curve = curve(&s.point_curve);
+    p.point_curve_red = curve(&s.point_curve_red);
+    p.point_curve_green = curve(&s.point_curve_green);
+    p.point_curve_blue = curve(&s.point_curve_blue);
+    p.hsl_hue = s.hsl_hue;
+    p.hsl_sat = s.hsl_sat;
+    p.hsl_lum = s.hsl_lum;
+    let wheel = |w: &Wheel| camera_raw::Wheel { hue: w.hue, sat: w.sat, lum: w.lum };
+    p.grade_shadows = wheel(&s.grade_shadows);
+    p.grade_midtones = wheel(&s.grade_midtones);
+    p.grade_highlights = wheel(&s.grade_highlights);
+    p.grade_global = wheel(&s.grade_global);
+    p.grade_blending = s.grade_blending;
+    p.grade_balance = s.grade_balance;
+    p.vignette_amount = s.vignette_amount;
+    p.vignette_midpoint = s.vignette_midpoint;
+    p.vignette_roundness = s.vignette_roundness;
+    p.vignette_feather = s.vignette_feather;
+    p.vignette_highlights = s.vignette_highlights;
+    p.grain_amount = s.grain_amount;
+    p.grain_size = s.grain_size;
+    p.grain_roughness = s.grain_roughness;
+    p.shadow_tint = s.shadow_tint;
+    p.calibration_hue = s.calibration_hue;
+    p.calibration_sat = s.calibration_sat;
     let inputs = DevelopInputs { seed: 0, pixel_scale, encoding_gamma: gamma };
     if !camera_raw::develop_until(&mut out, w, h, &p, &inputs, false, stop) {
+        return Err(anyhow!("geannuleerd"));
+    }
+    // 5. Puntkleur en gloed: eigen stappen na de ontwikkeling.
+    point_colors(&mut out, &s.point_colors, space);
+    if s.glow > 0.0 {
+        glow(&mut out, w, h, s.glow, space);
+    }
+    if stop() {
         return Err(anyhow!("geannuleerd"));
     }
     if let Some((_, alpha)) = &warped {
@@ -482,6 +812,57 @@ pub mod tests {
     fn gray_scene(x: usize, _y: usize) -> [f32; 3] {
         let v = 0.02 + 0.5 * x as f32 / 64.0;
         [v, v, v]
+    }
+
+    fn color_scene(x: usize, _y: usize) -> [f32; 3] {
+        if x < 32 { [0.35, 0.06, 0.04] } else { [0.04, 0.08, 0.35] }
+    }
+
+    #[test]
+    fn kleurmixer_en_puntkleur_raken_alleen_hun_eigen_kleur() {
+        let dng = synthetic_dng(64, 48, color_scene);
+        let base = decode(&dng).expect("decode");
+        let at = |s: &Settings| {
+            let (w, _, px, _) = render(&base, s, Space::Srgb, None, &|| false).expect("render");
+            (px[24 * w + 10], px[24 * w + 54])
+        };
+        let (red0, blue0) = at(&Settings::default());
+        let sat = |p: [f32; 4]| p[0].max(p[1]).max(p[2]) - p[0].min(p[1]).min(p[2]);
+        // kleurmixer: rood ontzadigen laat blauw met rust
+        let mut s = Settings::default();
+        s.hsl_sat[0] = -100.0;
+        let (red1, blue1) = at(&s);
+        assert!(sat(red1) < sat(red0) * 0.6, "{red0:?} {red1:?}");
+        assert!((sat(blue1) - sat(blue0)).abs() < 0.03, "{blue0:?} {blue1:?}");
+        // puntkleur op het rood (uit de weergave gemeten), donkerder maken
+        let ok = OkLab::for_space(&SRGB);
+        let lab = ok.from_rgb([srgb_decode(red0[0]), srgb_decode(red0[1]), srgb_decode(red0[2])]);
+        let pc = PointColorSetting { lum: lab[0], chroma: (lab[1] * lab[1] + lab[2] * lab[2]).sqrt(), hue: lab[2].atan2(lab[1]).to_degrees(), lum_shift: -100.0, ..Default::default() };
+        let (red2, blue2) = at(&Settings { point_colors: vec![pc], ..Default::default() });
+        let lum = |p: [f32; 4]| 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
+        assert!(lum(red2) < lum(red0) - 0.02, "{red0:?} {red2:?}");
+        assert!((lum(blue2) - lum(blue0)).abs() < 0.01, "{blue0:?} {blue2:?}");
+    }
+
+    #[test]
+    fn tooncurve_en_gloed_maken_lichter() {
+        let dng = synthetic_dng(64, 48, gray_scene);
+        let base = decode(&dng).expect("decode");
+        let mean = |s: &Settings| {
+            let (_, _, px, _) = render(&base, s, Space::Srgb, None, &|| false).expect("render");
+            px.iter().map(|p| p[1]).sum::<f32>() / px.len() as f32
+        };
+        let m0 = mean(&Settings::default());
+        let curve = Settings { point_curve: vec![[0.0, 0.0], [128.0, 170.0], [255.0, 255.0]], ..Default::default() };
+        assert!(mean(&curve) > m0 + 0.03);
+        // gloed: naast een lichte vlek wordt het donker iets lichter
+        let spot = synthetic_dng(96, 96, |x, y| if (40..56).contains(&x) && (40..56).contains(&y) { [0.95; 3] } else { [0.03; 3] });
+        let base = decode(&spot).expect("decode");
+        let near = |s: &Settings| {
+            let (w, _, px, _) = render(&base, s, Space::Srgb, None, &|| false).expect("render");
+            px[48 * w + 60][1]
+        };
+        assert!(near(&Settings { glow: 100.0, ..Default::default() }) > near(&Settings::default()) + 0.01);
     }
 
     #[test]

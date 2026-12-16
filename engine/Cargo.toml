@@ -20,6 +20,7 @@ craft-raw = { git = "https://github.com/storytold/craft-libs", rev = "a7dccb62a0
 craft-develop = { git = "https://github.com/storytold/craft-libs", rev = "a7dccb62a08887643d84b1e85b37834d6ffc2de0" }
 craft-color-transform = { git = "https://github.com/storytold/craft-libs", rev = "a7dccb62a08887643d84b1e85b37834d6ffc2de0" }
 craft-metadata = { git = "https://github.com/storytold/craft-libs", rev = "a7dccb62a08887643d84b1e85b37834d6ffc2de0" }
+craft-develop-model = { git = "https://github.com/storytold/craft-libs", rev = "a7dccb62a08887643d84b1e85b37834d6ffc2de0" }
 
 [profile.release]
 lto = "thin"

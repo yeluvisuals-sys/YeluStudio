@@ -197,6 +197,13 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
         "mask_blur" | "mask_grow" | "mask_shrink" | "mask_border" | "mask_smooth" | "mask_refine" => {
             Ok((json!({"ok": true}), mask_op(op, cmd, &payload)?))
         }
+        "oklch" => {
+            // Kleur van de voorvertoning (gecodeerd in `space`) als OkLCh, voor puntkleur.
+            let space = color::Space::parse(cmd["space"].as_str().unwrap_or("srgb"))?;
+            let c = [num(cmd, "r", 0.0) as f32, num(cmd, "g", 0.0) as f32, num(cmd, "b", 0.0) as f32];
+            let l = raw::oklch(space, c);
+            Ok((json!({"ok": true}), l.iter().flat_map(|v| v.to_le_bytes()).collect()))
+        }
         "wand" => {
             let (w, h) = dims(cmd)?;
             let px = f16_to_pixels(&payload)?;

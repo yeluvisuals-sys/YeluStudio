@@ -140,8 +140,71 @@ export interface RawSettings {
   sharpenMasking: number;
   noiseLuminance: number;
   noiseColor: number;
+  noiseLuminanceDetail: number;
+  noiseColorDetail: number;
   geometry: GeometrySettings;
+  // tooncurve
+  curveHighlights: number;
+  curveLights: number;
+  curveDarks: number;
+  curveShadows: number;
+  curveSplits: [number, number, number];
+  /** punten 0…255; leeg = recht */
+  pointCurve: [number, number][];
+  pointCurveRed: [number, number][];
+  pointCurveGreen: [number, number][];
+  pointCurveBlue: [number, number][];
+  // kleurmixer: rood, oranje, geel, groen, aqua, blauw, paars, magenta
+  hslHue: number[];
+  hslSat: number[];
+  hslLum: number[];
+  // kleurgradatie
+  gradeShadows: GradeWheel;
+  gradeMidtones: GradeWheel;
+  gradeHighlights: GradeWheel;
+  gradeGlobal: GradeWheel;
+  gradeBlending: number;
+  gradeBalance: number;
+  pointColors: PointColor[];
+  // effecten
+  vignetteAmount: number;
+  vignetteMidpoint: number;
+  vignetteRoundness: number;
+  vignetteFeather: number;
+  vignetteHighlights: number;
+  grainAmount: number;
+  grainSize: number;
+  grainRoughness: number;
+  glow: number;
+  // kalibratie
+  shadowTint: number;
+  calibrationHue: [number, number, number];
+  calibrationSat: [number, number, number];
 }
+
+export interface GradeWheel {
+  hue: number;
+  sat: number;
+  lum: number;
+}
+
+/** Puntkleur: gekozen kleur in OkLCh (lum 0…1, chroma, hue in graden) en de verschuiving. */
+export interface PointColor {
+  lum: number;
+  chroma: number;
+  hue: number;
+  hueShift: number;
+  satShift: number;
+  lumShift: number;
+  variance: number;
+  range: number;
+  hueRange: number;
+  satRange: number;
+  lumRange: number;
+}
+
+export const POINT_COLOR_DEFAULTS: Omit<PointColor, 'lum' | 'chroma' | 'hue'> = { hueShift: 0, satShift: 0, lumShift: 0, variance: 0, range: 50, hueRange: 50, satRange: 50, lumRange: 50 };
+const WHEEL0: GradeWheel = { hue: 0, sat: 0, lum: 0 };
 
 export const RAW_DEFAULTS: RawSettings = {
   temperature: 0,
@@ -163,7 +226,40 @@ export const RAW_DEFAULTS: RawSettings = {
   sharpenMasking: 0,
   noiseLuminance: 0,
   noiseColor: 25,
+  noiseLuminanceDetail: 50,
+  noiseColorDetail: 50,
   geometry: GEOMETRY_DEFAULTS,
+  curveHighlights: 0,
+  curveLights: 0,
+  curveDarks: 0,
+  curveShadows: 0,
+  curveSplits: [25, 50, 75],
+  pointCurve: [],
+  pointCurveRed: [],
+  pointCurveGreen: [],
+  pointCurveBlue: [],
+  hslHue: [0, 0, 0, 0, 0, 0, 0, 0],
+  hslSat: [0, 0, 0, 0, 0, 0, 0, 0],
+  hslLum: [0, 0, 0, 0, 0, 0, 0, 0],
+  gradeShadows: WHEEL0,
+  gradeMidtones: WHEEL0,
+  gradeHighlights: WHEEL0,
+  gradeGlobal: WHEEL0,
+  gradeBlending: 50,
+  gradeBalance: 0,
+  pointColors: [],
+  vignetteAmount: 0,
+  vignetteMidpoint: 50,
+  vignetteRoundness: 0,
+  vignetteFeather: 50,
+  vignetteHighlights: 0,
+  grainAmount: 0,
+  grainSize: 25,
+  grainRoughness: 50,
+  glow: 0,
+  shadowTint: 0,
+  calibrationHue: [0, 0, 0],
+  calibrationSat: [0, 0, 0],
 };
 
 export interface RawInfo {
@@ -189,7 +285,7 @@ export interface RawRender {
 }
 
 /** Bewerkingen die de beeldmotor op een gebied uitvoert (alleen deze zijn toegestaan). */
-export const ENGINE_OPS = ['mask_blur', 'mask_grow', 'mask_shrink', 'mask_border', 'mask_smooth', 'mask_refine', 'wand', 'color_range', 'blur_rgba', 'heal', 'spot_heal', 'freq_sep'] as const;
+export const ENGINE_OPS = ['mask_blur', 'mask_grow', 'mask_shrink', 'mask_border', 'mask_smooth', 'mask_refine', 'wand', 'color_range', 'blur_rgba', 'heal', 'spot_heal', 'freq_sep', 'oklch'] as const;
 export type EngineOp = (typeof ENGINE_OPS)[number];
 
 export interface YeluApi {
