@@ -4,7 +4,8 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { Engine } from './engine';
 import { SessionStore } from './sessions';
-import { DEFAULT_PREFS, ENGINE_OPS, RAW_DEFAULTS, RAW_EXT, isRawPath, type Prefs, type EncodeOptions, type RawSettings, type SpaceId } from '../shared/api';
+import { PresetStore, findSidecar } from './presets';
+import { DEFAULT_PREFS, ENGINE_OPS, RAW_DEFAULTS, RAW_EXT, isRawPath, type Prefs, type EncodeOptions, type RawSettings, type RawPreset, type SpaceId } from '../shared/api';
 
 if (process.env.YELU_SOFTWARE_GPU === '1') {
   // Alleen voor automatische tests zonder videokaart.
@@ -224,6 +225,34 @@ if (process.argv.includes('--self-test')) {
   });
   handle('geomUnload', async () => {
     await engine.request({ op: 'geom_unload' });
+  });
+  const importPreset = async (file: string) => {
+    if (!fs.statSync(file).isFile()) throw new Error('geen bestand');
+    const { head } = await engine.request({ op: 'preset_import', path: file });
+    return head.presets as Omit<RawPreset, 'id' | 'created'>[];
+  };
+  const presets = new PresetStore(path.join(app.getPath('userData'), 'presets'), importPreset);
+  handle('presetList', () => presets.list());
+  handle('presetImportDialog', async () => {
+    const r = await dialog.showOpenDialog(win!, {
+      title: 'Voorinstellingen importeren',
+      properties: ['openFile', 'multiSelections'],
+      filters: [
+        { name: 'Lightroom-voorinstellingen', extensions: ['xmp', 'lrtemplate', 'zip'] },
+        { name: 'Alle bestanden', extensions: ['*'] },
+      ],
+    });
+    return r.canceled ? null : presets.importFiles(r.filePaths);
+  });
+  handle('presetImportFiles', (paths: string[]) => presets.importFiles(paths.filter((p) => typeof p === 'string')));
+  handle('presetSave', (name: string, group: string, settings: Record<string, unknown>) => presets.save(String(name), String(group), settings));
+  handle('presetDelete', (id: string) => presets.remove(String(id)));
+  handle('presetRename', (id: string, name: string, group: string) => presets.rename(String(id), String(name), String(group)));
+  handle('rawSidecar', async (rawPath: string) => {
+    const file = findSidecar(String(rawPath));
+    if (!file) return null;
+    const list = await importPreset(file).catch(() => []);
+    return list[0] ? { file, preset: list[0] } : null;
   });
   handle('sessionSourcePath', (id: string) => sessions.sourcePath(id));
   handle('convertPixels', async (from: string, to: string, pixels: ArrayBuffer) => {

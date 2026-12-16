@@ -1,6 +1,6 @@
 // Extra panelen van het RAW-venster: tooncurve, kleurmixer, puntkleur, kleurgradatie, effecten en
 // kalibratie. Alle waarden gaan naar de beeldmotor; deze onderdelen tekenen alleen de bediening.
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { POINT_COLOR_DEFAULTS, RAW_DEFAULTS, type GradeWheel, type PointColor, type RawSettings } from '../../shared/api';
 import { CurveBox, NumSlider } from '../panels/AdjustProps';
 import type { Channel, Pt } from '../../core/adjust';
@@ -10,6 +10,10 @@ type Set = (patch: Partial<RawSettings>) => void;
 /** Inklapbaar onderdeel van het RAW-venster. */
 export function Fold({ title, en, open: start = false, children, changed }: { title: string; en: string; open?: boolean; children: ReactNode; changed?: boolean }) {
   const [open, setOpen] = useState(start);
+  // later openzetten kan (bv. als er iets gevonden wordt), dichtklappen blijft aan de gebruiker
+  useEffect(() => {
+    if (start) setOpen(true);
+  }, [start]);
   return (
     <section className={'fold' + (open ? ' open' : '')}>
       <h3>

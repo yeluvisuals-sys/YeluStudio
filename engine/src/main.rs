@@ -6,6 +6,7 @@
 
 mod codecs;
 mod geom;
+mod presets;
 
 /// De foto die nu in het venster Lens en perspectief open staat.
 static GEO: std::sync::Mutex<Option<std::sync::Arc<geom::GeoBase>>> = std::sync::Mutex::new(None);
@@ -196,6 +197,12 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
         }
         "mask_blur" | "mask_grow" | "mask_shrink" | "mask_border" | "mask_smooth" | "mask_refine" => {
             Ok((json!({"ok": true}), mask_op(op, cmd, &payload)?))
+        }
+        "preset_import" => {
+            // Lightroom-voorinstelling(en) of XMP-sidecar lezen: .xmp, .lrtemplate of .zip.
+            let path = cmd["path"].as_str().ok_or_else(|| anyhow!("pad ontbreekt"))?;
+            let list = presets::import_file(std::path::Path::new(path))?;
+            Ok((json!({"ok": true, "presets": list}), Vec::new()))
         }
         "oklch" => {
             // Kleur van de voorvertoning (gecodeerd in `space`) als OkLCh, voor puntkleur.

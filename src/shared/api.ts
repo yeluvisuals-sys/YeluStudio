@@ -288,6 +288,24 @@ export interface RawRender {
 export const ENGINE_OPS = ['mask_blur', 'mask_grow', 'mask_shrink', 'mask_border', 'mask_smooth', 'mask_refine', 'wand', 'color_range', 'blur_rgba', 'heal', 'spot_heal', 'freq_sep', 'oklch'] as const;
 export type EngineOp = (typeof ENGINE_OPS)[number];
 
+/** Voorinstelling voor het RAW-venster; `settings` bevat alleen wat de preset aanpast. */
+export interface RawPreset {
+  id: string;
+  name: string;
+  group: string;
+  settings: Partial<RawSettings> & Record<string, unknown>;
+  /** wat niet overgenomen kon worden, in gewone woorden */
+  skipped: string[];
+  /** 'xmp' | 'lrtemplate' | 'eigen' */
+  source: string;
+  created: number;
+}
+
+export interface PresetImportResult {
+  added: RawPreset[];
+  errors: string[];
+}
+
 export interface YeluApi {
   platform: string;
   openImageDialog(): Promise<string[] | null>;
@@ -306,6 +324,16 @@ export interface YeluApi {
   geomLoad(w: number, h: number, sourcePath: string | null, pixels: ArrayBuffer): Promise<{ focal35: number | null }>;
   geomRender(geometry: GeometrySettings, maxLong: number | null): Promise<RawRender>;
   geomUnload(): Promise<void>;
+  // voorinstellingen (RAW-venster)
+  presetList(): Promise<RawPreset[]>;
+  /** kiest .xmp/.lrtemplate/.zip-bestanden en importeert ze; null als geannuleerd */
+  presetImportDialog(): Promise<PresetImportResult | null>;
+  presetImportFiles(paths: string[]): Promise<PresetImportResult>;
+  presetSave(name: string, group: string, settings: Partial<RawSettings>): Promise<RawPreset>;
+  presetDelete(id: string): Promise<void>;
+  presetRename(id: string, name: string, group: string): Promise<void>;
+  /** Lightroom-instellingen uit de .xmp naast een RAW-bestand, of null */
+  rawSidecar(rawPath: string): Promise<{ file: string; preset: Omit<RawPreset, 'id' | 'created'> } | null>;
   convertPixels(from: SpaceId, to: SpaceId, pixels: ArrayBuffer): Promise<ArrayBuffer>;
   /** Rekenwerk op pixels of maskers in de beeldmotor; gegevens in en uit als half float. */
   engineOp(op: EngineOp, params: Record<string, unknown>, payload: ArrayBuffer): Promise<ArrayBuffer>;

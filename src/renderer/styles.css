@@ -1433,3 +1433,86 @@ kbd {
 .point-row .swatch.sel { outline: 2px solid #fff; outline-offset: 1px; }
 .pick-overlay { position: absolute; inset: 0; cursor: crosshair; }
 button.link { all: unset; cursor: pointer; color: var(--accent, #4a90e2); font-size: 12px; margin-top: 4px; }
+
+/* voorinstellingen in het RAW-venster */
+.preset-sidecar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  margin: 4px 0 8px;
+  border: 1px solid var(--accent);
+  background: var(--accent-bg);
+  border-radius: 6px;
+  font-size: 12px;
+}
+.preset-sidecar span {
+  flex: 1;
+}
+.preset-actions {
+  display: flex;
+  gap: 6px;
+  margin: 4px 0;
+}
+.preset-save {
+  display: grid;
+  gap: 6px;
+  margin: 6px 0;
+}
+.preset-save label {
+  display: grid;
+  grid-template-columns: 56px 1fr;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.preset-filter input {
+  width: 100%;
+  margin: 4px 0;
+}
+.preset-list details {
+  margin: 2px 0;
+}
+.preset-list summary {
+  cursor: pointer;
+  font-size: 12px;
+  padding: 3px 0;
+}
+.preset-row {
+  display: flex;
+  align-items: center;
+}
+.preset-name {
+  flex: 1;
+  text-align: left;
+  background: none;
+  border: none;
+  padding: 3px 6px 3px 16px;
+  border-radius: 4px;
+  font-size: 12px;
+  color: inherit;
+  cursor: pointer;
+}
+.preset-name:hover,
+.preset-name:focus-visible {
+  background: var(--bg-3);
+}
+.preset-del {
+  opacity: 0;
+  width: 22px;
+  height: 22px;
+}
+.preset-row:hover .preset-del,
+.preset-del:focus-visible {
+  opacity: 1;
+}
+.preset-note {
+  margin-top: 6px;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}

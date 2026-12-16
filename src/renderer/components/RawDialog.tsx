@@ -11,6 +11,7 @@ import { RAW_DEFAULTS, type GeometrySettings, type GeometrySummary, type RawInfo
 import { GeometryControls, GuideOverlay } from './GeometryPanel';
 import { CalibrationPanel, EffectsPanel, GradingPanel, MixerPanel, PointColorPanel, ToneCurvePanel } from './RawLook';
 import { Icon } from './icons';
+import { PresetsPanel } from './RawPresets';
 
 const api = () => window.yelu;
 
@@ -426,6 +427,7 @@ export function RawDialog() {
               </p>
             )}
             <div className="raw-controls">
+              <PresetsPanel s={settings} setAll={setSettings} rawPath={path} />
               <section>
                 <h3 title="White Balance">Witbalans</h3>
                 <label className="slider raw-slider" title="Voorinstelling witbalans (White Balance preset)">

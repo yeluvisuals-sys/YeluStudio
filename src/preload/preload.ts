@@ -33,6 +33,13 @@ const api: YeluApi = {
   geomLoad: invoke('geomLoad') as YeluApi['geomLoad'],
   geomRender: invoke('geomRender') as YeluApi['geomRender'],
   geomUnload: invoke('geomUnload') as YeluApi['geomUnload'],
+  presetList: invoke('presetList') as YeluApi['presetList'],
+  presetImportDialog: invoke('presetImportDialog') as YeluApi['presetImportDialog'],
+  presetImportFiles: invoke('presetImportFiles') as YeluApi['presetImportFiles'],
+  presetSave: invoke('presetSave') as YeluApi['presetSave'],
+  presetDelete: invoke('presetDelete') as YeluApi['presetDelete'],
+  presetRename: invoke('presetRename') as YeluApi['presetRename'],
+  rawSidecar: invoke('rawSidecar') as YeluApi['rawSidecar'],
   getPrefs: invoke('getPrefs') as YeluApi['getPrefs'],
   setPrefs: invoke('setPrefs') as YeluApi['setPrefs'],
   onCloseRequest: (cb) => {
