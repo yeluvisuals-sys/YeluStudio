@@ -19,13 +19,15 @@ export function HistogramPanel() {
     let timer = 0;
     let tries = 0;
     let lastLayers: unknown = null;
+    let seq = 0;
     const job = async () => {
       if (!alive) return;
+      const my = ++seq;
       const st = doc.state;
       setBusy(true);
       try {
         const img = await doc.compositor.thumbnail(st, compile(st), 360, 'histogram', st.space);
-        if (!alive) return;
+        if (!alive || my !== seq) return; // er is intussen een nieuwere berekening gestart
         if (!img) {
           if (++tries < 20) timer = window.setTimeout(job, 300);
           return;
@@ -35,7 +37,7 @@ export function HistogramPanel() {
       } catch (e) {
         console.warn('histogram mislukt', e);
       } finally {
-        if (alive) setBusy(false);
+        if (alive && my === seq) setBusy(false);
       }
     };
     const schedule = () => {

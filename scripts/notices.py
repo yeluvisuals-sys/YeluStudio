@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""Maakt build/THIRD-PARTY-NOTICES.txt: alle open-source onderdelen die in YeluStudio
+meegeleverd worden, met hun licentie en de licentieteksten uit de broncode.
+Gebruik: python3 scripts/notices.py   (vanuit de map van het project)"""
+import json, os, subprocess, glob
+
+root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+out = [
+    "YeluStudio — open-source onderdelen (third-party notices)",
+    "© 2026 YeluStudio. Pictogrammen en ontwerp zijn eigen werk.",
+    "",
+    "Gegevens: de spectrale camerakromming in craft-develop is afgeleid van rawtoaces-data",
+    "(Academy Software Foundation, Apache-2.0; CIE 1931 kleurafstemmingsfuncties CC-BY-4.0).",
+    "Logo-letters naar TeX Gyre Heros (GUST Font License).",
+    "",
+]
+
+def license_texts(d):
+    files = sorted(f for f in glob.glob(os.path.join(d, '*')) if os.path.basename(f).upper().startswith(('LICENSE', 'LICENCE', 'COPYING', 'NOTICE')) and os.path.isfile(f))
+    for f in files:
+        try:
+            yield os.path.basename(f), open(f, encoding='utf-8', errors='replace').read().strip()
+        except OSError:
+            pass
+
+# Rust-onderdelen van de beeldmotor (alleen wat voor Windows meegebouwd wordt)
+meta = json.loads(subprocess.check_output(['cargo', 'metadata', '--format-version', '1', '--filter-platform', 'x86_64-pc-windows-gnu', '--manifest-path', os.path.join(root, 'engine', 'Cargo.toml')]))
+ids = {n['id'] for n in meta['resolve']['nodes']}
+pkgs = sorted((p for p in meta['packages'] if p['id'] in ids and p['name'] != 'yelu-engine'), key=lambda p: (p['name'], p['version']))
+# npm-onderdelen die in de app gebundeld zitten
+npm = ['react', 'react-dom', 'scheduler', 'zustand', 'dockview-react', 'dockview', 'dockview-core', 'electron']
+
+out.append("== Overzicht ==")
+for p in pkgs:
+    out.append(f"{p['name']} {p['version']} — {p['license'] or 'zie licentiebestand'}")
+for n in npm:
+    pj = os.path.join(root, 'node_modules', n, 'package.json')
+    if os.path.exists(pj):
+        j = json.load(open(pj))
+        out.append(f"{n} {j.get('version')} — {j.get('license')} (npm)")
+out.append("")
+out.append("== Licentieteksten ==")
+# gelijke teksten één keer, met alle onderdelen die ze gebruiken
+groups = {}
+def add(owner, name, t):
+    g = groups.setdefault(t, [name, []])
+    if owner not in g[1]:
+        g[1].append(owner)
+for p in pkgs:
+    d = os.path.dirname(p['manifest_path'])
+    texts = list(license_texts(d))
+    if not texts or os.path.isdir(os.path.join(d, 'vendor')):
+        # meegebouwde C-bibliotheek (Little CMS, libwebp): licentie in vendor/
+        texts += list(license_texts(os.path.join(d, 'vendor')))
+    if not texts and p['name'] == 'alloc-stdlib':
+        # zelfde auteur en licentie (BSD-3-Clause) als alloc-no-stdlib, dat de tekst wel meelevert
+        sib = [q for q in pkgs if q['name'] == 'alloc-no-stdlib']
+        if sib:
+            texts = list(license_texts(os.path.dirname(sib[0]['manifest_path'])))
+    if not texts:
+        # werkruimte-crates (craft-libs): licentie staat in de hoofdmap van de repository
+        texts = list(license_texts(os.path.dirname(os.path.dirname(d))))
+    for name, t in texts:
+        add(f"{p['name']} {p['version']}", name, t)
+for n in npm:
+    for name, t in license_texts(os.path.join(root, 'node_modules', n)):
+        add(f"{n} (npm)", name, t)
+for t, (name, owners) in groups.items():
+    out += ["", f"---- {name}: " + ', '.join(owners) + " ----", t]
+path = os.path.join(root, 'build', 'THIRD-PARTY-NOTICES.txt')
+open(path, 'w', encoding='utf-8').write('\n'.join(out) + '\n')
+print(path, len(pkgs), 'crates', os.path.getsize(path) // 1024, 'KB')

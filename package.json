@@ -1,7 +1,7 @@
 {
   "name": "yelustudio",
   "productName": "YeluStudio",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
   "description": "YeluStudio - foto-editor voor auto- en vastgoedfotografie",
   "main": "out/main/main.js",
@@ -54,6 +54,10 @@
       {
         "from": "engine/target/release/yelu-engine.exe",
         "to": "engine/yelu-engine.exe"
+      },
+      {
+        "from": "build/THIRD-PARTY-NOTICES.txt",
+        "to": "THIRD-PARTY-NOTICES.txt"
       }
     ],
     "win": {

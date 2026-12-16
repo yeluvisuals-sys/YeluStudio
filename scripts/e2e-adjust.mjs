@@ -189,8 +189,8 @@ ok(/Uitgebeten: [\d<]/.test(stats), `histogrampaneel toont de clipping (${stats.
 await ev(() => window.__yelu.run('adjust.levels'));
 await ev(() => { const d = window.__yelu.activeDoc(); const l = d.activeLayer; d.setAdjust(l.id, { ...l.adjust, levels: { ...l.adjust.levels, rgb: { ...l.adjust.levels.rgb, inBlack: 0.6 } } }, null); });
 await win.locator('.dv-default-tab:has-text("Histogram"), .dv-tab:has-text("Histogram")').first().click();
-await win.waitForFunction((prev) => (document.querySelector('.histo-stats')?.textContent ?? '') !== prev && !/bijwerken/.test(document.querySelector('.histo-stats')?.textContent ?? ''), stats, { timeout: 30000 });
-await win.waitForTimeout(800);
+// wachten tot de nieuwste berekening er staat (een eerdere tussenstap mag eerst verschijnen)
+await win.waitForFunction(() => Number(/Dichtgelopen: ([\d,]+)/.exec(document.querySelector('.histo-stats')?.textContent ?? '')?.[1]?.replace(',', '.') ?? 0) > 5, null, { timeout: 30000 }).catch(() => {});
 const stats2 = await win.locator('.histo-stats').textContent();
 const low = Number(/Dichtgelopen: ([\d,]+)/.exec(stats2)?.[1]?.replace(',', '.') ?? 0);
 ok(low > 5, `histogram werkt live bij: zwartpunt omhoog geeft ${low} % dichtgelopen`);

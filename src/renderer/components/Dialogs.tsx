@@ -440,7 +440,7 @@ function AboutDialog() {
   return (
     <Modal title="Over YeluStudio" en="About" onClose={close}>
       <div className="form about">
-        <div className="about-head"><Logo size={56} /><p><b>YeluStudio</b> 0.2 · fase 2 (selecteren en retoucheren), in ontwikkeling</p></div>
+        <div className="about-head"><Logo size={56} /><p><b>YeluStudio</b> 0.3 · fase 3 (kleur en RAW), in ontwikkeling</p></div>
         <p>Gebouwd met open-source onderdelen:</p>
         <ul>
           <li>Electron, React, zustand, dockview (MIT)</li>
@@ -448,9 +448,12 @@ function AboutDialog() {
           <li>image-rs, jpeg-encoder, tiff (MIT/Apache-2.0)</li>
           <li>libwebp via webp-crate (BSD/MIT)</li>
           <li>rayon (MIT/Apache-2.0) voor rekenwerk op alle processorkernen</li>
+          <li>craft-libs van storytold: craft-raw, craft-develop, craft-color-transform, craft-metadata (MIT/Apache-2.0) voor RAW-bestanden</li>
+          <li>Camerakleurdata afgeleid van rawtoaces-data, Academy Software Foundation (Apache-2.0; CIE-kleurfuncties CC-BY-4.0)</li>
+          <li>moxcms, zune-jpeg, jxl-onderdelen, brotli-decompressor, zlib-rs en andere (MIT, Apache-2.0, BSD of Zlib)</li>
           <li>Logo-letters naar TeX Gyre Heros (GUST Font License)</li>
         </ul>
-        <p className="hint">Pictogrammen en ontwerp zijn eigen werk.</p>
+        <p className="hint">Pictogrammen en ontwerp zijn eigen werk. De volledige lijst met licentieteksten staat in THIRD-PARTY-NOTICES.txt in de installatiemap.</p>
         <footer>
           <button className="primary" onClick={close}>Sluiten</button>
         </footer>
