@@ -6,7 +6,7 @@ import type { DocSession } from '../doc/session';
 import { docToScreen, screenToDoc, zoomAt, clampZoom } from '../../core/viewport';
 import { convertColor, rgbToHex } from '../../core/color';
 import { ellipsePoly, rectPoly, type Pt, type SelectMode } from '../../core/selection';
-import { selectShape, deselect } from '../doc/selectionOps';
+import { selectShape, deselect, magicWand } from '../doc/selectionOps';
 import { SELECTION_TOOLS } from '../app/tools';
 import { runTask } from '../app/store';
 
@@ -37,6 +37,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
   const showRulers = useUi((s) => s.showRulers);
   const showGuides = useUi((s) => s.showGuides);
   const lockGuides = useUi((s) => s.lockGuides);
+  const picking = useUi((s) => !!s.pickHandler);
   const brushSize = useUi((s) => (s.tool === 'eraser' ? s.eraser.size : s.brush.size));
 
   // ---------- tekenen ----------
@@ -364,6 +365,13 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       return;
     }
     if (e.button !== 0) return;
+    // een venster (zoals Kleurbereik) wil een kleur uit de foto kiezen
+    const pick = ui().pickHandler;
+    if (pick) {
+      const dp = toDoc(p);
+      pick(dp[0], dp[1], { shiftKey: e.shiftKey, altKey: e.altKey });
+      return;
+    }
     const g = guideAt(p);
     if (g && (e.ctrlKey || t === 'zoom' || t === 'rotate' || t === 'eyedropper')) {
       st.drag = { kind: 'guide', startX: p[0], startY: p[1], view: doc.view, guide: { ...g, fromRuler: false } };
@@ -386,6 +394,10 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       const mode: SelectMode = e.shiftKey && e.altKey ? 'intersect' : e.shiftKey ? 'add' : e.altKey ? 'subtract' : base;
       const dp = toDoc(p);
       st.modifiers = { shift: false, alt: false };
+      if (t === 'wand') {
+        runTask('Toverstaf', (pr, signal) => magicWand(doc, dp[0], dp[1], ui().wand, mode, pr, signal));
+        return;
+      }
       if (t === 'polylasso') {
         if (!st.poly) st.poly = { points: [dp], mode };
         else {
@@ -601,7 +613,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
   return (
     <div
       ref={hostRef}
-      className={`canvas-host tool-${tool}`}
+      className={`canvas-host tool-${picking ? 'pick' : tool}`}
       style={cursor ? { cursor } : undefined}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}

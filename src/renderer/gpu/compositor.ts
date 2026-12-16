@@ -74,11 +74,14 @@ function hasBase(layers: Layer[], i: number) {
 }
 
 const progCache = new WeakMap<object, Program>();
-export function compile(state: DocState, opts: { maskView?: string | null; solo?: string | null } = {}): Program {
-  const key = opts.maskView || opts.solo ? null : state.layers;
+export function compile(state: DocState, opts: { maskView?: string | null; solo?: string | null; selectionView?: boolean } = {}): Program {
+  const key = opts.maskView || opts.solo || opts.selectionView ? null : state.layers;
   if (key && progCache.has(key)) return progCache.get(key)!;
   const ops: Op[] = [];
-  if (opts.maskView) {
+  if (opts.selectionView) {
+    // selectie als grijswaarden: wit = geselecteerd
+    ops.push({ k: 'maskView', mask: { tiles: state.selection?.tiles ?? {}, fill: 0, enabled: true } });
+  } else if (opts.maskView) {
     const find = (ls: Layer[]): Layer | null => {
       for (const l of ls) {
         if (l.id === opts.maskView) return l;
@@ -508,35 +511,46 @@ export class Compositor {
   }
 
   /** Stelt het hele document samen op volle resolutie en geeft RGBA half float terug. */
-  async readComposite(state: DocState, p: Program, onProgress?: (f: number) => void, signal?: AbortSignal): Promise<ArrayBuffer> {
-    const W = state.width;
-    const H = state.height;
+  /** Het samengestelde beeld (of een gebied ervan, met x/y een veelvoud van TILE) als RGBA half float. */
+  async readComposite(state: DocState, p: Program, onProgress?: (f: number) => void, signal?: AbortSignal, region?: { x: number; y: number; w: number; h: number }): Promise<ArrayBuffer> {
+    const R = region ?? { x: 0, y: 0, w: state.width, h: state.height };
+    const W = R.w;
+    const H = R.h;
     const out = new Uint8Array(W * H * 8);
     const keys: string[] = [];
-    for (let ty = 0; ty < tilesY(state); ty++) for (let tx = 0; tx < tilesX(state); tx++) keys.push(tileKey(tx, ty));
-    const tmp = this.gpu.tex(COLOR_FORMAT, TILE, TILE);
+    for (let ty = Math.floor(R.y / TILE); ty * TILE < R.y + R.h; ty++)
+      for (let tx = Math.floor(R.x / TILE); tx * TILE < R.x + R.w; tx++) keys.push(tileKey(tx, ty));
+    // in kleine groepen: samenstellen, dan alle tegels tegelijk teruglezen (sneller dan één voor één)
+    const BATCH = 8;
+    const tmps = Array.from({ length: Math.min(BATCH, keys.length) }, () => this.gpu.tex(COLOR_FORMAT, TILE, TILE));
     try {
-      for (let i = 0; i < keys.length; i++) {
+      for (let i0 = 0; i0 < keys.length; i0 += BATCH) {
         if (signal?.aborted) throw new DOMException('Geannuleerd', 'AbortError');
-        const k = keys[i];
-        await this.tiles.ensure(tilesNeeded(p, k));
+        const batch = keys.slice(i0, i0 + BATCH);
+        await this.tiles.ensure(batch.flatMap((k) => tilesNeeded(p, k)));
         const enc = this.gpu.device.createCommandEncoder();
-        const acc = this.composeTile(enc, p, k, 0);
-        if (!acc) throw new Error('tegel kon niet geladen worden');
-        this.copyTo(enc, acc, tmp);
+        batch.forEach((k, j) => {
+          const acc = this.composeTile(enc, p, k, 0);
+          if (!acc) throw new Error('tegel kon niet geladen worden');
+          this.copyTo(enc, acc, tmps[j]);
+          this.releaseAcc(acc);
+        });
         this.submit(enc);
-        this.releaseAcc(acc);
-        const [tx, ty] = parseKey(k);
-        const x0 = tx * TILE;
-        const y0 = ty * TILE;
-        const w = Math.min(TILE, W - x0);
-        const h = Math.min(TILE, H - y0);
-        const data = new Uint8Array(await this.gpu.readTexture(tmp, 8, w, h));
-        for (let y = 0; y < h; y++) out.set(data.subarray(y * w * 8, (y + 1) * w * 8), ((y0 + y) * W + x0) * 8);
-        onProgress?.((i + 1) / keys.length);
+        await Promise.all(
+          batch.map(async (k, j) => {
+            const [tx, ty] = parseKey(k);
+            const x0 = tx * TILE - R.x;
+            const y0 = ty * TILE - R.y;
+            const w = Math.min(TILE, W - x0);
+            const h = Math.min(TILE, H - y0);
+            const data = new Uint8Array(await this.gpu.readTexture(tmps[j], 8, w, h));
+            for (let y = 0; y < h; y++) out.set(data.subarray(y * w * 8, (y + 1) * w * 8), ((y0 + y) * W + x0) * 8);
+          }),
+        );
+        onProgress?.(Math.min(1, (i0 + batch.length) / keys.length));
       }
     } finally {
-      tmp.destroy();
+      for (const t of tmps) t.destroy();
     }
     return out.buffer;
   }

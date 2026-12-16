@@ -72,6 +72,10 @@ export const DEFAULT_PREFS: Prefs = {
   recentFiles: [],
 };
 
+/** Bewerkingen die de beeldmotor op een gebied uitvoert (alleen deze zijn toegestaan). */
+export const ENGINE_OPS = ['mask_blur', 'mask_grow', 'mask_shrink', 'mask_border', 'mask_smooth', 'mask_refine', 'wand', 'color_range', 'blur_rgba'] as const;
+export type EngineOp = (typeof ENGINE_OPS)[number];
+
 export interface YeluApi {
   platform: string;
   openImageDialog(): Promise<string[] | null>;
@@ -79,6 +83,8 @@ export interface YeluApi {
   saveDialog(opts: { title: string; defaultPath: string; filters: { name: string; extensions: string[] }[] }): Promise<string | null>;
   encodeImage(opts: EncodeOptions, pixels: ArrayBuffer): Promise<EncodeResult>;
   convertPixels(from: SpaceId, to: SpaceId, pixels: ArrayBuffer): Promise<ArrayBuffer>;
+  /** Rekenwerk op pixels of maskers in de beeldmotor; gegevens in en uit als half float. */
+  engineOp(op: EngineOp, params: Record<string, unknown>, payload: ArrayBuffer): Promise<ArrayBuffer>;
   // sessie-opslag (autosave, geschiedenis op schijf, projectbestanden)
   sessionCreate(sessionId: string, meta: { title: string; width: number; height: number }): Promise<void>;
   sessionWriteTiles(sessionId: string, tiles: { id: string; data: ArrayBuffer }[]): Promise<void>;

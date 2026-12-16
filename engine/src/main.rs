@@ -6,6 +6,7 @@
 
 mod codecs;
 mod color;
+mod ops;
 
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
@@ -59,6 +60,63 @@ fn pixels_to_f16(px: &[[f32; 4]]) -> Vec<u8> {
     out
 }
 
+fn f16_to_mono(b: &[u8]) -> Vec<f32> {
+    b.chunks_exact(2).map(|c| half::f16::from_le_bytes([c[0], c[1]]).to_f32()).collect()
+}
+
+fn mono_to_f16(m: &[f32]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(m.len() * 2);
+    for &v in m {
+        out.extend_from_slice(&half::f16::from_f32(v).to_le_bytes());
+    }
+    out
+}
+
+fn dims(cmd: &Value) -> Result<(usize, usize)> {
+    let w = cmd["w"].as_u64().ok_or_else(|| anyhow!("breedte ontbreekt"))? as usize;
+    let h = cmd["h"].as_u64().ok_or_else(|| anyhow!("hoogte ontbreekt"))? as usize;
+    if w == 0 || h == 0 || w * h > 400_000_000 {
+        return Err(anyhow!("ongeldige afmetingen"));
+    }
+    Ok((w, h))
+}
+
+fn num(cmd: &Value, k: &str, def: f64) -> f64 {
+    cmd[k].as_f64().unwrap_or(def)
+}
+
+/// Maskerbewerkingen: payload = masker (f16, 1 kanaal), antwoord idem.
+fn mask_op(op: &str, cmd: &Value, payload: &[u8]) -> Result<Vec<u8>> {
+    let (w, h) = dims(cmd)?;
+    if op == "mask_refine" {
+        if payload.len() != w * h * 10 {
+            return Err(anyhow!("ongeldige gegevens voor randverfijning"));
+        }
+        let m = f16_to_mono(&payload[..w * h * 2]);
+        let px = f16_to_pixels(&payload[w * h * 2..])?;
+        let r = num(cmd, "radius", 4.0).max(1.0) as usize;
+        let out = ops::refine(&m, &px, w, h, r, num(cmd, "eps", 0.001) as f32, num(cmd, "contrast", 0.0) as f32, num(cmd, "shift", 0.0) as f32);
+        return Ok(mono_to_f16(&out));
+    }
+    if payload.len() != w * h * 2 {
+        return Err(anyhow!("ongeldige maskergegevens"));
+    }
+    let mut m = f16_to_mono(payload);
+    let r = num(cmd, "radius", 1.0).max(0.0) as f32;
+    let out = match op {
+        "mask_blur" => {
+            ops::gaussian(&mut m, w, h, r);
+            m
+        }
+        "mask_grow" => ops::grow(&m, w, h, r),
+        "mask_shrink" => ops::shrink(&m, w, h, r),
+        "mask_border" => ops::border(&m, w, h, r),
+        "mask_smooth" => ops::smooth(&m, w, h, r),
+        _ => return Err(anyhow!("onbekende maskerbewerking")),
+    };
+    Ok(mono_to_f16(&out))
+}
+
 fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
     let op = cmd["op"].as_str().unwrap_or("");
     match op {
@@ -89,6 +147,35 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
         "icc" => {
             let s = color::Space::parse(cmd["space"].as_str().unwrap_or(""))?;
             Ok((json!({"ok": true, "description": s.description()}), color::icc_bytes(s)?))
+        }
+        "mask_blur" | "mask_grow" | "mask_shrink" | "mask_border" | "mask_smooth" | "mask_refine" => {
+            Ok((json!({"ok": true}), mask_op(op, cmd, &payload)?))
+        }
+        "wand" => {
+            let (w, h) = dims(cmd)?;
+            let px = f16_to_pixels(&payload)?;
+            if px.len() != w * h {
+                return Err(anyhow!("ongeldige pixelgegevens"));
+            }
+            let x = (num(cmd, "x", 0.0) as usize).min(w - 1);
+            let y = (num(cmd, "y", 0.0) as usize).min(h - 1);
+            let m = ops::wand(&px, w, h, x, y, num(cmd, "tolerance", 0.1) as f32, cmd["contiguous"].as_bool().unwrap_or(true), cmd["antiAlias"].as_bool().unwrap_or(true));
+            Ok((json!({"ok": true}), mono_to_f16(&m)))
+        }
+        "color_range" => {
+            let px = f16_to_pixels(&payload)?;
+            let colors: Vec<[f32; 3]> = serde_json::from_value(cmd["colors"].clone())?;
+            let m = ops::color_range(&px, &colors, num(cmd, "fuzz", 0.1) as f32);
+            Ok((json!({"ok": true}), mono_to_f16(&m)))
+        }
+        "blur_rgba" => {
+            let (w, h) = dims(cmd)?;
+            let mut px = f16_to_pixels(&payload)?;
+            if px.len() != w * h {
+                return Err(anyhow!("ongeldige pixelgegevens"));
+            }
+            ops::blur_rgba(&mut px, w, h, num(cmd, "sigma", 1.0) as f32);
+            Ok((json!({"ok": true}), pixels_to_f16(&px)))
         }
         _ => Err(anyhow!("onbekende opdracht: {op}")),
     }

@@ -6,6 +6,7 @@ import { DocSession } from '../doc/session';
 import { ACTIONS, ACTION_BY_ID, conflicts, effectiveKeymap, eventToChord, prettyChord } from '../../core/keymap';
 import type { EncodeOptions, SpaceId } from '../../shared/api';
 import { Icon, Logo } from './icons';
+import { SelectionDialogs } from './SelectionDialogs';
 
 const SPACES: SpaceId[] = ['srgb', 'adobergb', 'displayp3', 'prophoto'];
 const api = () => window.yelu;
@@ -437,13 +438,14 @@ function AboutDialog() {
   return (
     <Modal title="Over YeluStudio" en="About" onClose={close}>
       <div className="form about">
-        <div className="about-head"><Logo size={56} /><p><b>YeluStudio</b> 0.1 · fase 1 (fundament)</p></div>
+        <div className="about-head"><Logo size={56} /><p><b>YeluStudio</b> 0.2 · fase 2 (selecteren en retoucheren), in ontwikkeling</p></div>
         <p>Gebouwd met open-source onderdelen:</p>
         <ul>
           <li>Electron, React, zustand, dockview (MIT)</li>
           <li>Little CMS via lcms2 (MIT) voor kleurprofielen</li>
           <li>image-rs, jpeg-encoder, tiff (MIT/Apache-2.0)</li>
           <li>libwebp via webp-crate (BSD/MIT)</li>
+          <li>rayon (MIT/Apache-2.0) voor rekenwerk op alle processorkernen</li>
         </ul>
         <p className="hint">Pictogrammen en ontwerp zijn eigen werk.</p>
         <footer>
@@ -526,6 +528,7 @@ export function Dialogs() {
       {d === 'recovery' && <RecoveryDialog />}
       {d === 'prefs' && <PrefsDialog />}
       {d === 'about' && <AboutDialog />}
+      <SelectionDialogs />
       <Confirm />
       <TaskOverlay />
       <Toasts />

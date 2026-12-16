@@ -5,7 +5,7 @@ import { Compositor, compile } from '../gpu/compositor';
 import { Stroke, invertMaskTiles, type BrushSettings } from '../gpu/brush';
 import { History } from '../../core/history';
 import {
-  type DocState, type Layer, type PixelLayer, type GroupLayer, type Rgba, type TileRef,
+  type DocState, type Selection, type Layer, type PixelLayer, type GroupLayer, type Rgba, type TileRef,
   newDocument, newPixelLayer, newGroup, newId, find, updateLayer, removeLayer, insertLayer, moveLayer,
   tileIds, tileKey, tilesX, tilesY, solidTiles, flatList, mapLayer,
 } from '../../core/document';
@@ -47,8 +47,10 @@ export class DocSession {
   lastAutosave = 0;
   /** laagmasker als grijswaarden tonen (Alt-klik op de maskerminiatuur) */
   maskViewLayer: string | null = null;
+  /** selectie als zwart-wit beeld tonen (in Rand verfijnen) */
+  selectionView = false;
 
-  private constructor(readonly gpu: Gpu, private api: YeluApi, id: string, state: DocState, label: string) {
+  private constructor(readonly gpu: Gpu, readonly api: YeluApi, id: string, state: DocState, label: string) {
     this.id = id;
     this.tiles = new TileStore(gpu, {
       write: (tiles) => api.sessionWriteTiles(id, tiles),
@@ -173,7 +175,7 @@ export class DocSession {
   }
 
   get program() {
-    return compile(this.state, { maskView: this.maskViewLayer });
+    return compile(this.state, { maskView: this.maskViewLayer, selectionView: this.selectionView });
   }
 
   /**
@@ -223,6 +225,39 @@ export class DocSession {
     this.mergeKey = null;
   }
 
+  // ---------- voorvertoning van een selectie (dialoogvensters) ----------
+
+  private previewIds: string[] = [];
+
+  /** Toont een voorlopige selectie zonder geschiedenisstap; undefined = voorvertoning stoppen. */
+  previewSelection(sel: Selection | null | undefined) {
+    if (this.stroke) return;
+    const next = sel === undefined ? [] : Object.values(sel?.tiles ?? {}).filter((r): r is string => typeof r === 'string');
+    this.dropPreviewTiles(new Set(next));
+    this.previewIds = next;
+    this.working = sel === undefined ? null : { ...this.history.current, selection: sel };
+    this.emit();
+  }
+
+  /** Legt de voorvertoonde selectie vast als geschiedenisstap. */
+  commitPreview(label: string) {
+    const w = this.working;
+    this.previewIds = [];
+    this.working = null;
+    if (!w) return;
+    const cur = this.history.current;
+    const sel = w.selection ?? null;
+    if (sel === (cur.selection ?? null)) return this.emit();
+    this.commit({ ...cur, selection: sel, lastSelection: cur.selection ?? cur.lastSelection ?? null }, label);
+  }
+
+  private dropPreviewTiles(keep: Set<string>) {
+    if (!this.previewIds.length) return;
+    const used = new Set<string>();
+    for (const e of this.history.entries) for (const id of tileIds(e.state)) used.add(id);
+    this.tiles.release(this.previewIds.filter((id) => !keep.has(id) && !used.has(id)));
+  }
+
   // ---------- autosave ----------
 
   scheduleAutosave() {
@@ -263,9 +298,9 @@ export class DocSession {
     await this.autosave();
   }
 
-  async compositePixels(onProgress?: (f: number) => void, signal?: AbortSignal) {
+  async compositePixels(onProgress?: (f: number) => void, signal?: AbortSignal, region?: { x: number; y: number; w: number; h: number }) {
     const st = this.history.current;
-    return this.compositor.readComposite(st, compile(st), onProgress, signal);
+    return this.compositor.readComposite(st, compile(st), onProgress, signal, region);
   }
 
   async close() {

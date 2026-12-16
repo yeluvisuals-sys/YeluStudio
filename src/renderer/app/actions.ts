@@ -6,7 +6,7 @@ import { nextZoom, zoomAt } from '../../core/viewport';
 import type { Rgba } from '../../core/document';
 import type { EncodeOptions, SpaceId } from '../../shared/api';
 import { groupKey } from './tools';
-import { deselect, invertSelection, reselect, selectAll, selectionToLayer } from '../doc/selectionOps';
+import { deselect, invertSelection, reselect, selectAll, selectionToLayer, type ModifyKind } from '../doc/selectionOps';
 
 const api = () => window.yelu;
 
@@ -205,6 +205,7 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   }),
   'tool.marquee': () => groupKey('marquee'),
   'tool.lasso': () => groupKey('lasso'),
+  'tool.wand': () => groupKey('wand'),
   'tool.brush': () => groupKey('brush'),
   'tool.eraser': () => groupKey('eraser'),
   'tool.eyedropper': () => groupKey('eyedropper'),
@@ -215,6 +216,13 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   'select.deselect': requireDoc((d) => deselect(d)),
   'select.reselect': requireDoc((d) => reselect(d)),
   'select.invert': requireDoc((d) => runTask('Selectie omkeren', () => invertSelection(d), false)),
+  'select.colorRange': requireDoc(() => setUi({ dialog: 'colorRange' })),
+  'select.refine': requireDoc((d) => (d.state.selection ? setUi({ dialog: 'refineEdge' }) : toast('Maak eerst een selectie.', 'warning'))),
+  'select.feather': requireDoc((d) => modify(d, 'feather')),
+  'select.expand': requireDoc((d) => modify(d, 'expand')),
+  'select.contract': requireDoc((d) => modify(d, 'contract')),
+  'select.border': requireDoc((d) => modify(d, 'border')),
+  'select.smooth': requireDoc((d) => modify(d, 'smooth')),
   'layer.cutToLayer': requireDoc(async (d) => {
     if (!d.state.selection) return toast('Maak eerst een selectie.', 'warning');
     if (!(await selectionToLayer(d, true))) toast('Kies een pixellaag om uit te knippen.', 'warning');
@@ -226,6 +234,11 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   'help.about': () => setUi({ dialog: 'about' }),
   'file.quit': () => quitApp(),
 };
+
+function modify(d: DocSession, kind: ModifyKind) {
+  if (!d.state.selection) return toast('Maak eerst een selectie.', 'warning');
+  setUi({ dialog: 'selModify', modifyKind: kind });
+}
 
 function resizeBrush(dir: 1 | -1) {
   const key = ui().tool === 'eraser' ? 'eraser' : 'brush';

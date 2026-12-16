@@ -46,7 +46,12 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
   {
     nl: 'Selecteren',
     en: 'Select',
-    items: [{ id: 'select.all' }, { id: 'select.deselect' }, { id: 'select.reselect' }, { id: 'select.invert' }, 'sep', { id: 'layer.cutToLayer' }],
+    items: [
+      { id: 'select.all' }, { id: 'select.deselect' }, { id: 'select.reselect' }, { id: 'select.invert' }, 'sep',
+      { id: 'select.colorRange' }, { id: 'select.refine' }, 'sep',
+      { id: 'select.feather' }, { id: 'select.expand' }, { id: 'select.contract' }, { id: 'select.border' }, { id: 'select.smooth' }, 'sep',
+      { id: 'layer.cutToLayer' },
+    ],
   },
   {
     nl: 'Weergave',

@@ -10,11 +10,14 @@ const MODE_ICON: Record<string, string> = { replace: '▭', add: '+', subtract: 
 function SelectOptions() {
   const tool = useUi((s) => s.tool);
   const sel = useUi((s) => s.select);
+  const wand = useUi((s) => s.wand);
+  const setWand = (p: Partial<typeof wand>) => setUi({ wand: { ...wand, ...p } });
   const hint: Record<string, string> = {
     marquee: 'Sleep een rechthoek. Shift tijdens het slepen: vierkant. Alt: vanuit het midden.',
     ellipse: 'Sleep een ovaal. Shift tijdens het slepen: cirkel. Alt: vanuit het midden.',
     lasso: 'Teken vrij rond het onderwerp; loslaten sluit de selectie.',
     polylasso: 'Klik punt per punt. Dubbelklik of klik op het eerste punt om te sluiten. Backspace: laatste punt weg, Esc: stoppen.',
+    wand: 'Klik op een kleur. Shift+klik: toevoegen, Alt+klik: aftrekken.',
   };
   return (
     <div className="options-bar">
@@ -26,10 +29,28 @@ function SelectOptions() {
           </button>
         ))}
       </div>
-      <label className="opt" title="Vloeiende randen (Anti-alias)">
-        <input type="checkbox" checked={sel.antiAlias} onChange={(e) => setUi({ select: { ...sel, antiAlias: e.target.checked } })} />
-        <span>Vloeiende randen</span>
-      </label>
+      {tool === 'wand' ? (
+        <>
+          <Num label="Tolerantie" en="Tolerance" value={wand.tolerance} min={0} max={255} unit="" onChange={(v) => setWand({ tolerance: v })} />
+          <label className="opt" title="Vloeiende randen (Anti-alias)">
+            <input type="checkbox" checked={wand.antiAlias} onChange={(e) => setWand({ antiAlias: e.target.checked })} />
+            <span>Vloeiende randen</span>
+          </label>
+          <label className="opt" title="Aaneengesloten (Contiguous)">
+            <input type="checkbox" checked={wand.contiguous} onChange={(e) => setWand({ contiguous: e.target.checked })} />
+            <span>Aaneengesloten</span>
+          </label>
+          <label className="opt" title="Alle lagen bemonsteren (Sample All Layers)">
+            <input type="checkbox" checked={wand.allLayers} onChange={(e) => setWand({ allLayers: e.target.checked })} />
+            <span>Alle lagen</span>
+          </label>
+        </>
+      ) : (
+        <label className="opt" title="Vloeiende randen (Anti-alias)">
+          <input type="checkbox" checked={sel.antiAlias} onChange={(e) => setUi({ select: { ...sel, antiAlias: e.target.checked } })} />
+          <span>Vloeiende randen</span>
+        </label>
+      )}
       <span className="opt-note">{hint[tool]}</span>
     </div>
   );

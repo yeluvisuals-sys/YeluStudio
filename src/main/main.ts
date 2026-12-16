@@ -4,7 +4,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { Engine } from './engine';
 import { SessionStore } from './sessions';
-import { DEFAULT_PREFS, type Prefs, type EncodeOptions } from '../shared/api';
+import { DEFAULT_PREFS, ENGINE_OPS, type Prefs, type EncodeOptions } from '../shared/api';
 
 if (process.env.YELU_SOFTWARE_GPU === '1') {
   // Alleen voor automatische tests zonder videokaart.
@@ -182,6 +182,12 @@ if (process.argv.includes('--self-test')) {
   });
   handle('convertPixels', async (from: string, to: string, pixels: ArrayBuffer) => {
     const { payload } = await engine.request({ op: 'convert', from, to }, Buffer.from(pixels));
+    return toArrayBuffer(payload);
+  });
+
+  handle('engineOp', async (op: string, params: Record<string, unknown>, pixels: ArrayBuffer) => {
+    if (!(ENGINE_OPS as readonly string[]).includes(op)) throw new Error('onbekende bewerking');
+    const { payload } = await engine.request({ ...params, op }, Buffer.from(pixels));
     return toArrayBuffer(payload);
   });
 

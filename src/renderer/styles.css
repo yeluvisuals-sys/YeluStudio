@@ -150,7 +150,9 @@ kbd {
 .canvas-host.tool-marquee,
 .canvas-host.tool-ellipse,
 .canvas-host.tool-lasso,
-.canvas-host.tool-polylasso {
+.canvas-host.tool-polylasso,
+.canvas-host.tool-wand,
+.canvas-host.tool-pick {
   cursor: crosshair;
 }
 .canvas-host.tool-hand {
@@ -958,3 +960,57 @@ kbd {
 .seg button + button { border-left: 1px solid var(--line); }
 .seg button.active { background: var(--accent-bg); color: #fff; }
 .opt input[type='checkbox'] { margin-right: 6px; }
+
+/* ---------- zwevende vensters (met voorvertoning in het beeld) ---------- */
+.modal.floating {
+  position: fixed;
+  top: 84px;
+  right: 300px;
+  width: 360px;
+  z-index: 90;
+}
+.slider,
+.form > label.slider {
+  display: grid;
+  flex-direction: unset;
+  grid-template-columns: 104px minmax(0, 1fr) 56px 18px;
+  align-items: center;
+  gap: 8px;
+}
+.slider input[type='number'] {
+  width: 56px;
+  min-width: 0;
+}
+.slider input[type='range'] {
+  width: 100%;
+  min-width: 0;
+}
+.slider .unit {
+  color: var(--text-dim);
+}
+.form .hint,
+.hint {
+  color: var(--text-dim);
+  font-size: 12px;
+  min-height: 16px;
+}
+.seg-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 24px;
+  align-items: center;
+}
+.swatch {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid #5a5a5a;
+  border-radius: 3px;
+  cursor: pointer;
+}

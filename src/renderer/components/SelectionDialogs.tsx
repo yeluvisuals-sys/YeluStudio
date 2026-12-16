@@ -1,0 +1,322 @@
+// Vensters om een selectie te wijzigen, met voorvertoning in het beeld:
+// Doezelen/Uitbreiden/Inkrimpen/Rand/Vloeiend, Rand verfijnen en Kleurbereik.
+// De vensters liggen naast het beeld (geen donkere achtergrond), zodat je het resultaat ziet.
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { activeDoc, runTask, setUi, toast, ui, useUi } from '../app/store';
+import type { DocSession } from '../doc/session';
+import type { Selection } from '../../core/document';
+import { SELECT_MODES, type SelectMode } from '../../core/selection';
+import { convertColor, rgbToHex } from '../../core/color';
+import {
+  MODIFY, REFINE_DEFAULTS, colorRangeSelection, combine, maskFromSelection, modifiedSelection, pixelAt, refineSource, refinedSelection, samplePixels,
+  type RefineParams, type RefineSource,
+} from '../doc/selectionOps';
+import { Icon } from './icons';
+
+function Floating({ title, en, children, onClose }: { title: string; en: string; children: ReactNode; onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    ref.current?.querySelector<HTMLElement>('input, button.primary')?.focus();
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', key, true);
+    return () => window.removeEventListener('keydown', key, true);
+  }, [onClose]);
+  return (
+    <div className="modal floating" ref={ref} role="dialog" aria-label={title}>
+      <header title={en}>
+        <h2>{title}</h2>
+        <button className="icon-btn" onClick={onClose} title="Sluiten (Close)">
+          <Icon.close size={16} />
+        </button>
+      </header>
+      {children}
+    </div>
+  );
+}
+
+function Slider({ label, en, value, min, max, step = 1, unit, onChange }: { label: string; en: string; value: number; min: number; max: number; step?: number; unit: string; onChange: (v: number) => void }) {
+  return (
+    <label className="slider" title={`${label} (${en})`}>
+      <span className="slider-label">{label}</span>
+      <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} />
+      <input
+        type="number"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        onChange={(e) => {
+          const v = Number(e.target.value);
+          if (Number.isFinite(v)) onChange(Math.max(min, Math.min(max, v)));
+        }}
+      />
+      <span className="unit">{unit}</span>
+    </label>
+  );
+}
+
+/**
+ * Rekent een voorlopige selectie uit telkens de instellingen veranderen (met een korte pauze),
+ * en toont die in het beeld. Oude berekeningen worden afgebroken.
+ */
+function usePreview(doc: DocSession | null, compute: ((signal: AbortSignal) => Promise<Selection | null>) | null, deps: unknown[]) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const last = useRef<{ ctl: AbortController; done: Promise<boolean> } | null>(null);
+  useEffect(() => {
+    if (!doc || !compute) return;
+    last.current?.ctl.abort();
+    const ctl = new AbortController();
+    let resolve!: (ok: boolean) => void;
+    const done = new Promise<boolean>((r) => (resolve = r));
+    last.current = { ctl, done };
+    const t = setTimeout(async () => {
+      setBusy(true);
+      try {
+        const sel = await compute(ctl.signal);
+        if (ctl.signal.aborted) return resolve(false);
+        doc.previewSelection(sel);
+        setError(null);
+        resolve(true);
+      } catch (e: any) {
+        if (e?.name !== 'AbortError') setError(e?.message ?? String(e));
+        resolve(false);
+      } finally {
+        if (last.current?.ctl === ctl) setBusy(false);
+      }
+    }, 180);
+    return () => {
+      clearTimeout(t);
+      ctl.abort();
+      resolve(false);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+  /** wacht tot de laatste voorvertoning klaar is; false als die mislukte */
+  const settle = () => last.current?.done ?? Promise.resolve(true);
+  return { busy, error, settle };
+}
+
+function closeDialog(doc: DocSession | null) {
+  if (doc) {
+    doc.previewSelection(undefined);
+    doc.selectionView = false;
+    doc.emit();
+  }
+  setUi({ dialog: null, pickHandler: null });
+}
+
+async function apply(doc: DocSession, settle: () => Promise<boolean>, label: string, after?: () => Promise<void>) {
+  const ok = await runTask(label, async () => {
+    if (!(await settle())) throw new Error('de berekening is niet gelukt');
+    doc.commitPreview(label);
+    if (after) await after();
+    return true;
+  }, false);
+  doc.selectionView = false;
+  setUi({ dialog: null, pickHandler: null });
+  if (!ok) doc.previewSelection(undefined);
+}
+
+// ---------- doezelen, uitbreiden, inkrimpen, rand, vloeiend ----------
+
+export function ModifyDialog() {
+  const doc = activeDoc();
+  const kind = useUi((s) => s.modifyKind);
+  const m = MODIFY[kind];
+  const [base] = useState(() => doc?.history.current.selection ?? null);
+  const [radius, setRadius] = useState(m.def);
+  const { busy, error, settle } = usePreview(doc, base ? (signal) => modifiedSelection(doc!, base, kind, radius, signal) : null, [radius, kind]);
+  if (!doc || !base) return null;
+  const close = () => closeDialog(doc);
+  return (
+    <Floating title={`Selectie: ${m.nl.toLowerCase()}`} en={m.en} onClose={close}>
+      <div className="form">
+        <Slider label={m.unit} en={kind === 'feather' ? 'Feather Radius' : kind === 'border' ? 'Width' : kind === 'smooth' ? 'Sample Radius' : `${m.en} By`} value={radius} min={kind === 'feather' ? 0.1 : 1} max={m.max} step={kind === 'feather' ? 0.1 : 1} unit="px" onChange={setRadius} />
+        <p className="hint">{busy ? 'Voorvertoning wordt berekend…' : error ? `Niet gelukt: ${error}` : 'De mieren tonen het resultaat.'}</p>
+        <footer>
+          <button type="button" onClick={close}>Annuleren</button>
+          <button className="primary" onClick={() => apply(doc, settle, `Selectie ${m.nl.toLowerCase()}`)}>Toepassen</button>
+        </footer>
+      </div>
+    </Floating>
+  );
+}
+
+// ---------- rand verfijnen ----------
+
+export function RefineDialog() {
+  const doc = activeDoc();
+  const [src, setSrc] = useState<RefineSource | null>(null);
+  const [p, setP] = useState<RefineParams>(REFINE_DEFAULTS);
+  const [view, setView] = useState<'ants' | 'mask'>('mask');
+  const [output, setOutput] = useState<'selection' | 'mask'>('selection');
+  const set = (patch: Partial<RefineParams>) => setP({ ...p, ...patch });
+  useEffect(() => {
+    if (!doc) return;
+    const base = doc.history.current.selection;
+    if (!base) return closeDialog(doc);
+    runTask('Rand verfijnen voorbereiden', (pr, signal) => refineSource(doc, base, pr, signal)).then((s) => {
+      if (s) setSrc(s);
+      else closeDialog(doc);
+    });
+  }, []);
+  useEffect(() => {
+    if (!doc) return;
+    doc.selectionView = view === 'mask';
+    doc.emit();
+  }, [view]);
+  const { busy, error, settle } = usePreview(doc, src ? (signal) => refinedSelection(doc!, src, p, signal) : null, [src, p]);
+  if (!doc) return null;
+  const close = () => closeDialog(doc);
+  const layer = doc.activeLayer;
+  const canMask = !!layer && !layer.mask;
+  return (
+    <Floating title="Rand verfijnen" en="Refine Edge" onClose={close}>
+      <div className="form">
+        <div className="seg-row" title="Weergave (View Mode)">
+          <span>Weergave</span>
+          <div className="seg">
+            <button className={view === 'mask' ? 'active' : ''} onClick={() => setView('mask')} title="Zwart-wit: wit is geselecteerd (Black & White)">Zwart-wit</button>
+            <button className={view === 'ants' ? 'active' : ''} onClick={() => setView('ants')} title="Foto met mieren (Marching Ants)">Foto</button>
+          </div>
+        </div>
+        <Slider label="Straal" en="Radius" value={p.radius} min={1} max={250} unit="px" onChange={(v) => set({ radius: v })} />
+        <Slider label="Vloeiend" en="Smooth" value={p.smooth} min={0} max={100} unit="" onChange={(v) => set({ smooth: v })} />
+        <Slider label="Doezelen" en="Feather" value={p.feather} min={0} max={250} step={0.5} unit="px" onChange={(v) => set({ feather: v })} />
+        <Slider label="Contrast" en="Contrast" value={p.contrast} min={0} max={100} unit="%" onChange={(v) => set({ contrast: v })} />
+        <Slider label="Rand verschuiven" en="Shift Edge" value={p.shift} min={-100} max={100} unit="%" onChange={(v) => set({ shift: v })} />
+        <label title="Uitvoer naar (Output To)">
+          Uitvoer naar
+          <select value={output} onChange={(e) => setOutput(e.target.value as 'selection' | 'mask')}>
+            <option value="selection">Selectie</option>
+            <option value="mask" disabled={!canMask}>Laagmasker{canMask ? '' : ' (laag heeft al een masker)'}</option>
+          </select>
+        </label>
+        <p className="hint">
+          {!src ? 'Foto wordt voorbereid…' : busy ? 'Voorvertoning wordt berekend…' : error ? `Niet gelukt: ${error}` : 'De straal bepaalt hoe ver rond de rand naar fijne details (haar, takken) wordt gezocht.'}
+        </p>
+        <footer>
+          <button type="button" onClick={close}>Annuleren</button>
+          <button className="primary" disabled={!src} onClick={() => apply(doc, settle, 'Rand verfijnen', output === 'mask' && canMask ? () => maskFromSelection(doc, false) : undefined)}>
+            Toepassen
+          </button>
+        </footer>
+      </div>
+    </Floating>
+  );
+}
+
+// ---------- kleurbereik ----------
+
+export function ColorRangeDialog() {
+  const doc = activeDoc();
+  const [src, setSrc] = useState<Uint16Array | null>(null);
+  const [colors, setColors] = useState<[number, number, number][]>([]);
+  const [fuzz, setFuzz] = useState(40);
+  const [mode, setMode] = useState<SelectMode>('replace');
+  const [base] = useState(() => doc?.history.current.selection ?? null);
+  useEffect(() => {
+    if (!doc) return;
+    runTask('Kleurbereik voorbereiden', (pr, signal) => samplePixels(doc, true, pr, signal)).then((s) => {
+      if (s) setSrc(s);
+      else closeDialog(doc);
+    });
+    return () => setUi({ pickHandler: null });
+  }, []);
+  useEffect(() => {
+    if (!doc || !src) return;
+    const st = doc.history.current;
+    setUi({
+      pickHandler: (x, y, e) => {
+        if (x < 0 || y < 0 || x >= st.width || y >= st.height) return;
+        const c = pixelAt(doc, src, x, y);
+        setColors((cur) => {
+          if (e.altKey) {
+            if (!cur.length) return cur;
+            let bi = 0, bd = Infinity;
+            cur.forEach((k, i) => {
+              const dd = Math.max(Math.abs(k[0] - c[0]), Math.abs(k[1] - c[1]), Math.abs(k[2] - c[2]));
+              if (dd < bd) { bd = dd; bi = i; }
+            });
+            return cur.filter((_, i) => i !== bi);
+          }
+          return e.shiftKey ? [...cur, c] : [c];
+        });
+      },
+    });
+  }, [src]);
+  const { busy, error, settle } = usePreview(
+    doc,
+    src
+      ? async (signal) => {
+          const sel = colors.length ? await colorRangeSelection(doc!, src, colors, fuzz, signal) : null;
+          return mode === 'replace' ? sel : combine(doc!, base, sel, mode);
+        }
+      : null,
+    [src, colors, fuzz, mode],
+  );
+  if (!doc) return null;
+  const close = () => closeDialog(doc);
+  const space = doc.state.space;
+  return (
+    <Floating title="Kleurbereik" en="Color Range" onClose={close}>
+      <div className="form">
+        <p className="hint">Klik in de foto op de kleur die je wilt selecteren. Shift+klik: kleur toevoegen, Alt+klik: kleur weghalen.</p>
+        <div className="swatches" aria-label="Gekozen kleuren">
+          {colors.length === 0 && <span className="hint">Nog geen kleur gekozen.</span>}
+          {colors.map((c, i) => (
+            <button
+              key={i}
+              className="swatch"
+              style={{ background: rgbToHex(convertColor(c, space, 'srgb')) }}
+              title="Klik om deze kleur weg te halen"
+              onClick={() => setColors(colors.filter((_, j) => j !== i))}
+            />
+          ))}
+        </div>
+        <Slider label="Overeenkomst" en="Fuzziness" value={fuzz} min={0} max={200} unit="" onChange={setFuzz} />
+        <label title="Selectiemodus (Selection Mode)">
+          Met huidige selectie
+          <select value={mode} onChange={(e) => setMode(e.target.value as SelectMode)} disabled={!base}>
+            {SELECT_MODES.map((m) => <option key={m.id} value={m.id}>{m.nl}</option>)}
+          </select>
+        </label>
+        <p className="hint">{!src ? 'Foto wordt voorbereid…' : busy ? 'Voorvertoning wordt berekend…' : error ? `Niet gelukt: ${error}` : ''}</p>
+        <footer>
+          <button type="button" onClick={close}>Annuleren</button>
+          <button
+            className="primary"
+            disabled={!src || !colors.length}
+            onClick={() => {
+              if (!colors.length) return toast('Kies eerst een kleur in de foto.', 'warning');
+              apply(doc, settle, 'Kleurbereik');
+            }}
+          >
+            Toepassen
+          </button>
+        </footer>
+      </div>
+    </Floating>
+  );
+}
+
+export function SelectionDialogs() {
+  const d = useUi((s) => s.dialog);
+  // bij wisselen van document: venster sluiten
+  const active = useUi((s) => s.activeId);
+  const opened = useRef(active);
+  useEffect(() => {
+    if (opened.current !== active && (d === 'selModify' || d === 'refineEdge' || d === 'colorRange')) setUi({ dialog: null, pickHandler: null });
+    opened.current = active;
+  }, [active]);
+  if (d === 'selModify') return <ModifyDialog key={ui().modifyKind} />;
+  if (d === 'refineEdge') return <RefineDialog />;
+  if (d === 'colorRange') return <ColorRangeDialog />;
+  return null;
+}

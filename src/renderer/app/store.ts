@@ -6,8 +6,9 @@ import { DEFAULT_PREFS, type Prefs, type RecoverableSession } from '../../shared
 import { effectiveKeymap, type Keymap } from '../../core/keymap';
 import type { BrushSettings } from '../gpu/brush';
 import type { SelectMode } from '../../core/selection';
+import type { ModifyKind, WandSettings } from '../doc/selectionOps';
 
-export type ToolId = 'marquee' | 'ellipse' | 'lasso' | 'polylasso' | 'brush' | 'eraser' | 'eyedropper' | 'hand' | 'zoom' | 'rotate';
+export type ToolId = 'marquee' | 'ellipse' | 'lasso' | 'polylasso' | 'wand' | 'brush' | 'eraser' | 'eyedropper' | 'hand' | 'zoom' | 'rotate';
 
 export interface SelectSettings {
   mode: SelectMode;
@@ -26,7 +27,7 @@ export interface Task {
   cancel: (() => void) | null;
 }
 
-export type DialogId = null | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs';
+export type DialogId = null | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange';
 
 export interface ConfirmRequest {
   title: string;
@@ -46,6 +47,11 @@ interface UiState {
   brush: BrushSettings;
   eraser: BrushSettings;
   select: SelectSettings;
+  wand: WandSettings;
+  /** welke wijziging het venster Selectie wijzigen toont */
+  modifyKind: ModifyKind;
+  /** als een venster pixels uit de foto wil kiezen: klik in het beeld gaat hierheen */
+  pickHandler: ((x: number, y: number, e: { shiftKey: boolean; altKey: boolean }) => void) | null;
   /** per gereedschapsgroep het laatst gekozen gereedschap */
   toolInGroup: Record<string, ToolId>;
   fg: string; // sRGB hex
@@ -73,6 +79,9 @@ export const useUi = create<UiState>(() => ({
   brush: { size: 60, hardness: 0.8, opacity: 1, flow: 1, spacing: 0.1 },
   eraser: { size: 80, hardness: 0.8, opacity: 1, flow: 1, spacing: 0.1 },
   select: { mode: 'replace', antiAlias: true },
+  wand: { tolerance: 32, contiguous: true, antiAlias: true, allLayers: false },
+  modifyKind: 'feather',
+  pickHandler: null,
   toolInGroup: {},
   fg: '#000000',
   bg: '#ffffff',

@@ -7,6 +7,8 @@ import {
   allTileKeys, find, insertLayer, newId, updateLayer,
   type DocState, type Layer, type MaskTileRef, type PixelLayer, type Selection, type TileRef,
 } from '../../core/document';
+import { engine, gatherColor, gatherMask, regionAround, regionKeys, scatterMask, wholeDoc, type Region } from './region';
+import { fromHalf } from '../../core/half';
 
 const isSolid = (r: MaskTileRef | undefined): r is { solid: number } => typeof r === 'object';
 const val = (r: MaskTileRef | undefined) => (r === undefined ? 0 : isSolid(r) ? r.solid : null);
@@ -246,4 +248,143 @@ export async function maskFromSelection(d: DocSession, hide: boolean) {
   }
   const next = updateLayer(st, l.id, { mask: { tiles, fill, enabled: true } });
   d.commit({ ...next, editMask: true, selection: null, lastSelection: sel }, hide ? 'Masker uit selectie (verbergen)' : 'Masker uit selectie');
+}
+
+// ---------- selectie wijzigen via de beeldmotor ----------
+
+export type ModifyKind = 'feather' | 'expand' | 'contract' | 'border' | 'smooth';
+
+export const MODIFY: Record<ModifyKind, { nl: string; en: string; op: 'mask_blur' | 'mask_grow' | 'mask_shrink' | 'mask_border' | 'mask_smooth'; unit: string; max: number; def: number; pad: (r: number) => number }> = {
+  feather: { nl: 'Doezelen', en: 'Feather', op: 'mask_blur', unit: 'Straal', max: 1000, def: 10, pad: (r) => 3 * r + 2 },
+  expand: { nl: 'Uitbreiden', en: 'Expand', op: 'mask_grow', unit: 'Uitbreiden met', max: 500, def: 10, pad: (r) => r + 2 },
+  contract: { nl: 'Inkrimpen', en: 'Contract', op: 'mask_shrink', unit: 'Inkrimpen met', max: 500, def: 10, pad: () => 2 },
+  border: { nl: 'Rand', en: 'Border', op: 'mask_border', unit: 'Breedte', max: 200, def: 10, pad: (r) => r + 2 },
+  smooth: { nl: 'Vloeiend maken', en: 'Smooth', op: 'mask_smooth', unit: 'Straal', max: 500, def: 5, pad: (r) => 2 * r + 2 },
+};
+
+function abort(signal?: AbortSignal) {
+  if (signal?.aborted) throw new DOMException('Geannuleerd', 'AbortError');
+}
+
+/** Zet tegels uit een gebied terug in een selectie. Tegels buiten het gebied blijven gelijk. */
+function mergeRegion(base: Record<string, MaskTileRef>, R: Region, tiles: Record<string, MaskTileRef>): Selection | null {
+  const out: Record<string, MaskTileRef> = {};
+  const inR = new Set(regionKeys(R));
+  for (const [k, r] of Object.entries(base)) if (!inR.has(k)) out[k] = r;
+  Object.assign(out, tiles);
+  return normalize(out);
+}
+
+/** Past een selectiewijziging toe op `base` en geeft de nieuwe selectie terug (nog niet vastgelegd). */
+export async function modifiedSelection(d: DocSession, base: Selection, kind: ModifyKind, radius: number, signal?: AbortSignal): Promise<Selection | null> {
+  const m = MODIFY[kind];
+  if (radius <= 0) return base;
+  const R = regionAround(d.history.current, Object.keys(base.tiles), m.pad(radius));
+  if (!R) return base;
+  const mask = await gatherMask(d, base.tiles, 0, R, signal);
+  abort(signal);
+  const res = await engine(d, m.op, { w: R.w, h: R.h, radius }, mask, signal);
+  return mergeRegion(base.tiles, R, scatterMask(d, res, R));
+}
+
+export interface RefineParams {
+  /** straal van de randzone in pixels */
+  radius: number;
+  /** vloeiend 0..100 */
+  smooth: number;
+  /** doezelen in pixels */
+  feather: number;
+  /** contrast 0..100 */
+  contrast: number;
+  /** rand verschuiven -100..100 */
+  shift: number;
+}
+
+export const REFINE_DEFAULTS: RefineParams = { radius: 8, smooth: 0, feather: 0, contrast: 0, shift: 0 };
+
+/** Bronbeeld voor rand verfijnen; één keer ophalen, daarna snel opnieuw rekenen bij elke instelling. */
+export interface RefineSource {
+  base: Selection;
+  R: Region;
+  payload: Uint16Array;
+}
+
+const MAX_REFINE_RADIUS = 250;
+
+export async function refineSource(d: DocSession, base: Selection, onProgress?: (f: number) => void, signal?: AbortSignal): Promise<RefineSource | null> {
+  const R = regionAround(d.history.current, Object.keys(base.tiles), 3 * MAX_REFINE_RADIUS + 16);
+  if (!R) return null;
+  const mask = await gatherMask(d, base.tiles, 0, R, signal);
+  const rgba = new Uint16Array(await d.compositePixels(onProgress, signal, R));
+  const payload = new Uint16Array(mask.length + rgba.length);
+  payload.set(mask, 0);
+  payload.set(rgba, mask.length);
+  return { base, R, payload };
+}
+
+export async function refinedSelection(d: DocSession, src: RefineSource, p: RefineParams, signal?: AbortSignal): Promise<Selection | null> {
+  const { R } = src;
+  const radius = Math.max(1, Math.min(MAX_REFINE_RADIUS, Math.round(p.radius)));
+  let res = await engine(d, 'mask_refine', { w: R.w, h: R.h, radius, eps: 1e-4, contrast: p.contrast / 100, shift: p.shift / 200 }, src.payload, signal);
+  if (p.smooth > 0) res = await engine(d, 'mask_smooth', { w: R.w, h: R.h, radius: p.smooth / 10 }, res, signal);
+  if (p.feather > 0) res = await engine(d, 'mask_blur', { w: R.w, h: R.h, radius: p.feather }, res, signal);
+  abort(signal);
+  return mergeRegion(src.base.tiles, R, scatterMask(d, res, R));
+}
+
+// ---------- toverstaf en kleurbereik ----------
+
+const sourceCache = new WeakMap<DocSession, { key: unknown; data: Uint16Array }>();
+
+/**
+ * Pixels om te bemonsteren: de actieve laag of alle zichtbare lagen samen.
+ * Blijft bewaard zolang de laag (of het document) niet verandert.
+ */
+export async function samplePixels(d: DocSession, allLayers: boolean, onProgress?: (f: number) => void, signal?: AbortSignal): Promise<Uint16Array> {
+  const st = d.history.current;
+  const l = d.activeLayer;
+  const useLayer = !allLayers && l?.kind === 'pixel';
+  const key = useLayer ? (l as PixelLayer).tiles : st.layers;
+  const hit = sourceCache.get(d);
+  if (hit && hit.key === key) return hit.data;
+  const R = wholeDoc(st);
+  const data = useLayer ? await gatherColor(d, (l as PixelLayer).tiles, R, signal) : new Uint16Array(await d.compositePixels(onProgress, signal, R));
+  sourceCache.set(d, { key, data });
+  return data;
+}
+
+export interface WandSettings {
+  tolerance: number; // 0..255
+  contiguous: boolean;
+  antiAlias: boolean;
+  allLayers: boolean;
+}
+
+export async function magicWand(d: DocSession, x: number, y: number, s: WandSettings, mode: SelectMode, onProgress?: (f: number) => void, signal?: AbortSignal) {
+  const st = d.history.current;
+  const px = Math.floor(x), py = Math.floor(y);
+  if (px < 0 || py < 0 || px >= st.width || py >= st.height) return;
+  const src = await samplePixels(d, s.allLayers, onProgress, signal);
+  const R = wholeDoc(st);
+  const res = await engine(d, 'wand', { w: R.w, h: R.h, x: px, y: py, tolerance: s.tolerance / 255, contiguous: s.contiguous, antiAlias: s.antiAlias }, src, signal);
+  abort(signal);
+  const shape = normalize(scatterMask(d, res, R));
+  const next = await combine(d, st.selection ?? null, shape, mode);
+  setSelection(d, next, 'Toverstaf');
+}
+
+/** Kleur van één pixel uit de bemonsterde pixels (werkruimte, 0..1). */
+export function pixelAt(d: DocSession, src: Uint16Array, x: number, y: number): [number, number, number] {
+  const W = d.history.current.width;
+  const o = (Math.floor(y) * W + Math.floor(x)) * 4;
+  return [fromHalf(src[o]), fromHalf(src[o + 1]), fromHalf(src[o + 2])];
+}
+
+/** Selectie van alle pixels die lijken op de gekozen kleuren (fuzz 0..200, zoals gebruikelijk). */
+export async function colorRangeSelection(d: DocSession, src: Uint16Array, colors: [number, number, number][], fuzz: number, signal?: AbortSignal): Promise<Selection | null> {
+  if (!colors.length) return null;
+  const R = wholeDoc(d.history.current);
+  const res = await engine(d, 'color_range', { colors, fuzz: Math.max(1, fuzz) / 400 }, src, signal);
+  abort(signal);
+  return normalize(scatterMask(d, res, R));
 }

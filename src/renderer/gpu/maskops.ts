@@ -1,5 +1,6 @@
 // Bewerkingen per tegel op de videokaart voor selecties en maskers: combineren, omkeren,
 // vullen/wissen binnen een selectie, en de "marcherende mieren" rond een selectie tekenen.
+import { toHalfArray } from '../../core/half';
 import { Gpu, COLOR_FORMAT, MASK_FORMAT, TILE } from './gpu';
 import { FULLSCREEN_VS as FULLSCREEN_VS_CODE } from './shaders';
 import type { TileStore } from './tiles';
@@ -264,23 +265,4 @@ export class MaskOps {
     }
     return p;
   }
-}
-
-function toHalfArray(src: Float32Array): Uint16Array {
-  const out = new Uint16Array(src.length);
-  const f = new Float32Array(1);
-  const i32 = new Uint32Array(f.buffer);
-  for (let k = 0; k < src.length; k++) {
-    f[0] = src[k];
-    const i = i32[0];
-    const s = (i >> 16) & 0x8000;
-    let e = ((i >> 23) & 0xff) - 127 + 15;
-    let m = i & 0x7fffff;
-    if (e <= 0) { out[k] = s; continue; }
-    if (e >= 31) { out[k] = s | 0x7c00; continue; }
-    m += 0x1000;
-    if (m & 0x800000) { m = 0; e++; }
-    out[k] = s | (e << 10) | (m >> 13);
-  }
-  return out;
 }
