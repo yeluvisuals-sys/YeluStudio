@@ -46,7 +46,7 @@ try {
 
   await win.keyboard.press('Control+Shift+x');
   await win.waitForSelector('.liquify-dialog');
-  await win.waitForFunction(() => document.querySelector('.liquify-canvas')?.width > 0 && !window.__yelu.ui().task, null, { timeout: 60000 });
+  await win.waitForFunction(() => document.querySelector('.liquify-canvas')?.width > 0 && !window.__yelu.ui().task && !document.querySelector('.liquify-dialog button.primary')?.disabled, null, { timeout: 60000 });
   ok(true, 'Ctrl+Shift+X opent Uitvloeien met een voorbeeld');
   ok((await footer()).includes('Nog niets'), 'begint zonder bewerkingen');
 
@@ -86,7 +86,7 @@ try {
 
   // Esc annuleert
   await win.keyboard.press('Control+Shift+x');
-  await win.waitForFunction(() => document.querySelector('.liquify-canvas')?.width > 0 && !window.__yelu.ui().task, null, { timeout: 60000 });
+  await win.waitForFunction(() => document.querySelector('.liquify-canvas')?.width > 0 && !window.__yelu.ui().task && !document.querySelector('.liquify-dialog button.primary')?.disabled, null, { timeout: 60000 });
   await drag([[60, 500], [260, 500]]);
   await win.keyboard.press('Escape');
   await win.waitForTimeout(300);
