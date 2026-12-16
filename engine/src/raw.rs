@@ -511,3 +511,40 @@ mod tools {
         println!("volledig: {:?}", t.elapsed());
     }
 }
+
+#[cfg(test)]
+mod echte_bestanden {
+    use super::*;
+
+    /// Ontwikkelt elke RAW in `YELU_RAW_DIR` met standaardinstellingen tot een JPEG in `YELU_RAW_OUT`.
+    #[test]
+    #[ignore]
+    fn ontwikkel_map() {
+        let dir = std::env::var("YELU_RAW_DIR").expect("YELU_RAW_DIR");
+        let out = std::env::var("YELU_RAW_OUT").expect("YELU_RAW_OUT");
+        let max: usize = std::env::var("YELU_RAW_MAX").ok().and_then(|v| v.parse().ok()).unwrap_or(1600);
+        std::fs::create_dir_all(&out).expect("map");
+        let mut names: Vec<_> = std::fs::read_dir(&dir).expect("lezen").flatten().map(|e| e.path()).collect();
+        names.sort();
+        for p in names {
+            let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+            if !["arw", "dng", "nef", "cr2", "cr3"].contains(&ext.as_str()) {
+                continue;
+            }
+            let t = std::time::Instant::now();
+            let base = match load(&p) {
+                Ok(b) => b,
+                Err(e) => {
+                    println!("{}: FOUT {e}", p.display());
+                    continue;
+                }
+            };
+            let read = t.elapsed();
+            let (w, h, px) = render(&base, &Settings::default(), Space::Srgb, Some(max), &|| false).expect("render");
+            let bytes: Vec<u8> = px.iter().flat_map(|q| [q[0], q[1], q[2]].map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8)).collect();
+            let name = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            image::save_buffer(format!("{out}/{name}.jpg"), &bytes, w as u32, h as u32, image::ColorType::Rgb8).expect("jpeg");
+            println!("{name}: {:?} inlezen {read:?}", base.info);
+        }
+    }
+}
