@@ -1,20 +1,30 @@
 // Het canvas: tekenen via de videokaart, linialen, hulplijnen en alle muisinteractie.
 import { useEffect, useRef } from 'react';
 import { useUi, ui, setUi, toast, activeDoc } from '../app/store';
-import { fgWorking } from '../app/actions';
+import { bgWorking, fgWorking } from '../app/actions';
 import type { DocSession } from '../doc/session';
 import { docToScreen, screenToDoc, zoomAt, clampZoom } from '../../core/viewport';
 import { convertColor, rgbToHex } from '../../core/color';
 import { ellipsePoly, rectPoly, type Pt, type SelectMode } from '../../core/selection';
-import { selectShape, deselect, magicWand } from '../doc/selectionOps';
+import { selectShape, deselect, magicWand, bucketFill, applyGradient } from '../doc/selectionOps';
 import { SELECTION_TOOLS } from '../app/tools';
 import { runTask } from '../app/store';
+import { PulledString } from '../../core/smoothing';
 
 const RULER = 20;
+
+/** Eindpunt van een verloop; met Shift in stappen van 45°. */
+function gradientEnd(a: Pt, b: Pt, snap: boolean): Pt {
+  if (!snap) return b;
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  const len = Math.hypot(dx, dy);
+  const ang = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
+  return [a[0] + Math.cos(ang) * len, a[1] + Math.sin(ang) * len];
+}
 const TEST_READBACK = new URLSearchParams(location.search).has('readback');
 
 interface Drag {
-  kind: 'pan' | 'rotate' | 'zoom' | 'paint' | 'guide' | 'marquee' | 'lasso';
+  kind: 'pan' | 'rotate' | 'zoom' | 'paint' | 'guide' | 'marquee' | 'lasso' | 'gradient';
   mode?: SelectMode;
   docStart?: Pt;
   points?: Pt[];
@@ -30,7 +40,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const gpuCanvas = useRef<HTMLCanvasElement>(null);
   const overlay = useRef<HTMLCanvasElement>(null);
-  const state = useRef({ needs: true, raf: 0, ctx: null as GPUCanvasContext | null, offscreen: null as GPUTexture | null, size: [1, 1] as [number, number], dpr: 1, mouse: null as [number, number] | null, space: false, drag: null as Drag | null, lastPaint: null as [number, number] | null, guideHover: null as { axis: 'h' | 'v'; index: number } | null, poly: null as { points: Pt[]; mode: SelectMode } | null, antsPhase: 0, modifiers: { shift: false, alt: false } });
+  const state = useRef({ needs: true, raf: 0, ctx: null as GPUCanvasContext | null, offscreen: null as GPUTexture | null, size: [1, 1] as [number, number], dpr: 1, mouse: null as [number, number] | null, space: false, drag: null as Drag | null, lastPaint: null as [number, number] | null, guideHover: null as { axis: 'h' | 'v'; index: number } | null, poly: null as { points: Pt[]; mode: SelectMode } | null, antsPhase: 0, modifiers: { shift: false, alt: false }, string: null as PulledString | null, rawPaint: null as [number, number] | null });
   const gpu = useUi((s) => s.gpu)!;
   const rev = useUi((s) => s.rev);
   const tool = useUi((s) => s.tool);
@@ -171,6 +181,21 @@ export function CanvasView({ doc }: { doc: DocSession }) {
         g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
       }
       g.setLineDash([]);
+    }
+    // verloop in wording: lijn van begin naar eind
+    if (st.drag?.kind === 'gradient' && st.mouse) {
+      const a = st.drag.docStart!;
+      const b = gradientEnd(a, toDoc(st.mouse), st.modifiers.shift);
+      const [ax, ay] = docToScreen(v, w, h, a[0], a[1]);
+      const [bx, by] = docToScreen(v, w, h, b[0], b[1]);
+      for (const [col, lw] of [['#000', 3], ['#fff', 1]] as const) {
+        g.strokeStyle = col;
+        g.lineWidth = lw;
+        g.beginPath(); g.moveTo(ax, ay); g.lineTo(bx, by); g.stroke();
+        g.beginPath(); g.arc(ax, ay, 3.5, 0, Math.PI * 2); g.stroke();
+        g.beginPath(); g.arc(bx, by, 3.5, 0, Math.PI * 2); g.stroke();
+      }
+      g.lineWidth = 1;
     }
     // selectievorm in wording
     const shape = pendingShape();
@@ -414,6 +439,22 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       (st.drag as any).startAlt = e.altKey;
       return;
     }
+    if (t === 'gradient' || t === 'bucket') {
+      const why = doc.canPaint();
+      if (why) {
+        toast(why, 'warning');
+        return;
+      }
+      const dp = toDoc(p);
+      if (t === 'bucket') {
+        const b = ui().bucket;
+        runTask('Emmer', (pr, signal) => bucketFill(doc, dp[0], dp[1], b, fgWorking(), b.opacity, pr, signal));
+        return;
+      }
+      st.modifiers = { shift: e.shiftKey, alt: false };
+      st.drag = { kind: 'gradient', startX: p[0], startY: p[1], view: doc.view, docStart: dp };
+      return;
+    }
     if (t === 'brush' || t === 'eraser') {
       const why = doc.canPaint();
       if (why) {
@@ -423,6 +464,9 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       const settings = t === 'eraser' ? ui().eraser : ui().brush;
       doc.beginStroke(settings, t === 'eraser' ? 'erase' : 'paint', fgWorking());
       const dp = toDoc(p);
+      // vloeiing: tot 120 schermpixels "touwtje" bij 100 %
+      st.string = new PulledString(((settings.smoothing ?? 0) * 120) / doc.view.zoom);
+      st.string.push(dp);
       st.drag = { kind: 'paint', startX: p[0], startY: p[1], view: doc.view, lastDoc: dp };
       // Shift-klik: rechte lijn vanaf het vorige punt
       if (e.shiftKey && st.lastPaint) doc.strokeTo(st.lastPaint[0], st.lastPaint[1]).then(() => doc.strokeTo(dp[0], dp[1]));
@@ -455,11 +499,16 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       if (Math.abs(dx) > 3) doc.setView(zoomAt(d.view, w, h, d.startX, d.startY, clampZoom(d.view.zoom * Math.pow(1.01, dx))));
     } else if (d?.kind === 'paint') {
       const events = (e.nativeEvent as PointerEvent).getCoalescedEvents?.() ?? [e.nativeEvent];
-      const pts = events.map((ev) => toDoc(local(ev)));
+      const raw = events.map((ev) => toDoc(local(ev)));
+      const pts = st.string ? raw.map((q) => st.string!.push(q)).filter((q): q is [number, number] => !!q).map((q) => [q[0], q[1]] as [number, number]) : raw;
+      st.rawPaint = raw[raw.length - 1];
       (async () => {
         for (const q of pts) await doc.strokeTo(q[0], q[1]);
       })();
-      st.lastPaint = pts[pts.length - 1];
+      if (pts.length) st.lastPaint = pts[pts.length - 1];
+    } else if (d?.kind === 'gradient') {
+      st.modifiers = { shift: e.shiftKey, alt: false };
+      request();
     } else if (d?.kind === 'marquee') {
       if (Math.hypot(p[0] - d.startX, p[1] - d.startY) > 2) d.moved = true;
       st.modifiers = { shift: e.shiftKey && !(d as any).startShift, alt: e.altKey && !(d as any).startAlt };
@@ -490,7 +539,28 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     st.drag = null;
     const p = local(e);
     if (!d) return;
-    if (d.kind === 'paint') doc.endStroke();
+    if (d.kind === 'paint') {
+      // de streek afmaken tot waar de muis is losgelaten
+      const r = st.rawPaint;
+      if (st.string && r && st.string.current && (r[0] !== st.string.current[0] || r[1] !== st.string.current[1])) {
+        doc.strokeTo(r[0], r[1]);
+        st.lastPaint = r;
+      }
+      st.string = null;
+      st.rawPaint = null;
+      doc.endStroke();
+    }
+    else if (d.kind === 'gradient') {
+      const a = d.docStart!;
+      const b = gradientEnd(a, toDoc(p), e.shiftKey);
+      request();
+      if (Math.hypot(b[0] - a[0], b[1] - a[1]) >= 1) {
+        const gs = ui().gradient;
+        const fg = fgWorking(), bg = bgWorking();
+        const [c0, c1] = gs.colors === 'bw' ? [[0, 0, 0, 1], [1, 1, 1, 1]] : gs.colors === 'fgtrans' ? [[...fg, 1], [...fg, 0]] : [[...fg, 1], [...bg, 1]];
+        runTask('Verloop', () => applyGradient(doc, { type: gs.type, from: a, to: b, c0, c1, opacity: gs.opacity, reverse: gs.reverse, dither: gs.dither }), false);
+      }
+    }
     else if (d.kind === 'marquee') {
       if (!d.moved) {
         if (d.mode === 'replace') deselect(doc);

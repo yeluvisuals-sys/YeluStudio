@@ -7,10 +7,51 @@ import type { TileStore } from './tiles';
 import type { MaskTileRef, TileRef } from '../../core/document';
 
 export const MASKOP_WGSL = /* wgsl */ `
-struct U { mode: u32, hasA: u32, hasB: u32, _p: u32, aSolid: vec4f, bSolid: vec4f, color: vec4f };
+struct U {
+  mode: u32, hasA: u32, hasB: u32, _p: u32, aSolid: vec4f, bSolid: vec4f, color: vec4f,
+  // verloop: tweede kleur, begin- en eindpunt, tegeloorsprong + soort + dekking, omkeren + dithering
+  color2: vec4f, line: vec4f, info: vec4f, info2: vec4f,
+};
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var ta: texture_2d<f32>;
 @group(0) @binding(2) var tb: texture_2d<f32>;
+fn hash(p: vec2f) -> f32 {
+  return fract(sin(dot(p, vec2f(12.9898, 78.233))) * 43758.5453);
+}
+
+// verloopkleur (rechte alfa) op documentpunt q
+fn gradient(q: vec2f) -> vec4f {
+  let p0 = u.line.xy;
+  let d = u.line.zw - p0;
+  let len2 = max(dot(d, d), 1e-6);
+  let len = sqrt(len2);
+  let r = q - p0;
+  var t = 0.0;
+  switch (u32(u.info.z)) {
+    case 0u: { t = dot(r, d) / len2; }                      // lineair
+    case 1u: { t = length(r) / len; }                        // radiaal
+    case 2u: {                                               // hoek
+      let a = atan2(r.y, r.x) - atan2(d.y, d.x);
+      t = fract(a / 6.2831853 + 1.0);
+    }
+    case 3u: { t = abs(dot(r, d) / len2); }                  // gespiegeld
+    default: {                                               // ruit
+      let dn = d / len;
+      t = (abs(dot(r, dn)) + abs(dot(r, vec2f(-dn.y, dn.x)))) / len;
+    }
+  }
+  t = clamp(t, 0.0, 1.0);
+  if (u.info2.x > 0.5) { t = 1.0 - t; }
+  // voorvermenigvuldigd mengen: geen donkere randen naar transparant
+  let c0 = vec4f(u.color.rgb * u.color.a, u.color.a);
+  let c1 = vec4f(u.color2.rgb * u.color2.a, u.color2.a);
+  let m = mix(c0, c1, t);
+  var rgb = vec3f(0.0);
+  if (m.a > 0.0) { rgb = m.rgb / m.a; }
+  if (u.info2.y > 0.5) { rgb += (hash(q) - 0.5) / 255.0; }
+  return vec4f(rgb, m.a);
+}
+
 @fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let p = vec2i(pos.xy);
   var a = u.aSolid;
@@ -24,13 +65,25 @@ struct U { mode: u32, hasA: u32, hasB: u32, _p: u32, aSolid: vec4f, bSolid: vec4
     case 2u: { return vec4f(a.r * (1.0 - b), 0.0, 0.0, 1.0); }
     case 3u: { return vec4f(min(a.r, b), 0.0, 0.0, 1.0); }
     case 4u: { return vec4f(1.0 - a.r, 0.0, 0.0, 1.0); }
-    case 5u: { return vec4f(mix(a.r, u.color.r, b), 0.0, 0.0, 1.0); }
+    case 5u: { return vec4f(mix(a.r, u.color.r, clamp(b * u.color.a, 0.0, 1.0)), 0.0, 0.0, 1.0); }
+    case 6u: { // verloop op een masker: grijswaarde van de verloopkleur
+      let g = gradient(u.info.xy + pos.xy);
+      let v = dot(g.rgb, vec3f(0.2126, 0.7152, 0.0722));
+      return vec4f(mix(a.r, v, clamp(b * u.info.w * g.a, 0.0, 1.0)), 0.0, 0.0, 1.0);
+    }
     // kleuruitvoer
     case 10u: { // vullen met kleur binnen de selectie (b), "normaal" erover
       let k = clamp(b * u.color.a, 0.0, 1.0);
       let ao = k + a.a * (1.0 - k);
       if (ao <= 0.0) { return vec4f(0.0); }
       return vec4f((u.color.rgb * k + a.rgb * a.a * (1.0 - k)) / ao, ao);
+    }
+    case 13u: { // verloop, "normaal" erover, binnen de selectie
+      let g = gradient(u.info.xy + pos.xy);
+      let k = clamp(b * u.info.w * g.a, 0.0, 1.0);
+      let ao = k + a.a * (1.0 - k);
+      if (ao <= 0.0) { return vec4f(0.0); }
+      return vec4f((g.rgb * k + a.rgb * a.a * (1.0 - k)) / ao, ao);
     }
     case 11u: { return vec4f(a.rgb, a.a * (1.0 - clamp(b, 0.0, 1.0))); } // wissen binnen de selectie
     case 12u: { return vec4f(a.rgb, a.a * clamp(b, 0.0, 1.0)); }         // alleen de selectie houden
@@ -86,9 +139,24 @@ fn inside(p: vec2i, size: vec2i) -> bool {
 }
 `;
 
-export type MaskMode = 'copy' | 'max' | 'subtract' | 'min' | 'invert' | 'paint';
-export type ColorMode = 'fill' | 'clear' | 'keep';
-const MODE: Record<MaskMode | ColorMode, number> = { copy: 0, max: 1, subtract: 2, min: 3, invert: 4, paint: 5, fill: 10, clear: 11, keep: 12 };
+export type MaskMode = 'copy' | 'max' | 'subtract' | 'min' | 'invert' | 'paint' | 'gradientMask';
+export type ColorMode = 'fill' | 'clear' | 'keep' | 'gradient';
+
+export type GradientType = 'linear' | 'radial' | 'angle' | 'reflected' | 'diamond';
+export const GRADIENT_TYPES: GradientType[] = ['linear', 'radial', 'angle', 'reflected', 'diamond'];
+
+/** Verloop in documentpixels; kleuren in de werkruimte met rechte alfa. */
+export interface GradientSpec {
+  type: GradientType;
+  from: [number, number];
+  to: [number, number];
+  c0: number[];
+  c1: number[];
+  opacity: number;
+  reverse: boolean;
+  dither: boolean;
+}
+const MODE: Record<MaskMode | ColorMode, number> = { copy: 0, max: 1, subtract: 2, min: 3, invert: 4, paint: 5, gradientMask: 6, fill: 10, clear: 11, keep: 12, gradient: 13 };
 
 type Ref = TileRef | MaskTileRef | undefined;
 
@@ -144,9 +212,10 @@ export class MaskOps {
    */
   run(
     store: TileStore,
-    jobs: { a: Ref; aFill?: number[]; b: Ref; bFill?: number }[],
+    jobs: { a: Ref; aFill?: number[]; b: Ref; bFill?: number; origin?: [number, number] }[],
     mode: MaskMode | ColorMode,
     color: number[] = [0, 0, 0, 0],
+    grad?: GradientSpec,
   ): string[] {
     const d = this.gpu.device;
     const isColor = MODE[mode] >= 10;
@@ -180,12 +249,19 @@ export class MaskOps {
         f.set([v, 0, 0, 1], 8);
       }
       f.set(color, 12);
+      if (grad) {
+        f.set(grad.c0, 12);
+        f.set(grad.c1, 16);
+        f.set([grad.from[0], grad.from[1], grad.to[0], grad.to[1]], 20);
+        f.set([j.origin?.[0] ?? 0, j.origin?.[1] ?? 0, GRADIENT_TYPES.indexOf(grad.type), grad.opacity], 24);
+        f.set([grad.reverse ? 1 : 0, grad.dither ? 1 : 0, 0, 0], 28);
+      }
       const { id, tex } = store.create(isColor ? 'color' : 'mask');
       out.push(id);
       const bg = d.createBindGroup({
         layout: pipe.getBindGroupLayout(0),
         entries: [
-          { binding: 0, resource: { buffer: ubuf, offset: i * 256, size: 64 } },
+          { binding: 0, resource: { buffer: ubuf, offset: i * 256, size: 128 } },
           { binding: 1, resource: aView },
           { binding: 2, resource: bView },
         ],

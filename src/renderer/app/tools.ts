@@ -36,6 +36,14 @@ export const TOOL_GROUPS: ToolGroup[] = [
   },
   { id: 'wand', action: 'tool.wand', tools: [{ id: 'wand', nl: 'Toverstaf', en: 'Magic Wand Tool', icon: 'wand' }] },
   { id: 'brush', action: 'tool.brush', tools: [{ id: 'brush', nl: 'Penseel', en: 'Brush Tool', icon: 'brush' }] },
+  {
+    id: 'gradient',
+    action: 'tool.gradient',
+    tools: [
+      { id: 'gradient', nl: 'Verloop', en: 'Gradient Tool', icon: 'gradient' },
+      { id: 'bucket', nl: 'Emmer', en: 'Paint Bucket Tool', icon: 'bucket' },
+    ],
+  },
   { id: 'eraser', action: 'tool.eraser', tools: [{ id: 'eraser', nl: 'Gum', en: 'Eraser Tool', icon: 'eraser' }] },
   { id: 'eyedropper', action: 'tool.eyedropper', tools: [{ id: 'eyedropper', nl: 'Pipet', en: 'Eyedropper Tool', icon: 'eyedropper' }] },
   { id: 'hand', action: 'tool.hand', tools: [{ id: 'hand', nl: 'Hand', en: 'Hand Tool', icon: 'hand' }] },

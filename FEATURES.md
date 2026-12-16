@@ -24,7 +24,8 @@ Hoe er getest is: 17 rekentests, 6 tests van de beeldmotor, 35 tests op de video
 | 1 | Eigen logo | klaar | Lens-ring met Y; als programma-icoon, in de menubalk, het welkomscherm en het venster Over. |
 | 2 | Selecties (rechthoek, ellips, lasso, veelhoek, toverstaf, kleurbereik) | klaar | Toevoegen/aftrekken/doorsnede (Shift/Alt), omkeren, opnieuw selecteren, mieren. Vullen, wissen, penseel en kopiëren/knippen naar laag werken binnen de selectie. Toverstaf: tolerantie, aaneengesloten, alle lagen. Kleurbereik: meerdere kleuren, overeenkomst, voorvertoning. Nog niet: de selectierand verslepen. |
 | 2 | Selectie verfijnen | klaar | Doezelen, uitbreiden, inkrimpen, rand, vloeiend maken en rand verfijnen (straal, vloeiend, doezelen, contrast, rand verschuiven; zwart-witweergave; uitvoer naar selectie of laagmasker), alles met voorvertoning. Rekenwerk in de beeldmotor. Nog niet: kleuren zuiveren (decontaminate). |
-| 2 | Verloop | niet gestart | |
+| 2 | Verloop en emmer | klaar | Verloop: lineair, radiaal, hoek, gespiegeld, ruit; voorgrond→achtergrond, voorgrond→transparant, zwart→wit; dekking, omkeren, ruis tegen strepen; op laag of laagmasker, binnen de selectie. Emmer: tolerantie, aaneengesloten, alle lagen, dekking. Nog niet: eigen verloopkleuren met meer dan twee punten. |
+| 2 | Vloeiing van penseel en gum | klaar | Penseel volgt de muis met een "touwtje" (0–100 %), zodat lijnen met de muis rustiger worden. Drukgevoeligheid niet (je werkt met muis). |
 | 2 | Kloonstempel, retoucheerpenseel, tegenhouden/doordrukken | niet gestart | |
 | 2 | Frequentiescheiding | niet gestart | |
 | 2 | Pentool en paden | niet gestart | |

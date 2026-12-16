@@ -11,6 +11,8 @@ export interface BrushSettings {
   opacity: number; // 0..1, maximum voor de hele streek
   flow: number; // 0..1 per stempel
   spacing: number; // fractie van de diameter
+  /** vloeiing 0..1 (touwtje, alleen in de interface gebruikt) */
+  smoothing?: number;
 }
 
 export type StrokeTarget = (

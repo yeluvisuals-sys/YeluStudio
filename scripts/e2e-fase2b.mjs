@@ -2,7 +2,7 @@
 // Gebruik: xvfb-run -a -s "-screen 0 1600x1000x24" node scripts/e2e-fase2b.mjs <foto>
 import fs from 'node:fs';
 import path from 'node:path';
-import { launch, ok, failed, waitIdle, shot, docToPage } from './e2e-lib.mjs';
+import { launch, ok, failed, waitIdle, shot, docToPage, dragDoc, compositePixel } from './e2e-lib.mjs';
 
 const photo = path.resolve(process.argv[2] ?? '');
 if (!fs.existsSync(photo)) throw new Error('geef een foto mee');
@@ -138,6 +138,51 @@ ok((await last()) === 'Kleurbereik', 'kleurbereik vastgelegd');
 ok((await selAt(2000, 1124)) > 0.9, 'kleurbereik selecteert de aangeklikte kleur');
 ok((await selAt(2000, 200)) < 0.01, 'kleurbereik laat de lucht weg');
 ok(!(await ev(() => window.__yelu.ui().pickHandler)), 'na toepassen klikt het beeld weer normaal');
+
+// ---------- verloop ----------
+await win.keyboard.press('Control+d');
+await win.keyboard.press('Control+Shift+N');
+await win.keyboard.press('g');
+ok((await ev(() => window.__yelu.ui().tool)) === 'gradient', 'G kiest het verloop');
+await ev(() => window.__yelu.setUi({ gradient: { ...window.__yelu.ui().gradient, colors: 'bw', type: 'linear', dither: false } }));
+await dragDoc(win, [[0, 1000], [4000, 1000]], { steps: 5 });
+await waitLabel('Verloop');
+ok((await last()) === 'Verloop', 'verloop vastgelegd');
+const g1 = await compositePixel(win, 1000, 500), g2 = await compositePixel(win, 3000, 500);
+ok(Math.abs(g1[0] - 0.25) < 0.01 && Math.abs(g2[0] - 0.75) < 0.01 && g1[3] === 1, `lineair zwart-wit verloop (${g1[0].toFixed(3)}, ${g2[0].toFixed(3)})`);
+await shot(win, 'f2b-05-verloop');
+// op een masker, binnen een selectie
+await ev(() => window.__yelu.run('layer.addMask'));
+await win.keyboard.press('m');
+await dragDoc(win, [[0, 0], [2000, 2250]]);
+await waitIdle(win);
+await ev(() => window.__yelu.setUi({ tool: 'gradient' }));
+await dragDoc(win, [[0, 0], [2000, 0]], { steps: 3 });
+await waitLabel('Verloop op masker');
+ok((await last()) === 'Verloop op masker', 'verloop op laagmasker binnen een selectie');
+await win.keyboard.press('Control+d');
+
+// ---------- emmer ----------
+await win.keyboard.press('Control+Shift+N');
+await win.keyboard.press('b');
+await win.keyboard.press('g');
+await win.keyboard.press('g');
+ok((await ev(() => window.__yelu.ui().tool)) === 'bucket', 'nogmaals G kiest de emmer');
+await ev(() => window.__yelu.setUi({ fg: '#ff0000', bucket: { ...window.__yelu.ui().bucket, allLayers: false } }));
+// lege laag, aaneengesloten: alles transparant -> hele laag rood
+await clickDoc(100, 100);
+await waitLabel('Emmer');
+const b1 = await compositePixel(win, 3000, 2000);
+ok((await last()) === 'Emmer' && b1[0] > 0.99 && b1[1] < 0.01, 'emmer vult een lege laag');
+await shot(win, 'f2b-06-emmer');
+
+// ---------- vloeiing ----------
+await win.keyboard.press('Control+Shift+N');
+await ev(() => window.__yelu.setUi({ fg: '#00ff00', tool: 'brush', brush: { size: 80, hardness: 1, opacity: 1, flow: 1, spacing: 0.1, smoothing: 0.6 } }));
+await dragDoc(win, [[500, 1500], [1500, 1500], [2500, 1520]], { steps: 30 });
+await win.waitForFunction(() => !window.__yelu.activeDoc().painting, null, { timeout: 60000 });
+const s1 = await compositePixel(win, 2490, 1520);
+ok(s1[1] > 0.99 && s1[0] < 0.01, 'met vloeiing loopt de streek door tot het loslaatpunt');
 
 ok(errors.length === 0, `geen fouten in de console${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);
 app.process().kill('SIGKILL');

@@ -207,6 +207,7 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   'tool.lasso': () => groupKey('lasso'),
   'tool.wand': () => groupKey('wand'),
   'tool.brush': () => groupKey('brush'),
+  'tool.gradient': () => groupKey('gradient'),
   'tool.eraser': () => groupKey('eraser'),
   'tool.eyedropper': () => groupKey('eyedropper'),
   'tool.hand': () => groupKey('hand'),

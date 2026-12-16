@@ -2,6 +2,7 @@
 import { useUi, setUi, activeDoc } from '../app/store';
 import { run } from '../app/actions';
 import type { BrushSettings } from '../gpu/brush';
+import { GRADIENT_TYPES, type GradientType } from '../gpu/maskops';
 import { SELECT_MODES } from '../../core/selection';
 import { SELECTION_TOOLS, TOOL_BY_ID } from '../app/tools';
 
@@ -56,6 +57,74 @@ function SelectOptions() {
   );
 }
 
+const GRADIENT_LABELS: Record<GradientType, [string, string]> = {
+  linear: ['Lineair', 'Linear Gradient'],
+  radial: ['Radiaal', 'Radial Gradient'],
+  angle: ['Hoek', 'Angle Gradient'],
+  reflected: ['Gespiegeld', 'Reflected Gradient'],
+  diamond: ['Ruit', 'Diamond Gradient'],
+};
+
+function GradientOptions() {
+  const g = useUi((s) => s.gradient);
+  const set = (p: Partial<typeof g>) => setUi({ gradient: { ...g, ...p } });
+  return (
+    <div className="options-bar">
+      <span className="opt-title">Verloop</span>
+      <label className="opt" title="Kleuren (Gradient Colors)">
+        <span>Kleuren</span>
+        <select value={g.colors} onChange={(e) => set({ colors: e.target.value as typeof g.colors })}>
+          <option value="fgbg">Voorgrond naar achtergrond</option>
+          <option value="fgtrans">Voorgrond naar transparant</option>
+          <option value="bw">Zwart naar wit</option>
+        </select>
+      </label>
+      <div className="seg" role="group" aria-label="Soort verloop">
+        {GRADIENT_TYPES.map((t) => (
+          <button key={t} className={g.type === t ? 'active' : ''} title={`${GRADIENT_LABELS[t][0]} (${GRADIENT_LABELS[t][1]})`} onClick={() => set({ type: t })}>
+            {GRADIENT_LABELS[t][0]}
+          </button>
+        ))}
+      </div>
+      <Num label="Dekking" en="Opacity" value={Math.round(g.opacity * 100)} min={1} max={100} unit="%" onChange={(v) => set({ opacity: v / 100 })} />
+      <label className="opt" title="Omkeren (Reverse)">
+        <input type="checkbox" checked={g.reverse} onChange={(e) => set({ reverse: e.target.checked })} />
+        <span>Omkeren</span>
+      </label>
+      <label className="opt" title="Ruis tegen strepen bij 8-bit export (Dither)">
+        <input type="checkbox" checked={g.dither} onChange={(e) => set({ dither: e.target.checked })} />
+        <span>Ruis tegen strepen</span>
+      </label>
+      <span className="opt-note">Sleep van begin naar eind. Shift: in stappen van 45°.</span>
+    </div>
+  );
+}
+
+function BucketOptions() {
+  const b = useUi((s) => s.bucket);
+  const set = (p: Partial<typeof b>) => setUi({ bucket: { ...b, ...p } });
+  return (
+    <div className="options-bar">
+      <span className="opt-title">Emmer</span>
+      <Num label="Tolerantie" en="Tolerance" value={b.tolerance} min={0} max={255} unit="" onChange={(v) => set({ tolerance: v })} />
+      <Num label="Dekking" en="Opacity" value={Math.round(b.opacity * 100)} min={1} max={100} unit="%" onChange={(v) => set({ opacity: v / 100 })} />
+      <label className="opt" title="Vloeiende randen (Anti-alias)">
+        <input type="checkbox" checked={b.antiAlias} onChange={(e) => set({ antiAlias: e.target.checked })} />
+        <span>Vloeiende randen</span>
+      </label>
+      <label className="opt" title="Aaneengesloten (Contiguous)">
+        <input type="checkbox" checked={b.contiguous} onChange={(e) => set({ contiguous: e.target.checked })} />
+        <span>Aaneengesloten</span>
+      </label>
+      <label className="opt" title="Alle lagen bemonsteren (Sample All Layers)">
+        <input type="checkbox" checked={b.allLayers} onChange={(e) => set({ allLayers: e.target.checked })} />
+        <span>Alle lagen</span>
+      </label>
+      <span className="opt-note">Klik om gelijkaardige kleuren te vullen met de voorgrondkleur.</span>
+    </div>
+  );
+}
+
 function Num({ label, en, value, min, max, unit, onChange }: { label: string; en: string; value: number; min: number; max: number; unit: string; onChange: (v: number) => void }) {
   return (
     <label className="opt" title={`${label} (${en})`}>
@@ -95,6 +164,7 @@ export function OptionsBar() {
         <Num label="Hardheid" en="Hardness" value={Math.round(b.hardness * 100)} min={0} max={100} unit="%" onChange={(v) => set({ hardness: v / 100 })} />
         <Num label="Dekking" en="Opacity" value={Math.round(b.opacity * 100)} min={1} max={100} unit="%" onChange={(v) => set({ opacity: v / 100 })} />
         <Num label="Stroom" en="Flow" value={Math.round(b.flow * 100)} min={1} max={100} unit="%" onChange={(v) => set({ flow: v / 100 })} />
+        <Num label="Vloeiing" en="Smoothing" value={Math.round((b.smoothing ?? 0) * 100)} min={0} max={100} unit="%" onChange={(v) => set({ smoothing: v / 100 })} />
         {doc?.activeLayer?.mask && (
           <span className="opt-note" title="Schilderen op laag of masker (Ctrl+\)">
             Je schildert op het <b>{target}</b>.
@@ -104,6 +174,8 @@ export function OptionsBar() {
     );
   }
   if (SELECTION_TOOLS.includes(tool)) return <SelectOptions />;
+  if (tool === 'gradient') return <GradientOptions />;
+  if (tool === 'bucket') return <BucketOptions />;
   if (tool === 'zoom' || tool === 'hand' || tool === 'rotate') {
     return (
       <div className="options-bar">

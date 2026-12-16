@@ -1,10 +1,10 @@
 // Selecties maken, combineren en gebruiken (vullen, wissen, kopiëren, masker).
 // Alle bewerkingen maken nieuwe tegels; de oude blijven bestaan voor ongedaan maken.
 import type { DocSession } from './session';
-import { MaskOps, type MaskMode } from '../gpu/maskops';
+import { MaskOps, type GradientSpec, type MaskMode } from '../gpu/maskops';
 import { rasterize, type Pt, type SelectMode } from '../../core/selection';
 import {
-  allTileKeys, find, insertLayer, newId, updateLayer,
+  TILE, allTileKeys, find, insertLayer, newId, parseKey, updateLayer,
   type DocState, type Layer, type MaskTileRef, type PixelLayer, type Selection, type TileRef,
 } from '../../core/document';
 import { engine, gatherColor, gatherMask, regionAround, regionKeys, scatterMask, wholeDoc, type Region } from './region';
@@ -122,44 +122,41 @@ export async function invertSelection(d: DocSession) {
 
 // ---------- selectie gebruiken ----------
 
-/** Vult de actieve laag (of het masker) met een kleur, alleen binnen de selectie. */
-export async function fillSelection(d: DocSession, color: [number, number, number], label: string) {
-  const st = d.state;
-  const sel = st.selection!;
+/** Vult de actieve laag (of het masker) met een kleur, alleen binnen de selectie (of de gegeven vorm). */
+export async function fillSelection(d: DocSession, color: [number, number, number], label: string, area?: Selection, opacity = 1) {
+  const st = d.history.current;
+  const sel = area ?? st.selection!;
   const l = d.activeLayer!;
   if (st.editMask && l.mask) {
     const v = (color[0] + color[1] + color[2]) / 3;
-    const tiles = await paintMask(d, l.mask.tiles, l.mask.fill, sel, v);
+    const tiles = await paintMask(d, l.mask.tiles, l.mask.fill, sel, v, opacity);
     d.commit(updateLayer(st, l.id, { mask: { ...l.mask, tiles } }), label);
     return;
   }
   const pl = l as PixelLayer;
-  const keys = Object.keys(sel.tiles);
-  const jobs = keys.map((k) => ({ a: pl.tiles[k], b: sel.tiles[k] }));
   const solidJobs: Record<string, TileRef> = {};
   const gpu: { key: string; a: TileRef | undefined; b: MaskTileRef }[] = [];
-  keys.forEach((k, i) => {
-    const j = jobs[i];
-    if (isSolid(j.b) && j.b.solid >= 1) solidJobs[k] = { solid: [color[0], color[1], color[2], 1] };
-    else gpu.push({ key: k, a: j.a, b: j.b });
-  });
+  for (const [k, b] of Object.entries(sel.tiles)) {
+    if (isSolid(b) && b.solid >= 1 && opacity >= 1) solidJobs[k] = { solid: [color[0], color[1], color[2], 1] };
+    else gpu.push({ key: k, a: pl.tiles[k], b });
+  }
   await ensure(d, gpu.flatMap((j) => [j.a, j.b]));
-  const ids = MaskOps.for(d.gpu).run(d.tiles, gpu.map((j) => ({ a: j.a, b: j.b })), 'fill', [color[0], color[1], color[2], 1]);
+  const ids = MaskOps.for(d.gpu).run(d.tiles, gpu.map((j) => ({ a: j.a, b: j.b })), 'fill', [color[0], color[1], color[2], opacity]);
   const tiles = { ...pl.tiles, ...solidJobs };
   gpu.forEach((j, i) => (tiles[j.key] = ids[i]));
   d.commit(updateLayer(st, l.id, { tiles }), label);
 }
 
 /** Maskerwaarde v zetten binnen de selectie. */
-async function paintMask(d: DocSession, mask: Record<string, MaskTileRef>, fill: number, sel: Selection, v: number) {
+async function paintMask(d: DocSession, mask: Record<string, MaskTileRef>, fill: number, sel: Selection, v: number, opacity = 1) {
   const out = { ...mask };
   const gpu: { key: string; a: MaskTileRef | undefined; b: MaskTileRef }[] = [];
   for (const [k, b] of Object.entries(sel.tiles)) {
-    if (isSolid(b) && b.solid >= 1) out[k] = { solid: v };
+    if (isSolid(b) && b.solid >= 1 && opacity >= 1) out[k] = { solid: v };
     else gpu.push({ key: k, a: mask[k], b });
   }
   await ensure(d, gpu.flatMap((j) => [j.a, j.b]));
-  const ids = MaskOps.for(d.gpu).run(d.tiles, gpu.map((j) => ({ a: j.a, aFill: [fill, 0, 0, 1], b: j.b })), 'paint', [v, 0, 0, 1]);
+  const ids = MaskOps.for(d.gpu).run(d.tiles, gpu.map((j) => ({ a: j.a, aFill: [fill, 0, 0, 1], b: j.b })), 'paint', [v, 0, 0, opacity]);
   gpu.forEach((j, i) => (out[j.key] = ids[i]));
   return out;
 }
@@ -360,17 +357,66 @@ export interface WandSettings {
   allLayers: boolean;
 }
 
-export async function magicWand(d: DocSession, x: number, y: number, s: WandSettings, mode: SelectMode, onProgress?: (f: number) => void, signal?: AbortSignal) {
+/** Het gebied dat de toverstaf vanaf (x, y) zou kiezen; undefined als het punt buiten het beeld ligt. */
+export async function wandArea(d: DocSession, x: number, y: number, s: WandSettings, onProgress?: (f: number) => void, signal?: AbortSignal): Promise<Selection | null | undefined> {
   const st = d.history.current;
   const px = Math.floor(x), py = Math.floor(y);
-  if (px < 0 || py < 0 || px >= st.width || py >= st.height) return;
+  if (px < 0 || py < 0 || px >= st.width || py >= st.height) return undefined;
   const src = await samplePixels(d, s.allLayers, onProgress, signal);
   const R = wholeDoc(st);
   const res = await engine(d, 'wand', { w: R.w, h: R.h, x: px, y: py, tolerance: s.tolerance / 255, contiguous: s.contiguous, antiAlias: s.antiAlias }, src, signal);
   abort(signal);
-  const shape = normalize(scatterMask(d, res, R));
-  const next = await combine(d, st.selection ?? null, shape, mode);
+  return normalize(scatterMask(d, res, R));
+}
+
+export async function magicWand(d: DocSession, x: number, y: number, s: WandSettings, mode: SelectMode, onProgress?: (f: number) => void, signal?: AbortSignal) {
+  const shape = await wandArea(d, x, y, s, onProgress, signal);
+  if (shape === undefined) return;
+  const next = await combine(d, d.history.current.selection ?? null, shape, mode);
   setSelection(d, next, 'Toverstaf');
+}
+
+/** Emmer: vult aaneengesloten pixels met een gelijkaardige kleur (binnen een eventuele selectie). */
+export async function bucketFill(d: DocSession, x: number, y: number, s: WandSettings, color: [number, number, number], opacity: number, onProgress?: (f: number) => void, signal?: AbortSignal) {
+  let area = await wandArea(d, x, y, s, onProgress, signal);
+  if (!area) return;
+  const sel = d.history.current.selection;
+  if (sel) area = await combine(d, sel, area, 'intersect');
+  if (!area) return;
+  await fillSelection(d, color, 'Emmer', area, opacity);
+}
+
+// ---------- verloop ----------
+
+/** Tekent een verloop op de actieve laag of het masker, binnen de selectie als die er is. */
+export async function applyGradient(d: DocSession, g: GradientSpec) {
+  const st = d.history.current;
+  const l = d.activeLayer!;
+  const sel = st.selection;
+  const keys = sel ? Object.keys(sel.tiles) : allTileKeys(st);
+  const b = (k: string): MaskTileRef => (sel ? sel.tiles[k] : { solid: 1 });
+  const origin = (k: string): [number, number] => {
+    const [tx, ty] = parseKey(k);
+    return [tx * TILE, ty * TILE];
+  };
+  const ops = MaskOps.for(d.gpu);
+  if (st.editMask && l.mask) {
+    const m = l.mask;
+    const jobs = keys.map((k) => ({ key: k, a: m.tiles[k], aFill: [m.fill, 0, 0, 1], b: b(k), origin: origin(k) }));
+    await ensure(d, jobs.flatMap((j) => [j.a, j.b]));
+    const ids = ops.run(d.tiles, jobs, 'gradientMask', undefined, g);
+    const tiles = { ...m.tiles };
+    jobs.forEach((j, i) => (tiles[j.key] = ids[i]));
+    d.commit(updateLayer(st, l.id, { mask: { ...m, tiles } }), 'Verloop op masker');
+    return;
+  }
+  const pl = l as PixelLayer;
+  const jobs = keys.map((k) => ({ key: k, a: pl.tiles[k], b: b(k), origin: origin(k) }));
+  await ensure(d, jobs.flatMap((j) => [j.a, j.b]));
+  const ids = ops.run(d.tiles, jobs, 'gradient', undefined, g);
+  const tiles = { ...pl.tiles };
+  jobs.forEach((j, i) => (tiles[j.key] = ids[i]));
+  d.commit(updateLayer(st, l.id, { tiles }), 'Verloop');
 }
 
 /** Kleur van één pixel uit de bemonsterde pixels (werkruimte, 0..1). */

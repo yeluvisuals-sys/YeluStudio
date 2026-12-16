@@ -152,6 +152,8 @@ kbd {
 .canvas-host.tool-lasso,
 .canvas-host.tool-polylasso,
 .canvas-host.tool-wand,
+.canvas-host.tool-gradient,
+.canvas-host.tool-bucket,
 .canvas-host.tool-pick {
   cursor: crosshair;
 }

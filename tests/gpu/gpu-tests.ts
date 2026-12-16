@@ -270,5 +270,30 @@ export async function runGpuTests(results: Result[]): Promise<Result[]> {
     await gpu.device.queue.onSubmittedWorkDone();
     results.push({ name: 'mieren rond de selectie', ok: errors.length === 0 && hasEdge, detail: `${lum.map((v) => v.toFixed(2)).join(' ')} ${errors.join('; ')}` });
   }
+  {
+    // verloop: lineair zwart->wit over tegel (1,0) (oorsprong 512), half dekking, en naar transparant zonder donkere rand
+    const g = { type: 'linear' as const, from: [512, 0] as [number, number], to: [1024, 0] as [number, number], c0: [0, 0, 0, 1], c1: [1, 1, 1, 1], opacity: 1, reverse: false, dither: false };
+    const [lin] = ops.run(store, [{ a: undefined, b: { solid: 1 }, origin: [512, 0] }], 'gradient', undefined, g);
+    const [half] = ops.run(store, [{ a: { solid: [1, 0, 0, 1] }, b: { solid: 1 }, origin: [512, 0] }], 'gradient', undefined, { ...g, opacity: 0.5 });
+    const [trans] = ops.run(store, [{ a: undefined, b: { solid: 1 }, origin: [512, 0] }], 'gradient', undefined, { ...g, c0: [1, 0, 0, 1], c1: [1, 0, 0, 0] });
+    const [rad] = ops.run(store, [{ a: undefined, b: { solid: 1 }, origin: [0, 0] }], 'gradient', undefined, { ...g, type: 'radial', from: [256, 256], to: [256, 456] });
+    const [msk] = ops.run(store, [{ a: undefined, aFill: [1, 0, 0, 1], b: { solid: 1 }, origin: [0, 0] }], 'gradientMask', undefined, { ...g, from: [0, 0], to: [512, 0], c0: [1, 1, 1, 1], c1: [0, 0, 0, 1] });
+    const px = async (id: string, x: number, y: number, n = 4) => {
+      const b = new Uint16Array(await store.readback(id));
+      return [...Array(n).keys()].map((i) => fromHalf(b[(y * TILE + x) * n + i]));
+    };
+    const l = await px(lin, 255, 10); // pixelmidden 767.5 -> t = 0.4990
+    const h = await px(half, 255, 10);
+    const tr = await px(trans, 400, 10);
+    const r0 = await px(rad, 256, 256), r1 = await px(rad, 256, 356);
+    const m = (await px(msk, 128, 0, 1))[0];
+    const ok =
+      Math.abs(l[0] - 0.499) < 2e-3 && l[3] === 1 &&
+      Math.abs(h[0] - (0.5 + 0.5 * 0.499)) < 3e-3 && Math.abs(h[1] - 0.5 * 0.499) < 3e-3 &&
+      Math.abs(tr[0] - 1) < 1e-3 && Math.abs(tr[3] - (1 - 400.5 / 512)) < 3e-3 &&
+      r0[0] < 0.01 && Math.abs(r1[0] - 0.5) < 0.01 &&
+      Math.abs(m - (1 - 128.5 / 512)) < 3e-3;
+    results.push({ name: 'verloop: lineair, dekking, naar transparant, radiaal, op masker', ok, detail: `lin ${l[0].toFixed(4)} half ${h.slice(0, 2).map((v) => v.toFixed(3))} trans ${tr.map((v) => v.toFixed(3))} rad ${r0[0].toFixed(3)}/${r1[0].toFixed(3)} masker ${m.toFixed(4)}` });
+  }
   return results;
 }

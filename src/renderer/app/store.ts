@@ -7,8 +7,21 @@ import { effectiveKeymap, type Keymap } from '../../core/keymap';
 import type { BrushSettings } from '../gpu/brush';
 import type { SelectMode } from '../../core/selection';
 import type { ModifyKind, WandSettings } from '../doc/selectionOps';
+import type { GradientType } from '../gpu/maskops';
 
-export type ToolId = 'marquee' | 'ellipse' | 'lasso' | 'polylasso' | 'wand' | 'brush' | 'eraser' | 'eyedropper' | 'hand' | 'zoom' | 'rotate';
+export interface GradientSettings {
+  type: GradientType;
+  colors: 'fgbg' | 'fgtrans' | 'bw';
+  reverse: boolean;
+  opacity: number; // 0..1
+  dither: boolean;
+}
+
+export interface BucketSettings extends WandSettings {
+  opacity: number; // 0..1
+}
+
+export type ToolId = 'marquee' | 'ellipse' | 'lasso' | 'polylasso' | 'wand' | 'gradient' | 'bucket' | 'brush' | 'eraser' | 'eyedropper' | 'hand' | 'zoom' | 'rotate';
 
 export interface SelectSettings {
   mode: SelectMode;
@@ -48,6 +61,8 @@ interface UiState {
   eraser: BrushSettings;
   select: SelectSettings;
   wand: WandSettings;
+  gradient: GradientSettings;
+  bucket: BucketSettings;
   /** welke wijziging het venster Selectie wijzigen toont */
   modifyKind: ModifyKind;
   /** als een venster pixels uit de foto wil kiezen: klik in het beeld gaat hierheen */
@@ -76,10 +91,12 @@ export const useUi = create<UiState>(() => ({
   activeId: null,
   rev: 0,
   tool: 'brush',
-  brush: { size: 60, hardness: 0.8, opacity: 1, flow: 1, spacing: 0.1 },
-  eraser: { size: 80, hardness: 0.8, opacity: 1, flow: 1, spacing: 0.1 },
+  brush: { size: 60, hardness: 0.8, opacity: 1, flow: 1, spacing: 0.1, smoothing: 0.1 },
+  eraser: { size: 80, hardness: 0.8, opacity: 1, flow: 1, spacing: 0.1, smoothing: 0.1 },
   select: { mode: 'replace', antiAlias: true },
   wand: { tolerance: 32, contiguous: true, antiAlias: true, allLayers: false },
+  gradient: { type: 'linear', colors: 'fgbg', reverse: false, opacity: 1, dither: true },
+  bucket: { tolerance: 32, contiguous: true, antiAlias: true, allLayers: false, opacity: 1 },
   modifyKind: 'feather',
   pickHandler: null,
   toolInGroup: {},
