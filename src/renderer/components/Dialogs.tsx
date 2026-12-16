@@ -446,6 +446,7 @@ function AboutDialog() {
           <li>image-rs, jpeg-encoder, tiff (MIT/Apache-2.0)</li>
           <li>libwebp via webp-crate (BSD/MIT)</li>
           <li>rayon (MIT/Apache-2.0) voor rekenwerk op alle processorkernen</li>
+          <li>Logo-letters naar TeX Gyre Heros (GUST Font License)</li>
         </ul>
         <p className="hint">Pictogrammen en ontwerp zijn eigen werk.</p>
         <footer>
