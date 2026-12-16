@@ -5,6 +5,8 @@ import { convertColor, hexToRgb } from '../../core/color';
 import { nextZoom, zoomAt } from '../../core/viewport';
 import type { Rgba } from '../../core/document';
 import type { EncodeOptions, SpaceId } from '../../shared/api';
+import { groupKey } from './tools';
+import { deselect, invertSelection, reselect, selectAll, selectionToLayer } from '../doc/selectionOps';
 
 const api = () => window.yelu;
 
@@ -154,12 +156,12 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   'edit.undo': requireDoc((d) => d.undo()),
   'edit.redo': requireDoc((d) => d.redo()),
   'edit.fillFg': requireDoc((d) => {
-    if (paintCheck(d)) d.fill(fgWorking(), 'Vullen met voorgrondkleur');
+    if (paintCheck(d)) return runTask('Vullen', () => d.fill(fgWorking(), 'Vullen met voorgrondkleur'), false);
   }),
   'edit.fillBg': requireDoc((d) => {
-    if (paintCheck(d)) d.fill(bgWorking(), 'Vullen met achtergrondkleur');
+    if (paintCheck(d)) return runTask('Vullen', () => d.fill(bgWorking(), 'Vullen met achtergrondkleur'), false);
   }),
-  'edit.clear': requireDoc((d) => d.clearLayer()),
+  'edit.clear': requireDoc((d) => runTask('Wissen', () => d.clearLayer(), false)),
   'edit.shortcuts': () => setUi({ dialog: 'shortcuts' }),
   'edit.prefs': () => setUi({ dialog: 'prefs' }),
   'layer.new': requireDoc((d) => d.addLayer()),
@@ -201,12 +203,22 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   'view.clearGuides': requireDoc((d) => {
     if (d.state.guides.h.length || d.state.guides.v.length) d.setGuides([], [], 'Hulplijnen wissen');
   }),
-  'tool.brush': () => setUi({ tool: 'brush' }),
-  'tool.eraser': () => setUi({ tool: 'eraser' }),
-  'tool.eyedropper': () => setUi({ tool: 'eyedropper' }),
-  'tool.hand': () => setUi({ tool: 'hand' }),
-  'tool.zoom': () => setUi({ tool: 'zoom' }),
-  'tool.rotate': () => setUi({ tool: 'rotate' }),
+  'tool.marquee': () => groupKey('marquee'),
+  'tool.lasso': () => groupKey('lasso'),
+  'tool.brush': () => groupKey('brush'),
+  'tool.eraser': () => groupKey('eraser'),
+  'tool.eyedropper': () => groupKey('eyedropper'),
+  'tool.hand': () => groupKey('hand'),
+  'tool.zoom': () => groupKey('zoom'),
+  'tool.rotate': () => groupKey('rotate'),
+  'select.all': requireDoc((d) => selectAll(d)),
+  'select.deselect': requireDoc((d) => deselect(d)),
+  'select.reselect': requireDoc((d) => reselect(d)),
+  'select.invert': requireDoc((d) => runTask('Selectie omkeren', () => invertSelection(d), false)),
+  'layer.cutToLayer': requireDoc(async (d) => {
+    if (!d.state.selection) return toast('Maak eerst een selectie.', 'warning');
+    if (!(await selectionToLayer(d, true))) toast('Kies een pixellaag om uit te knippen.', 'warning');
+  }),
   'color.swap': () => setUi({ fg: ui().bg, bg: ui().fg }),
   'color.reset': () => setUi({ fg: '#000000', bg: '#ffffff' }),
   'brush.smaller': () => resizeBrush(-1),

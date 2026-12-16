@@ -13,11 +13,16 @@ export interface BrushSettings {
   spacing: number; // fractie van de diameter
 }
 
-export type StrokeTarget =
+export type StrokeTarget = (
   | { kind: 'pixel'; tiles: Record<string, TileRef>; color: [number, number, number]; erase: boolean }
-  | { kind: 'mask'; tiles: Record<string, MaskTileRef>; fill: number; value: number };
+  | { kind: 'mask'; tiles: Record<string, MaskTileRef>; fill: number; value: number }
+) & {
+  /** alleen binnen deze selectie schilderen (null = overal) */
+  sel?: Record<string, MaskTileRef> | null;
+};
 
 interface StrokeTile {
+  key: string;
   stroke: GPUTexture;
   orig: TileRef | MaskTileRef | undefined;
   newId: string;
@@ -67,6 +72,8 @@ export class Stroke {
     for (const k of this.keysIn(x - r, y - r, x + r, y + r)) {
       const o = this.target.tiles[k];
       if (typeof o === 'string') ids.push(o);
+      const sr = this.target.sel?.[k];
+      if (typeof sr === 'string') ids.push(sr);
     }
     return ids;
   }
@@ -158,10 +165,12 @@ export class Stroke {
     if (t) return t;
     const orig = this.target.tiles[k];
     if (typeof orig === 'string' && !this.store.get(orig)) return null; // origineel nog niet geladen
+    const sr = this.target.sel?.[k];
+    if (typeof sr === 'string' && !this.store.get(sr)) return null; // selectie nog niet geladen
     const stroke = this.gpu.tex(MASK_FORMAT, TILE, TILE);
     const kind = this.target.kind === 'pixel' ? 'color' : 'mask';
     const { id, tex } = this.store.create(kind);
-    t = { stroke, orig, newId: id, newTex: tex };
+    t = { key: k, stroke, orig, newId: id, newTex: tex };
     this.tiles.set(k, t);
     return t;
   }
@@ -186,6 +195,17 @@ export class Stroke {
     const data = this.applyBase.slice(0);
     new Uint32Array(data)[5] = hasOrig;
     new Float32Array(data).set(solid, 8);
+    // selectie: zonder selectie overal 1, anders de waarde van de selectietegel (ontbreekt = 0)
+    let selView = this.gpu.dummyMask.createView();
+    const sel = this.target.sel;
+    if (!sel) new Float32Array(data)[12] = 1;
+    else {
+      const r = sel[t.key];
+      if (typeof r === 'string') {
+        selView = this.store.get(r)!.createView({ baseMipLevel: 0, mipLevelCount: 1 });
+        new Uint32Array(data)[7] = 1;
+      } else new Float32Array(data)[12] = r ? r.solid : 0;
+    }
     const u = d.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     d.queue.writeBuffer(u, 0, data);
     const bg = d.createBindGroup({
@@ -194,6 +214,7 @@ export class Stroke {
         { binding: 0, resource: { buffer: u } },
         { binding: 1, resource: origView },
         { binding: 2, resource: t.stroke.createView() },
+        { binding: 3, resource: selView },
       ],
     });
     const rp = enc.beginRenderPass({ colorAttachments: [{ view: t.newTex.createView({ baseMipLevel: 0, mipLevelCount: 1 }), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] });
@@ -228,6 +249,7 @@ export async function invertMaskTiles(gpu: Gpu, store: TileStore, ids: string[])
   new Uint32Array(data)[4] = 3;
   new Uint32Array(data)[5] = 1;
   new Float32Array(data)[6] = 1;
+  new Float32Array(data)[12] = 1;
   const u = d.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   d.queue.writeBuffer(u, 0, data);
   const enc = d.createCommandEncoder();
@@ -241,6 +263,7 @@ export async function invertMaskTiles(gpu: Gpu, store: TileStore, ids: string[])
         { binding: 0, resource: { buffer: u } },
         { binding: 1, resource: src.createView({ baseMipLevel: 0, mipLevelCount: 1 }) },
         { binding: 2, resource: gpu.dummyMask.createView() },
+        { binding: 3, resource: gpu.dummyMask.createView() },
       ],
     });
     const rp = enc.beginRenderPass({ colorAttachments: [{ view: tex.createView({ baseMipLevel: 0, mipLevelCount: 1 }), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] });

@@ -5,7 +5,9 @@ import { TileStore } from '../../src/renderer/gpu/tiles';
 import { Compositor, compile } from '../../src/renderer/gpu/compositor';
 import { Stroke, invertMaskTiles } from '../../src/renderer/gpu/brush';
 import { BLEND_MODES, composite, type BlendMode } from '../../src/core/blend';
-import { newDocument, newPixelLayer, newGroup, type DocState, type Layer } from '../../src/core/document';
+import { newDocument, newPixelLayer, newGroup, type DocState, type Layer, type MaskTileRef } from '../../src/core/document';
+import { MaskOps } from '../../src/renderer/gpu/maskops';
+import { rasterize, rectPoly, ellipsePoly } from '../../src/core/selection';
 
 type Result = { name: string; ok: boolean; detail?: string };
 
@@ -187,6 +189,86 @@ export async function runGpuTests(results: Result[]): Promise<Result[]> {
     const [r, b] = [fromHalf(px[0]), fromHalf(px[2])];
     // blauw in Display P3 is ongeveer (0, 0, 0.96); het lichte dambord (leeg) is grijs
     results.push({ name: 'weergave volgt een lopende penseelstreek (cache)', ok: b > 0.5 && r < 0.2, detail: `rood ${r.toFixed(3)}, blauw ${b.toFixed(3)}` });
+  }
+  // ---------- selecties ----------
+  const ops = MaskOps.for(gpu);
+  const selFrom = (polys: [number, number][][], w: number, h: number) => {
+    const tiles: Record<string, MaskTileRef> = {};
+    for (const c of rasterize(polys, w, h)) tiles[c.key] = 'full' in c ? { solid: 1 } : ops.uploadCoverage(store, c.data);
+    store.flushMips();
+    return tiles;
+  };
+  const maskAt = async (ref: MaskTileRef | undefined, x: number, y: number) => {
+    if (ref === undefined) return 0;
+    if (typeof ref !== 'string') return ref.solid;
+    const b = new Uint16Array(await gpu.readTexture(store.get(ref)!, 2, 1, 1, x, y));
+    return fromHalf(b[0]);
+  };
+  {
+    // dekking komt bit-exact (binnen half-float) op de videokaart
+    const t = selFrom([rectPoly(10.5, 10, 100.25, 50)], 512, 512);
+    const a = await maskAt(t['0,0'], 10, 20), b = await maskAt(t['0,0'], 100, 20), c = await maskAt(t['0,0'], 50, 30), d = await maskAt(t['0,0'], 200, 30);
+    results.push({ name: 'selectie: dekking op de videokaart', ok: Math.abs(a - 0.5) < 1e-3 && Math.abs(b - 0.25) < 1e-3 && c === 1 && d === 0, detail: [a, b, c, d].join(' ') });
+  }
+  {
+    // combineren: toevoegen, aftrekken, doorsnede
+    const A = selFrom([rectPoly(0, 0, 200, 200)], 512, 512)['0,0'];
+    const B = selFrom([rectPoly(100, 100, 300, 300)], 512, 512)['0,0'];
+    const [add, sub, inter, inv] = [ops.run(store, [{ a: A, b: B }], 'max')[0], ops.run(store, [{ a: A, b: B }], 'subtract')[0], ops.run(store, [{ a: A, b: B }], 'min')[0], ops.run(store, [{ a: A, b: undefined }], 'invert')[0]];
+    const v = async (id: string, x: number, y: number) => maskAt(id, x, y);
+    const ok =
+      (await v(add, 50, 50)) === 1 && (await v(add, 250, 250)) === 1 && (await v(add, 50, 250)) === 0 &&
+      (await v(sub, 50, 50)) === 1 && (await v(sub, 150, 150)) === 0 && (await v(sub, 250, 250)) === 0 &&
+      (await v(inter, 150, 150)) === 1 && (await v(inter, 50, 50)) === 0 &&
+      (await v(inv, 50, 50)) === 0 && (await v(inv, 300, 300)) === 1;
+    results.push({ name: 'selectie: toevoegen, aftrekken, doorsnede, omkeren', ok, detail: '' });
+  }
+  {
+    // vullen binnen een zachte selectie, en wissen; buiten de selectie blijft alles bit-identiek
+    const sel = selFrom([ellipsePoly(50, 50, 450, 450)], 512, 512)['0,0'];
+    const [filled] = ops.run(store, [{ a: fgId, b: sel }], 'fill', [0.25, 0.5, 0.75, 1]);
+    const [cleared] = ops.run(store, [{ a: fgId, b: sel }], 'clear');
+    const orig = new Uint16Array(await store.readback(fgId));
+    const f = new Uint16Array(await store.readback(filled));
+    const c = new Uint16Array(await store.readback(cleared));
+    const idx = (x: number, y: number) => (y * TILE + x) * 4;
+    const inF = [0, 1, 2, 3].map((i) => fromHalf(f[idx(250, 250) + i]));
+    let outsideSame = true;
+    for (const [x, y] of [[5, 5], [500, 10], [10, 500], [505, 505]]) for (let i = 0; i < 4; i++) if (f[idx(x, y) + i] !== orig[idx(x, y) + i] || c[idx(x, y) + i] !== orig[idx(x, y) + i]) outsideSame = false;
+    const inC = fromHalf(c[idx(250, 250) + 3]);
+    // randpixel van de ellips: gedeeltelijke dekking geeft een tussenwaarde
+    let soft = false;
+    for (let x = 100; x < 140 && !soft; x++) { const a = await maskAt(sel, x, 100); if (a > 0.05 && a < 0.95) soft = true; }
+    results.push({ name: 'vullen en wissen binnen een selectie (16-bit, buiten ongewijzigd)', ok: outsideSame && Math.abs(inF[0] - 0.25) < 1e-3 && Math.abs(inF[2] - 0.75) < 1e-3 && inF[3] === 1 && inC === 0 && soft, detail: `in ${inF.map((v) => v.toFixed(4))} gewist ${inC} zacht ${soft}` });
+  }
+  {
+    // penseel binnen een selectie: buiten de selectie komt geen verf
+    const sel = selFrom([rectPoly(0, 0, 256, 512)], 512, 512);
+    const stroke = new Stroke(gpu, store, { kind: 'pixel', tiles: {}, color: [1, 0, 0], erase: false, sel }, { size: 60, hardness: 1, opacity: 1, flow: 1, spacing: 0.1 }, 512, 512);
+    stroke.addPoint(200, 100);
+    stroke.addPoint(320, 100);
+    const rep = stroke.replaced;
+    stroke.end();
+    const b = new Uint16Array(await store.readback(rep['0,0']));
+    const a = (x: number) => fromHalf(b[(100 * TILE + x) * 4 + 3]);
+    results.push({ name: 'penseel blijft binnen de selectie', ok: a(220) > 0.99 && a(255) > 0.99 && a(256) === 0 && a(300) === 0, detail: `${a(220)} ${a(255)} ${a(256)} ${a(300)}` });
+  }
+  {
+    // mieren tekenen zonder validatiefouten en met zwart/wit op de rand
+    const errors: string[] = [];
+    gpu.device.onuncapturederror = (e) => errors.push(e.error.message);
+    const target = gpu.device.createTexture({ size: [300, 300], format: 'rgba16float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
+    const st: DocState = { ...newDocument({ title: 't', width: 512, height: 512, space: 'srgb', background: null }), layers: [newPixelLayer('bg', { '0,0': { solid: [0.5, 0.5, 0.5, 1] } })] };
+    const selection = { tiles: selFrom([rectPoly(100, 100, 400, 400)], 512, 512) };
+    comp.render(target, st, compile(st), { view: { zoom: 1, rotation: 0, cx: 256, cy: 256 }, width: 300, height: 300, dpr: 1 }, 'ants', { selection, phase: 0 });
+    // documentrand x=100 ligt op scherm x = 150 - 156 = -6 -> buiten beeld; neem y = 100 -> scherm y = -6. Gebruik zoom 0.5.
+    comp.render(target, st, compile(st), { view: { zoom: 0.5, rotation: 0, cx: 256, cy: 256 }, width: 300, height: 300, dpr: 1 }, 'ants', { selection, phase: 0 });
+    // documentpunt (100, 256) -> scherm (150 + (100-256)*0.5, 150) = (72, 150)
+    const row = new Uint16Array(await gpu.readTexture(target, 8, 6, 1, 70, 150));
+    const lum = [0, 1, 2, 3, 4, 5].map((i) => fromHalf(row[i * 4]));
+    const hasEdge = lum.some((v) => v < 0.05 || v > 0.95);
+    await gpu.device.queue.onSubmittedWorkDone();
+    results.push({ name: 'mieren rond de selectie', ok: errors.length === 0 && hasEdge, detail: `${lum.map((v) => v.toFixed(2)).join(' ')} ${errors.join('; ')}` });
   }
   return results;
 }

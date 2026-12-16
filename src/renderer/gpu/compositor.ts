@@ -1,7 +1,9 @@
 // Compositie: alle lagen per tegel samenvoegen op de videokaart, met een cache per
 // detailniveau, en het resultaat tonen met zoom, verschuiving, rotatie en kleuromzetting.
-import { ACC_FORMAT, COLOR_FORMAT, Gpu, TILE, UniformRing } from './gpu';
+import { ACC_FORMAT, COLOR_FORMAT, MASK_FORMAT, Gpu, TILE, UniformRing } from './gpu';
 import type { TileStore } from './tiles';
+import { MaskOps } from './maskops';
+import type { Selection } from '../../core/document';
 import { BLEND_BY_ID } from '../../core/blend';
 import { TILE as DOC_TILE, type DocState, type GroupLayer, type Layer, type Mask, type PixelLayer, tileKey, tilesX, tilesY, parseKey } from '../../core/document';
 import { linearMatrix, SPACES, trcCode } from '../../core/color';
@@ -395,7 +397,9 @@ export class Compositor {
    * Tekent het document in een canvas. Geeft true terug als alles klaar is,
    * false als er nog tegels laden (dan later opnieuw tekenen).
    */
-  render(target: GPUTexture, state: DocState, p: Program, t: DisplayTarget, cacheTag: string): boolean {
+  private antsScratch: GPUTexture | null = null;
+
+  render(target: GPUTexture, state: DocState, p: Program, t: DisplayTarget, cacheTag: string, ants?: { selection: Selection; phase: number }): boolean {
     const outFormat = target.format;
     const { view, width, height, dpr } = t;
     const lod = lodForZoom(view.zoom * dpr);
@@ -475,6 +479,29 @@ export class Compositor {
       rp.draw(6);
     }
     rp.end();
+    if (ants) {
+      if (!this.antsScratch || this.antsScratch.width !== target.width || this.antsScratch.height !== target.height) {
+        this.antsScratch?.destroy();
+        this.antsScratch = this.gpu.tex(MASK_FORMAT, target.width, target.height);
+      }
+      const level = Math.min(lod, 9);
+      const tiles: { rect: number[]; tex: GPUTexture | null; solid: number; level: number }[] = [];
+      for (const k of keys) {
+        const r = ants.selection.tiles[k];
+        if (r === undefined) continue;
+        const [tx, ty] = parseKey(k);
+        const rect = [tx * DOC_TILE, ty * DOC_TILE, Math.min(DOC_TILE, state.width - tx * DOC_TILE), Math.min(DOC_TILE, state.height - ty * DOC_TILE)];
+        if (typeof r === 'string') {
+          const tex = this.tiles.get(r);
+          if (!tex) {
+            complete = false;
+            continue;
+          }
+          tiles.push({ rect, tex, solid: 0, level });
+        } else tiles.push({ rect, tex: null, solid: r.solid, level });
+      }
+      MaskOps.for(this.gpu).drawAnts(enc, target, this.antsScratch, [ax, bx, cxv, ay, by, cyv], tiles, ants.phase, 4 * dpr);
+    }
     this.submit(enc);
     this.trimCache(keep);
     return complete;
@@ -584,6 +611,7 @@ export class Compositor {
   }
 
   destroy() {
+    this.antsScratch?.destroy();
     this.clearCache();
     for (const list of this.pool.values()) for (const t of list) t.destroy();
     this.pool.clear();

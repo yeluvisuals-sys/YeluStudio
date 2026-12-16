@@ -11,6 +11,7 @@ import {
 } from '../../core/document';
 import { convertColor } from '../../core/color';
 import { fitView, type View } from '../../core/viewport';
+import { clearSelection, fillSelection, maskFromSelection, selectionToLayer } from './selectionOps';
 import type { OpenedImage, SpaceId, YeluApi } from '../../shared/api';
 
 declare global {
@@ -313,11 +314,11 @@ export class DocSession {
     const st = this.history.current;
     if (st.editMask && l.mask) {
       const value = mode === 'erase' ? 1 - (fgWorking[0] + fgWorking[1] + fgWorking[2]) / 3 : (fgWorking[0] + fgWorking[1] + fgWorking[2]) / 3;
-      this.stroke = new Stroke(this.gpu, this.tiles, { kind: 'mask', tiles: l.mask.tiles, fill: l.mask.fill, value }, settings, st.width, st.height);
+      this.stroke = new Stroke(this.gpu, this.tiles, { kind: 'mask', tiles: l.mask.tiles, fill: l.mask.fill, value, sel: st.selection?.tiles ?? null }, settings, st.width, st.height);
       this.strokeLabel = 'Masker schilderen';
     } else {
       const pl = l as PixelLayer;
-      this.stroke = new Stroke(this.gpu, this.tiles, { kind: 'pixel', tiles: pl.tiles, color: fgWorking, erase: mode === 'erase' }, settings, st.width, st.height);
+      this.stroke = new Stroke(this.gpu, this.tiles, { kind: 'pixel', tiles: pl.tiles, color: fgWorking, erase: mode === 'erase', sel: st.selection?.tiles ?? null }, settings, st.width, st.height);
       this.strokeLabel = mode === 'erase' ? 'Gum' : 'Penseel';
     }
     this.working = st;
@@ -391,9 +392,13 @@ export class DocSession {
     return { ...l, id: newId('g'), name: l.name + ' kopie', children: l.children.map((c) => ({ ...this.cloneLayer(c), name: c.name })) } as GroupLayer;
   }
 
-  duplicateLayer() {
+  async duplicateLayer() {
     const l = this.activeLayer;
     if (!l) return;
+    if (this.state.selection && l.kind === 'pixel') {
+      await selectionToLayer(this, false);
+      return;
+    }
     const c = this.cloneLayer(l);
     const { parentId, index } = this.activeContext();
     const st = this.state;
@@ -468,9 +473,10 @@ export class DocSession {
     this.setLayerProps(f.layer.id, { clipped: !f.layer.clipped }, f.layer.clipped ? 'Uitknipmasker opheffen' : 'Uitknipmasker maken');
   }
 
-  addMask(hideAll = false) {
+  async addMask(hideAll = false) {
     const l = this.activeLayer;
     if (!l || l.mask) return;
+    if (this.state.selection) return maskFromSelection(this, hideAll);
     const st = this.state;
     const next = updateLayer(st, l.id, { mask: { tiles: {}, fill: hideAll ? 0 : 1, enabled: true } });
     this.commit({ ...next, editMask: true }, hideAll ? 'Masker toevoegen (alles verbergen)' : 'Masker toevoegen');
@@ -498,10 +504,11 @@ export class DocSession {
     this.setLayerProps(l.id, { mask: { ...l.mask, tiles, fill: 1 - l.mask.fill } }, 'Masker omkeren');
   }
 
-  fill(color: [number, number, number], label: string) {
+  async fill(color: [number, number, number], label: string) {
     const l = this.activeLayer;
     if (!l) return;
     const st = this.state;
+    if (st.selection && (l.kind === 'pixel' || (st.editMask && l.mask))) return fillSelection(this, color, label);
     if (st.editMask && l.mask) {
       const v = (color[0] + color[1] + color[2]) / 3;
       this.setLayerProps(l.id, { mask: { ...l.mask, tiles: {}, fill: v } }, label);
@@ -511,9 +518,10 @@ export class DocSession {
     this.setLayerProps(l.id, { tiles: solidTiles(st, [color[0], color[1], color[2], 1]) }, label);
   }
 
-  clearLayer() {
+  async clearLayer() {
     const l = this.activeLayer;
     if (!l) return;
+    if (this.state.selection && (l.kind === 'pixel' || (this.state.editMask && l.mask))) return clearSelection(this);
     if (this.state.editMask && l.mask) {
       this.setLayerProps(l.id, { mask: { ...l.mask, tiles: {}, fill: 1 } }, 'Masker wissen');
       return;

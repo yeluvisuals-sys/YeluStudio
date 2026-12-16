@@ -57,6 +57,15 @@ export interface DocState {
   /** schilderen gaat naar het masker in plaats van de pixels */
   editMask: boolean;
   guides: Guides;
+  /** de actieve selectie (null of ontbrekend = niets geselecteerd, dus alles bewerkbaar) */
+  selection?: Selection | null;
+  /** de laatst opgeheven selectie, voor "Opnieuw selecteren" */
+  lastSelection?: Selection | null;
+}
+
+export interface Selection {
+  /** buiten de tegels is de waarde 0 */
+  tiles: Record<string, MaskTileRef>;
 }
 
 let counter = 0;
@@ -235,6 +244,7 @@ export function tileIdsOfLayer(l: Layer, out: Set<string>) {
 export function tileIds(s: DocState): Set<string> {
   const out = new Set<string>();
   for (const l of s.layers) tileIdsOfLayer(l, out);
+  for (const sel of [s.selection, s.lastSelection]) if (sel) for (const t of Object.values(sel.tiles)) if (typeof t === 'string') out.add(t);
   return out;
 }
 

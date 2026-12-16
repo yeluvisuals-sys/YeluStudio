@@ -4,7 +4,7 @@ import { DockviewReact, themeDark, type DockviewReadyEvent, type IDockviewPanelP
 import { useUi, setUi, ui, toast, activeDoc } from './app/store';
 import { run, openFiles, quitApp, saveDoc, exportDoc, closeDoc } from './app/actions';
 import { chordIndex, eventToChord, effectiveKeymap } from '../core/keymap';
-import { screenToDoc } from '../core/viewport';
+import { screenToDoc, docToScreen } from '../core/viewport';
 import { Gpu } from './gpu/gpu';
 import { compile } from './gpu/compositor';
 import { runBench } from './bench';
@@ -235,5 +235,11 @@ export function App() {
     const d = activeDoc();
     const el = document.querySelector('.canvas-host') as HTMLElement;
     return d && el ? screenToDoc(d.view, el.clientWidth, el.clientHeight, fx * el.clientWidth, fy * el.clientHeight) : null;
+  },
+  /** canvaspunt (CSS-pixels) van een documentcoördinaat */
+  toScreen(x: number, y: number) {
+    const d = activeDoc();
+    const el = document.querySelector('.canvas-host') as HTMLElement;
+    return d && el ? docToScreen(d.view, el.clientWidth, el.clientHeight, x, y) : null;
   },
 };

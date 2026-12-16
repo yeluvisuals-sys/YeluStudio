@@ -2,6 +2,38 @@
 import { useUi, setUi, activeDoc } from '../app/store';
 import { run } from '../app/actions';
 import type { BrushSettings } from '../gpu/brush';
+import { SELECT_MODES } from '../../core/selection';
+import { SELECTION_TOOLS, TOOL_BY_ID } from '../app/tools';
+
+const MODE_ICON: Record<string, string> = { replace: '▭', add: '+', subtract: '−', intersect: '∩' };
+
+function SelectOptions() {
+  const tool = useUi((s) => s.tool);
+  const sel = useUi((s) => s.select);
+  const hint: Record<string, string> = {
+    marquee: 'Sleep een rechthoek. Shift tijdens het slepen: vierkant. Alt: vanuit het midden.',
+    ellipse: 'Sleep een ovaal. Shift tijdens het slepen: cirkel. Alt: vanuit het midden.',
+    lasso: 'Teken vrij rond het onderwerp; loslaten sluit de selectie.',
+    polylasso: 'Klik punt per punt. Dubbelklik of klik op het eerste punt om te sluiten. Backspace: laatste punt weg, Esc: stoppen.',
+  };
+  return (
+    <div className="options-bar">
+      <span className="opt-title">{TOOL_BY_ID[tool].nl}</span>
+      <div className="seg" role="group" aria-label="Selectiemodus">
+        {SELECT_MODES.map((m) => (
+          <button key={m.id} className={sel.mode === m.id ? 'active' : ''} title={`${m.nl} (${m.en})`} onClick={() => setUi({ select: { ...sel, mode: m.id } })}>
+            {MODE_ICON[m.id]}
+          </button>
+        ))}
+      </div>
+      <label className="opt" title="Vloeiende randen (Anti-alias)">
+        <input type="checkbox" checked={sel.antiAlias} onChange={(e) => setUi({ select: { ...sel, antiAlias: e.target.checked } })} />
+        <span>Vloeiende randen</span>
+      </label>
+      <span className="opt-note">{hint[tool]}</span>
+    </div>
+  );
+}
 
 function Num({ label, en, value, min, max, unit, onChange }: { label: string; en: string; value: number; min: number; max: number; unit: string; onChange: (v: number) => void }) {
   return (
@@ -50,6 +82,7 @@ export function OptionsBar() {
       </div>
     );
   }
+  if (SELECTION_TOOLS.includes(tool)) return <SelectOptions />;
   if (tool === 'zoom' || tool === 'hand' || tool === 'rotate') {
     return (
       <div className="options-bar">

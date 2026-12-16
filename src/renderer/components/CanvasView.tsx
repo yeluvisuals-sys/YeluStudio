@@ -5,12 +5,20 @@ import { fgWorking } from '../app/actions';
 import type { DocSession } from '../doc/session';
 import { docToScreen, screenToDoc, zoomAt, clampZoom } from '../../core/viewport';
 import { convertColor, rgbToHex } from '../../core/color';
+import { ellipsePoly, rectPoly, type Pt, type SelectMode } from '../../core/selection';
+import { selectShape, deselect } from '../doc/selectionOps';
+import { SELECTION_TOOLS } from '../app/tools';
+import { runTask } from '../app/store';
 
 const RULER = 20;
 const TEST_READBACK = new URLSearchParams(location.search).has('readback');
 
 interface Drag {
-  kind: 'pan' | 'rotate' | 'zoom' | 'paint' | 'guide';
+  kind: 'pan' | 'rotate' | 'zoom' | 'paint' | 'guide' | 'marquee' | 'lasso';
+  mode?: SelectMode;
+  docStart?: Pt;
+  points?: Pt[];
+  moved?: boolean;
   startX: number;
   startY: number;
   view: DocSession['view'];
@@ -22,7 +30,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const gpuCanvas = useRef<HTMLCanvasElement>(null);
   const overlay = useRef<HTMLCanvasElement>(null);
-  const state = useRef({ needs: true, raf: 0, ctx: null as GPUCanvasContext | null, offscreen: null as GPUTexture | null, size: [1, 1] as [number, number], dpr: 1, mouse: null as [number, number] | null, space: false, drag: null as Drag | null, lastPaint: null as [number, number] | null, guideHover: null as { axis: 'h' | 'v'; index: number } | null });
+  const state = useRef({ needs: true, raf: 0, ctx: null as GPUCanvasContext | null, offscreen: null as GPUTexture | null, size: [1, 1] as [number, number], dpr: 1, mouse: null as [number, number] | null, space: false, drag: null as Drag | null, lastPaint: null as [number, number] | null, guideHover: null as { axis: 'h' | 'v'; index: number } | null, poly: null as { points: Pt[]; mode: SelectMode } | null, antsPhase: 0, modifiers: { shift: false, alt: false } });
   const gpu = useUi((s) => s.gpu)!;
   const rev = useUi((s) => s.rev);
   const tool = useUi((s) => s.tool);
@@ -54,7 +62,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
           st.offscreen?.destroy();
           st.offscreen = gpu.device.createTexture({ size: [Math.round(w * st.dpr), Math.round(h * st.dpr)], format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
         }
-        complete = doc.compositor.render(st.offscreen, doc.state, doc.program, { view: doc.view, width: w, height: h, dpr: st.dpr }, 'view');
+        complete = doc.compositor.render(st.offscreen, doc.state, doc.program, { view: doc.view, width: w, height: h, dpr: st.dpr }, 'view', ants());
         const tex = st.offscreen;
         gpu.readTexture(tex, 4).then((buf) => {
           const c = gpuCanvas.current;
@@ -66,13 +74,49 @@ export function CanvasView({ doc }: { doc: DocSession }) {
           w.__yeluSettled = complete && !state.current.needs && !state.current.raf;
         });
       } else if (st.ctx) {
-        complete = doc.compositor.render(st.ctx.getCurrentTexture(), doc.state, doc.program, { view: doc.view, width: w, height: h, dpr: st.dpr }, 'view');
+        complete = doc.compositor.render(st.ctx.getCurrentTexture(), doc.state, doc.program, { view: doc.view, width: w, height: h, dpr: st.dpr }, 'view', ants());
       }
     } catch (e) {
       console.error(e);
     }
     drawOverlay();
     if (!complete) setTimeout(request, 30);
+  };
+
+  const ants = () => {
+    const sel = doc.state.selection;
+    return sel ? { selection: sel, phase: state.current.antsPhase } : undefined;
+  };
+
+  /** Selectievorm die nu getekend wordt (documentcoördinaten), of null. */
+  const pendingShape = (): Pt[] | null => {
+    const st = state.current;
+    const d = st.drag;
+    if (d?.kind === 'marquee' && d.docStart && st.mouse && d.moved) return marqueePoly(d.docStart, toDoc(st.mouse), ui().tool === 'ellipse');
+    if (d?.kind === 'lasso' && d.points) return d.points;
+    if (st.poly) return st.mouse ? [...st.poly.points, toDoc(st.mouse)] : st.poly.points;
+    return null;
+  };
+
+  const marqueePoly = (a: Pt, b: Pt, ellipse: boolean): Pt[] => {
+    let [x0, y0] = a;
+    let [x1, y1] = b;
+    const { shift, alt } = state.current.modifiers;
+    if (shift) {
+      const s = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0));
+      x1 = x0 + Math.sign(x1 - x0 || 1) * s;
+      y1 = y0 + Math.sign(y1 - y0 || 1) * s;
+    }
+    if (alt) {
+      x0 = a[0] - (x1 - a[0]);
+      y0 = a[1] - (y1 - a[1]);
+    }
+    if (!ellipse) {
+      // een rechthoekig kader valt op hele pixels
+      [x0, y0, x1, y1] = [Math.round(x0), Math.round(y0), Math.round(x1), Math.round(y1)];
+      return rectPoly(x0, y0, x1, y1);
+    }
+    return ellipsePoly(x0, y0, x1, y1);
   };
 
   const drawOverlay = () => {
@@ -126,6 +170,28 @@ export function CanvasView({ doc }: { doc: DocSession }) {
         g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
       }
       g.setLineDash([]);
+    }
+    // selectievorm in wording
+    const shape = pendingShape();
+    if (shape && shape.length > 1) {
+      const pts = shape.map(([x, y]) => docToScreen(v, w, h, x, y));
+      const open = !!st.poly || st.drag?.kind === 'lasso';
+      g.lineWidth = 1;
+      for (const [col, off] of [['#000', 0], ['#fff', 4]] as const) {
+        g.strokeStyle = col;
+        g.setLineDash([4, 4]);
+        g.lineDashOffset = off;
+        g.beginPath();
+        pts.forEach(([x, y], i) => (i ? g.lineTo(x + 0.5, y + 0.5) : g.moveTo(x + 0.5, y + 0.5)));
+        if (!open) g.closePath();
+        g.stroke();
+      }
+      g.setLineDash([]);
+      if (st.poly) {
+        const [fx, fy] = docToScreen(v, w, h, st.poly.points[0][0], st.poly.points[0][1]);
+        g.strokeStyle = '#fff';
+        g.strokeRect(fx - 3.5, fy - 3.5, 7, 7);
+      }
     }
     // penseelcursor
     const t = ui().tool;
@@ -315,6 +381,27 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       sampleColor(p);
       return;
     }
+    if (SELECTION_TOOLS.includes(t)) {
+      const base = ui().select.mode;
+      const mode: SelectMode = e.shiftKey && e.altKey ? 'intersect' : e.shiftKey ? 'add' : e.altKey ? 'subtract' : base;
+      const dp = toDoc(p);
+      st.modifiers = { shift: false, alt: false };
+      if (t === 'polylasso') {
+        if (!st.poly) st.poly = { points: [dp], mode };
+        else {
+          const first = st.poly.points[0];
+          const fs = docToScreen(doc.view, st.size[0], st.size[1], first[0], first[1]);
+          if (e.detail >= 2 || (st.poly.points.length >= 3 && Math.hypot(fs[0] - p[0], fs[1] - p[1]) < 7)) finishPoly();
+          else st.poly.points.push(dp);
+        }
+        request();
+        return;
+      }
+      st.drag = { kind: t === 'lasso' ? 'lasso' : 'marquee', startX: p[0], startY: p[1], view: doc.view, mode, docStart: dp, points: [dp], moved: false, guide: undefined };
+      (st.drag as any).startShift = e.shiftKey;
+      (st.drag as any).startAlt = e.altKey;
+      return;
+    }
     if (t === 'brush' || t === 'eraser') {
       const why = doc.canPaint();
       if (why) {
@@ -361,6 +448,19 @@ export function CanvasView({ doc }: { doc: DocSession }) {
         for (const q of pts) await doc.strokeTo(q[0], q[1]);
       })();
       st.lastPaint = pts[pts.length - 1];
+    } else if (d?.kind === 'marquee') {
+      if (Math.hypot(p[0] - d.startX, p[1] - d.startY) > 2) d.moved = true;
+      st.modifiers = { shift: e.shiftKey && !(d as any).startShift, alt: e.altKey && !(d as any).startAlt };
+      request();
+    } else if (d?.kind === 'lasso') {
+      const events = (e.nativeEvent as PointerEvent).getCoalescedEvents?.() ?? [e.nativeEvent];
+      for (const ev of events) {
+        const q = toDoc(local(ev));
+        const last = d.points![d.points!.length - 1];
+        if (Math.hypot(q[0] - last[0], q[1] - last[1]) * doc.view.zoom >= 1) d.points!.push(q);
+      }
+      if (Math.hypot(p[0] - d.startX, p[1] - d.startY) > 2) d.moved = true;
+      request();
     } else if (d?.kind === 'guide') {
       request();
     } else {
@@ -379,6 +479,18 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     const p = local(e);
     if (!d) return;
     if (d.kind === 'paint') doc.endStroke();
+    else if (d.kind === 'marquee') {
+      if (!d.moved) {
+        if (d.mode === 'replace') deselect(doc);
+      } else {
+        const ell = ui().tool === 'ellipse';
+        const poly = marqueePoly(d.docStart!, toDoc(p), ell);
+        runTask('Selecteren', () => selectShape(doc, [poly], d.mode!, ell ? 'Ovale selectie' : 'Rechthoekige selectie', ui().select.antiAlias), false);
+      }
+    } else if (d.kind === 'lasso') {
+      if (d.moved && d.points!.length >= 3) runTask('Selecteren', () => selectShape(doc, [d.points!], d.mode!, 'Lassoselectie', ui().select.antiAlias), false);
+      else if (d.mode === 'replace') deselect(doc);
+    }
     else if (d.kind === 'zoom' && Math.abs(p[0] - d.startX) <= 3) {
       const [w, h] = st.size;
       const factor = e.altKey ? 1 / 2 : 2;
@@ -417,6 +529,49 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       doc.setView({ ...v, cx: v.cx + (dx * c - dy * s) / v.zoom, cy: v.cy + (dx * s + dy * c) / v.zoom });
     }
   };
+
+  const finishPoly = () => {
+    const st = state.current;
+    const poly = st.poly;
+    st.poly = null;
+    if (poly && poly.points.length >= 3) runTask('Selecteren', () => selectShape(doc, [poly.points], poly.mode, 'Veelhoekselectie', ui().select.antiAlias), false);
+    request();
+  };
+
+  // veelhoeklasso: toetsen tijdens het klikken
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const st = state.current;
+      if (!st.poly || isTyping(e)) return;
+      if (e.key === 'Escape') st.poly = null;
+      else if (e.key === 'Backspace' || e.key === 'Delete') {
+        st.poly.points.pop();
+        if (!st.poly.points.length) st.poly = null;
+      } else if (e.key === 'Enter') finishPoly();
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+      request();
+    };
+    window.addEventListener('keydown', key, true);
+    return () => window.removeEventListener('keydown', key, true);
+  }, [doc]);
+
+  // ander gereedschap gekozen: halve veelhoek vergeten
+  useEffect(() => {
+    if (tool !== 'polylasso') state.current.poly = null;
+  }, [tool]);
+
+  // marcherende mieren
+  const hasSelection = !!doc.state.selection;
+  useEffect(() => {
+    if (!hasSelection || TEST_READBACK) return;
+    const id = window.setInterval(() => {
+      state.current.antsPhase = (state.current.antsPhase + 0.125) % 1;
+      request();
+    }, 140);
+    return () => clearInterval(id);
+  }, [hasSelection, doc]);
 
   // spatiebalk = tijdelijk de hand
   useEffect(() => {

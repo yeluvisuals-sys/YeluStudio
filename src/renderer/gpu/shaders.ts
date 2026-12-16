@@ -253,15 +253,18 @@ struct O { @builtin(position) pos: vec4f, @location(0) local: vec2f, @location(1
 
 // Streekbuffer toepassen op een tegel: verven, gummen of maskerwaarde zetten.
 export const APPLY_WGSL = /* wgsl */ `
-struct A { color: vec4f, mode: u32, hasOrig: u32, opacity: f32, _p: f32, solid: vec4f };
+struct A { color: vec4f, mode: u32, hasOrig: u32, opacity: f32, hasSel: u32, solid: vec4f, selSolid: f32, _a: f32, _b: f32, _c: f32 };
 @group(0) @binding(0) var<uniform> a: A;
 @group(0) @binding(1) var orig: texture_2d<f32>;
 @group(0) @binding(2) var stroke: texture_2d<f32>;
+@group(0) @binding(3) var sel: texture_2d<f32>;
 @fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let p = vec2i(pos.xy);
   var o = a.solid;
   if (a.hasOrig == 1u) { o = textureLoad(orig, p, 0); }
-  let k = clamp(textureLoad(stroke, p, 0).r, 0.0, 1.0) * a.opacity;
+  var sv = a.selSolid;
+  if (a.hasSel == 1u) { sv = textureLoad(sel, p, 0).r; }
+  let k = clamp(textureLoad(stroke, p, 0).r, 0.0, 1.0) * a.opacity * clamp(sv, 0.0, 1.0);
   if (a.mode == 0u) { // verven
     let ao = k + o.a * (1.0 - k);
     if (ao <= 0.0) { return vec4f(0.0); }

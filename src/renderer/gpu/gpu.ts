@@ -57,7 +57,7 @@ export class Gpu {
       composite: layout(B(0), T(1), T(2), T(3), T(4)),
       copy: layout(T(0)),
       mip: layout(T(0), B(1)),
-      apply: layout(B(0), T(1), T(2)),
+      apply: layout(B(0), T(1), T(2), T(3)),
     };
     const frag = (code: string, format: GPUTextureFormat, kind: keyof typeof layouts) =>
       d.createRenderPipeline({

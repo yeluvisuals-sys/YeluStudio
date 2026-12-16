@@ -5,8 +5,14 @@ import type { DocSession } from '../doc/session';
 import { DEFAULT_PREFS, type Prefs, type RecoverableSession } from '../../shared/api';
 import { effectiveKeymap, type Keymap } from '../../core/keymap';
 import type { BrushSettings } from '../gpu/brush';
+import type { SelectMode } from '../../core/selection';
 
-export type ToolId = 'brush' | 'eraser' | 'eyedropper' | 'hand' | 'zoom' | 'rotate';
+export type ToolId = 'marquee' | 'ellipse' | 'lasso' | 'polylasso' | 'brush' | 'eraser' | 'eyedropper' | 'hand' | 'zoom' | 'rotate';
+
+export interface SelectSettings {
+  mode: SelectMode;
+  antiAlias: boolean;
+}
 
 export interface Toast {
   id: number;
@@ -39,6 +45,9 @@ interface UiState {
   tool: ToolId;
   brush: BrushSettings;
   eraser: BrushSettings;
+  select: SelectSettings;
+  /** per gereedschapsgroep het laatst gekozen gereedschap */
+  toolInGroup: Record<string, ToolId>;
   fg: string; // sRGB hex
   bg: string;
   showRulers: boolean;
@@ -63,6 +72,8 @@ export const useUi = create<UiState>(() => ({
   tool: 'brush',
   brush: { size: 60, hardness: 0.8, opacity: 1, flow: 1, spacing: 0.1 },
   eraser: { size: 80, hardness: 0.8, opacity: 1, flow: 1, spacing: 0.1 },
+  select: { mode: 'replace', antiAlias: true },
+  toolInGroup: {},
   fg: '#000000',
   bg: '#ffffff',
   showRulers: true,

@@ -1,0 +1,69 @@
+// Gereedschappen en hun groepen in de gereedschapsbalk. Een groep toont het laatst gekozen
+// gereedschap; rechtsklik (of lang indrukken) toont de andere. De sneltoets van een groep kiest
+// de groep; nogmaals drukken wisselt naar het volgende gereedschap in de groep.
+import { setUi, ui, type ToolId } from './store';
+import type { Icon } from '../components/icons';
+
+export interface ToolDef {
+  id: ToolId;
+  nl: string;
+  en: string;
+  icon: keyof typeof Icon;
+}
+
+export interface ToolGroup {
+  id: string;
+  action: string;
+  tools: ToolDef[];
+}
+
+export const TOOL_GROUPS: ToolGroup[] = [
+  {
+    id: 'marquee',
+    action: 'tool.marquee',
+    tools: [
+      { id: 'marquee', nl: 'Rechthoekig selectiekader', en: 'Rectangular Marquee Tool', icon: 'marquee' },
+      { id: 'ellipse', nl: 'Ovaal selectiekader', en: 'Elliptical Marquee Tool', icon: 'ellipse' },
+    ],
+  },
+  {
+    id: 'lasso',
+    action: 'tool.lasso',
+    tools: [
+      { id: 'lasso', nl: 'Lasso', en: 'Lasso Tool', icon: 'lasso' },
+      { id: 'polylasso', nl: 'Veelhoeklasso', en: 'Polygonal Lasso Tool', icon: 'polylasso' },
+    ],
+  },
+  { id: 'brush', action: 'tool.brush', tools: [{ id: 'brush', nl: 'Penseel', en: 'Brush Tool', icon: 'brush' }] },
+  { id: 'eraser', action: 'tool.eraser', tools: [{ id: 'eraser', nl: 'Gum', en: 'Eraser Tool', icon: 'eraser' }] },
+  { id: 'eyedropper', action: 'tool.eyedropper', tools: [{ id: 'eyedropper', nl: 'Pipet', en: 'Eyedropper Tool', icon: 'eyedropper' }] },
+  { id: 'hand', action: 'tool.hand', tools: [{ id: 'hand', nl: 'Hand', en: 'Hand Tool', icon: 'hand' }] },
+  { id: 'zoom', action: 'tool.zoom', tools: [{ id: 'zoom', nl: 'Zoomen', en: 'Zoom Tool', icon: 'zoom' }] },
+  { id: 'rotate', action: 'tool.rotate', tools: [{ id: 'rotate', nl: 'Weergave roteren', en: 'Rotate View Tool', icon: 'rotate' }] },
+];
+
+export const TOOL_BY_ID = Object.fromEntries(TOOL_GROUPS.flatMap((g) => g.tools.map((t) => [t.id, t]))) as Record<ToolId, ToolDef>;
+export const GROUP_OF = Object.fromEntries(TOOL_GROUPS.flatMap((g) => g.tools.map((t) => [t.id, g]))) as Record<ToolId, ToolGroup>;
+
+export const SELECTION_TOOLS: ToolId[] = ['marquee', 'ellipse', 'lasso', 'polylasso'];
+
+/** Het gereedschap dat een groep nu toont. */
+export function currentOf(g: ToolGroup): ToolDef {
+  const id = ui().toolInGroup[g.id];
+  return g.tools.find((t) => t.id === id) ?? g.tools[0];
+}
+
+export function chooseTool(id: ToolId) {
+  const g = GROUP_OF[id];
+  setUi({ tool: id, toolInGroup: { ...ui().toolInGroup, [g.id]: id } });
+}
+
+/** Sneltoets van een groep: eerst de groep kiezen, daarna door de groep wisselen. */
+export function groupKey(groupId: string) {
+  const g = TOOL_GROUPS.find((x) => x.id === groupId)!;
+  const cur = currentOf(g);
+  if (GROUP_OF[ui().tool]?.id === g.id && g.tools.length > 1) {
+    const i = g.tools.findIndex((t) => t.id === ui().tool);
+    chooseTool(g.tools[(i + 1) % g.tools.length].id);
+  } else chooseTool(cur.id);
+}

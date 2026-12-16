@@ -1,17 +1,10 @@
 // Gereedschapsbalk links: gereedschappen en voor-/achtergrondkleur.
-import { useUi, setUi, type ToolId } from '../app/store';
+import { useState, useEffect } from 'react';
+import { useUi, setUi } from '../app/store';
+import { TOOL_GROUPS, currentOf, chooseTool, type ToolGroup } from '../app/tools';
 import { run } from '../app/actions';
 import { Icon } from './icons';
 import { ACTION_BY_ID } from '../../core/keymap';
-
-const TOOLS: { id: ToolId; icon: keyof typeof Icon; action: string }[] = [
-  { id: 'brush', icon: 'brush', action: 'tool.brush' },
-  { id: 'eraser', icon: 'eraser', action: 'tool.eraser' },
-  { id: 'eyedropper', icon: 'eyedropper', action: 'tool.eyedropper' },
-  { id: 'hand', icon: 'hand', action: 'tool.hand' },
-  { id: 'zoom', icon: 'zoom', action: 'tool.zoom' },
-  { id: 'rotate', icon: 'rotate', action: 'tool.rotate' },
-];
 
 export function tip(actionId: string, keymap: Record<string, string[]>): string {
   const a = ACTION_BY_ID[actionId];
@@ -19,21 +12,76 @@ export function tip(actionId: string, keymap: Record<string, string[]>): string 
   return a ? `${a.nl} (${a.en})${k ? ` — ${k}` : ''}` : actionId;
 }
 
-export function Toolbar() {
+function ToolButton({ group, keymap }: { group: ToolGroup; keymap: Record<string, string[]> }) {
   const tool = useUi((s) => s.tool);
+  useUi((s) => s.toolInGroup);
+  const [open, setOpen] = useState(false);
+  const cur = currentOf(group);
+  const active = group.tools.some((t) => t.id === tool);
+  const I = Icon[cur.icon];
+  const key = keymap[group.action]?.[0];
+  useEffect(() => {
+    if (!open) return;
+    const close = () => setOpen(false);
+    window.addEventListener('mousedown', close);
+    return () => window.removeEventListener('mousedown', close);
+  }, [open]);
+  let timer = 0;
+  return (
+    <div className="tool-group">
+      <button
+        className={`tool-btn ${active ? 'active' : ''}`}
+        title={`${cur.nl} (${cur.en})${key ? ` — ${key}` : ''}${group.tools.length > 1 ? '\nRechtsklik of lang indrukken voor meer' : ''}`}
+        aria-pressed={active}
+        onClick={() => chooseTool(cur.id)}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          if (group.tools.length > 1) setOpen(true);
+        }}
+        onMouseDown={() => {
+          if (group.tools.length > 1) timer = window.setTimeout(() => setOpen(true), 450);
+        }}
+        onMouseUp={() => clearTimeout(timer)}
+        onMouseLeave={() => clearTimeout(timer)}
+      >
+        <I />
+        {group.tools.length > 1 && <span className="tool-more" />}
+      </button>
+      {open && (
+        <div className="tool-flyout" onMouseDown={(e) => e.stopPropagation()}>
+          {group.tools.map((t) => {
+            const TI = Icon[t.icon];
+            return (
+              <button
+                key={t.id}
+                className={t.id === tool ? 'active' : ''}
+                title={t.en}
+                onClick={() => {
+                  chooseTool(t.id);
+                  setOpen(false);
+                }}
+              >
+                <TI size={18} />
+                <span>{t.nl}</span>
+                {key && <kbd>{key}</kbd>}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function Toolbar() {
   const fg = useUi((s) => s.fg);
   const bg = useUi((s) => s.bg);
   const keymap = useUi((s) => s.keymap);
   return (
     <div className="toolbar" role="toolbar" aria-label="Gereedschap">
-      {TOOLS.map((t) => {
-        const I = Icon[t.icon];
-        return (
-          <button key={t.id} className={`tool-btn ${tool === t.id ? 'active' : ''}`} title={tip(t.action, keymap)} aria-pressed={tool === t.id} onClick={() => setUi({ tool: t.id })}>
-            <I />
-          </button>
-        );
-      })}
+      {TOOL_GROUPS.map((g) => (
+        <ToolButton key={g.id} group={g} keymap={keymap} />
+      ))}
       <div className="toolbar-sep" />
       <div className="swatches">
         <label className="swatch fg" style={{ background: fg }} title="Voorgrondkleur (Foreground Color) — klik om te kiezen">

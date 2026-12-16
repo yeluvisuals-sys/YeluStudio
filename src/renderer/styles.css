@@ -146,7 +146,11 @@ kbd {
 .canvas-host.tool-eraser {
   cursor: none;
 }
-.canvas-host.tool-eyedropper {
+.canvas-host.tool-eyedropper,
+.canvas-host.tool-marquee,
+.canvas-host.tool-ellipse,
+.canvas-host.tool-lasso,
+.canvas-host.tool-polylasso {
   cursor: crosshair;
 }
 .canvas-host.tool-hand {
@@ -929,3 +933,28 @@ kbd {
 
 .about-head { display: flex; align-items: center; gap: 14px; margin-bottom: 6px; }
 .about-head p { margin: 0; }
+
+.tool-group { position: relative; }
+.tool-btn .tool-more {
+  position: absolute; right: 3px; bottom: 3px; width: 0; height: 0;
+  border-left: 4px solid transparent; border-bottom: 4px solid var(--text-dim);
+}
+.tool-btn { position: relative; }
+.tool-flyout {
+  position: absolute; left: calc(100% + 4px); top: 0; z-index: 50;
+  background: var(--bg-2); border: 1px solid var(--line); border-radius: 6px;
+  padding: 4px; min-width: 230px; box-shadow: 0 6px 18px rgba(0,0,0,.45);
+}
+.tool-flyout button {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 8px;
+  background: none; border: 0; color: var(--text); text-align: left; border-radius: 4px;
+}
+.tool-flyout button:hover { background: rgba(255,255,255,.07); }
+.tool-flyout button.active { background: var(--accent-bg); }
+.tool-flyout kbd { margin-left: auto; color: var(--text-dim); font: 11px system-ui; }
+
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.seg button { border: 0; border-radius: 0; min-width: 28px; padding: 3px 8px; background: var(--bg-3); color: var(--text); font-size: 14px; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button.active { background: var(--accent-bg); color: #fff; }
+.opt input[type='checkbox'] { margin-right: 6px; }
