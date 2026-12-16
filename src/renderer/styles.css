@@ -926,3 +926,6 @@ kbd {
   pointer-events: none;
   z-index: 140;
 }
+
+.about-head { display: flex; align-items: center; gap: 14px; margin-bottom: 6px; }
+.about-head p { margin: 0; }

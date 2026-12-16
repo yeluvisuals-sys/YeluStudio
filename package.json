@@ -1,7 +1,7 @@
 {
   "name": "yelustudio",
   "productName": "YeluStudio",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "YeluStudio - foto-editor voor auto- en vastgoedfotografie",
   "main": "out/main/main.js",
@@ -16,7 +16,7 @@
     "test:engine": "cargo test --release --manifest-path engine/Cargo.toml",
     "e2e": "node scripts/e2e.mjs",
     "test:gpu": "node scripts/build-gputest.mjs && electron tests/gpu/run.cjs",
-    "dist:win": "npm run build && electron-builder --win nsis --publish never"
+    "dist:win": "npm run build && electron-builder --win dir --publish never && node scripts/installer.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
@@ -58,29 +58,9 @@
     ],
     "win": {
       "target": [
-        "nsis"
+        "dir"
       ],
       "icon": "build/icon.ico"
-    },
-    "nsis": {
-      "oneClick": false,
-      "perMachine": false,
-      "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true,
-      "shortcutName": "YeluStudio",
-      "installerLanguages": [
-        "nl_NL"
-      ],
-      "language": "1043",
-      "artifactName": "YeluStudio-Setup-${version}.exe"
-    },
-    "fileAssociations": [
-      {
-        "ext": "yelu",
-        "name": "YeluStudio-project",
-        "description": "YeluStudio-project",
-        "icon": "build/icon.ico"
-      }
-    ]
+    }
   }
 }

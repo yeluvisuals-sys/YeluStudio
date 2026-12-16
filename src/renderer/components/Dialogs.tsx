@@ -5,7 +5,7 @@ import { addDoc, exportDoc, newDocument, spaceName } from '../app/actions';
 import { DocSession } from '../doc/session';
 import { ACTIONS, ACTION_BY_ID, conflicts, effectiveKeymap, eventToChord, prettyChord } from '../../core/keymap';
 import type { EncodeOptions, SpaceId } from '../../shared/api';
-import { Icon } from './icons';
+import { Icon, Logo } from './icons';
 
 const SPACES: SpaceId[] = ['srgb', 'adobergb', 'displayp3', 'prophoto'];
 const api = () => window.yelu;
@@ -437,7 +437,7 @@ function AboutDialog() {
   return (
     <Modal title="Over YeluStudio" en="About" onClose={close}>
       <div className="form about">
-        <p><b>YeluStudio</b> 0.1 · fase 1 (fundament)</p>
+        <div className="about-head"><Logo size={56} /><p><b>YeluStudio</b> 0.1 · fase 1 (fundament)</p></div>
         <p>Gebouwd met open-source onderdelen:</p>
         <ul>
           <li>Electron, React, zustand, dockview (MIT)</li>

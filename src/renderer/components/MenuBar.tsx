@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useUi } from '../app/store';
 import { run, openFiles } from '../app/actions';
 import { ACTION_BY_ID, prettyChord } from '../../core/keymap';
-import { Icon } from './icons';
+import { Icon, Logo } from './icons';
 
 type Item = { id: string; nl?: string; en?: string; check?: () => boolean } | 'sep' | { recent: true };
 
@@ -87,7 +87,7 @@ export function MenuBar() {
   return (
     <div className="menubar" ref={ref}>
       <span className="app-logo" title="YeluStudio">
-        <Icon.logo size={18} />
+        <Logo size={20} />
       </span>
       {MENUS.map((m, i) => (
         <div key={m.nl} className={`menu ${open === i ? 'open' : ''}`}>

@@ -20,7 +20,8 @@ Hoe er getest is: 17 rekentests, 6 tests van de beeldmotor, 35 tests op de video
 | 1 | ICC: sRGB, Adobe RGB, Display P3, ProPhoto RGB | klaar | Andere ingesloten profielen worden omgezet naar je standaardwerkruimte. Het scherm gebruikt het profiel dat in Windows bij je monitor hoort. |
 | 1 | Penseel en gum (basis) | deels | Grootte, hardheid, dekking, stroom; ook op maskers. Geen penseelvormen of drukgevoeligheid (je werkt met muis). |
 | 1 | Pipet | klaar | Neemt de kleur van alle zichtbare lagen samen, 1 pixel. |
-| 1 | Windows-installatiebestand | deels | Wordt automatisch gebouwd op GitHub. Niet digitaal ondertekend, dus Windows SmartScreen waarschuwt bij de eerste installatie. |
+| 1 | Windows-installatiebestand | deels | Inno Setup; installeert voor de hele computer in C:\Program Files\YeluStudio (vraagt beheerdersrechten). Wordt automatisch gebouwd op GitHub. Niet digitaal ondertekend, dus Windows SmartScreen waarschuwt bij de eerste installatie. |
+| 1 | Eigen logo | klaar | Lens-ring met Y; als programma-icoon, in de menubalk, het welkomscherm en het venster Over. |
 | 2 | Selecties (rechthoek, ellips, lasso, veelhoek, toverstaf, kleurbereik) | niet gestart | |
 | 2 | Selectie verfijnen | niet gestart | |
 | 2 | Verloop | niet gestart | |

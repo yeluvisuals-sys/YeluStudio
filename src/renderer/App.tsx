@@ -14,7 +14,7 @@ import { OptionsBar } from './components/OptionsBar';
 import { Toolbar } from './components/Toolbar';
 import { DocTabs, StatusBar } from './components/DocTabs';
 import { Dialogs } from './components/Dialogs';
-import { Icon } from './components/icons';
+import { Logo } from './components/icons';
 import { LayersPanel } from './panels/LayersPanel';
 import { PropertiesPanel } from './panels/PropertiesPanel';
 import { HistoryPanel } from './panels/HistoryPanel';
@@ -95,7 +95,7 @@ function Welcome() {
     );
   return (
     <div className="welcome">
-      <Icon.logo size={56} />
+      <Logo size={96} />
       <h1>YeluStudio</h1>
       <div className="btn-row">
         <button className="primary" onClick={() => run('file.open')} title="Open (Ctrl+O)">Foto openen…</button>

@@ -1,5 +1,5 @@
 // Eigen pictogrammen voor YeluStudio (eenvoudige lijntekeningen, 20x20).
-import type { JSX } from 'react';
+import { useId, type JSX } from 'react';
 
 const P = (d: JSX.Element) => (props: { size?: number }) => (
   <svg width={props.size ?? 20} height={props.size ?? 20} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -29,5 +29,22 @@ export const Icon = {
   chevronDown: P(<path d="M5 8l5 5 5-5" />),
   close: P(<path d="M5 5l10 10M15 5L5 15" />),
   warning: P(<><path d="M10 3l8 14H2z" /><path d="M10 8v4M10 14.5v.5" /></>),
-  logo: P(<><rect x="2.5" y="2.5" width="15" height="15" rx="3.5" /><path d="M6 6l4 4.5L14 6M10 10.5V15" /></>),
 };
+
+/** Het YeluStudio-logo in kleur (zelfde ontwerp als build/icon.svg). */
+export function Logo({ size = 56 }: { size?: number }) {
+  const id = useId().replace(/:/g, '');
+  return (
+    <svg width={size} height={size} viewBox="0 0 256 256" aria-label="YeluStudio" role="img">
+      <defs>
+        <linearGradient id={`${id}b`} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#2c3440" /><stop offset="1" stopColor="#14171c" /></linearGradient>
+        <linearGradient id={`${id}r`} x1="0.15" y1="0" x2="0.85" y2="1"><stop offset="0" stopColor="#dbe6f5" /><stop offset="1" stopColor="#5f7fac" /></linearGradient>
+        <linearGradient id={`${id}y`} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#eef3fa" /><stop offset="1" stopColor="#8aa4c8" /></linearGradient>
+      </defs>
+      <rect x="8" y="8" width="240" height="240" rx="56" fill={`url(#${id}b)`} />
+      <rect x="8.5" y="8.5" width="239" height="239" rx="55.5" fill="none" stroke="#fff" strokeOpacity="0.08" />
+      <circle cx="128" cy="128" r="80" fill="none" stroke={`url(#${id}r)`} strokeWidth="15" />
+      <path d="M89 86 L128 128 L167 86 M128 128 V178" fill="none" stroke={`url(#${id}y)`} strokeWidth="22" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
