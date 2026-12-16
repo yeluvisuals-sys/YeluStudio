@@ -7,6 +7,7 @@
 mod codecs;
 mod color;
 mod ops;
+mod raw;
 
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
@@ -127,6 +128,20 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             let fallback = color::Space::parse(cmd["fallback"].as_str().unwrap_or("srgb"))?;
             let d = codecs::decode(Path::new(path), target, fallback)?;
             Ok((json!({"ok": true, "info": d.info}), pixels_to_f16(&d.pixels)))
+        }
+        "raw_open" => {
+            let path = cmd["path"].as_str().ok_or_else(|| anyhow!("pad ontbreekt"))?;
+            let base = raw::load(Path::new(path))?;
+            Ok((json!({"ok": true, "info": base.info}), vec![]))
+        }
+        "raw_render" => {
+            let path = cmd["path"].as_str().ok_or_else(|| anyhow!("pad ontbreekt"))?;
+            let space = color::Space::parse(cmd["space"].as_str().unwrap_or("srgb"))?;
+            let settings: raw::Settings = serde_json::from_value(cmd["settings"].clone()).unwrap_or_default();
+            let max_long = cmd["maxLong"].as_u64().map(|v| v.max(64) as usize);
+            let base = raw::load(Path::new(path))?;
+            let (w, h, px) = raw::render(&base, &settings, space, max_long, &|| false)?;
+            Ok((json!({"ok": true, "w": w, "h": h}), pixels_to_f16(&px)))
         }
         "encode" => {
             let opts: codecs::EncodeOptions = serde_json::from_value(cmd["options"].clone())?;

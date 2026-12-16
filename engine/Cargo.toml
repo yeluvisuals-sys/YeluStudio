@@ -15,6 +15,11 @@ serde_json = "1.0.157"
 tiff = "0.11"
 webp = "0.3.1"
 
+# RAW-ontwikkeling: storytold/craft-libs (MIT OR Apache-2.0), vastgezet op één revisie.
+craft-raw = { git = "https://github.com/storytold/craft-libs", rev = "a7dccb62a08887643d84b1e85b37834d6ffc2de0" }
+craft-develop = { git = "https://github.com/storytold/craft-libs", rev = "a7dccb62a08887643d84b1e85b37834d6ffc2de0" }
+craft-color-transform = { git = "https://github.com/storytold/craft-libs", rev = "a7dccb62a08887643d84b1e85b37834d6ffc2de0" }
+
 [profile.release]
 lto = "thin"
 codegen-units = 4
