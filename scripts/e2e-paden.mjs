@@ -2,6 +2,7 @@
 // Gebruik: xvfb-run -a -s "-screen 0 1600x1000x24" node scripts/e2e-paden.mjs <foto>
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { launch, ok, failed, waitIdle, shot, docToPage, dragDoc, compositePixel } from './e2e-lib.mjs';
 
 const photo = path.resolve(process.argv[2] ?? '');
@@ -178,6 +179,16 @@ for (const [x, y] of probes) selAfter.push(await selAt(x, y));
 ok(selAfter.every((v, i) => Math.abs(v - selBefore[i]) < 0.5), `het pad geeft weer dezelfde selectie (${selBefore.map((v) => v.toFixed(1))} -> ${selAfter.map((v) => v.toFixed(1))})`);
 await shot(win, 'pad-05-selectie-naar-pad');
 ok((await ev(() => window.__yelu.activeDoc().paths.length)) === 3, 'het paneel heeft 3 paden');
+
+// ---------- paden blijven bewaard in het project ----------
+const proj = path.join(os.tmpdir(), `yelu-paden-${process.pid}.yelu`);
+await ev(async (p) => { await window.__yelu.activeDoc().saveProject(p); }, proj);
+await ev(() => window.__yelu.activeDoc().close().then(() => window.__yelu.setUi({ docs: [], activeId: null })));
+await ev((p) => window.__yelu.openFiles([p]), proj);
+await win.waitForFunction(() => window.__yelu.ui().docs.length === 1, null, { timeout: 120000 });
+const re = await ev(() => { const d = window.__yelu.activeDoc(); return { n: d.paths.length, names: d.paths.map((p) => p.name), closed: d.paths[0].subpaths[0].closed }; });
+ok(re.n === 3 && re.names.join(',') === 'Pad 1,Pad 2,Pad 3' && re.closed, `paden bewaard in het project en heropend (${re.names})`);
+fs.rmSync(proj, { force: true });
 
 ok(errors.length === 0, `geen fouten in de console${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);
 app.process().kill('SIGKILL');
