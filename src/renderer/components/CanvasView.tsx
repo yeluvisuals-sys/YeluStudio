@@ -15,6 +15,7 @@ import { PenController, isPenToolId } from './penTool';
 import { MagneticLasso, prepareImage, quickSelect } from '../doc/smartSelect';
 import { contentAwareMove, patch, redEye, selectionBounds, type Rect } from '../doc/retouchOps';
 import type { Selection } from '../../core/document';
+import { activeTransform, cancelTransform, commitTransform, startTransform } from './transformTool';
 
 const RULER = 20;
 
@@ -29,8 +30,9 @@ function gradientEnd(a: Pt, b: Pt, snap: boolean): Pt {
 const TEST_READBACK = new URLSearchParams(location.search).has('readback');
 
 interface Drag {
-  kind: 'pan' | 'rotate' | 'zoom' | 'paint' | 'guide' | 'marquee' | 'lasso' | 'gradient' | 'pen' | 'quick' | 'patch';
+  kind: 'pan' | 'rotate' | 'zoom' | 'paint' | 'guide' | 'marquee' | 'lasso' | 'gradient' | 'pen' | 'quick' | 'patch' | 'xform';
   bounds?: Rect;
+  moveTool?: boolean;
   patchTool?: boolean;
   mode?: SelectMode;
   docStart?: Pt;
@@ -51,6 +53,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
   const gpu = useUi((s) => s.gpu)!;
   const rev = useUi((s) => s.rev);
   const tool = useUi((s) => s.tool);
+  const xform = useUi((s) => s.xform);
   const showRulers = useUi((s) => s.showRulers);
   const clipWarn = useUi((s) => s.clipWarn);
   const showGuides = useUi((s) => s.showGuides);
@@ -319,6 +322,8 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       g.arc(st.mouse[0], st.mouse[1], Math.max(r - 1, 0.5), 0, Math.PI * 2);
       g.stroke();
     }
+    const xf = activeTransform();
+    if (xf && xf.doc === doc) xf.draw(g, (q) => docToScreen(v, w, h, q[0], q[1]));
     if (ui().showRulers) drawRulers(g, w, h);
   };
 
@@ -424,7 +429,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     };
   }, [doc]);
 
-  useEffect(request, [rev, doc, showRulers, showGuides, brushSize, tool, cloneSrc, clipWarn]);
+  useEffect(request, [rev, doc, showRulers, showGuides, brushSize, tool, cloneSrc, clipWarn, xform]);
 
   // ---------- invoer ----------
   const local = (e: { clientX: number; clientY: number }): [number, number] => {
@@ -478,6 +483,31 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       return;
     }
     if (e.button !== 0) return;
+    // vrije transformatie loopt: alle klikken gaan naar het kader
+    const xf = activeTransform();
+    if (xf && xf.doc === doc) {
+      const [w, h] = st.size;
+      const hd = xf.hit(p, (q) => docToScreen(doc.view, w, h, q[0], q[1]), toDoc);
+      if (hd) {
+        xf.down(hd, toDoc(p));
+        st.drag = { kind: 'xform', startX: p[0], startY: p[1], view: doc.view };
+      }
+      return;
+    }
+    if (t === 'move') {
+      const c = await startTransform(doc, false, 'Verplaatsen');
+      if (!c) return;
+      st.drag = { kind: 'xform', startX: p[0], startY: p[1], view: doc.view, moveTool: true };
+      c.down({ kind: 'move' }, toDoc(p));
+      if (st.mouse) c.move(toDoc(st.mouse), { shift: e.shiftKey, alt: false, ctrl: false });
+      if (!st.down) {
+        st.drag = null;
+        c.up();
+        await commitTransform();
+      }
+      request();
+      return;
+    }
     // een venster (zoals Kleurbereik) wil een kleur uit de foto kiezen
     const pick = ui().pickHandler;
     if (pick) {
@@ -738,6 +768,9 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       if (pts.length) st.lastPaint = pts[pts.length - 1];
     } else if (st.pending && st.down) {
       st.pending.push(toDoc(p));
+    } else if (d?.kind === 'xform') {
+      activeTransform()?.move(toDoc(p), { shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey });
+      request();
     } else if (d?.kind === 'pen') {
       pen.move(toDoc(p), 6 / doc.view.zoom, { shift: e.shiftKey });
       request();
@@ -773,6 +806,11 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     } else if (d?.kind === 'guide') {
       request();
     } else {
+      const xf = activeTransform();
+      if (xf && xf.doc === doc && hostRef.current) {
+        const hd = xf.hit(p, (q) => docToScreen(doc.view, w, h, q[0], q[1]), toDoc);
+        hostRef.current.style.cursor = st.space ? '' : xf.cursor(hd);
+      } else if (hostRef.current && !st.guideHover) hostRef.current.style.cursor = '';
       const g = guideAt(p);
       st.guideHover = g;
       request();
@@ -788,6 +826,12 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     st.drag = null;
     const p = local(e);
     if (!d) return;
+    if (d.kind === 'xform') {
+      activeTransform()?.up();
+      if (d.moveTool) void commitTransform();
+      request();
+      return;
+    }
     if (d.kind === 'paint') {
       // de streek afmaken tot waar de muis is losgelaten
       const r = st.rawPaint;
@@ -930,6 +974,22 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     return () => window.removeEventListener('keydown', key, true);
   }, [doc]);
 
+  // vrije transformatie: Enter = toepassen, Esc of ongedaan maken = annuleren
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const xf = activeTransform();
+      if (!xf || xf.doc !== doc || isTyping(e)) return;
+      if (e.key === 'Enter') void commitTransform();
+      else if (e.key === 'Escape' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey)) cancelTransform();
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+      request();
+    };
+    window.addEventListener('keydown', key, true);
+    return () => window.removeEventListener('keydown', key, true);
+  }, [doc]);
+
   // veelhoeklasso: toetsen tijdens het klikken
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -951,6 +1011,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
 
   // ander gereedschap gekozen: halve veelhoek vergeten
   useEffect(() => {
+    if (activeTransform() && tool !== 'move') void commitTransform();
     if (tool !== 'polylasso') state.current.poly = null;
     if (tool !== 'maglasso' && state.current.mag) {
       state.current.mag.closed = true;
@@ -1031,7 +1092,8 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       }}
       onWheel={onWheel}
       onDoubleClick={(e) => {
-        if (ui().tool === 'hand') {
+        if (activeTransform()) void commitTransform();
+        else if (ui().tool === 'hand') {
           const [w, h] = state.current.size;
           activeDoc()?.fit(w, h);
         } else if (ui().tool === 'rotate') doc.setView({ ...doc.view, rotation: 0 });

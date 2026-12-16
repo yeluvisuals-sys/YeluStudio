@@ -285,7 +285,7 @@ export interface RawRender {
 }
 
 /** Bewerkingen die de beeldmotor op een gebied uitvoert (alleen deze zijn toegestaan). */
-export const ENGINE_OPS = ['mask_blur', 'mask_grow', 'mask_shrink', 'mask_border', 'mask_smooth', 'mask_refine', 'wand', 'color_range', 'blur_rgba', 'heal', 'spot_heal', 'freq_sep', 'oklch', 'img_cache', 'img_has', 'magnetic_snap', 'magnetic_trace', 'quick_select', 'red_eye', 'ca_fill'] as const;
+export const ENGINE_OPS = ['mask_blur', 'mask_grow', 'mask_shrink', 'mask_border', 'mask_smooth', 'mask_refine', 'wand', 'color_range', 'blur_rgba', 'heal', 'spot_heal', 'freq_sep', 'oklch', 'img_cache', 'img_has', 'magnetic_snap', 'magnetic_trace', 'quick_select', 'red_eye', 'ca_fill', 'transform'] as const;
 export type EngineOp = (typeof ENGINE_OPS)[number];
 
 /** Voorinstelling voor het RAW-venster; `settings` bevat alleen wat de preset aanpast. */

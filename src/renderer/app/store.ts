@@ -10,6 +10,7 @@ import type { SelectMode } from '../../core/selection';
 import type { ModifyKind, WandSettings } from '../doc/selectionOps';
 import type { MagneticSettings } from '../doc/smartSelect';
 import type { MoveMode, PatchMode } from '../doc/retouchOps';
+import type { TransformInfo } from '../components/transformTool';
 import type { GradientType } from '../gpu/maskops';
 
 export interface GradientSettings {
@@ -84,6 +85,7 @@ export type ToolId =
   | 'magiceraser'
   | 'sponge'
   | 'maglasso'
+  | 'move'
   | 'freepen'
   | 'curvpen'
   | 'addanchor'
@@ -155,6 +157,8 @@ interface UiState {
   wand: WandSettings;
   magnetic: MagneticSettings;
   quickSel: { size: number };
+  /** actieve vrije transformatie (getallen voor de optiebalk) */
+  xform: TransformInfo | null;
   gradient: GradientSettings;
   bucket: BucketSettings;
   /** welke wijziging het venster Selectie wijzigen toont */
@@ -212,6 +216,7 @@ export const useUi = create<UiState>(() => ({
   wand: { tolerance: 32, contiguous: true, antiAlias: true, allLayers: false },
   magnetic: { width: 10, contrast: 10, frequency: 57 },
   quickSel: { size: 30 },
+  xform: null,
   gradient: { type: 'linear', colors: 'fgbg', reverse: false, opacity: 1, dither: true },
   bucket: { tolerance: 32, contiguous: true, antiAlias: true, allLayers: false, opacity: 1 },
   modifyKind: 'feather',

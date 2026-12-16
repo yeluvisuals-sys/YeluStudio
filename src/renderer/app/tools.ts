@@ -18,6 +18,7 @@ export interface ToolGroup {
 }
 
 export const TOOL_GROUPS: ToolGroup[] = [
+  { id: 'move', action: 'tool.move', tools: [{ id: 'move', nl: 'Verplaatsen', en: 'Move Tool', icon: 'move' }] },
   {
     id: 'marquee',
     action: 'tool.marquee',

@@ -26,7 +26,7 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
   {
     nl: 'Bewerken',
     en: 'Edit',
-    items: [{ id: 'edit.undo' }, { id: 'edit.redo' }, 'sep', { id: 'edit.fillFg' }, { id: 'edit.fillBg' }, { id: 'edit.contentFill' }, { id: 'edit.clear' }, 'sep', { id: 'path.fill' }, { id: 'path.stroke' }, 'sep', { id: 'edit.shortcuts' }, { id: 'edit.prefs' }],
+    items: [{ id: 'edit.undo' }, { id: 'edit.redo' }, 'sep', { id: 'edit.fillFg' }, { id: 'edit.fillBg' }, { id: 'edit.contentFill' }, { id: 'edit.clear' }, 'sep', { id: 'edit.freeTransform' }, { id: 'edit.warp' }, { id: 'edit.flipH' }, { id: 'edit.flipV' }, { id: 'edit.rot90' }, { id: 'edit.rot-90' }, { id: 'edit.rot180' }, 'sep', { id: 'path.fill' }, { id: 'path.stroke' }, 'sep', { id: 'edit.shortcuts' }, { id: 'edit.prefs' }],
   },
   {
     nl: 'Afbeelding',

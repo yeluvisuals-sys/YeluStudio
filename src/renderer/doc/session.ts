@@ -54,6 +54,8 @@ export class DocSession {
   maskViewLayer: string | null = null;
   /** selectie als zwart-wit beeld tonen (in Rand verfijnen) */
   selectionView = false;
+  /** tijdens transformeren: de lagen zoals ze getoond worden (zonder het stuk dat verplaatst wordt) */
+  previewLayers: import('../../core/document').Layer[] | null = null;
 
   private constructor(readonly gpu: Gpu, readonly api: YeluApi, id: string, state: DocState, label: string) {
     this.id = id;
@@ -222,7 +224,8 @@ export class DocSession {
   beforeView = false;
 
   get program() {
-    return compile(this.state, { maskView: this.maskViewLayer, selectionView: this.selectionView, before: this.beforeView });
+    const st = this.previewLayers ? { ...this.state, layers: this.previewLayers } : this.state;
+    return compile(st, { maskView: this.maskViewLayer, selectionView: this.selectionView, before: this.beforeView });
   }
 
   /**

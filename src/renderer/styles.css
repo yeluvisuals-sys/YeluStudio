@@ -1516,3 +1516,5 @@ button.link { all: unset; cursor: pointer; color: var(--accent, #4a90e2); font-s
   overflow: hidden;
   clip: rect(0 0 0 0);
 }
+
+.opt input.opt-num { width: 64px; }

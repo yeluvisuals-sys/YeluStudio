@@ -6,6 +6,7 @@ import { GRADIENT_TYPES, type GradientType } from '../gpu/maskops';
 import { SELECT_MODES } from '../../core/selection';
 import { SELECTION_TOOLS, TOOL_BY_ID } from '../app/tools';
 import { isPenToolId } from './penTool';
+import { activeTransform, cancelTransform, commitTransform } from './transformTool';
 
 const MODE_ICON: Record<string, string> = { replace: '▭', add: '+', subtract: '−', intersect: '∩' };
 
@@ -242,6 +243,80 @@ function Num({ label, en, value, min, max, unit, onChange }: { label: string; en
   );
 }
 
+/** Getal dat pas bij Enter of bij het verlaten van het veld wordt toegepast. */
+function Field({ label, en, value, unit, digits = 1, onCommit }: { label: string; en: string; value: number; unit: string; digits?: number; onCommit: (v: number) => void }) {
+  const shown = Number(value.toFixed(digits));
+  const apply = (el: HTMLInputElement) => {
+    const v = Number(el.value.replace(',', '.'));
+    if (Number.isFinite(v) && v !== shown) onCommit(v);
+    else el.value = String(shown);
+  };
+  return (
+    <label className="opt" title={`${label} (${en})`}>
+      <span>{label}</span>
+      <input
+        key={shown}
+        type="text"
+        inputMode="decimal"
+        className="opt-num"
+        defaultValue={String(shown)}
+        onBlur={(e) => apply(e.currentTarget)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            apply(e.currentTarget);
+            e.stopPropagation();
+          }
+        }}
+      />
+      <span className="unit">{unit}</span>
+    </label>
+  );
+}
+
+function TransformOptions() {
+  const x = useUi((s) => s.xform)!;
+  const c = activeTransform();
+  if (!c) return null;
+  const set = (n: Parameters<typeof c.setNumbers>[0]) => c.setNumbers(n);
+  return (
+    <div className="options-bar">
+      <span className="opt-title">{x.warp ? 'Verdraaien' : 'Vrije transformatie'}</span>
+      {!x.warp && (
+        <>
+          <Field label="X" en="Reference point X" value={x.x} unit="px" digits={0} onCommit={(v) => set({ x: v })} />
+          <Field label="Y" en="Reference point Y" value={x.y} unit="px" digits={0} onCommit={(v) => set({ y: v })} />
+          <Field label="B" en="Width" value={x.w} unit="%" onCommit={(v) => set({ w: v })} />
+          <Field label="H" en="Height" value={x.h} unit="%" onCommit={(v) => set({ h: v })} />
+          <Field label="Hoek" en="Rotate" value={x.angle} unit="°" onCommit={(v) => set({ angle: v })} />
+        </>
+      )}
+      <button title="Horizontaal spiegelen (Flip Horizontal)" onClick={() => c.flip('h')}>⇋</button>
+      <button title="Verticaal spiegelen (Flip Vertical)" onClick={() => c.flip('v')}>⇵</button>
+      <button title="90° rechtsom draaien (Rotate 90° Clockwise)" onClick={() => c.rotate(90)}>↻ 90°</button>
+      <button className={x.warp ? 'active' : ''} title="Wisselen tussen vrije transformatie en verdraaien (Switch between free transform and warp modes)" onClick={() => c.toggleWarp()}>
+        Verdraaien
+      </button>
+      <label className="opt" title="Interpolatie (Interpolation)">
+        <span>Interpolatie</span>
+        <select
+          value={x.interp}
+          onChange={(e) => {
+            c.interp = e.target.value;
+            setUi({ xform: c.info() });
+          }}
+        >
+          <option value="nearest" title="Nearest Neighbor">Naaste buur (harde randen)</option>
+          <option value="bilinear" title="Bilinear">Bilineair</option>
+          <option value="bicubic" title="Bicubic">Bicubisch (vloeiend)</option>
+        </select>
+      </label>
+      <span className="opt-note">Shift = vrij schalen · Alt = vanuit het midden · Ctrl = vervormen · Ctrl+Alt+Shift = perspectief</span>
+      <button className="primary" title="Transformatie toepassen (Commit Transform), Enter" onClick={() => void commitTransform()}>✓ Toepassen</button>
+      <button title="Transformatie annuleren (Cancel Transform), Esc" onClick={() => cancelTransform()}>✕ Annuleren</button>
+    </div>
+  );
+}
+
 export function OptionsBar() {
   const tool = useUi((s) => s.tool);
   const all = {
@@ -262,7 +337,9 @@ export function OptionsBar() {
     cloneSrc: useUi((s) => s.cloneSrc),
   };
   useUi((s) => s.rev);
+  const xform = useUi((s) => s.xform);
   const doc = activeDoc();
+  if (xform && activeTransform()) return <TransformOptions />;
 
   if (isBrushTool(tool)) {
     const key = BRUSH_KEY[tool];
@@ -369,6 +446,17 @@ export function OptionsBar() {
   if (tool === 'bucket') return <BucketOptions />;
   if (tool === 'magiceraser') return <MagicEraserOptions />;
   if (tool === 'patch' || tool === 'camove' || tool === 'redeye') return <RetouchMoveOptions />;
+  if (tool === 'move') {
+    return (
+      <div className="options-bar">
+        <span className="opt-title">Verplaatsen</span>
+        <button title="Vrije transformatie (Free Transform), Ctrl+T" onClick={() => run('edit.freeTransform')}>Transformeren…</button>
+        <button title="Horizontaal spiegelen (Flip Horizontal)" onClick={() => run('edit.flipH')}>⇋</button>
+        <button title="Verticaal spiegelen (Flip Vertical)" onClick={() => run('edit.flipV')}>⇵</button>
+        <span className="opt-note">Sleep om de actieve laag te verplaatsen, of alleen de selectie als er een is. Shift = recht horizontaal of verticaal.</span>
+      </div>
+    );
+  }
   if (isPenToolId(tool)) {
     return (
       <div className="options-bar">

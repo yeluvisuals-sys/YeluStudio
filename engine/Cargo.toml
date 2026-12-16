@@ -23,6 +23,8 @@ craft-metadata = { git = "https://github.com/storytold/craft-libs", rev = "a7dcc
 craft-develop-model = { git = "https://github.com/storytold/craft-libs", rev = "a7dccb62a08887643d84b1e85b37834d6ffc2de0" }
 photocraft-algo = { git = "https://github.com/storytold/photocraft", rev = "bc86ba41b911f3e8c939e2dda695e9f9ea6f45f4" }
 photocraft-geom = { git = "https://github.com/storytold/photocraft", rev = "bc86ba41b911f3e8c939e2dda695e9f9ea6f45f4" }
+photocraft-raster = { git = "https://github.com/storytold/photocraft", rev = "bc86ba41b911f3e8c939e2dda695e9f9ea6f45f4" }
+photocraft-color = { git = "https://github.com/storytold/photocraft", rev = "bc86ba41b911f3e8c939e2dda695e9f9ea6f45f4" }
 zip = { version = "9.8.2", default-features = false, features = ["deflate-flate2"] }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 

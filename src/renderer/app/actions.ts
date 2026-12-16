@@ -12,6 +12,7 @@ import { fillPath, pathToSelection, strokePath } from '../doc/paths';
 import { deselect, invertSelection, reselect, selectAll, selectionToLayer, type ModifyKind } from '../doc/selectionOps';
 import { contentAwareFill } from '../doc/retouchOps';
 import { isPenToolId } from '../components/penTool';
+import { quickTransform, startTransform } from '../components/transformTool';
 
 const api = () => window.yelu;
 
@@ -197,6 +198,13 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   'edit.fillBg': requireDoc((d) => {
     if (paintCheck(d)) return runTask('Vullen', () => d.fill(bgWorking(), 'Vullen met achtergrondkleur'), false);
   }),
+  'edit.freeTransform': requireDoc((d) => startTransform(d)),
+  'edit.warp': requireDoc((d) => startTransform(d, true)),
+  'edit.flipH': requireDoc((d) => quickTransform(d, 'flipH')),
+  'edit.flipV': requireDoc((d) => quickTransform(d, 'flipV')),
+  'edit.rot90': requireDoc((d) => quickTransform(d, 'rot90')),
+  'edit.rot-90': requireDoc((d) => quickTransform(d, 'rot-90')),
+  'edit.rot180': requireDoc((d) => quickTransform(d, 'rot180')),
   'edit.contentFill': requireDoc((d) => {
     if (!d.state.selection) return toast('Maak eerst een selectie rond wat weg moet.', 'warning');
     if (paintCheck(d)) return runTask('Inhoudbewust vullen', (pr, signal) => contentAwareFill(d, pr, signal));
@@ -277,6 +285,7 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   'select.reselect': requireDoc((d) => reselect(d)),
   'select.invert': requireDoc((d) => runTask('Selectie omkeren', () => invertSelection(d), false)),
   'tool.pen': () => groupKey('pen'),
+  'tool.move': () => groupKey('move'),
   'tool.pathsel': () => groupKey('pathsel'),
   'path.toSelection': requireDoc((d) => {
     const p = d.activePath;

@@ -15,6 +15,7 @@ mod ops;
 mod raw;
 mod smart;
 mod retouch;
+mod xform;
 
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
@@ -232,6 +233,22 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             }
             let n = retouch::red_eye(cmd, &mut px, w, h)?;
             Ok((json!({"ok": true, "changed": n}), pixels_to_f16(&px)))
+        }
+        "transform" => {
+            let (w, h) = dims(cmd)?;
+            let px = f16_to_pixels(&payload)?;
+            if px.len() != w * h {
+                return Err(anyhow!("ongeldige pixelgegevens"));
+            }
+            let sx = cmd["sx"].as_i64().unwrap_or(0) as i32;
+            let sy = cmd["sy"].as_i64().unwrap_or(0) as i32;
+            let o = xform::transform(cmd, &px, sx, sy, w, h)?;
+            let mut out = Vec::with_capacity(16 + o.px.len() * 8);
+            for v in o.rect {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+            out.extend_from_slice(&pixels_to_f16(&o.px));
+            Ok((json!({"ok": true}), out))
         }
         "ca_fill" => {
             let (w, h) = dims(cmd)?;
