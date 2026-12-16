@@ -143,6 +143,49 @@ function BucketOptions() {
   );
 }
 
+function RetouchMoveOptions() {
+  const tool = useUi((s) => s.tool);
+  const p = useUi((s) => s.patch);
+  const m = useUi((s) => s.caMove);
+  const r = useUi((s) => s.redEye);
+  if (tool === 'redeye') {
+    return (
+      <div className="options-bar">
+        <span className="opt-title">Rode ogen</span>
+        <Num label="Pupilgrootte" en="Pupil Size" value={r.pupil} min={1} max={100} unit="%" onChange={(v) => setUi({ redEye: { ...r, pupil: v } })} />
+        <Num label="Verduisteren" en="Darken Amount" value={r.darken} min={1} max={100} unit="%" onChange={(v) => setUi({ redEye: { ...r, darken: v } })} />
+        <span className="opt-note">Klik op een rode pupil. Werkt op de actieve laag.</span>
+      </div>
+    );
+  }
+  if (tool === 'patch') {
+    return (
+      <div className="options-bar">
+        <span className="opt-title">Patch</span>
+        <div className="seg" role="group" aria-label="Patchmodus">
+          <button className={p.mode === 'source' ? 'active' : ''} title="Bron (Source): de selectie wordt vervangen door de plek waar je ze heen sleept" onClick={() => setUi({ patch: { mode: 'source' } })}>Bron</button>
+          <button className={p.mode === 'destination' ? 'active' : ''} title="Doel (Destination): de selectie wordt gekopieerd naar de plek waar je ze heen sleept" onClick={() => setUi({ patch: { mode: 'destination' } })}>Doel</button>
+        </div>
+        <span className="opt-note">Omcirkel wat je wilt herstellen, sleep de selectie dan naar een gave plek. Kleur en licht passen zich aan.</span>
+      </div>
+    );
+  }
+  return (
+    <div className="options-bar">
+      <span className="opt-title">Inhoudbewust verplaatsen</span>
+      <div className="seg" role="group" aria-label="Modus">
+        <button className={m.mode === 'move' ? 'active' : ''} title="Verplaatsen (Move): de oude plek wordt opgevuld" onClick={() => setUi({ caMove: { ...m, mode: 'move' } })}>Verplaatsen</button>
+        <button className={m.mode === 'extend' ? 'active' : ''} title="Uitbreiden (Extend): de oude plek blijft staan, er komt een kopie bij" onClick={() => setUi({ caMove: { ...m, mode: 'extend' } })}>Uitbreiden</button>
+      </div>
+      <label className="opt" title="Randen aanpassen aan de nieuwe omgeving (Color Adaptation)">
+        <input type="checkbox" checked={m.adapt} onChange={(e) => setUi({ caMove: { ...m, adapt: e.target.checked } })} />
+        <span>Kleur aanpassen</span>
+      </label>
+      <span className="opt-note">Omcirkel een voorwerp en sleep het naar een nieuwe plek.</span>
+    </div>
+  );
+}
+
 function MagicEraserOptions() {
   const m = useUi((s) => s.magicEraser);
   const set = (p: Partial<typeof m>) => setUi({ magicEraser: { ...m, ...p } });
@@ -313,6 +356,7 @@ export function OptionsBar() {
   if (tool === 'gradient') return <GradientOptions />;
   if (tool === 'bucket') return <BucketOptions />;
   if (tool === 'magiceraser') return <MagicEraserOptions />;
+  if (tool === 'patch' || tool === 'camove' || tool === 'redeye') return <RetouchMoveOptions />;
   if (tool === 'pen' || tool === 'direct') {
     return (
       <div className="options-bar">

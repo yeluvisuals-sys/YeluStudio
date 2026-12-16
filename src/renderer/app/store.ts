@@ -9,6 +9,7 @@ import type { BrushSettings } from '../gpu/brush';
 import type { SelectMode } from '../../core/selection';
 import type { ModifyKind, WandSettings } from '../doc/selectionOps';
 import type { MagneticSettings } from '../doc/smartSelect';
+import type { MoveMode, PatchMode } from '../doc/retouchOps';
 import type { GradientType } from '../gpu/maskops';
 
 export interface GradientSettings {
@@ -83,6 +84,9 @@ export type ToolId =
   | 'magiceraser'
   | 'sponge'
   | 'maglasso'
+  | 'patch'
+  | 'camove'
+  | 'redeye'
   | 'quicksel'
   | 'marquee' | 'ellipse' | 'lasso' | 'polylasso' | 'wand' | 'gradient' | 'bucket' | 'clone' | 'heal' | 'spot' | 'dodge' | 'burn' | 'brush' | 'eraser' | 'pen' | 'direct' | 'eyedropper' | 'hand' | 'zoom' | 'rotate';
 
@@ -134,6 +138,9 @@ interface UiState {
   replace: ReplaceSettings;
   bgErase: BgEraseSettings;
   magicEraser: WandSettings;
+  patch: { mode: PatchMode };
+  caMove: { mode: MoveMode; adapt: boolean };
+  redEye: { pupil: number; darken: number };
   clone: CloneSettings;
   /** bronpunt van kloonstempel/retoucheerpenseel (Alt+klik), per document */
   cloneSrc: { docId: string; point: [number, number]; offset: [number, number] | null } | null;
@@ -189,6 +196,9 @@ export const useUi = create<UiState>(() => ({
   replace: { tolerance: 40, mode: 0 },
   bgErase: { tolerance: 40, protectFg: false },
   magicEraser: { tolerance: 32, contiguous: true, antiAlias: true, allLayers: false },
+  patch: { mode: 'source' },
+  caMove: { mode: 'move', adapt: true },
+  redEye: { pupil: 50, darken: 50 },
   clone: { aligned: true, allLayers: false },
   cloneSrc: null,
   tone: { range: 1, exposure: 0.3 },

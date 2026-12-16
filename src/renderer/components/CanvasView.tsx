@@ -13,6 +13,8 @@ import { runTask, BRUSH_KEY, isBrushTool } from '../app/store';
 import { PulledString } from '../../core/smoothing';
 import { PenController } from './penTool';
 import { MagneticLasso, prepareImage, quickSelect } from '../doc/smartSelect';
+import { contentAwareMove, patch, redEye, selectionBounds, type Rect } from '../doc/retouchOps';
+import type { Selection } from '../../core/document';
 
 const RULER = 20;
 
@@ -27,7 +29,9 @@ function gradientEnd(a: Pt, b: Pt, snap: boolean): Pt {
 const TEST_READBACK = new URLSearchParams(location.search).has('readback');
 
 interface Drag {
-  kind: 'pan' | 'rotate' | 'zoom' | 'paint' | 'guide' | 'marquee' | 'lasso' | 'gradient' | 'pen' | 'quick';
+  kind: 'pan' | 'rotate' | 'zoom' | 'paint' | 'guide' | 'marquee' | 'lasso' | 'gradient' | 'pen' | 'quick' | 'patch';
+  bounds?: Rect;
+  patchTool?: boolean;
   mode?: SelectMode;
   docStart?: Pt;
   points?: Pt[];
@@ -43,7 +47,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const gpuCanvas = useRef<HTMLCanvasElement>(null);
   const overlay = useRef<HTMLCanvasElement>(null);
-  const state = useRef({ needs: true, raf: 0, ctx: null as GPUCanvasContext | null, offscreen: null as GPUTexture | null, size: [1, 1] as [number, number], dpr: 1, mouse: null as [number, number] | null, space: false, drag: null as Drag | null, lastPaint: null as [number, number] | null, guideHover: null as { axis: 'h' | 'v'; index: number } | null, poly: null as { points: Pt[]; mode: SelectMode } | null, antsPhase: 0, modifiers: { shift: false, alt: false }, cloneOffset: null as [number, number] | null, string: null as PulledString | null, rawPaint: null as [number, number] | null, down: false, pending: null as [number, number][] | null, mag: null as MagneticLasso | null });
+  const state = useRef({ needs: true, raf: 0, ctx: null as GPUCanvasContext | null, offscreen: null as GPUTexture | null, size: [1, 1] as [number, number], dpr: 1, mouse: null as [number, number] | null, space: false, drag: null as Drag | null, lastPaint: null as [number, number] | null, guideHover: null as { axis: 'h' | 'v'; index: number } | null, poly: null as { points: Pt[]; mode: SelectMode } | null, antsPhase: 0, modifiers: { shift: false, alt: false }, cloneOffset: null as [number, number] | null, string: null as PulledString | null, rawPaint: null as [number, number] | null, down: false, pending: null as [number, number][] | null, mag: null as MagneticLasso | null, patchShape: null as { sel: Selection | null | undefined; poly: Pt[] } | null });
   const gpu = useUi((s) => s.gpu)!;
   const rev = useUi((s) => s.rev);
   const tool = useUi((s) => s.tool);
@@ -266,6 +270,27 @@ export function CanvasView({ doc }: { doc: DocSession }) {
           g.stroke();
         }
         g.lineWidth = 1;
+      }
+    }
+    if (st.drag?.kind === 'patch' && st.mouse) {
+      const a = st.drag.docStart!;
+      const m = toDoc(st.mouse);
+      const ox = m[0] - a[0], oy = m[1] - a[1];
+      const ps = st.patchShape && st.patchShape.sel === doc.state.selection ? st.patchShape.poly : null;
+      const b = st.drag.bounds;
+      const outline: Pt[] | null = ps ?? (b ? [[b.x, b.y], [b.x + b.w, b.y], [b.x + b.w, b.y + b.h], [b.x, b.y + b.h]] : null);
+      if (outline) {
+        const pts = outline.map(([x, y]) => docToScreen(v, w, h, x + ox, y + oy));
+        for (const [col, off] of [['#000', 0], ['#fff', 4]] as const) {
+          g.strokeStyle = col;
+          g.setLineDash([4, 4]);
+          g.lineDashOffset = off;
+          g.beginPath();
+          pts.forEach(([x, y], i) => (i ? g.lineTo(x + 0.5, y + 0.5) : g.moveTo(x + 0.5, y + 0.5)));
+          g.closePath();
+          g.stroke();
+        }
+        g.setLineDash([]);
       }
     }
     if (st.drag?.kind === 'quick' && st.drag.points && st.drag.points.length > 1) {
@@ -534,6 +559,42 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       (st.drag as any).startAlt = e.altKey;
       return;
     }
+    if (t === 'redeye' || t === 'patch' || t === 'camove') {
+      const why = doc.canPaint();
+      if (why) return toast(why, 'warning');
+      if (doc.state.editMask) return toast(`${TOOL_BY_ID[t].nl} werkt op de pixels van een laag, niet op een masker. Klik op de laagminiatuur.`, 'warning');
+      const dp = toDoc(p);
+      if (t === 'redeye') {
+        const r = ui().redEye;
+        runTask('Rode ogen', async (_pr, signal) => {
+          if (!(await redEye(doc, dp[0], dp[1], r.pupil, r.darken, signal))) toast('Hier is geen rode pupil gevonden. Klik midden op het rode oog.', 'warning');
+        });
+        return;
+      }
+      // in de selectie klikken = verslepen; erbuiten = een nieuwe selectie tekenen (zoals de lasso)
+      const sel = doc.state.selection;
+      let inside = false;
+      if (sel && !e.shiftKey && !e.altKey) {
+        const v = await doc.compositor.samplePixel(compile(doc.state, { selectionView: true }), dp[0], dp[1]);
+        inside = v[0] > 0.5;
+        if (!st.down) return;
+      }
+      if (inside) {
+        const drag: Drag = { kind: 'patch', startX: p[0], startY: p[1], view: doc.view, docStart: dp };
+        st.drag = drag;
+        if (!(st.patchShape && st.patchShape.sel === sel)) {
+          selectionBounds(doc, sel!).then((b) => {
+            if (b) drag.bounds = b;
+            request();
+          });
+        }
+        request();
+        return;
+      }
+      const mode: SelectMode = e.shiftKey && e.altKey ? 'intersect' : e.shiftKey ? 'add' : e.altKey ? 'subtract' : 'replace';
+      st.drag = { kind: 'lasso', startX: p[0], startY: p[1], view: doc.view, mode, docStart: dp, points: [dp], moved: false, patchTool: true };
+      return;
+    }
     if (t === 'magiceraser') {
       const why = doc.canPaint();
       if (why) return toast(why, 'warning');
@@ -687,6 +748,8 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       if (Math.hypot(p[0] - d.startX, p[1] - d.startY) > 2) d.moved = true;
       st.modifiers = { shift: e.shiftKey && !(d as any).startShift, alt: e.altKey && !(d as any).startAlt };
       request();
+    } else if (d?.kind === 'patch') {
+      request();
     } else if (d?.kind === 'quick') {
       const events = (e.nativeEvent as PointerEvent).getCoalescedEvents?.() ?? [e.nativeEvent];
       for (const ev of events) {
@@ -760,8 +823,31 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       const pts = d.points!;
       const size = ui().quickSel.size;
       runTask('Snelle selectie', (pr, signal) => quickSelect(doc, pts, size, d.mode!, pr, signal));
+    } else if (d.kind === 'patch') {
+      const a = d.docStart!;
+      const b = toDoc(p);
+      const off: [number, number] = [Math.round(b[0] - a[0]), Math.round(b[1] - a[1])];
+      if (off[0] || off[1]) {
+        const shape = st.patchShape && st.patchShape.sel === doc.state.selection ? st.patchShape.poly : null;
+        if (ui().tool === 'patch') runTask('Patch', (pr, signal) => patch(doc, off, ui().patch.mode, pr, signal));
+        else {
+          const m = ui().caMove;
+          runTask(m.mode === 'move' ? 'Inhoudbewust verplaatsen' : 'Inhoudbewust uitbreiden', async (pr, signal) => {
+            await contentAwareMove(doc, off, m.mode, m.adapt, pr, signal);
+            // de selectie staat nu op de nieuwe plek: de omtrek gaat mee
+            st.patchShape = shape ? { sel: doc.state.selection, poly: shape.map(([x, y]) => [x + off[0], y + off[1]] as Pt) } : null;
+            request();
+          });
+        }
+      }
     } else if (d.kind === 'lasso') {
-      if (d.moved && d.points!.length >= 3) runTask('Selecteren', () => selectShape(doc, [d.points!], d.mode!, 'Lassoselectie', ui().select.antiAlias), false);
+      if (d.moved && d.points!.length >= 3 && d.patchTool) {
+        const pts = d.points!;
+        runTask('Selecteren', async () => {
+          await selectShape(doc, [pts], d.mode!, 'Lassoselectie', ui().select.antiAlias);
+          st.patchShape = d.mode === 'replace' ? { sel: doc.state.selection, poly: pts } : null;
+        }, false);
+      } else if (d.moved && d.points!.length >= 3) runTask('Selecteren', () => selectShape(doc, [d.points!], d.mode!, 'Lassoselectie', ui().select.antiAlias), false);
       else if (d.mode === 'replace') deselect(doc);
     }
     else if (d.kind === 'zoom' && Math.abs(p[0] - d.startX) <= 3) {

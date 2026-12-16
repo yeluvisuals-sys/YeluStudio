@@ -14,6 +14,7 @@ mod color;
 mod ops;
 mod raw;
 mod smart;
+mod retouch;
 
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
@@ -222,6 +223,25 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             let y = (num(cmd, "y", 0.0) as usize).min(h - 1);
             let m = ops::wand(&px, w, h, x, y, num(cmd, "tolerance", 0.1) as f32, cmd["contiguous"].as_bool().unwrap_or(true), cmd["antiAlias"].as_bool().unwrap_or(true));
             Ok((json!({"ok": true}), mono_to_f16(&m)))
+        }
+        "red_eye" => {
+            let (w, h) = dims(cmd)?;
+            let mut px = f16_to_pixels(&payload)?;
+            if px.len() != w * h {
+                return Err(anyhow!("ongeldige pixelgegevens"));
+            }
+            let n = retouch::red_eye(cmd, &mut px, w, h)?;
+            Ok((json!({"ok": true, "changed": n}), pixels_to_f16(&px)))
+        }
+        "ca_fill" => {
+            let (w, h) = dims(cmd)?;
+            let n = w * h;
+            if payload.len() != n * 10 {
+                return Err(anyhow!("ongeldige gegevens voor inhoudbewust vullen"));
+            }
+            let mask = f16_to_mono(&payload[..n * 2]);
+            let px = f16_to_pixels(&payload[n * 2..])?;
+            Ok((json!({"ok": true}), pixels_to_f16(&retouch::content_fill(cmd, &mask, &px, w, h))))
         }
         "img_cache" => {
             let (w, h) = dims(cmd)?;

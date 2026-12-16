@@ -10,6 +10,7 @@ import { isRawPath, type EncodeOptions, type SpaceId } from '../../shared/api';
 import { chooseTool, groupKey } from './tools';
 import { fillPath, pathToSelection, strokePath } from '../doc/paths';
 import { deselect, invertSelection, reselect, selectAll, selectionToLayer, type ModifyKind } from '../doc/selectionOps';
+import { contentAwareFill } from '../doc/retouchOps';
 
 const api = () => window.yelu;
 
@@ -194,6 +195,10 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   }),
   'edit.fillBg': requireDoc((d) => {
     if (paintCheck(d)) return runTask('Vullen', () => d.fill(bgWorking(), 'Vullen met achtergrondkleur'), false);
+  }),
+  'edit.contentFill': requireDoc((d) => {
+    if (!d.state.selection) return toast('Maak eerst een selectie rond wat weg moet.', 'warning');
+    if (paintCheck(d)) return runTask('Inhoudbewust vullen', (pr, signal) => contentAwareFill(d, pr, signal));
   }),
   'edit.clear': requireDoc((d) => runTask('Wissen', () => d.clearLayer(), false)),
   'edit.shortcuts': () => setUi({ dialog: 'shortcuts' }),

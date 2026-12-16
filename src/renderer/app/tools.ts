@@ -51,6 +51,9 @@ export const TOOL_GROUPS: ToolGroup[] = [
     tools: [
       { id: 'spot', nl: 'Snel retoucheerpenseel', en: 'Spot Healing Brush Tool', icon: 'spot' },
       { id: 'heal', nl: 'Retoucheerpenseel', en: 'Healing Brush Tool', icon: 'heal' },
+      { id: 'patch', nl: 'Patch', en: 'Patch Tool', icon: 'patch' },
+      { id: 'camove', nl: 'Inhoudbewust verplaatsen', en: 'Content-Aware Move Tool', icon: 'caMove' },
+      { id: 'redeye', nl: 'Rode ogen', en: 'Red Eye Tool', icon: 'redEye' },
     ],
   },
   {

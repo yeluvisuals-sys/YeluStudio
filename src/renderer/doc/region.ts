@@ -127,10 +127,11 @@ export function scatterMask(d: DocSession, data: Uint16Array, R: Region): Record
 }
 
 /** Deelt een RGBA-beeld op in kleurtegels; volledig transparante tegels worden weggelaten (undefined). */
-export function scatterColor(d: DocSession, data: Uint16Array, R: Region): Record<string, TileRef | undefined> {
+export function scatterColor(d: DocSession, data: Uint16Array, R: Region, only?: Set<string>): Record<string, TileRef | undefined> {
   const out: Record<string, TileRef | undefined> = {};
   const buf = new Uint16Array(TILE * TILE * 4);
   for (const k of regionKeys(R)) {
+    if (only && !only.has(k)) continue;
     const { x0, y0, w, h } = tileRect(R, k);
     const b = (y0 * R.w + x0) * 4;
     const c0 = data[b], c1 = data[b + 1], c2 = data[b + 2], c3 = data[b + 3];
