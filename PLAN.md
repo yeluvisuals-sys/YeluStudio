@@ -196,6 +196,18 @@ Criteria: RAW-ontwikkeling is niet-destructief en altijd opnieuw aanpasbaar; aan
   - RAW-venster uitbreiden met tooncurve (parametrisch en met punten, ook per kanaal), kleurmixer (kleurtoon, verzadiging en luminantie per kleur), puntkleur en kleurgradatie (schaduwen, middentonen, hooglichten)
   - Bibliotheek met voorinstellingen: Lightroom-presets (.xmp, en oudere .lrtemplate) importeren, met een voorbeeld toepassen in het RAW-venster, eigen voorinstellingen bewaren. Ook de Lightroom-instellingen in een .xmp naast een ARW overnemen. Met een duidelijke melding van wat niet exact overgenomen wordt (bijvoorbeeld maskers en AI-functies van Lightroom)
 
+- Op vraag van Yenthe (16 december 2026), extra gereedschappen, gegroepeerd in uitklapmenu's in de gereedschapsbalk zoals in zijn voorbeelden (één sneltoets per groep, Shift+toets wisselt binnen de groep):
+  - Selecteren: rechthoek, ovaal, cirkel (vaste ronde vorm), lasso, veelhoeklasso, magnetische lasso, toverstaf, snelle selectie (penseel dat langs randen selecteert, zonder AI)
+  - Retoucheren: snel retoucheerpenseel, retoucheerpenseel, reparatie (patch), verplaatsen met behoud van inhoud, rode ogen verwijderen
+  - Penselen: penseel, potlood (harde rand, pixel voor pixel), kleur vervangen
+  - Gummen: gum, achtergrondgum, tovergum
+  - Verloop en emmer; vervagen, verscherpen en natte vinger; tegenhouden, doordrukken en spons
+  - Tekst horizontaal en verticaal
+  - Pen, pen voor vrije vorm, krommingspen, ankerpunt toevoegen, ankerpunt verwijderen, punt omzetten; padselectie en directe selectie
+  - Vormen: rechthoek, ovaal, lijn, veelhoek/ster (parametrische vorm), eigen vormen
+  - Handje en weergave roteren
+  - RAW-venster: vignet na bijsnijden, korrel, gloed; ruisvermindering met één schuif plus handmatige instellingen
+
 ### Fase 5: Workflow voor auto en vastgoed
 - HDR samenvoegen en belichtingen mengen met maskers
 - Panorama en focus stacking
@@ -205,6 +217,7 @@ Criteria: RAW-ontwikkeling is niet-destructief en altijd opnieuw aanpasbaar; aan
 - PSD importeren en exporteren, met een duidelijke melding van wat niet exact wordt overgenomen. Omdat je geen PSD's uitwisselt, krijgt dit een lagere prioriteit binnen de fase
 
 ### Fase 6: AI-tools, lokaal
+Op vraag van Yenthe (16 december 2026) komen hier ook bij: objecten selecteren door eroverheen te bewegen of een kader te trekken, automatisch lucht, onderwerp en mensen selecteren, object vervangen met een tekstopdracht, verscherpen met AI, ruis verminderen met AI en superresolutie. Doel: uiteindelijk uitgebreider dan Photoshop.
 Zie hoofdstuk 3. Generatief vullen/uitbreiden en bewerken via tekst bouw ik als plug-ins die op jouw laptop werken met een klein model en een eerlijke tijdsinschatting, of die worden aangeraden voor sterkere hardware. Dat leg ik je bij de start van fase 6 opnieuw voor.
 
 ---
