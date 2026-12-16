@@ -37,7 +37,7 @@ export interface BucketSettings extends WandSettings {
   opacity: number; // 0..1
 }
 
-export type ToolId = 'marquee' | 'ellipse' | 'lasso' | 'polylasso' | 'wand' | 'gradient' | 'bucket' | 'clone' | 'heal' | 'spot' | 'dodge' | 'burn' | 'brush' | 'eraser' | 'eyedropper' | 'hand' | 'zoom' | 'rotate';
+export type ToolId = 'marquee' | 'ellipse' | 'lasso' | 'polylasso' | 'wand' | 'gradient' | 'bucket' | 'clone' | 'heal' | 'spot' | 'dodge' | 'burn' | 'brush' | 'eraser' | 'pen' | 'direct' | 'eyedropper' | 'hand' | 'zoom' | 'rotate';
 
 export interface SelectSettings {
   mode: SelectMode;
@@ -56,7 +56,7 @@ export interface Task {
   cancel: (() => void) | null;
 }
 
-export type DialogId = null | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange' | 'freqSep';
+export type DialogId = null | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange' | 'freqSep' | 'makePath';
 
 export interface ConfirmRequest {
   title: string;

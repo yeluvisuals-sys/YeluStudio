@@ -408,6 +408,12 @@ export class DocSession {
 
   private strokeChain: Promise<void> = Promise.resolve();
 
+  /** Penseel optillen binnen dezelfde streek (bv. tussen subpaden bij Pad omlijnen). */
+  liftStroke(): Promise<void> {
+    this.strokeChain = this.strokeChain.then(() => this.stroke?.lift());
+    return this.strokeChain;
+  }
+
   /** Voegt een punt toe aan de streek; punten worden strikt na elkaar verwerkt. */
   strokeTo(x: number, y: number): Promise<void> {
     this.strokeChain = this.strokeChain.then(() => this.strokeStep(x, y)).catch((e) => console.error(e));

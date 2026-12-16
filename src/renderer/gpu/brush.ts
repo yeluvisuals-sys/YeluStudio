@@ -113,6 +113,12 @@ export class Stroke {
   }
 
   /** Voegt een stuk streek toe; geeft de gewijzigde tegelsleutels terug. */
+  /** Penseel optillen: het volgende punt begint een nieuw stuk zonder verbindingslijn. */
+  lift() {
+    this.last = null;
+    this.leftover = 0;
+  }
+
   addPoint(x: number, y: number): string[] {
     const st = this.settings;
     const step = Math.max(0.5, st.size * st.spacing);

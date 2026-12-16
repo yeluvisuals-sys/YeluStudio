@@ -61,6 +61,14 @@ export const TOOL_GROUPS: ToolGroup[] = [
       { id: 'bucket', nl: 'Emmer', en: 'Paint Bucket Tool', icon: 'bucket' },
     ],
   },
+  {
+    id: 'pen',
+    action: 'tool.pen',
+    tools: [
+      { id: 'pen', nl: 'Pen', en: 'Pen Tool', icon: 'pen' },
+      { id: 'direct', nl: 'Direct selecteren', en: 'Direct Selection Tool', icon: 'direct' },
+    ],
+  },
   { id: 'eraser', action: 'tool.eraser', tools: [{ id: 'eraser', nl: 'Gum', en: 'Eraser Tool', icon: 'eraser' }] },
   { id: 'eyedropper', action: 'tool.eyedropper', tools: [{ id: 'eyedropper', nl: 'Pipet', en: 'Eyedropper Tool', icon: 'eyedropper' }] },
   { id: 'hand', action: 'tool.hand', tools: [{ id: 'hand', nl: 'Hand', en: 'Hand Tool', icon: 'hand' }] },

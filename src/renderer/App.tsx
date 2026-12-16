@@ -18,13 +18,15 @@ import { Logo } from './components/icons';
 import { LayersPanel } from './panels/LayersPanel';
 import { PropertiesPanel } from './panels/PropertiesPanel';
 import { HistoryPanel } from './panels/HistoryPanel';
+import { PathsPanel } from './panels/PathsPanel';
 
 const PANELS: Record<string, React.FunctionComponent<IDockviewPanelProps>> = {
   layers: () => <LayersPanel />,
   properties: () => <PropertiesPanel />,
   history: () => <HistoryPanel />,
+  paths: () => <PathsPanel />,
 };
-const TITLES: Record<string, string> = { layers: 'Lagen', properties: 'Eigenschappen', history: 'Geschiedenis' };
+const TITLES: Record<string, string> = { layers: 'Lagen', properties: 'Eigenschappen', history: 'Geschiedenis', paths: 'Paden' };
 const LAYOUT_KEY = 'yelu.layout.v1';
 
 function defaultLayout(api: DockviewApi) {
@@ -32,6 +34,8 @@ function defaultLayout(api: DockviewApi) {
   api.addPanel({ id: 'properties', component: 'properties', title: TITLES.properties });
   api.addPanel({ id: 'history', component: 'history', title: TITLES.history, position: { referencePanel: 'properties', direction: 'within' } });
   api.addPanel({ id: 'layers', component: 'layers', title: TITLES.layers, position: { referencePanel: 'properties', direction: 'below' } });
+  api.addPanel({ id: 'paths', component: 'paths', title: TITLES.paths, position: { referencePanel: 'layers', direction: 'within' } });
+  api.getPanel('layers')?.api.setActive();
   api.getPanel('properties')?.api.setActive();
 }
 
@@ -48,7 +52,13 @@ function RightDock() {
       defaultLayout(e.api);
     }
     // Een gesloten paneel komt terug bij de volgende start; dubbelklik op de rand zet alles terug.
-    for (const id of Object.keys(PANELS)) if (!e.api.getPanel(id)) e.api.addPanel({ id, component: id, title: TITLES[id] });
+    for (const id of Object.keys(PANELS))
+      if (!e.api.getPanel(id)) {
+        // nieuw paneel na een update: naast Lagen zetten als dat er is
+        const nextTo = e.api.getPanel('layers') ? { referencePanel: 'layers', direction: 'within' as const } : undefined;
+        e.api.addPanel({ id, component: id, title: TITLES[id], position: nextTo });
+        e.api.getPanel('layers')?.api.setActive();
+      }
     e.api.onDidLayoutChange(() => {
       try {
         localStorage.setItem(LAYOUT_KEY, JSON.stringify(e.api.toJSON()));

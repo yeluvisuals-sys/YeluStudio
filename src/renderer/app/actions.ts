@@ -3,9 +3,10 @@ import { BRUSH_KEY, activeDoc, confirmDialog, isBrushTool, runTask, setUi, toast
 import { DocSession } from '../doc/session';
 import { convertColor, hexToRgb } from '../../core/color';
 import { nextZoom, zoomAt } from '../../core/viewport';
-import type { Rgba } from '../../core/document';
+import { newId, type Rgba } from '../../core/document';
 import type { EncodeOptions, SpaceId } from '../../shared/api';
-import { groupKey } from './tools';
+import { chooseTool, groupKey } from './tools';
+import { fillPath, pathToSelection, strokePath } from '../doc/paths';
 import { deselect, invertSelection, reselect, selectAll, selectionToLayer, type ModifyKind } from '../doc/selectionOps';
 
 const api = () => window.yelu;
@@ -220,6 +221,45 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   'select.deselect': requireDoc((d) => deselect(d)),
   'select.reselect': requireDoc((d) => reselect(d)),
   'select.invert': requireDoc((d) => runTask('Selectie omkeren', () => invertSelection(d), false)),
+  'tool.pen': () => groupKey('pen'),
+  'path.toSelection': requireDoc((d) => {
+    const p = d.activePath;
+    if (!p) return toast('Er is geen pad. Teken er een met de pen (P) of kies er een in het paneel Paden.', 'warning');
+    return runTask('Pad naar selectie', () => pathToSelection(d, p, 'replace', ui().select.antiAlias), false);
+  }),
+  'path.fromSelection': requireDoc((d) => {
+    if (!d.state.selection) return toast('Maak eerst een selectie.', 'warning');
+    setUi({ dialog: 'makePath' });
+  }),
+  'path.fill': requireDoc((d) => {
+    const p = d.activePath;
+    if (!p) return toast('Er is geen pad om te vullen.', 'warning');
+    const why = d.canPaint();
+    if (why) return toast(why, 'warning');
+    return runTask('Pad vullen', () => fillPath(d, p, fgWorking()), false);
+  }),
+  'path.stroke': requireDoc((d) => {
+    const p = d.activePath;
+    if (!p) return toast('Er is geen pad om te omlijnen.', 'warning');
+    const why = d.canPaint();
+    if (why) return toast(why, 'warning');
+    return runTask('Pad omlijnen', () => strokePath(d, p, { ...ui().brush, smoothing: 0 }, fgWorking()), false);
+  }),
+  'path.new': requireDoc((d) => {
+    const names = new Set(d.paths.map((p) => p.name));
+    let n = 1;
+    while (names.has(`Pad ${n}`)) n++;
+    const p = { id: newId('p'), name: `Pad ${n}`, subpaths: [] };
+    d.setPaths([...d.paths, p], p.id, 'Nieuw pad');
+    if (ui().tool !== 'pen' && ui().tool !== 'direct') chooseTool('pen');
+  }),
+  'path.delete': requireDoc((d) => {
+    const p = d.activePath;
+    if (!p) return;
+    const rest = d.paths.filter((x) => x.id !== p.id);
+    d.setPaths(rest, null, 'Pad verwijderen');
+  }),
+  'path.hide': requireDoc((d) => d.setUiState({ activePathId: null })),
   'layer.freqSep': requireDoc((d) => {
     const l = d.activeLayer;
     if (!l || l.kind !== 'pixel' || !Object.keys(l.tiles).length) return toast('Frequentiescheiding werkt op een pixellaag met inhoud. Kies eerst zo\'n laag.', 'warning');

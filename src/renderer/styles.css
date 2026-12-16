@@ -159,6 +159,7 @@ kbd {
 .canvas-host.tool-wand,
 .canvas-host.tool-gradient,
 .canvas-host.tool-bucket,
+.canvas-host.tool-pen,
 .canvas-host.tool-pick {
   cursor: crosshair;
 }
@@ -1031,4 +1032,14 @@ kbd {
   border: 1px solid #5a5a5a;
   border-radius: 3px;
   cursor: pointer;
+}
+
+/* padenpaneel */
+.thumb.path-thumb {
+  background: #2b2b2b;
+  color: #cfd8e3;
+  cursor: default;
+}
+.paths-panel .panel-empty {
+  padding: 12px;
 }

@@ -10,6 +10,7 @@ import { selectShape, deselect, magicWand, bucketFill, applyGradient } from '../
 import { SELECTION_TOOLS, TOOL_BY_ID } from '../app/tools';
 import { runTask, BRUSH_KEY, isBrushTool } from '../app/store';
 import { PulledString } from '../../core/smoothing';
+import { PenController } from './penTool';
 
 const RULER = 20;
 
@@ -24,7 +25,7 @@ function gradientEnd(a: Pt, b: Pt, snap: boolean): Pt {
 const TEST_READBACK = new URLSearchParams(location.search).has('readback');
 
 interface Drag {
-  kind: 'pan' | 'rotate' | 'zoom' | 'paint' | 'guide' | 'marquee' | 'lasso' | 'gradient';
+  kind: 'pan' | 'rotate' | 'zoom' | 'paint' | 'guide' | 'marquee' | 'lasso' | 'gradient' | 'pen';
   mode?: SelectMode;
   docStart?: Pt;
   points?: Pt[];
@@ -50,6 +51,10 @@ export function CanvasView({ doc }: { doc: DocSession }) {
   const picking = useUi((s) => !!s.pickHandler);
   const brushSize = useUi((s) => (isBrushTool(s.tool) ? s[BRUSH_KEY[s.tool]].size : s.brush.size));
   const cloneSrc = useUi((s) => s.cloneSrc);
+  const penRef = useRef<{ doc: DocSession; pen: PenController } | null>(null);
+  if (!penRef.current || penRef.current.doc !== doc) penRef.current = { doc, pen: new PenController(doc) };
+  const pen = penRef.current.pen;
+  const isPenTool = tool === 'pen' || tool === 'direct';
 
   // ---------- tekenen ----------
   const request = () => {
@@ -220,8 +225,11 @@ export function CanvasView({ doc }: { doc: DocSession }) {
         g.strokeRect(fx - 3.5, fy - 3.5, 7, 7);
       }
     }
-    // penseelcursor
+    // actief pad: met punten en handgrepen als de pen gekozen is
     const t = ui().tool;
+    if (t === 'pen' || t === 'direct') pen.draw(g, (q) => docToScreen(v, w, h, q[0], q[1]), st.mouse && !st.space ? st.mouse : null, t === 'pen');
+    else if (doc.activePath) pen.drawLine(g, (q) => docToScreen(v, w, h, q[0], q[1]));
+    // penseelcursor
     // bronpunt van kloonstempel/retoucheerpenseel: een kruisje
     const cs = ui().cloneSrc;
     if ((t === 'clone' || t === 'heal') && cs && cs.docId === doc.id && !st.space) {
@@ -439,6 +447,12 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       sampleColor(p);
       return;
     }
+    if (t === 'pen' || t === 'direct') {
+      pen.down(toDoc(p), 6 / doc.view.zoom, { ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey }, t === 'direct');
+      st.drag = { kind: 'pen', startX: p[0], startY: p[1], view: doc.view };
+      request();
+      return;
+    }
     if (SELECTION_TOOLS.includes(t)) {
       const base = ui().select.mode;
       const mode: SelectMode = e.shiftKey && e.altKey ? 'intersect' : e.shiftKey ? 'add' : e.altKey ? 'subtract' : base;
@@ -559,6 +573,9 @@ export function CanvasView({ doc }: { doc: DocSession }) {
         for (const q of pts) await doc.strokeTo(q[0], q[1]);
       })();
       if (pts.length) st.lastPaint = pts[pts.length - 1];
+    } else if (d?.kind === 'pen') {
+      pen.move(toDoc(p), 6 / doc.view.zoom, { shift: e.shiftKey });
+      request();
     } else if (d?.kind === 'gradient') {
       st.modifiers = { shift: e.shiftKey, alt: false };
       request();
@@ -603,6 +620,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       st.rawPaint = null;
       doc.endStroke();
     }
+    else if (d.kind === 'pen') pen.up();
     else if (d.kind === 'gradient') {
       const a = d.docStart!;
       const b = gradientEnd(a, toDoc(p), e.shiftKey);
@@ -695,7 +713,27 @@ export function CanvasView({ doc }: { doc: DocSession }) {
   // ander gereedschap gekozen: halve veelhoek vergeten
   useEffect(() => {
     if (tool !== 'polylasso') state.current.poly = null;
+    if (tool !== 'pen') pen.drawing = null;
+    if (!isPenTool) pen.selected = [];
   }, [tool]);
+
+  // pen: toetsen (Enter/Esc = stoppen, Backspace/Delete = punt weg) en geldigheid na ongedaan maken
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const t = ui().tool;
+      if ((t !== 'pen' && t !== 'direct') || isTyping(e) || state.current.drag) return;
+      if (pen.key(e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        request();
+      }
+    };
+    window.addEventListener('keydown', key, true);
+    return () => window.removeEventListener('keydown', key, true);
+  }, [doc]);
+  useEffect(() => {
+    if (!state.current.drag) pen.validate();
+  }, [rev, doc]);
 
   // marcherende mieren
   const hasSelection = !!doc.state.selection;

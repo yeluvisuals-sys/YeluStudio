@@ -13,6 +13,7 @@ import {
 } from '../doc/selectionOps';
 import { Icon } from './icons';
 import { FreqSepDialog } from './FreqSepDialog';
+import { selectionToPath } from '../doc/paths';
 
 export function Floating({ title, en, children, onClose }: { title: string; en: string; children: ReactNode; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -313,12 +314,43 @@ export function SelectionDialogs() {
   const active = useUi((s) => s.activeId);
   const opened = useRef(active);
   useEffect(() => {
-    if (opened.current !== active && (d === 'selModify' || d === 'refineEdge' || d === 'colorRange' || d === 'freqSep')) setUi({ dialog: null, pickHandler: null });
+    if (opened.current !== active && (d === 'selModify' || d === 'refineEdge' || d === 'colorRange' || d === 'freqSep' || d === 'makePath')) setUi({ dialog: null, pickHandler: null });
     opened.current = active;
   }, [active]);
   if (d === 'selModify') return <ModifyDialog key={ui().modifyKind} />;
   if (d === 'refineEdge') return <RefineDialog />;
   if (d === 'colorRange') return <ColorRangeDialog />;
   if (d === 'freqSep') return <FreqSepDialog />;
+  if (d === 'makePath') return <MakePathDialog />;
   return null;
+}
+
+// ---------- pad maken van selectie ----------
+
+export function MakePathDialog() {
+  const doc = activeDoc();
+  const [tol, setTol] = useState(2);
+  if (!doc) return null;
+  const close = () => setUi({ dialog: null });
+  const apply = async () => {
+    setUi({ dialog: null });
+    const p = await runTask('Pad maken van selectie', (_pr, signal) => selectionToPath(doc, tol, signal));
+    if (p) {
+      doc.setPaths([...doc.paths, p], p.id, 'Pad maken van selectie');
+      const tool = ui().tool;
+      if (tool !== 'pen' && tool !== 'direct') setUi({ tool: 'direct', toolInGroup: { ...ui().toolInGroup, pen: 'direct' } });
+    }
+  };
+  return (
+    <Floating title="Pad maken van selectie" en="Make Work Path" onClose={close}>
+      <div className="form">
+        <Slider label="Tolerantie" en="Tolerance" value={tol} min={0.5} max={10} step={0.5} unit="px" onChange={setTol} />
+        <p className="hint">Kleiner = nauwkeuriger maar meer punten. De rand ligt waar de selectie voor de helft geselecteerd is.</p>
+        <footer>
+          <button type="button" onClick={close}>Annuleren</button>
+          <button className="primary" onClick={apply}>Toepassen</button>
+        </footer>
+      </div>
+    </Floating>
+  );
 }

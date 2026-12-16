@@ -214,6 +214,21 @@ export function OptionsBar() {
   if (SELECTION_TOOLS.includes(tool)) return <SelectOptions />;
   if (tool === 'gradient') return <GradientOptions />;
   if (tool === 'bucket') return <BucketOptions />;
+  if (tool === 'pen' || tool === 'direct') {
+    return (
+      <div className="options-bar">
+        <span className="opt-title">{TOOL_BY_ID[tool].nl}</span>
+        <button onClick={() => run('path.toSelection')} title="Pad naar selectie (Make Selection) — Ctrl+Enter">Selectie</button>
+        <button onClick={() => run('path.fill')} title="Pad vullen met voorgrondkleur (Fill Path)">Vullen</button>
+        <button onClick={() => run('path.stroke')} title="Pad omlijnen met het penseel (Stroke Path)">Omlijnen</button>
+        <span className="opt-note">
+          {tool === 'pen'
+            ? 'Klik: hoekpunt, slepen: vloeiend punt, klik op het eerste punt: sluiten. Op een lijn klikken voegt een punt toe, op een punt klikken haalt het weg. Alt: punt omzetten, Ctrl: punten verslepen, Enter: stoppen.'
+            : 'Sleep punten, lijnen of handgrepen. Shift+klik: meer punten kiezen, Alt+sleep een handgreep: los van de andere. Delete: punt weg.'}
+        </span>
+      </div>
+    );
+  }
   if (tool === 'zoom' || tool === 'hand' || tool === 'rotate') {
     return (
       <div className="options-bar">
