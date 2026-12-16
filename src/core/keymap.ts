@@ -50,6 +50,7 @@ export const ACTIONS: ActionDef[] = [
   { id: 'adjust.blackWhite', nl: 'Aanpassingslaag: Zwart-wit…', en: 'New Adjustment Layer: Black & White', group: 'Laag', keys: ['Ctrl+Alt+Shift+B'] },
   { id: 'adjust.lut', nl: 'Aanpassingslaag: Kleur opzoeken (3D-LUT)…', en: 'New Adjustment Layer: Color Lookup', group: 'Laag', keys: [] },
   { id: 'image.geometry', nl: 'Lens en perspectief…', en: 'Lens Correction / Perspective', group: 'Afbeelding', keys: ['Ctrl+Shift+R'] },
+  { id: 'filter.liquify', nl: 'Uitvloeien…', en: 'Liquify', group: 'Filter', keys: ['Ctrl+Shift+X'] },
   { id: 'layer.freqSep', nl: 'Frequentiescheiding…', en: 'Frequency Separation', group: 'Laag', keys: [] },
   { id: 'layer.raise', nl: 'Laag omhoog', en: 'Bring Forward', group: 'Laag', keys: ['Ctrl+]'] },
   { id: 'layer.lower', nl: 'Laag omlaag', en: 'Send Backward', group: 'Laag', keys: ['Ctrl+['] },

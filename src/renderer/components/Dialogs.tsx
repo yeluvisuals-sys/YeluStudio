@@ -1,4 +1,5 @@
 // Dialoogvensters, meldingen en de voortgangsbalk met annuleerknop.
+import { LiquifyDialog } from './LiquifyDialog';
 import { GeometryDialog } from './GeometryDialog';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useUi, setUi, ui, activeDoc, toast, runTask } from '../app/store';
@@ -536,6 +537,7 @@ export function Dialogs() {
       {d === 'about' && <AboutDialog />}
       {d === 'raw' && <RawDialog />}
       {d === 'geometry' && <GeometryDialog />}
+      {d === 'liquify' && <LiquifyDialog />}
       <SelectionDialogs />
       <Confirm />
       <TaskOverlay />

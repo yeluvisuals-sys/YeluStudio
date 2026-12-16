@@ -46,6 +46,11 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
     ],
   },
   {
+    nl: 'Filter',
+    en: 'Filter',
+    items: [{ id: 'filter.liquify' }],
+  },
+  {
     nl: 'Selecteren',
     en: 'Select',
     items: [

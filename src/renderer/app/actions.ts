@@ -342,6 +342,12 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     d.addAdjustment(lut, lut.type === 'lut' ? lut.name : undefined);
     panels.show('properties');
   }),
+  'filter.liquify': requireDoc((d) => {
+    const l = d.activeLayer;
+    if (!l || l.kind !== 'pixel' || !Object.keys(l.tiles).length) return toast('Uitvloeien werkt op een pixellaag met inhoud. Kies eerst zo\'n laag.', 'warning');
+    if (d.state.editMask) return toast('Uitvloeien werkt op de pixels, niet op een masker. Klik op de laagminiatuur.', 'warning');
+    setUi({ dialog: 'liquify' });
+  }),
   'layer.freqSep': requireDoc((d) => {
     const l = d.activeLayer;
     if (!l || l.kind !== 'pixel' || !Object.keys(l.tiles).length) return toast('Frequentiescheiding werkt op een pixellaag met inhoud. Kies eerst zo\'n laag.', 'warning');

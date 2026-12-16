@@ -16,6 +16,7 @@ mod raw;
 mod smart;
 mod retouch;
 mod xform;
+mod liquify;
 
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
@@ -249,6 +250,32 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             }
             out.extend_from_slice(&pixels_to_f16(&o.px));
             Ok((json!({"ok": true}), out))
+        }
+        "liquify_begin" => {
+            let (w, h) = dims(cmd)?;
+            let px = f16_to_pixels(&payload)?;
+            if px.len() != w * h {
+                return Err(anyhow!("ongeldige pixelgegevens"));
+            }
+            Ok((json!({"ok": true}), liquify::begin(cmd, &px, w, h)?))
+        }
+        "liquify_stroke" => Ok((json!({"ok": true}), liquify::stroke(cmd)?)),
+        "liquify_global" => Ok((json!({"ok": true}), liquify::global(cmd)?)),
+        "liquify_undo" => {
+            let (left, out) = liquify::undo()?;
+            Ok((json!({"ok": true, "strokes": left}), out))
+        }
+        "liquify_apply" => {
+            let (w, h) = dims(cmd)?;
+            let px = f16_to_pixels(&payload)?;
+            if px.len() != w * h {
+                return Err(anyhow!("ongeldige pixelgegevens"));
+            }
+            Ok((json!({"ok": true}), pixels_to_f16(&liquify::apply(cmd, &px, w, h)?)))
+        }
+        "liquify_end" => {
+            liquify::end();
+            Ok((json!({"ok": true}), Vec::new()))
         }
         "ca_fill" => {
             let (w, h) = dims(cmd)?;
