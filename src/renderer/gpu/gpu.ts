@@ -1,5 +1,5 @@
 // Videokaart: apparaat, pijplijnen en hulpfuncties.
-import { COMPOSITE_WGSL, COPY_WGSL, DAB_WGSL, DISPLAY_WGSL, FULLSCREEN_VS, MIP_WGSL, APPLY_WGSL, ADJUST_WGSL } from './shaders';
+import { COMPOSITE_WGSL, COPY_WGSL, DAB_WGSL, DISPLAY_WGSL, FULLSCREEN_VS, MIP_WGSL, APPLY_WGSL, ADJUST_WGSL, FILTER_WGSL } from './shaders';
 
 export const TILE = 512;
 export const MIP_LEVELS = 10; // 512 .. 1
@@ -21,6 +21,8 @@ export class Gpu {
   readonly dabPipeline: GPURenderPipeline;
   readonly applyColor: GPURenderPipeline;
   readonly applyMask: GPURenderPipeline;
+  /** vervagen/verscherpen voor de penselen */
+  readonly filterColor: GPURenderPipeline;
   readonly displayPipelines = new Map<GPUTextureFormat, GPURenderPipeline>();
   readonly linearSampler: GPUSampler;
   readonly nearestSampler: GPUSampler;
@@ -84,6 +86,7 @@ export class Gpu {
     this.mipMask = frag(MIP_WGSL, MASK_FORMAT, 'mip');
     this.applyColor = frag(APPLY_WGSL, COLOR_FORMAT, 'apply');
     this.applyMask = frag(APPLY_WGSL, MASK_FORMAT, 'apply');
+    this.filterColor = frag(FILTER_WGSL, COLOR_FORMAT, 'mip');
     const dabModule = d.createShaderModule({ code: DAB_WGSL });
     this.dabPipeline = d.createRenderPipeline({
       layout: 'auto',

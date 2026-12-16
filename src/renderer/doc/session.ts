@@ -411,6 +411,11 @@ export class DocSession {
       /** snel retoucheerpenseel: geen bron, de beeldmotor zoekt zelf een passend stuk */
       spot?: boolean;
       tone?: { mode: 'dodge' | 'burn'; exposure: number; range: 0 | 1 | 2 };
+      sponge?: { saturate: boolean; strength: number };
+      replace?: { sample: [number, number, number]; tol: number; mode: 0 | 1 | 2 | 3 };
+      bgErase?: { sample: [number, number, number]; tol: number; protect: [number, number, number] | null };
+      /** naam in de geschiedenis (anders afgeleid van het soort streek) */
+      label?: string;
     } = {},
   ) {
     const l = this.activeLayer!;
@@ -426,8 +431,8 @@ export class DocSession {
         : extra.spot
           ? new CloneSource(this.gpu, this.tiles, this.compositor, { kind: 'layer', tiles: pl.tiles }, st.width, st.height, [0, 0])
           : undefined;
-      this.stroke = new Stroke(this.gpu, this.tiles, { kind: 'pixel', tiles: pl.tiles, color: fgWorking, erase: mode === 'erase', clone, spot: extra.spot, tone: extra.tone, sel: st.selection?.tiles ?? null }, settings, st.width, st.height);
-      this.strokeLabel = extra.spot ? 'Snel retoucheren' : extra.clone ? (extra.clone.heal ? 'Retoucheerpenseel' : 'Kloonstempel') : extra.tone ? (extra.tone.mode === 'dodge' ? 'Tegenhouden' : 'Doordrukken') : mode === 'erase' ? 'Gum' : 'Penseel';
+      this.stroke = new Stroke(this.gpu, this.tiles, { kind: 'pixel', tiles: pl.tiles, color: fgWorking, erase: mode === 'erase', clone, spot: extra.spot, tone: extra.tone, sponge: extra.sponge, replace: extra.replace, bgErase: extra.bgErase, sel: st.selection?.tiles ?? null }, settings, st.width, st.height);
+      this.strokeLabel = extra.label ? extra.label : extra.spot ? 'Snel retoucheren' : extra.clone ? (extra.clone.heal ? 'Retoucheerpenseel' : 'Kloonstempel') : extra.tone ? (extra.tone.mode === 'dodge' ? 'Tegenhouden' : 'Doordrukken') : mode === 'erase' ? 'Gum' : 'Penseel';
       this.strokeHeal = !!extra.clone?.heal;
       this.strokeSpot = !!extra.spot;
     }

@@ -16,6 +16,7 @@ function SelectOptions() {
   const hint: Record<string, string> = {
     marquee: 'Sleep een rechthoek. Shift tijdens het slepen: vierkant. Alt: vanuit het midden.',
     ellipse: 'Sleep een ovaal. Shift tijdens het slepen: cirkel. Alt: vanuit het midden.',
+    circle: 'Sleep een cirkel. Alt: vanuit het midden.',
     lasso: 'Teken vrij rond het onderwerp; loslaten sluit de selectie.',
     polylasso: 'Klik punt per punt. Dubbelklik of klik op het eerste punt om te sluiten. Backspace: laatste punt weg, Esc: stoppen.',
     wand: 'Klik op een kleur. Shift+klik: toevoegen, Alt+klik: aftrekken.',
@@ -125,6 +126,30 @@ function BucketOptions() {
   );
 }
 
+function MagicEraserOptions() {
+  const m = useUi((s) => s.magicEraser);
+  const set = (p: Partial<typeof m>) => setUi({ magicEraser: { ...m, ...p } });
+  return (
+    <div className="options-bar">
+      <span className="opt-title">Tovergum</span>
+      <Num label="Tolerantie" en="Tolerance" value={m.tolerance} min={0} max={255} unit="" onChange={(v) => set({ tolerance: v })} />
+      <label className="opt" title="Vloeiende randen (Anti-alias)">
+        <input type="checkbox" checked={m.antiAlias} onChange={(e) => set({ antiAlias: e.target.checked })} />
+        <span>Vloeiende randen</span>
+      </label>
+      <label className="opt" title="Aaneengesloten (Contiguous)">
+        <input type="checkbox" checked={m.contiguous} onChange={(e) => set({ contiguous: e.target.checked })} />
+        <span>Aaneengesloten</span>
+      </label>
+      <label className="opt" title="Alle lagen bemonsteren (Sample All Layers)">
+        <input type="checkbox" checked={m.allLayers} onChange={(e) => set({ allLayers: e.target.checked })} />
+        <span>Alle lagen</span>
+      </label>
+      <span className="opt-note">Klik op een kleur om die (en gelijkaardige kleuren) doorzichtig te maken.</span>
+    </div>
+  );
+}
+
 function Num({ label, en, value, min, max, unit, onChange }: { label: string; en: string; value: number; min: number; max: number; unit: string; onChange: (v: number) => void }) {
   return (
     <label className="opt" title={`${label} (${en})`}>
@@ -152,6 +177,12 @@ export function OptionsBar() {
     eraser: useUi((s) => s.eraser),
     stamp: useUi((s) => s.stamp),
     toneBrush: useUi((s) => s.toneBrush),
+    pencil: useUi((s) => s.pencil),
+    replaceBrush: useUi((s) => s.replaceBrush),
+    bgEraser: useUi((s) => s.bgEraser),
+    sponge: useUi((s) => s.sponge),
+    replace: useUi((s) => s.replace),
+    bgErase: useUi((s) => s.bgErase),
     clone: useUi((s) => s.clone),
     tone: useUi((s) => s.tone),
     cloneSrc: useUi((s) => s.cloneSrc),
@@ -166,15 +197,55 @@ export function OptionsBar() {
     const target = doc?.activeLayer?.mask && doc.state.editMask ? 'masker' : 'laag';
     const isStamp = tool === 'clone' || tool === 'heal';
     const isTone = tool === 'dodge' || tool === 'burn';
+    const isSponge = tool === 'sponge';
+    const isPencil = tool === 'pencil';
+    const sp = all.sponge;
+    const rp = all.replace;
+    const be = all.bgErase;
     const c = all.clone;
     const tn = all.tone;
     return (
       <div className="options-bar">
         <span className="opt-title">{TOOL_BY_ID[tool].nl}</span>
         <Num label="Grootte" en="Size" value={b.size} min={1} max={2500} unit="px" onChange={(v) => set({ size: v })} />
-        <Num label="Hardheid" en="Hardness" value={Math.round(b.hardness * 100)} min={0} max={100} unit="%" onChange={(v) => set({ hardness: v / 100 })} />
-        {!isTone && <Num label="Dekking" en="Opacity" value={Math.round(b.opacity * 100)} min={1} max={100} unit="%" onChange={(v) => set({ opacity: v / 100 })} />}
-        {!isTone && tool !== 'heal' && tool !== 'spot' && <Num label="Stroom" en="Flow" value={Math.round(b.flow * 100)} min={1} max={100} unit="%" onChange={(v) => set({ flow: v / 100 })} />}
+        {!isPencil && <Num label="Hardheid" en="Hardness" value={Math.round(b.hardness * 100)} min={0} max={100} unit="%" onChange={(v) => set({ hardness: v / 100 })} />}
+        {isSponge && (
+          <>
+            <label className="opt" title="Modus (Mode)">
+              <span>Modus</span>
+              <select value={sp.mode} onChange={(e) => setUi({ sponge: { ...sp, mode: e.target.value as typeof sp.mode } })}>
+                <option value="desaturate">Minder verzadigd</option>
+                <option value="saturate">Meer verzadigd</option>
+              </select>
+            </label>
+            <Num label="Sterkte" en="Flow" value={Math.round(sp.strength * 100)} min={1} max={100} unit="%" onChange={(v) => setUi({ sponge: { ...sp, strength: v / 100 } })} />
+          </>
+        )}
+        {tool === 'colorreplace' && (
+          <>
+            <label className="opt" title="Wat er van de voorgrondkleur overgenomen wordt (Mode)">
+              <span>Modus</span>
+              <select value={rp.mode} onChange={(e) => setUi({ replace: { ...rp, mode: Number(e.target.value) as 0 | 1 | 2 | 3 } })}>
+                <option value={0}>Kleur</option>
+                <option value={1}>Kleurtoon</option>
+                <option value={2}>Verzadiging</option>
+                <option value={3}>Lichtsterkte</option>
+              </select>
+            </label>
+            <Num label="Tolerantie" en="Tolerance" value={rp.tolerance} min={1} max={255} unit="" onChange={(v) => setUi({ replace: { ...rp, tolerance: v } })} />
+          </>
+        )}
+        {tool === 'bgeraser' && (
+          <>
+            <Num label="Tolerantie" en="Tolerance" value={be.tolerance} min={1} max={255} unit="" onChange={(v) => setUi({ bgErase: { ...be, tolerance: v } })} />
+            <label className="opt" title="Voorgrondkleur beschermen (Protect Foreground Color)">
+              <input type="checkbox" checked={be.protectFg} onChange={(e) => setUi({ bgErase: { ...be, protectFg: e.target.checked } })} />
+              <span>Voorgrondkleur sparen</span>
+            </label>
+          </>
+        )}
+        {!isTone && !isSponge && <Num label="Dekking" en="Opacity" value={Math.round(b.opacity * 100)} min={1} max={100} unit="%" onChange={(v) => set({ opacity: v / 100 })} />}
+        {!isTone && !isSponge && tool !== 'heal' && tool !== 'spot' && <Num label="Stroom" en="Flow" value={Math.round(b.flow * 100)} min={1} max={100} unit="%" onChange={(v) => set({ flow: v / 100 })} />}
         {isTone && (
           <>
             <label className="opt" title="Bereik (Range)">
@@ -203,7 +274,10 @@ export function OptionsBar() {
           </>
         )}
         {tool === 'spot' && <span className="opt-note">Schilder over een vlekje; na het loslaten wordt het weggewerkt met de omgeving.</span>}
-        {!isStamp && !isTone && tool !== 'spot' && doc?.activeLayer?.mask && (
+        {tool === 'colorreplace' && <span className="opt-note">De kleur waar je begint, krijgt de voorgrondkleur; licht en schaduw blijven.</span>}
+        {tool === 'bgeraser' && <span className="opt-note">Veegt de kleur weg waar je begint; andere kleuren (bv. de rand van een auto) blijven staan.</span>}
+        {isPencil && <span className="opt-note">Harde pixels zonder vloeiende rand. Shift+klik: rechte lijn.</span>}
+        {!isStamp && !isTone && !isSponge && tool !== 'spot' && tool !== 'colorreplace' && tool !== 'bgeraser' && doc?.activeLayer?.mask && (
           <span className="opt-note" title="Schilderen op laag of masker (Ctrl+\)">
             Je schildert op het <b>{target}</b>.
           </span>
@@ -214,6 +288,7 @@ export function OptionsBar() {
   if (SELECTION_TOOLS.includes(tool)) return <SelectOptions />;
   if (tool === 'gradient') return <GradientOptions />;
   if (tool === 'bucket') return <BucketOptions />;
+  if (tool === 'magiceraser') return <MagicEraserOptions />;
   if (tool === 'pen' || tool === 'direct') {
     return (
       <div className="options-bar">

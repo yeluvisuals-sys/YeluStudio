@@ -13,6 +13,8 @@ export class CloneSource {
   private srcTiles = new Map<string, GPUTexture | null>();
   private owned: GPUTexture[] = [];
   readonly offset: [number, number];
+  /** rand rond elke tegel die een filter nodig heeft */
+  private apron: number;
 
   constructor(
     private gpu: Gpu,
@@ -22,18 +24,22 @@ export class CloneSource {
     private docW: number,
     private docH: number,
     offset: [number, number],
+    /** vervagen/verscherpen: de bron is de gefilterde laag zelf (offset 0) */
+    private filter?: { kind: 'blur' | 'sharpen'; amount: number },
   ) {
     this.offset = [Math.round(offset[0]), Math.round(offset[1])];
+    this.apron = filter ? 8 : 0;
   }
 
   /** Sleutels van de brontegels die een doeltegel nodig heeft. */
   sourceKeys(destKey: string): string[] {
     const [tx, ty] = parseKey(destKey);
-    const x0 = tx * TILE + this.offset[0], y0 = ty * TILE + this.offset[1];
+    const A = this.apron;
+    const x0 = tx * TILE + this.offset[0] - A, y0 = ty * TILE + this.offset[1] - A;
     const out: string[] = [];
     const nx = Math.ceil(this.docW / TILE), ny = Math.ceil(this.docH / TILE);
-    for (let sy = Math.floor(y0 / TILE); sy * TILE < y0 + TILE; sy++)
-      for (let sx = Math.floor(x0 / TILE); sx * TILE < x0 + TILE; sx++) if (sx >= 0 && sy >= 0 && sx < nx && sy < ny) out.push(tileKey(sx, sy));
+    for (let sy = Math.floor(y0 / TILE); sy * TILE < y0 + TILE + 2 * A; sy++)
+      for (let sx = Math.floor(x0 / TILE); sx * TILE < x0 + TILE + 2 * A; sx++) if (sx >= 0 && sy >= 0 && sx < nx && sy < ny) out.push(tileKey(sx, sy));
     return out;
   }
 
@@ -92,9 +98,12 @@ export class CloneSource {
       tiles.push([k, t]);
     }
     const [tx, ty] = parseKey(destKey);
-    const ox = tx * TILE + this.offset[0], oy = ty * TILE + this.offset[1];
-    const out = this.gpu.tex(COLOR_FORMAT, TILE, TILE);
-    this.owned.push(out);
+    const A = this.apron;
+    const W = TILE + 2 * A;
+    const ox = tx * TILE + this.offset[0] - A, oy = ty * TILE + this.offset[1] - A;
+    const out = this.gpu.tex(COLOR_FORMAT, W, W);
+    if (A) this.temp.push(out);
+    else this.owned.push(out);
     const enc = this.gpu.device.createCommandEncoder();
     enc.beginRenderPass({ colorAttachments: [{ view: out.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] }).end();
     for (const [k, t] of tiles) {
@@ -102,7 +111,7 @@ export class CloneSource {
       const [sx, sy] = parseKey(k);
       // overlap van brontegel en het gebied [ox, ox+TILE) x [oy, oy+TILE), binnen het document
       const x0 = Math.max(sx * TILE, ox, 0), y0 = Math.max(sy * TILE, oy, 0);
-      const x1 = Math.min((sx + 1) * TILE, ox + TILE, this.docW), y1 = Math.min((sy + 1) * TILE, oy + TILE, this.docH);
+      const x1 = Math.min((sx + 1) * TILE, ox + W, this.docW), y1 = Math.min((sy + 1) * TILE, oy + W, this.docH);
       if (x1 <= x0 || y1 <= y0) continue;
       enc.copyTextureToTexture(
         { texture: t, mipLevel: 0, origin: [x0 - sx * TILE, y0 - sy * TILE] },
@@ -110,9 +119,31 @@ export class CloneSource {
         [x1 - x0, y1 - y0],
       );
     }
+    if (!this.filter) {
+      this.gpu.device.queue.submit([enc.finish()]);
+      return out;
+    }
+    // gefilterde tegel uit het venster met rand; buiten het document wordt de rand herhaald
+    const res = this.gpu.tex(COLOR_FORMAT, TILE, TILE);
+    this.owned.push(res);
+    const u = this.gpu.device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.temp.push(u);
+    const vx0 = Math.max(0, -ox), vy0 = Math.max(0, -oy);
+    const vx1 = Math.min(W, this.docW - ox), vy1 = Math.min(W, this.docH - oy);
+    this.gpu.device.queue.writeBuffer(u, 0, new Float32Array([A, this.filter.kind === 'sharpen' ? 1 : 0, this.filter.amount, 0, vx0, vy0, vx1, vy1]));
+    const pipe = this.gpu.filterColor;
+    const rp = enc.beginRenderPass({ colorAttachments: [{ view: res.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] });
+    rp.setPipeline(pipe);
+    rp.setBindGroup(0, this.gpu.device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: out.createView() }, { binding: 1, resource: { buffer: u } }] }));
+    rp.draw(3);
+    rp.end();
     this.gpu.device.queue.submit([enc.finish()]);
-    return out;
+    const temp = this.temp.splice(0);
+    this.gpu.device.queue.onSubmittedWorkDone().then(() => temp.forEach((t) => t.destroy()));
+    return res;
   }
+
+  private temp: (GPUTexture | GPUBuffer)[] = [];
 
   destroy() {
     for (const t of this.owned) t.destroy();

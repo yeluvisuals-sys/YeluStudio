@@ -24,6 +24,7 @@ export const TOOL_GROUPS: ToolGroup[] = [
     tools: [
       { id: 'marquee', nl: 'Rechthoekig selectiekader', en: 'Rectangular Marquee Tool', icon: 'marquee' },
       { id: 'ellipse', nl: 'Ovaal selectiekader', en: 'Elliptical Marquee Tool', icon: 'ellipse' },
+      { id: 'circle', nl: 'Rond selectiekader', en: 'Circular Marquee Tool', icon: 'circle' },
     ],
   },
   {
@@ -35,22 +36,32 @@ export const TOOL_GROUPS: ToolGroup[] = [
     ],
   },
   { id: 'wand', action: 'tool.wand', tools: [{ id: 'wand', nl: 'Toverstaf', en: 'Magic Wand Tool', icon: 'wand' }] },
-  { id: 'brush', action: 'tool.brush', tools: [{ id: 'brush', nl: 'Penseel', en: 'Brush Tool', icon: 'brush' }] },
+  { id: 'eyedropper', action: 'tool.eyedropper', tools: [{ id: 'eyedropper', nl: 'Pipet', en: 'Eyedropper Tool', icon: 'eyedropper' }] },
   {
-    id: 'stamp',
-    action: 'tool.stamp',
+    id: 'retouch',
+    action: 'tool.retouch',
     tools: [
-      { id: 'clone', nl: 'Kloonstempel', en: 'Clone Stamp Tool', icon: 'stamp' },
-      { id: 'heal', nl: 'Retoucheerpenseel', en: 'Healing Brush Tool', icon: 'heal' },
       { id: 'spot', nl: 'Snel retoucheerpenseel', en: 'Spot Healing Brush Tool', icon: 'spot' },
+      { id: 'heal', nl: 'Retoucheerpenseel', en: 'Healing Brush Tool', icon: 'heal' },
     ],
   },
   {
-    id: 'tone',
-    action: 'tool.tone',
+    id: 'brush',
+    action: 'tool.brush',
     tools: [
-      { id: 'dodge', nl: 'Tegenhouden', en: 'Dodge Tool', icon: 'dodge' },
-      { id: 'burn', nl: 'Doordrukken', en: 'Burn Tool', icon: 'burn' },
+      { id: 'brush', nl: 'Penseel', en: 'Brush Tool', icon: 'brush' },
+      { id: 'pencil', nl: 'Potlood', en: 'Pencil Tool', icon: 'pencil' },
+      { id: 'colorreplace', nl: 'Kleur vervangen', en: 'Color Replacement Tool', icon: 'colorReplace' },
+    ],
+  },
+  { id: 'stamp', action: 'tool.stamp', tools: [{ id: 'clone', nl: 'Kloonstempel', en: 'Clone Stamp Tool', icon: 'stamp' }] },
+  {
+    id: 'eraser',
+    action: 'tool.eraser',
+    tools: [
+      { id: 'eraser', nl: 'Gum', en: 'Eraser Tool', icon: 'eraser' },
+      { id: 'bgeraser', nl: 'Achtergrondgum', en: 'Background Eraser Tool', icon: 'bgEraser' },
+      { id: 'magiceraser', nl: 'Tovergum', en: 'Magic Eraser Tool', icon: 'magicEraser' },
     ],
   },
   {
@@ -62,6 +73,15 @@ export const TOOL_GROUPS: ToolGroup[] = [
     ],
   },
   {
+    id: 'tone',
+    action: 'tool.tone',
+    tools: [
+      { id: 'dodge', nl: 'Tegenhouden', en: 'Dodge Tool', icon: 'dodge' },
+      { id: 'burn', nl: 'Doordrukken', en: 'Burn Tool', icon: 'burn' },
+      { id: 'sponge', nl: 'Spons', en: 'Sponge Tool', icon: 'sponge' },
+    ],
+  },
+  {
     id: 'pen',
     action: 'tool.pen',
     tools: [
@@ -69,8 +89,6 @@ export const TOOL_GROUPS: ToolGroup[] = [
       { id: 'direct', nl: 'Direct selecteren', en: 'Direct Selection Tool', icon: 'direct' },
     ],
   },
-  { id: 'eraser', action: 'tool.eraser', tools: [{ id: 'eraser', nl: 'Gum', en: 'Eraser Tool', icon: 'eraser' }] },
-  { id: 'eyedropper', action: 'tool.eyedropper', tools: [{ id: 'eyedropper', nl: 'Pipet', en: 'Eyedropper Tool', icon: 'eyedropper' }] },
   { id: 'hand', action: 'tool.hand', tools: [{ id: 'hand', nl: 'Hand', en: 'Hand Tool', icon: 'hand' }] },
   { id: 'zoom', action: 'tool.zoom', tools: [{ id: 'zoom', nl: 'Zoomen', en: 'Zoom Tool', icon: 'zoom' }] },
   { id: 'rotate', action: 'tool.rotate', tools: [{ id: 'rotate', nl: 'Weergave roteren', en: 'Rotate View Tool', icon: 'rotate' }] },
@@ -79,7 +97,7 @@ export const TOOL_GROUPS: ToolGroup[] = [
 export const TOOL_BY_ID = Object.fromEntries(TOOL_GROUPS.flatMap((g) => g.tools.map((t) => [t.id, t]))) as Record<ToolId, ToolDef>;
 export const GROUP_OF = Object.fromEntries(TOOL_GROUPS.flatMap((g) => g.tools.map((t) => [t.id, g]))) as Record<ToolId, ToolGroup>;
 
-export const SELECTION_TOOLS: ToolId[] = ['marquee', 'ellipse', 'lasso', 'polylasso', 'wand'];
+export const SELECTION_TOOLS: ToolId[] = ['marquee', 'ellipse', 'circle', 'lasso', 'polylasso', 'wand'];
 
 /** Het gereedschap dat een groep nu toont. */
 export function currentOf(g: ToolGroup): ToolDef {

@@ -176,11 +176,11 @@ ok(await win.locator('.view-badges').isVisible(), 'een label op het canvas zegt 
 await win.keyboard.press('\\');
 await settle();
 ok(Math.abs(lum(await compositePixel(win, ...probe)) - lum(withC)) < 0.004, 'nogmaals \\: terug naar "na"');
-await win.keyboard.press('j');
+await win.keyboard.press('Alt+j');
 await settle();
-ok(await ev(() => window.__yelu.ui().clipWarn), 'J zet de clippingwaarschuwing aan');
+ok(await ev(() => window.__yelu.ui().clipWarn), 'Alt+J zet de clippingwaarschuwing aan');
 await shot(win, 'adjust-04-clipping');
-await win.keyboard.press('j');
+await win.keyboard.press('Alt+j');
 await win.locator('.dv-default-tab:has-text("Histogram"), .dv-tab:has-text("Histogram")').first().click();
 await win.waitForFunction(() => /\d/.test(document.querySelector('.histo-stats')?.textContent ?? ''), null, { timeout: 30000 });
 const stats = await win.locator('.histo-stats').textContent();

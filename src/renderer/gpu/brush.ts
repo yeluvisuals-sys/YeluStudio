@@ -7,6 +7,9 @@ import type { CloneSource } from './clone';
 import { toHalf } from '../../core/half';
 import { TILE as DOC_TILE, tileKey, type MaskTileRef, type TileRef } from '../../core/document';
 
+/** grootte van de instellingen voor het toepassen van een streek (struct A in APPLY_WGSL) */
+const APPLY_BYTES = 96;
+
 export interface BrushSettings {
   size: number; // diameter in documentpixels
   hardness: number; // 0..1
@@ -15,6 +18,8 @@ export interface BrushSettings {
   spacing: number; // fractie van de diameter
   /** vloeiing 0..1 (touwtje, alleen in de interface gebruikt) */
   smoothing?: number;
+  /** potlood: harde rand zonder vloeiende overgang */
+  aliased?: boolean;
 }
 
 export type StrokeTarget = (
@@ -29,6 +34,12 @@ export type StrokeTarget = (
       spot?: boolean;
       /** tegenhouden / doordrukken; range 0 = schaduwen, 1 = middentonen, 2 = hooglichten */
       tone?: { mode: 'dodge' | 'burn'; exposure: number; range: 0 | 1 | 2 };
+      /** spons: verzadiging erbij of eraf */
+      sponge?: { saturate: boolean; strength: number };
+      /** kleur vervangen: alleen pixels die lijken op `sample` (binnen `tol`, 0..1) */
+      replace?: { sample: [number, number, number]; tol: number; mode: 0 | 1 | 2 | 3 };
+      /** achtergrondgum: pixels die lijken op `sample` wegvegen, `protect` (voorgrondkleur) sparen */
+      bgErase?: { sample: [number, number, number]; tol: number; protect: [number, number, number] | null };
     }
   | { kind: 'mask'; tiles: Record<string, MaskTileRef>; fill: number; value: number }
 ) & {
@@ -61,13 +72,27 @@ export class Stroke {
     private docW: number,
     private docH: number,
   ) {
-    const a = new ArrayBuffer(64);
+    const a = new ArrayBuffer(APPLY_BYTES);
     this.applyBase = a;
     const f = new Float32Array(a);
     const u = new Uint32Array(a);
     if (target.kind === 'pixel') {
       f.set([...target.color, 1], 0);
-      u[4] = target.erase ? 1 : target.spot ? 0 : target.clone ? 4 : target.tone ? (target.tone.mode === 'dodge' ? 5 : 6) : 0;
+      u[4] = target.erase ? 1 : target.spot ? 0 : target.clone ? 4 : target.tone ? (target.tone.mode === 'dodge' ? 5 : 6) : target.sponge ? 7 : target.replace ? 8 : target.bgErase ? 9 : 0;
+      if (target.sponge) {
+        f[13] = target.sponge.strength;
+        f[14] = target.sponge.saturate ? 1 : 0;
+      }
+      if (target.replace) {
+        f.set([...target.replace.sample, 1], 16);
+        f[15] = target.replace.tol;
+        f[14] = target.replace.mode;
+      }
+      if (target.bgErase) {
+        f.set([...target.bgErase.sample, 1], 16);
+        f[15] = target.bgErase.tol;
+        if (target.bgErase.protect) f.set([...target.bgErase.protect, 1], 20);
+      }
       if (target.spot) f.set([0.45, 0.45, 0.45, 1], 0);
       if (target.tone) {
         f[13] = target.tone.exposure;
@@ -151,7 +176,7 @@ export class Stroke {
         const [tx, ty] = k.split(',').map(Number);
         let list = byTile.get(k);
         if (!list) byTile.set(k, (list = []));
-        list.push(x - tx * DOC_TILE, y - ty * DOC_TILE, r, st.hardness, st.flow);
+        list.push(x - tx * DOC_TILE, y - ty * DOC_TILE, r, st.aliased ? 2 : st.hardness, st.flow);
       }
     }
     const total = [...byTile.values()].reduce((s, l) => s + l.length, 0);
@@ -242,7 +267,7 @@ export class Stroke {
         new Uint32Array(data)[7] = 1;
       } else new Float32Array(data)[12] = r ? r.solid : 0;
     }
-    const u = d.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    const u = d.createBuffer({ size: APPLY_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     d.queue.writeBuffer(u, 0, data);
     const bg = d.createBindGroup({
       layout: pipe.getBindGroupLayout(0),
@@ -371,12 +396,12 @@ export async function invertMaskTiles(gpu: Gpu, store: TileStore, ids: string[])
   await store.ensure(ids);
   const d = gpu.device;
   const out = new Map<string, string>();
-  const data = new ArrayBuffer(64);
+  const data = new ArrayBuffer(APPLY_BYTES);
   new Uint32Array(data)[4] = 3;
   new Uint32Array(data)[5] = 1;
   new Float32Array(data)[6] = 1;
   new Float32Array(data)[12] = 1;
-  const u = d.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const u = d.createBuffer({ size: APPLY_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   d.queue.writeBuffer(u, 0, data);
   const enc = d.createCommandEncoder();
   for (const id of ids) {

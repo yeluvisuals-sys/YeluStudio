@@ -6,7 +6,8 @@ import type { DocSession } from '../doc/session';
 import { docToScreen, screenToDoc, zoomAt, clampZoom } from '../../core/viewport';
 import { convertColor, rgbToHex } from '../../core/color';
 import { ellipsePoly, rectPoly, type Pt, type SelectMode } from '../../core/selection';
-import { selectShape, deselect, magicWand, bucketFill, applyGradient } from '../doc/selectionOps';
+import { selectShape, deselect, magicWand, bucketFill, magicErase, applyGradient } from '../doc/selectionOps';
+import { compile } from '../gpu/compositor';
 import { SELECTION_TOOLS, TOOL_BY_ID } from '../app/tools';
 import { runTask, BRUSH_KEY, isBrushTool } from '../app/store';
 import { PulledString } from '../../core/smoothing';
@@ -41,7 +42,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const gpuCanvas = useRef<HTMLCanvasElement>(null);
   const overlay = useRef<HTMLCanvasElement>(null);
-  const state = useRef({ needs: true, raf: 0, ctx: null as GPUCanvasContext | null, offscreen: null as GPUTexture | null, size: [1, 1] as [number, number], dpr: 1, mouse: null as [number, number] | null, space: false, drag: null as Drag | null, lastPaint: null as [number, number] | null, guideHover: null as { axis: 'h' | 'v'; index: number } | null, poly: null as { points: Pt[]; mode: SelectMode } | null, antsPhase: 0, modifiers: { shift: false, alt: false }, cloneOffset: null as [number, number] | null, string: null as PulledString | null, rawPaint: null as [number, number] | null });
+  const state = useRef({ needs: true, raf: 0, ctx: null as GPUCanvasContext | null, offscreen: null as GPUTexture | null, size: [1, 1] as [number, number], dpr: 1, mouse: null as [number, number] | null, space: false, drag: null as Drag | null, lastPaint: null as [number, number] | null, guideHover: null as { axis: 'h' | 'v'; index: number } | null, poly: null as { points: Pt[]; mode: SelectMode } | null, antsPhase: 0, modifiers: { shift: false, alt: false }, cloneOffset: null as [number, number] | null, string: null as PulledString | null, rawPaint: null as [number, number] | null, down: false, pending: null as [number, number][] | null });
   const gpu = useUi((s) => s.gpu)!;
   const rev = useUi((s) => s.rev);
   const tool = useUi((s) => s.tool);
@@ -110,7 +111,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
   const pendingShape = (): Pt[] | null => {
     const st = state.current;
     const d = st.drag;
-    if (d?.kind === 'marquee' && d.docStart && st.mouse && d.moved) return marqueePoly(d.docStart, toDoc(st.mouse), ui().tool === 'ellipse');
+    if (d?.kind === 'marquee' && d.docStart && st.mouse && d.moved) return marqueePoly(d.docStart, toDoc(st.mouse), ui().tool === 'ellipse' || ui().tool === 'circle');
     if (d?.kind === 'lasso' && d.points) return d.points;
     if (st.poly) return st.mouse ? [...st.poly.points, toDoc(st.mouse)] : st.poly.points;
     return null;
@@ -120,7 +121,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     let [x0, y0] = a;
     let [x1, y1] = b;
     const { shift, alt } = state.current.modifiers;
-    if (shift) {
+    if (shift || ui().tool === 'circle') {
       const s = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0));
       x1 = x0 + Math.sign(x1 - x0 || 1) * s;
       y1 = y0 + Math.sign(y1 - y0 || 1) * s;
@@ -406,8 +407,9 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     setUi({ fg: rgbToHex(srgb) });
   };
 
-  const onPointerDown = (e: React.PointerEvent) => {
+  const onPointerDown = async (e: React.PointerEvent) => {
     const st = state.current;
+    st.down = true;
     const p = local(e);
     (e.target as Element).setPointerCapture(e.pointerId);
     const rulers = ui().showRulers;
@@ -479,6 +481,15 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       (st.drag as any).startAlt = e.altKey;
       return;
     }
+    if (t === 'magiceraser') {
+      const why = doc.canPaint();
+      if (why) return toast(why, 'warning');
+      if (doc.state.editMask) return toast('De tovergum werkt op de pixels van een laag, niet op een masker.', 'warning');
+      const dp = toDoc(p);
+      const m = ui().magicEraser;
+      runTask('Tovergum', (pr, signal) => magicErase(doc, dp[0], dp[1], m, pr, signal));
+      return;
+    }
     if (t === 'gradient' || t === 'bucket') {
       const why = doc.canPaint();
       if (why) {
@@ -507,7 +518,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
         toast(why, 'warning');
         return;
       }
-      const retouch = t === 'clone' || t === 'heal' || t === 'spot' || t === 'dodge' || t === 'burn';
+      const retouch = t === 'clone' || t === 'heal' || t === 'spot' || t === 'dodge' || t === 'burn' || t === 'sponge' || t === 'colorreplace' || t === 'bgeraser';
       if (retouch && doc.state.editMask) {
         toast(`${TOOL_BY_ID[t].nl} werkt op de pixels van een laag, niet op een masker. Klik op de laagminiatuur.`, 'warning');
         return;
@@ -515,6 +526,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       const settings = ui()[BRUSH_KEY[t]];
       const dp = toDoc(p);
       let extra: Parameters<DocSession['beginStroke']>[3] = {};
+      let replay: [number, number][] = [];
       if (t === 'clone' || t === 'heal') {
         const cs = ui().cloneSrc;
         if (!cs || cs.docId !== doc.id) {
@@ -530,8 +542,35 @@ export function CanvasView({ doc }: { doc: DocSession }) {
         extra = { spot: true };
       } else if (t === 'dodge' || t === 'burn') {
         extra = { tone: { mode: t, exposure: ui().tone.exposure, range: ui().tone.range } };
+      } else if (t === 'sponge') {
+        const sp = ui().sponge;
+        extra = { sponge: { saturate: sp.mode === 'saturate', strength: sp.strength }, label: sp.mode === 'saturate' ? 'Spons (verzadigen)' : 'Spons (ontzadigen)' };
+      } else if (t === 'colorreplace' || t === 'bgeraser') {
+        // de kleur onder het eerste klikpunt (alleen deze laag) bepaalt wat aangepast wordt;
+        // bewegingen tijdens het bemonsteren worden bewaard en daarna nageschilderd
+        st.pending = [];
+        const c = await doc.compositor.samplePixel(compile(doc.state, { solo: doc.state.activeLayerId }), dp[0], dp[1]);
+        replay = st.pending;
+        st.pending = null;
+        if (c[3] <= 0.001) return toast('Hier is de laag doorzichtig: klik op een kleur van de laag.', 'warning');
+        const sample: [number, number, number] = [c[0], c[1], c[2]];
+        if (t === 'colorreplace') {
+          const r = ui().replace;
+          extra = { replace: { sample, tol: r.tolerance / 255, mode: r.mode }, label: 'Kleur vervangen' };
+        } else {
+          const b = ui().bgErase;
+          extra = { bgErase: { sample, tol: b.tolerance / 255, protect: b.protectFg ? fgWorking() : null }, label: 'Achtergrondgum' };
+        }
       }
+      if (t === 'pencil') extra = { label: 'Potlood' };
       doc.beginStroke(settings, t === 'eraser' ? 'erase' : 'paint', fgWorking(), extra);
+      if (!st.down) {
+        // muis al losgelaten terwijl de kleur bemonsterd werd: de streek meteen afmaken
+        doc.strokeTo(dp[0], dp[1]);
+        for (const q of replay) doc.strokeTo(q[0], q[1]);
+        doc.endStroke();
+        return;
+      }
       // vloeiing: tot 120 schermpixels "touwtje" bij 100 %
       st.string = new PulledString(((settings.smoothing ?? 0) * 120) / doc.view.zoom);
       st.string.push(dp);
@@ -539,6 +578,10 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       // Shift-klik: rechte lijn vanaf het vorige punt
       if (e.shiftKey && st.lastPaint) doc.strokeTo(st.lastPaint[0], st.lastPaint[1]).then(() => doc.strokeTo(dp[0], dp[1]));
       else doc.strokeTo(dp[0], dp[1]);
+      for (const q of replay) {
+        const r = st.string.push(q);
+        if (r) doc.strokeTo(r[0], r[1]);
+      }
       st.lastPaint = dp;
     }
   };
@@ -574,6 +617,8 @@ export function CanvasView({ doc }: { doc: DocSession }) {
         for (const q of pts) await doc.strokeTo(q[0], q[1]);
       })();
       if (pts.length) st.lastPaint = pts[pts.length - 1];
+    } else if (st.pending && st.down) {
+      st.pending.push(toDoc(p));
     } else if (d?.kind === 'pen') {
       pen.move(toDoc(p), 6 / doc.view.zoom, { shift: e.shiftKey });
       request();
@@ -606,6 +651,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
 
   const onPointerUp = (e: React.PointerEvent) => {
     const st = state.current;
+    st.down = false;
     const d = st.drag;
     st.drag = null;
     const p = local(e);
@@ -637,7 +683,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       if (!d.moved) {
         if (d.mode === 'replace') deselect(doc);
       } else {
-        const ell = ui().tool === 'ellipse';
+        const ell = ui().tool === 'ellipse' || ui().tool === 'circle';
         const poly = marqueePoly(d.docStart!, toDoc(p), ell);
         runTask('Selecteren', () => selectShape(doc, [poly], d.mode!, ell ? 'Ovale selectie' : 'Rechthoekige selectie', ui().select.antiAlias), false);
       }

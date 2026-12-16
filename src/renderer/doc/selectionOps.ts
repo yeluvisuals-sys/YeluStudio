@@ -162,9 +162,9 @@ async function paintMask(d: DocSession, mask: Record<string, MaskTileRef>, fill:
 }
 
 /** Wist de pixels binnen de selectie (masker: maakt het binnen de selectie wit). */
-export async function clearSelection(d: DocSession) {
+export async function clearSelection(d: DocSession, area?: Selection, label = 'Selectie wissen') {
   const st = d.state;
-  const sel = st.selection!;
+  const sel = area ?? st.selection!;
   const l = d.activeLayer!;
   if (st.editMask && l.mask) {
     const tiles = await paintMask(d, l.mask.tiles, l.mask.fill, sel, 1);
@@ -183,7 +183,7 @@ export async function clearSelection(d: DocSession) {
   await ensure(d, gpu.flatMap((j) => [j.a, j.b]));
   const ids = MaskOps.for(d.gpu).run(d.tiles, gpu, 'clear');
   gpu.forEach((j, i) => (tiles[j.key] = ids[i]));
-  d.commit(updateLayer(st, l.id, { tiles }), 'Selectie wissen');
+  d.commit(updateLayer(st, l.id, { tiles }), label);
 }
 
 /** Kopieert (of knipt) het geselecteerde deel van de actieve laag naar een nieuwe laag erboven. */
@@ -384,6 +384,17 @@ export async function bucketFill(d: DocSession, x: number, y: number, s: WandSet
   if (sel) area = await combine(d, sel, area, 'intersect');
   if (!area) return;
   await fillSelection(d, color, 'Emmer', area, opacity);
+}
+
+/** Tovergum: wist aaneengesloten pixels met een gelijkaardige kleur (binnen een eventuele selectie). */
+export async function magicErase(d: DocSession, x: number, y: number, s: WandSettings, onProgress?: (f: number) => void, signal?: AbortSignal) {
+  if (d.activeLayer?.kind !== 'pixel') return;
+  let area = await wandArea(d, x, y, s, onProgress, signal);
+  if (!area) return;
+  const sel = d.history.current.selection;
+  if (sel) area = await combine(d, sel, area, 'intersect');
+  if (!area) return;
+  await clearSelection(d, area, 'Tovergum');
 }
 
 // ---------- verloop ----------

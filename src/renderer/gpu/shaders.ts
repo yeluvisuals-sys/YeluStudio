@@ -248,6 +248,11 @@ struct O { @builtin(position) pos: vec4f, @location(0) local: vec2f, @location(1
 }
 @fragment fn fs(i: O) -> @location(0) vec4f {
   let dist = length(i.local);
+  if (i.hf.x > 1.5) {
+    // potlood: harde rand zonder vloeiende overgang (pixel in of uit)
+    if (dist > 1.0) { return vec4f(0.0, 0.0, 0.0, 1.0); }
+    return vec4f(i.hf.y, 0.0, 0.0, 1.0);
+  }
   let h = clamp(i.hf.x, 0.0, 0.999);
   // harde kern tot h, daarna een zachte (smoothstep) afloop tot de rand
   var a = 1.0 - smoothstep(h, 1.0, dist);
@@ -258,7 +263,27 @@ struct O { @builtin(position) pos: vec4f, @location(0) local: vec2f, @location(1
 
 // Streekbuffer toepassen op een tegel: verven, gummen of maskerwaarde zetten.
 export const APPLY_WGSL = /* wgsl */ `
-struct A { color: vec4f, mode: u32, hasOrig: u32, opacity: f32, hasSel: u32, solid: vec4f, selSolid: f32, exposure: f32, range: f32, _c: f32 };
+struct A { color: vec4f, mode: u32, hasOrig: u32, opacity: f32, hasSel: u32, solid: vec4f, selSolid: f32, exposure: f32, range: f32, tol: f32, sample: vec4f, protect: vec4f };
+fn lumOf(c: vec3f) -> f32 { return dot(c, vec3f(0.3, 0.59, 0.11)); }
+fn clipColor(c: vec3f) -> vec3f {
+  let l = lumOf(c); let n = min(c.r, min(c.g, c.b)); let x = max(c.r, max(c.g, c.b));
+  var o = c;
+  if (n < 0.0) { o = l + (o - l) * l / max(l - n, 1e-6); }
+  if (x > 1.0) { o = l + (o - l) * (1.0 - l) / max(x - l, 1e-6); }
+  return o;
+}
+fn setLum(c: vec3f, l: f32) -> vec3f { return clipColor(c + (l - lumOf(c))); }
+fn satOf(c: vec3f) -> f32 { return max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b)); }
+fn setSat(c: vec3f, s: f32) -> vec3f {
+  let mx = max(c.r, max(c.g, c.b)); let mn = min(c.r, min(c.g, c.b));
+  if (mx - mn <= 1e-6) { return vec3f(0.0); }
+  return (c - mn) * s / (mx - mn);
+}
+// hoe sterk een pixel op de bemonsterde kleur lijkt (1 = gelijk, 0 = buiten de tolerantie)
+fn likeness(c: vec3f, smp: vec3f, tol: f32) -> f32 {
+  let d = max(abs(c.r - smp.r), max(abs(c.g - smp.g), abs(c.b - smp.b)));
+  return 1.0 - smoothstep(tol * 0.7, tol + 1e-4, d);
+}
 @group(0) @binding(0) var<uniform> a: A;
 @group(0) @binding(1) var orig: texture_2d<f32>;
 @group(0) @binding(2) var stroke: texture_2d<f32>;
@@ -299,6 +324,28 @@ struct A { color: vec4f, mode: u32, hasOrig: u32, opacity: f32, hasSel: u32, sol
     // alle kanalen even sterk: kleurtoon blijft gelijk
     return vec4f(o.rgb * f, o.a);
   }
+  if (a.mode == 7u) { // spons: verzadiging erbij (range 1) of eraf (range 0)
+    let c = clamp(o.rgb, vec3f(0.0), vec3f(1.0));
+    let l = lumOf(c);
+    var f = 1.0 - k * a.exposure;
+    if (a.range > 0.5) { f = 1.0 + k * a.exposure * 1.5; }
+    return vec4f(clipColor(l + (c - l) * f), o.a);
+  }
+  if (a.mode == 8u) { // kleur vervangen: kleur(toon) van de voorgrondkleur, licht van het origineel
+    let c = clamp(o.rgb, vec3f(0.0), vec3f(1.0));
+    let w = k * likeness(c, a.sample.rgb, a.tol);
+    var r = setLum(a.color.rgb, lumOf(c));                                   // kleur
+    if (a.range > 0.5 && a.range < 1.5) { r = setLum(setSat(a.color.rgb, satOf(c)), lumOf(c)); } // kleurtoon
+    if (a.range > 1.5 && a.range < 2.5) { r = setLum(setSat(c, satOf(a.color.rgb)), lumOf(c)); } // verzadiging
+    if (a.range > 2.5) { r = setLum(c, lumOf(a.color.rgb)); }                // lichtsterkte
+    return vec4f(mix(o.rgb, r, w), o.a);
+  }
+  if (a.mode == 9u) { // achtergrondgum: alleen pixels die op de bemonsterde kleur lijken
+    let c = clamp(o.rgb, vec3f(0.0), vec3f(1.0));
+    var w = k * likeness(c, a.sample.rgb, a.tol);
+    if (a.protect.a > 0.5) { w = w * (1.0 - likeness(c, a.protect.rgb, 0.06)); }
+    return vec4f(o.rgb, o.a * (1.0 - w));
+  }
   // masker: grijswaarde
   return vec4f(mix(o.r, a.color.r, k), 0.0, 0.0, 1.0);
 }
@@ -330,5 +377,41 @@ ${BLEND_WGSL}
   if (mode == 1u) { mode = 0u; }
   let bl = blendColor(mode, b.rgb, adj);
   return vec4f(mix(b.rgb, bl, k), b.a);
+}
+`;
+
+// Vervagen / verscherpen voor de penselen: leest een tegel met rand (apron) en schrijft de
+// gefilterde tegel. Buiten het document wordt de rand herhaald (geen zwarte of doorzichtige rand).
+export const FILTER_WGSL = /* wgsl */ `
+struct F { apron: f32, kind: f32, amount: f32, _p: f32, valid: vec4f };
+@group(0) @binding(0) var win: texture_2d<f32>;
+@group(0) @binding(1) var<uniform> f: F;
+fn px(q: vec2f) -> vec4f {
+  let c = clamp(q, f.valid.xy, f.valid.zw - vec2f(1.0));
+  let v = textureLoad(win, vec2i(c), 0);
+  return vec4f(v.rgb * v.a, v.a); // voorvermenigvuldigd
+}
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  let q = floor(pos.xy) + vec2f(f.apron);
+  var sigma = 2.0;
+  if (f.kind > 0.5) { sigma = 1.0; }
+  let r = i32(ceil(sigma * 3.0));
+  var acc = vec4f(0.0); var wsum = 0.0;
+  for (var y = -r; y <= r; y++) {
+    for (var x = -r; x <= r; x++) {
+      let w = exp(-f32(x * x + y * y) / (2.0 * sigma * sigma));
+      acc += px(q + vec2f(f32(x), f32(y))) * w;
+      wsum += w;
+    }
+  }
+  let blur = acc / wsum;
+  var o = blur;
+  if (f.kind > 0.5) { // onscherp masker
+    let c = px(q);
+    o = clamp(c + (c - blur) * f.amount, vec4f(0.0), vec4f(max(c.a, 0.0), max(c.a, 0.0), max(c.a, 0.0), 1.0));
+    o.a = c.a;
+  }
+  if (o.a <= 1e-5) { return vec4f(0.0); }
+  return vec4f(o.rgb / o.a, o.a);
 }
 `;

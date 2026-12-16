@@ -19,7 +19,19 @@ export interface GradientSettings {
 }
 
 /** gereedschappen die met een penseelpunt werken, en waar hun penseelinstellingen staan */
-export const BRUSH_KEY = { brush: 'brush', eraser: 'eraser', clone: 'stamp', heal: 'stamp', spot: 'stamp', dodge: 'toneBrush', burn: 'toneBrush' } as const;
+export const BRUSH_KEY = {
+  brush: 'brush',
+  pencil: 'pencil',
+  colorreplace: 'replaceBrush',
+  eraser: 'eraser',
+  bgeraser: 'bgEraser',
+  clone: 'stamp',
+  heal: 'stamp',
+  spot: 'stamp',
+  dodge: 'toneBrush',
+  burn: 'toneBrush',
+  sponge: 'toneBrush',
+} as const;
 export type BrushTool = keyof typeof BRUSH_KEY;
 export const isBrushTool = (t: string): t is BrushTool => t in BRUSH_KEY;
 
@@ -38,7 +50,32 @@ export interface BucketSettings extends WandSettings {
   opacity: number; // 0..1
 }
 
-export type ToolId = 'marquee' | 'ellipse' | 'lasso' | 'polylasso' | 'wand' | 'gradient' | 'bucket' | 'clone' | 'heal' | 'spot' | 'dodge' | 'burn' | 'brush' | 'eraser' | 'pen' | 'direct' | 'eyedropper' | 'hand' | 'zoom' | 'rotate';
+export interface SpongeSettings {
+  mode: 'desaturate' | 'saturate';
+  strength: number; // 0..1
+}
+
+export interface ReplaceSettings {
+  /** 0..255, zoals bij de toverstaf */
+  tolerance: number;
+  /** wat er van de voorgrondkleur overgenomen wordt */
+  mode: 0 | 1 | 2 | 3; // kleur, kleurtoon, verzadiging, lichtsterkte
+}
+
+export interface BgEraseSettings {
+  tolerance: number; // 0..255
+  /** voorgrondkleur nooit wegvegen */
+  protectFg: boolean;
+}
+
+export type ToolId =
+  | 'circle'
+  | 'pencil'
+  | 'colorreplace'
+  | 'bgeraser'
+  | 'magiceraser'
+  | 'sponge'
+  | 'marquee' | 'ellipse' | 'lasso' | 'polylasso' | 'wand' | 'gradient' | 'bucket' | 'clone' | 'heal' | 'spot' | 'dodge' | 'burn' | 'brush' | 'eraser' | 'pen' | 'direct' | 'eyedropper' | 'hand' | 'zoom' | 'rotate';
 
 export interface SelectSettings {
   mode: SelectMode;
@@ -78,6 +115,13 @@ interface UiState {
   eraser: BrushSettings;
   stamp: BrushSettings;
   toneBrush: BrushSettings;
+  pencil: BrushSettings;
+  replaceBrush: BrushSettings;
+  bgEraser: BrushSettings;
+  sponge: SpongeSettings;
+  replace: ReplaceSettings;
+  bgErase: BgEraseSettings;
+  magicEraser: WandSettings;
   clone: CloneSettings;
   /** bronpunt van kloonstempel/retoucheerpenseel (Alt+klik), per document */
   cloneSrc: { docId: string; point: [number, number]; offset: [number, number] | null } | null;
@@ -122,6 +166,13 @@ export const useUi = create<UiState>(() => ({
   eraser: { size: 80, hardness: 0.8, opacity: 1, flow: 1, spacing: 0.1, smoothing: 0.1 },
   stamp: { size: 60, hardness: 0.7, opacity: 1, flow: 1, spacing: 0.1, smoothing: 0 },
   toneBrush: { size: 150, hardness: 0, opacity: 1, flow: 1, spacing: 0.1, smoothing: 0 },
+  pencil: { size: 1, hardness: 1, opacity: 1, flow: 1, spacing: 0.1, smoothing: 0, aliased: true },
+  replaceBrush: { size: 60, hardness: 0.7, opacity: 1, flow: 1, spacing: 0.1, smoothing: 0 },
+  bgEraser: { size: 80, hardness: 0.7, opacity: 1, flow: 1, spacing: 0.1, smoothing: 0 },
+  sponge: { mode: 'desaturate', strength: 0.5 },
+  replace: { tolerance: 40, mode: 0 },
+  bgErase: { tolerance: 40, protectFg: false },
+  magicEraser: { tolerance: 32, contiguous: true, antiAlias: true, allLayers: false },
   clone: { aligned: true, allLayers: false },
   cloneSrc: null,
   tone: { range: 1, exposure: 0.3 },

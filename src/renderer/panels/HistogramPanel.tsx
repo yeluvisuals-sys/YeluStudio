@@ -66,7 +66,7 @@ export function HistogramPanel() {
         {busy && <span className="dim">bijwerken…</span>}
       </div>
       <div className="btn-row">
-        <button className={clipWarn ? 'on' : ''} title="Clipping Warning (J)" onClick={() => run('view.clipping')}>
+        <button className={clipWarn ? 'on' : ''} title="Clippingwaarschuwing (Clipping Warning) — Alt+J" onClick={() => run('view.clipping')}>
           Clipping tonen
         </button>
         <button className={doc.beforeView ? 'on' : ''} title="Before/After (\)" onClick={() => { run('view.before'); setUi({}); }}>
