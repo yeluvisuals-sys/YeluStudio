@@ -82,6 +82,7 @@ export const ACTIONS: ActionDef[] = [
   { id: 'tool.brush', nl: 'Penseel/potlood/kleur vervangen', en: 'Brush / Pencil / Color Replacement Tool', group: 'Gereedschap', keys: ['B'] },
   { id: 'tool.retouch', nl: 'Retoucheren (snel/penseel)', en: 'Healing Tools', group: 'Gereedschap', keys: ['J'] },
   { id: 'tool.stamp', nl: 'Kloonstempel', en: 'Clone Stamp Tool', group: 'Gereedschap', keys: ['S'] },
+  { id: 'tool.blur', nl: 'Vervagen/verscherpen/natte vinger', en: 'Blur / Sharpen / Smudge Tool', group: 'Gereedschap', keys: ['Y'] },
   { id: 'tool.tone', nl: 'Tegenhouden/doordrukken/spons', en: 'Dodge / Burn / Sponge Tool', group: 'Gereedschap', keys: ['O'] },
   { id: 'tool.gradient', nl: 'Verloop/emmer', en: 'Gradient / Paint Bucket Tool', group: 'Gereedschap', keys: ['G'] },
   { id: 'tool.pen', nl: 'Pen/direct selecteren', en: 'Pen / Direct Selection Tool', group: 'Gereedschap', keys: ['P'] },

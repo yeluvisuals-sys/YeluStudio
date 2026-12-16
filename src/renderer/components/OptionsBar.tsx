@@ -183,6 +183,8 @@ export function OptionsBar() {
     sponge: useUi((s) => s.sponge),
     replace: useUi((s) => s.replace),
     bgErase: useUi((s) => s.bgErase),
+    fxBrush: useUi((s) => s.fxBrush),
+    fxStrength: useUi((s) => s.fxStrength),
     clone: useUi((s) => s.clone),
     tone: useUi((s) => s.tone),
     cloneSrc: useUi((s) => s.cloneSrc),
@@ -199,6 +201,7 @@ export function OptionsBar() {
     const isTone = tool === 'dodge' || tool === 'burn';
     const isSponge = tool === 'sponge';
     const isPencil = tool === 'pencil';
+    const isFx = tool === 'blur' || tool === 'sharpen' || tool === 'smudge';
     const sp = all.sponge;
     const rp = all.replace;
     const be = all.bgErase;
@@ -244,8 +247,9 @@ export function OptionsBar() {
             </label>
           </>
         )}
-        {!isTone && !isSponge && <Num label="Dekking" en="Opacity" value={Math.round(b.opacity * 100)} min={1} max={100} unit="%" onChange={(v) => set({ opacity: v / 100 })} />}
-        {!isTone && !isSponge && tool !== 'heal' && tool !== 'spot' && <Num label="Stroom" en="Flow" value={Math.round(b.flow * 100)} min={1} max={100} unit="%" onChange={(v) => set({ flow: v / 100 })} />}
+        {isFx && <Num label="Sterkte" en="Strength" value={Math.round(all.fxStrength * 100)} min={1} max={100} unit="%" onChange={(v) => setUi({ fxStrength: v / 100 })} />}
+        {!isTone && !isSponge && !isFx && <Num label="Dekking" en="Opacity" value={Math.round(b.opacity * 100)} min={1} max={100} unit="%" onChange={(v) => set({ opacity: v / 100 })} />}
+        {!isTone && !isSponge && !isFx && tool !== 'heal' && tool !== 'spot' && <Num label="Stroom" en="Flow" value={Math.round(b.flow * 100)} min={1} max={100} unit="%" onChange={(v) => set({ flow: v / 100 })} />}
         {isTone && (
           <>
             <label className="opt" title="Bereik (Range)">
@@ -276,8 +280,11 @@ export function OptionsBar() {
         {tool === 'spot' && <span className="opt-note">Schilder over een vlekje; na het loslaten wordt het weggewerkt met de omgeving.</span>}
         {tool === 'colorreplace' && <span className="opt-note">De kleur waar je begint, krijgt de voorgrondkleur; licht en schaduw blijven.</span>}
         {tool === 'bgeraser' && <span className="opt-note">Veegt de kleur weg waar je begint; andere kleuren (bv. de rand van een auto) blijven staan.</span>}
+        {tool === 'blur' && <span className="opt-note">Maakt harde randen en details zachter waar je schildert.</span>}
+        {tool === 'sharpen' && <span className="opt-note">Maakt details scherper waar je schildert; niet te vaak over dezelfde plek.</span>}
+        {tool === 'smudge' && <span className="opt-note">Sleept kleur mee in de richting van je streek, zoals met een natte vinger in verf.</span>}
         {isPencil && <span className="opt-note">Harde pixels zonder vloeiende rand. Shift+klik: rechte lijn.</span>}
-        {!isStamp && !isTone && !isSponge && tool !== 'spot' && tool !== 'colorreplace' && tool !== 'bgeraser' && doc?.activeLayer?.mask && (
+        {!isStamp && !isTone && !isSponge && !isFx && tool !== 'spot' && tool !== 'colorreplace' && tool !== 'bgeraser' && doc?.activeLayer?.mask && (
           <span className="opt-note" title="Schilderen op laag of masker (Ctrl+\)">
             Je schildert op het <b>{target}</b>.
           </span>

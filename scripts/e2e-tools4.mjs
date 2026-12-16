@@ -124,6 +124,53 @@ try {
   ok(ma < 0.05 && mt > 0.95, `tovergum: water weg (${ma.toFixed(2)}), boom blijft (${mt.toFixed(2)})`);
   await shot(win, 'tools4-05-tovergum');
 
+  // ---------- vervagen, verscherpen, natte vinger ----------
+  await win.keyboard.press('Control+z');
+  await waitIdle(win);
+  // fijne details: gemiddeld verschil tussen naburige pixels
+  const spread = async (cx, cy) => {
+    const v = [];
+    for (let i = -15; i <= 15; i++) v.push(lum(await layerPx(cx + i, cy)));
+    let d = 0;
+    for (let i = 1; i < v.length; i++) d += Math.abs(v[i] - v[i - 1]);
+    return d / (v.length - 1);
+  };
+  await win.keyboard.press('y');
+  ok((await tool()) === 'blur', 'Y: vervagen');
+  const s0 = await spread(2600, 1150);
+  await ev(() => window.__yelu.setUi({ fxStrength: 1, fxBrush: { size: 160, hardness: 0.8, opacity: 1, flow: 1, spacing: 0.1, smoothing: 0 } }));
+  await dragDoc(win, [[2560, 1150], [2640, 1150]], { steps: 4 });
+  await waitLabel('Vervagen');
+  const s1 = await spread(2600, 1150);
+  ok(s1 < s0 * 0.8, `vervagen maakt details zachter (spreiding ${s0.toFixed(4)} → ${s1.toFixed(4)})`);
+  await win.keyboard.press('Control+z');
+  await idle();
+  await win.keyboard.press('y');
+  ok((await tool()) === 'sharpen', 'nogmaals Y: verscherpen');
+  await dragDoc(win, [[2560, 1150], [2640, 1150]], { steps: 4 });
+  await waitLabel('Verscherpen');
+  const s2 = await spread(2600, 1150);
+  ok(s2 > s0 * 1.15, `verscherpen maakt details scherper (spreiding ${s0.toFixed(4)} → ${s2.toFixed(4)})`);
+  await shot(win, 'tools4-06-verscherpen');
+  await win.keyboard.press('Control+z');
+  await idle();
+  // natte vinger: een zwarte stip naar rechts uitsmeren over de lichte lucht
+  await ev(() => window.__yelu.setUi({ fg: '#000000', tool: 'brush', brush: { size: 60, hardness: 1, opacity: 1, flow: 1, spacing: 0.1, smoothing: 0 } }));
+  await dragDoc(win, [[1000, 400], [1001, 400]], { steps: 2 });
+  await idle();
+  const before = lum(await layerPx(1090, 400));
+  await win.keyboard.press('y');
+  await win.keyboard.press('y');
+  ok((await tool()) === 'smudge', 'nogmaals Y: natte vinger');
+  await ev(() => window.__yelu.setUi({ fxStrength: 0.9, fxBrush: { size: 50, hardness: 0.8, opacity: 1, flow: 1, spacing: 0.1, smoothing: 0 } }));
+  await dragDoc(win, [[1000, 400], [1120, 400]], { steps: 12 });
+  await waitLabel('Natte vinger');
+  const after = lum(await layerPx(1090, 400));
+  const far = lum(await layerPx(1300, 400));
+  ok(after < before - 0.2, `natte vinger sleept de zwarte kleur mee (${before.toFixed(2)} → ${after.toFixed(2)})`);
+  ok(Math.abs(far - before) < 0.05, 'verder weg blijft alles zoals het was');
+  await shot(win, 'tools4-07-natte-vinger');
+
   ok(errors.length === 0, 'geen fouten in de console' + (errors.length ? ': ' + errors.join(' | ') : ''));
 } catch (e) {
   ok(false, 'onverwachte fout: ' + (e?.stack ?? e));

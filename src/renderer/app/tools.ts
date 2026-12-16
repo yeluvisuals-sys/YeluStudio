@@ -73,6 +73,15 @@ export const TOOL_GROUPS: ToolGroup[] = [
     ],
   },
   {
+    id: 'blur',
+    action: 'tool.blur',
+    tools: [
+      { id: 'blur', nl: 'Vervagen', en: 'Blur Tool', icon: 'blurTool' },
+      { id: 'sharpen', nl: 'Verscherpen', en: 'Sharpen Tool', icon: 'sharpenTool' },
+      { id: 'smudge', nl: 'Natte vinger', en: 'Smudge Tool', icon: 'smudge' },
+    ],
+  },
+  {
     id: 'tone',
     action: 'tool.tone',
     tools: [

@@ -4,6 +4,7 @@ import { TileStore } from '../gpu/tiles';
 import { Compositor, compile } from '../gpu/compositor';
 import { Stroke, invertMaskTiles, type BrushSettings } from '../gpu/brush';
 import { CloneSource } from '../gpu/clone';
+import { SmudgeStroke } from '../gpu/smudge';
 import { gatherColor, regionAround } from './region';
 import { History } from '../../core/history';
 import type { VectorPath } from '../../core/path';
@@ -39,7 +40,7 @@ export class DocSession {
   private listeners = new Set<Listener>();
   /** voorlopige toestand tijdens een penseelstreek */
   private working: DocState | null = null;
-  private stroke: Stroke | null = null;
+  private stroke: Stroke | SmudgeStroke | null = null;
   private strokeLabel = '';
   private mergeKey: string | null = null;
   private mergeTime = 0;
@@ -414,6 +415,10 @@ export class DocSession {
       sponge?: { saturate: boolean; strength: number };
       replace?: { sample: [number, number, number]; tol: number; mode: 0 | 1 | 2 | 3 };
       bgErase?: { sample: [number, number, number]; tol: number; protect: [number, number, number] | null };
+      /** vervagen/verscherpen: de laag zelf, gefilterd, wordt erover gekloond */
+      filter?: { kind: 'blur' | 'sharpen'; amount: number };
+      /** natte vinger: kleur meeslepen (sterkte 0..1) */
+      smudge?: { strength: number };
       /** naam in de geschiedenis (anders afgeleid van het soort streek) */
       label?: string;
     } = {},
@@ -426,7 +431,17 @@ export class DocSession {
       this.strokeLabel = 'Masker schilderen';
     } else {
       const pl = l as PixelLayer;
-      const clone = extra.clone
+      if (extra.smudge) {
+        this.stroke = new SmudgeStroke(this.gpu, this.tiles, pl.tiles, st.selection?.tiles ?? null, settings, extra.smudge.strength, st.width, st.height);
+        this.strokeLabel = extra.label ?? 'Natte vinger';
+        this.strokeHeal = false;
+        this.strokeSpot = false;
+        this.working = st;
+        return;
+      }
+      const clone = extra.filter
+        ? new CloneSource(this.gpu, this.tiles, this.compositor, { kind: 'layer', tiles: pl.tiles }, st.width, st.height, [0, 0], extra.filter)
+        : extra.clone
         ? new CloneSource(this.gpu, this.tiles, this.compositor, extra.clone.allLayers ? { kind: 'all', program: compile(st) } : { kind: 'layer', tiles: pl.tiles }, st.width, st.height, extra.clone.offset)
         : extra.spot
           ? new CloneSource(this.gpu, this.tiles, this.compositor, { kind: 'layer', tiles: pl.tiles }, st.width, st.height, [0, 0])
@@ -462,6 +477,10 @@ export class DocSession {
     const need = this.stroke.origIdsAround(x, y).filter((id) => !this.tiles.get(id));
     if (need.length) await this.tiles.ensure(need);
     if (!this.stroke) return;
+    if (this.stroke instanceof SmudgeStroke) {
+      await this.stroke.prepare(x, y);
+      if (!this.stroke) return;
+    }
     const changed = this.stroke.addPoint(x, y);
     if (!changed.length) return;
     const rep = this.stroke.replaced;
@@ -489,7 +508,7 @@ export class DocSession {
     if (this.strokeHeal) {
       this.strokeHeal = false;
       try {
-        await this.stroke.heal(async (w, h, payload) => new Uint16Array(await this.api.engineOp('heal', { w, h }, payload.buffer as ArrayBuffer)));
+        await (this.stroke as Stroke).heal(async (w, h, payload) => new Uint16Array(await this.api.engineOp('heal', { w, h }, payload.buffer as ArrayBuffer)));
       } catch (e: any) {
         // de streek blijft als gewone kloon staan
         this.onError?.(`Kleur aanpassen is niet gelukt: ${e?.message ?? e}`);
@@ -501,12 +520,12 @@ export class DocSession {
         const st = this.history.current;
         const pl = this.activeLayer as PixelLayer;
         const R = regionAround(st, this.stroke.keys, TILE)!;
-        const mask = await this.stroke.coverage(R);
+        const mask = await (this.stroke as Stroke).coverage(R);
         const dest = await gatherColor(this, pl.tiles, R);
         const payload = new Uint16Array(mask.length + dest.length);
         payload.set(mask, 0);
         payload.set(dest, mask.length);
-        this.stroke.applySource(R, new Uint16Array(await this.api.engineOp('spot_heal', { w: R.w, h: R.h }, payload.buffer as ArrayBuffer)));
+        (this.stroke as Stroke).applySource(R, new Uint16Array(await this.api.engineOp('spot_heal', { w: R.w, h: R.h }, payload.buffer as ArrayBuffer)));
       } catch (e: any) {
         this.stroke.cancel();
         this.stroke = null;

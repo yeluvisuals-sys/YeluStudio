@@ -518,12 +518,12 @@ export function CanvasView({ doc }: { doc: DocSession }) {
         toast(why, 'warning');
         return;
       }
-      const retouch = t === 'clone' || t === 'heal' || t === 'spot' || t === 'dodge' || t === 'burn' || t === 'sponge' || t === 'colorreplace' || t === 'bgeraser';
+      const retouch = t === 'clone' || t === 'heal' || t === 'spot' || t === 'dodge' || t === 'burn' || t === 'sponge' || t === 'colorreplace' || t === 'bgeraser' || t === 'blur' || t === 'sharpen' || t === 'smudge';
       if (retouch && doc.state.editMask) {
         toast(`${TOOL_BY_ID[t].nl} werkt op de pixels van een laag, niet op een masker. Klik op de laagminiatuur.`, 'warning');
         return;
       }
-      const settings = ui()[BRUSH_KEY[t]];
+      let settings = ui()[BRUSH_KEY[t]];
       const dp = toDoc(p);
       let extra: Parameters<DocSession['beginStroke']>[3] = {};
       let replay: [number, number][] = [];
@@ -542,6 +542,11 @@ export function CanvasView({ doc }: { doc: DocSession }) {
         extra = { spot: true };
       } else if (t === 'dodge' || t === 'burn') {
         extra = { tone: { mode: t, exposure: ui().tone.exposure, range: ui().tone.range } };
+      } else if (t === 'blur' || t === 'sharpen') {
+        settings = { ...settings, opacity: ui().fxStrength };
+        extra = { filter: { kind: t, amount: 1.2 }, label: t === 'blur' ? 'Vervagen' : 'Verscherpen' };
+      } else if (t === 'smudge') {
+        extra = { smudge: { strength: ui().fxStrength }, label: 'Natte vinger' };
       } else if (t === 'sponge') {
         const sp = ui().sponge;
         extra = { sponge: { saturate: sp.mode === 'saturate', strength: sp.strength }, label: sp.mode === 'saturate' ? 'Spons (verzadigen)' : 'Spons (ontzadigen)' };

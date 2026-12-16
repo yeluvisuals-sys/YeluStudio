@@ -31,6 +31,9 @@ export const BRUSH_KEY = {
   dodge: 'toneBrush',
   burn: 'toneBrush',
   sponge: 'toneBrush',
+  blur: 'fxBrush',
+  sharpen: 'fxBrush',
+  smudge: 'fxBrush',
 } as const;
 export type BrushTool = keyof typeof BRUSH_KEY;
 export const isBrushTool = (t: string): t is BrushTool => t in BRUSH_KEY;
@@ -69,6 +72,9 @@ export interface BgEraseSettings {
 }
 
 export type ToolId =
+  | 'blur'
+  | 'sharpen'
+  | 'smudge'
   | 'circle'
   | 'pencil'
   | 'colorreplace'
@@ -119,6 +125,9 @@ interface UiState {
   replaceBrush: BrushSettings;
   bgEraser: BrushSettings;
   sponge: SpongeSettings;
+  fxBrush: BrushSettings;
+  /** sterkte van vervagen/verscherpen/natte vinger, 0..1 */
+  fxStrength: number;
   replace: ReplaceSettings;
   bgErase: BgEraseSettings;
   magicEraser: WandSettings;
@@ -170,6 +179,8 @@ export const useUi = create<UiState>(() => ({
   replaceBrush: { size: 60, hardness: 0.7, opacity: 1, flow: 1, spacing: 0.1, smoothing: 0 },
   bgEraser: { size: 80, hardness: 0.7, opacity: 1, flow: 1, spacing: 0.1, smoothing: 0 },
   sponge: { mode: 'desaturate', strength: 0.5 },
+  fxBrush: { size: 80, hardness: 0.4, opacity: 1, flow: 1, spacing: 0.1, smoothing: 0 },
+  fxStrength: 0.5,
   replace: { tolerance: 40, mode: 0 },
   bgErase: { tolerance: 40, protectFg: false },
   magicEraser: { tolerance: 32, contiguous: true, antiAlias: true, allLayers: false },
