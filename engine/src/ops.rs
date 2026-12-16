@@ -667,6 +667,27 @@ pub fn blur_rgba(px: &mut [[f32; 4]], w: usize, h: usize, sigma: f32) {
     });
 }
 
+/// Frequentiescheiding: lage frequentie = vervaagde laag, hoge frequentie = 0.5·(origineel − laag) + 0.5,
+/// bedoeld voor overvloeimodus "lineair licht" (laag + 2·hoog − 1 = origineel). Alfa van hoog = alfa van het origineel.
+pub fn freq_sep(px: &[[f32; 4]], w: usize, h: usize, sigma: f32) -> (Vec<[f32; 4]>, Vec<[f32; 4]>) {
+    let mut low = px.to_vec();
+    blur_rgba(&mut low, w, h, sigma);
+    let high: Vec<[f32; 4]> = px
+        .par_iter()
+        .zip(low.par_iter())
+        .map(|(o, l)| {
+            if o[3] <= 1e-6 {
+                return [0.5, 0.5, 0.5, 0.0];
+            }
+            // waar de vervaagde laag (bijna) doorzichtig is, de originele kleur als basis nemen
+            let base = |c: usize| if l[3] > 1e-6 { l[c] } else { o[c] };
+            let f = |c: usize| (0.5 * (o[c] - base(c)) + 0.5).clamp(0.0, 1.0);
+            [f(0), f(1), f(2), o[3]]
+        })
+        .collect();
+    (low, high)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -810,5 +831,29 @@ mod tests {
         let t = std::time::Instant::now();
         let _ = wand(&px, w, h, 10, 10, 0.1, true, true);
         eprintln!("toverstaf: {:?}", t.elapsed());
+    }
+
+    #[test]
+    fn frequentiescheiding_reconstrueert_origineel() {
+        let (w, h) = (96, 80);
+        let px: Vec<[f32; 4]> = (0..w * h)
+            .map(|i| {
+                let (x, y) = ((i % w) as f32, (i / w) as f32);
+                let t = ((x * 0.7).sin() * 0.2 + (y * 0.05).cos() * 0.3 + 0.5).clamp(0.0, 1.0);
+                [t, 1.0 - t, (t * 0.5 + 0.2), 1.0]
+            })
+            .collect();
+        let (low, high) = freq_sep(&px, w, h, 4.0);
+        let mut max_err = 0f32;
+        for i in 0..w * h {
+            for c in 0..3 {
+                let r = (low[i][c] + 2.0 * high[i][c] - 1.0).clamp(0.0, 1.0);
+                max_err = max_err.max((r - px[i][c]).abs());
+            }
+        }
+        assert!(max_err < 1e-4, "fout {max_err}");
+        // de lage frequentie is gladder dan het origineel
+        let rough = |v: &[[f32; 4]]| (1..w).map(|x| (v[40 * w + x][0] - v[40 * w + x - 1][0]).abs()).sum::<f32>();
+        assert!(rough(&low) < rough(&px) * 0.3);
     }
 }

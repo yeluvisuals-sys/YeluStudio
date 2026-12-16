@@ -6,6 +6,7 @@ import { Stroke, invertMaskTiles, type BrushSettings } from '../gpu/brush';
 import { CloneSource } from '../gpu/clone';
 import { gatherColor, regionAround } from './region';
 import { History } from '../../core/history';
+import type { VectorPath } from '../../core/path';
 import {
   type DocState, type Selection, type Layer, type PixelLayer, type GroupLayer, type Rgba, type TileRef,
   newDocument, newPixelLayer, newGroup, newId, find, updateLayer, removeLayer, insertLayer, moveLayer,
@@ -164,6 +165,18 @@ export class DocSession {
   get dirty() {
     return this.history.current !== this.savedState;
   }
+  get paths(): VectorPath[] {
+    return this.state.paths ?? [];
+  }
+  get activePath(): VectorPath | null {
+    const id = this.state.activePathId;
+    return (id && this.paths.find((p) => p.id === id)) || null;
+  }
+  /** Paden vervangen als één geschiedenisstap. */
+  setPaths(paths: VectorPath[], activePathId: string | null, label: string, merge?: string) {
+    this.commit({ ...this.history.current, paths, activePathId }, label, merge);
+  }
+
   get activeLayer(): Layer | null {
     return find(this.state.layers, this.state.activeLayerId)?.layer ?? null;
   }
@@ -195,7 +208,7 @@ export class DocSession {
   }
 
   /** Alleen een selectie/weergavekeuze (geen geschiedenisstap): bv. actieve laag. */
-  setUiState(patch: Partial<Pick<DocState, 'activeLayerId' | 'editMask'>>) {
+  setUiState(patch: Partial<Pick<DocState, 'activeLayerId' | 'editMask' | 'activePathId'>>) {
     const cur = this.history.current;
     const next = { ...cur, ...patch };
     this.history.entries[this.history.index] = { ...this.history.entries[this.history.index], state: next };
@@ -238,6 +251,16 @@ export class DocSession {
     this.dropPreviewTiles(new Set(next));
     this.previewIds = next;
     this.working = sel === undefined ? null : { ...this.history.current, selection: sel };
+    this.emit();
+  }
+
+  /** Toont een laag met voorlopige tegels zonder geschiedenisstap; undefined = voorvertoning stoppen. */
+  previewLayerTiles(layerId: string, tiles: Record<string, TileRef> | undefined) {
+    if (this.stroke) return;
+    const next = tiles ? Object.values(tiles).filter((r): r is string => typeof r === 'string') : [];
+    this.dropPreviewTiles(new Set(next));
+    this.previewIds = next;
+    this.working = tiles ? updateLayer(this.history.current, layerId, { tiles } as Partial<PixelLayer>) : null;
     this.emit();
   }
 

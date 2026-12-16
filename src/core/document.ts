@@ -2,6 +2,7 @@
 // toestand die ongewijzigde delen deelt met de vorige. Pixeltegels hebben een uniek id en
 // worden nooit overschreven, zodat de geschiedenis alleen verwijzingen hoeft te bewaren.
 import type { SpaceId } from '../shared/api';
+import type { VectorPath } from './path';
 import type { BlendMode } from './blend';
 
 export const TILE = 512;
@@ -61,6 +62,10 @@ export interface DocState {
   selection?: Selection | null;
   /** de laatst opgeheven selectie, voor "Opnieuw selecteren" */
   lastSelection?: Selection | null;
+  /** vectorpaden (pentool); ontbreekt in oudere projecten */
+  paths?: VectorPath[];
+  /** het pad dat in beeld staat en bewerkt wordt */
+  activePathId?: string | null;
 }
 
 export interface Selection {

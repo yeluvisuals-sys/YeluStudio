@@ -198,6 +198,17 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             ops::blur_rgba(&mut px, w, h, num(cmd, "sigma", 1.0) as f32);
             Ok((json!({"ok": true}), pixels_to_f16(&px)))
         }
+        "freq_sep" => {
+            let (w, h) = dims(cmd)?;
+            let px = f16_to_pixels(&payload)?;
+            if px.len() != w * h {
+                return Err(anyhow!("ongeldige pixelgegevens"));
+            }
+            let (low, high) = ops::freq_sep(&px, w, h, num(cmd, "sigma", 4.0) as f32);
+            let mut out = pixels_to_f16(&low);
+            out.extend(pixels_to_f16(&high));
+            Ok((json!({"ok": true}), out))
+        }
         _ => Err(anyhow!("onbekende opdracht: {op}")),
     }
 }

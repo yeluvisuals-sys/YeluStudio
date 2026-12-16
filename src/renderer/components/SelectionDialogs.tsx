@@ -12,8 +12,9 @@ import {
   type RefineParams, type RefineSource,
 } from '../doc/selectionOps';
 import { Icon } from './icons';
+import { FreqSepDialog } from './FreqSepDialog';
 
-function Floating({ title, en, children, onClose }: { title: string; en: string; children: ReactNode; onClose: () => void }) {
+export function Floating({ title, en, children, onClose }: { title: string; en: string; children: ReactNode; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     ref.current?.querySelector<HTMLElement>('input, button.primary')?.focus();
@@ -39,7 +40,7 @@ function Floating({ title, en, children, onClose }: { title: string; en: string;
   );
 }
 
-function Slider({ label, en, value, min, max, step = 1, unit, onChange }: { label: string; en: string; value: number; min: number; max: number; step?: number; unit: string; onChange: (v: number) => void }) {
+export function Slider({ label, en, value, min, max, step = 1, unit, onChange }: { label: string; en: string; value: number; min: number; max: number; step?: number; unit: string; onChange: (v: number) => void }) {
   return (
     <label className="slider" title={`${label} (${en})`}>
       <span className="slider-label">{label}</span>
@@ -312,11 +313,12 @@ export function SelectionDialogs() {
   const active = useUi((s) => s.activeId);
   const opened = useRef(active);
   useEffect(() => {
-    if (opened.current !== active && (d === 'selModify' || d === 'refineEdge' || d === 'colorRange')) setUi({ dialog: null, pickHandler: null });
+    if (opened.current !== active && (d === 'selModify' || d === 'refineEdge' || d === 'colorRange' || d === 'freqSep')) setUi({ dialog: null, pickHandler: null });
     opened.current = active;
   }, [active]);
   if (d === 'selModify') return <ModifyDialog key={ui().modifyKind} />;
   if (d === 'refineEdge') return <RefineDialog />;
   if (d === 'colorRange') return <ColorRangeDialog />;
+  if (d === 'freqSep') return <FreqSepDialog />;
   return null;
 }

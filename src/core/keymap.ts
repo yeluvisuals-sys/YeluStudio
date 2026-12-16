@@ -33,6 +33,7 @@ export const ACTIONS: ActionDef[] = [
   { id: 'layer.addMask', nl: 'Laagmasker toevoegen', en: 'Add Layer Mask', group: 'Laag', keys: [] },
   { id: 'layer.invertMask', nl: 'Masker omkeren', en: 'Invert Mask', group: 'Laag', keys: ['Ctrl+I'] },
   { id: 'layer.toggleMaskTarget', nl: 'Schilderen op masker/laag', en: 'Toggle Mask Editing', group: 'Laag', keys: ['Ctrl+\\'] },
+  { id: 'layer.freqSep', nl: 'Frequentiescheiding…', en: 'Frequency Separation', group: 'Laag', keys: [] },
   { id: 'layer.raise', nl: 'Laag omhoog', en: 'Bring Forward', group: 'Laag', keys: ['Ctrl+]'] },
   { id: 'layer.lower', nl: 'Laag omlaag', en: 'Send Backward', group: 'Laag', keys: ['Ctrl+['] },
   { id: 'layer.selectUp', nl: 'Laag erboven selecteren', en: 'Select Layer Above', group: 'Laag', keys: ['Alt+]'] },

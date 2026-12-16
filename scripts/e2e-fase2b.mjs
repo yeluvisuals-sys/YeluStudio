@@ -43,14 +43,15 @@ const setNumber = async (label, v) => {
   await inp.fill(String(v));
 };
 /** wacht tot de laatste geschiedenisstap dit label heeft */
-/** wacht tot de nieuwste geschiedenisstap dit label heeft; een herhaald label telt pas als er een nieuwe stap bij kwam */
-let seenIndex = -1;
+/** wacht tot de nieuwste geschiedenisstap dit label heeft én nieuw is (een herhaald label telt pas bij een nieuwe stap) */
+let seenStep = null;
 const waitLabel = async (label) => {
   await win.waitForFunction(([l, seen]) => {
     const d = window.__yelu.activeDoc();
-    return d.history.entries[d.history.index].label === l && (d.history.index !== seen || d.history.entries[seen]?.label !== l) && !window.__yelu.ui().dialog && !d.painting;
-  }, [label, seenIndex], { timeout: 120000 }).catch(() => {});
-  seenIndex = await ev(() => window.__yelu.activeDoc().history.index);
+    const e = d.history.entries[d.history.index];
+    return e.label === l && e.time + '|' + d.history.index !== seen && !window.__yelu.ui().dialog && !d.painting;
+  }, [label, seenStep], { timeout: 120000 }).catch(() => console.log(`     (wachten op "${label}" duurde te lang)`));
+  seenStep = await ev(() => { const d = window.__yelu.activeDoc(); return d.history.entries[d.history.index].time + '|' + d.history.index; });
 };
 const waitPreview = () => win.waitForFunction(() => {
   const h = document.querySelector('.floating .hint:last-of-type');
@@ -259,6 +260,41 @@ await win.keyboard.press('o');
 await dragDoc(win, [[1450, 2000], [1550, 2000]], { steps: 5 });
 await waitLabel('Doordrukken');
 ok((await last()) === 'Doordrukken', 'doordrukken werkt');
+
+// ---------- frequentiescheiding ----------
+await ev(() => {
+  const d = window.__yelu.activeDoc();
+  const bg = d.state.layers.find((l) => l.name === 'Achtergrond');
+  d.setUiState({ activeLayerId: bg.id, editMask: false });
+});
+const fsPts = [[1500, 1000], [2600, 1050], [1200, 1700], [3500, 2000], [800, 400]];
+const fsBefore = [];
+for (const [x, y] of fsPts) fsBefore.push(await compositePixel(win, x, y));
+await ev(() => window.__yelu.run('layer.freqSep'));
+await win.waitForSelector('.floating[aria-label="Frequentiescheiding"]');
+await waitPreview();
+await win.waitForTimeout(400);
+await waitPreview();
+const fsPrev = await compositePixel(win, 2600, 1050);
+console.log(`     voorvertoning: ${fsBefore[1].map((v) => v.toFixed(3))} -> ${fsPrev.map((v) => v.toFixed(3))}`);
+ok(fsPrev.some((v, i) => Math.abs(v - fsBefore[1][i]) > 0.002), 'voorvertoning toont de vervaagde lage frequentie');
+await shot(win, 'f2b-09-frequentiescheiding-voorvertoning');
+await win.click('.floating[aria-label="Frequentiescheiding"] button.primary');
+await waitLabel('Frequentiescheiding');
+const fsInfo = await ev(() => {
+  const d = window.__yelu.activeDoc();
+  const g = d.state.layers.find((l) => l.kind === 'group' && l.name.startsWith('Frequentiescheiding'));
+  const bg = d.state.layers.find((l) => l.name === 'Achtergrond');
+  return g && { names: g.children.map((c) => c.name), blend: g.children[0].blend, bgVisible: bg.visible, active: d.activeLayer?.name };
+});
+ok(!!fsInfo && fsInfo.names.join('|') === 'Hoge frequentie|Lage frequentie' && fsInfo.blend === 'linearLight' && !fsInfo.bgVisible && fsInfo.active === 'Hoge frequentie', `groep met hoge (lineair licht) en lage frequentie, origineel verborgen (${JSON.stringify(fsInfo)})`);
+let fsMax = 0;
+for (let i = 0; i < fsPts.length; i++) {
+  const p = await compositePixel(win, fsPts[i][0], fsPts[i][1]);
+  for (let c = 0; c < 3; c++) fsMax = Math.max(fsMax, Math.abs(p[c] - fsBefore[i][c]));
+}
+ok(fsMax < 0.004, `samen geven ze het origineel terug (grootste afwijking ${fsMax.toFixed(4)})`);
+await shot(win, 'f2b-10-frequentiescheiding');
 
 ok(errors.length === 0, `geen fouten in de console${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);
 app.process().kill('SIGKILL');

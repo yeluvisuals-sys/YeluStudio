@@ -220,6 +220,11 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   'select.deselect': requireDoc((d) => deselect(d)),
   'select.reselect': requireDoc((d) => reselect(d)),
   'select.invert': requireDoc((d) => runTask('Selectie omkeren', () => invertSelection(d), false)),
+  'layer.freqSep': requireDoc((d) => {
+    const l = d.activeLayer;
+    if (!l || l.kind !== 'pixel' || !Object.keys(l.tiles).length) return toast('Frequentiescheiding werkt op een pixellaag met inhoud. Kies eerst zo\'n laag.', 'warning');
+    setUi({ dialog: 'freqSep' });
+  }),
   'select.colorRange': requireDoc(() => setUi({ dialog: 'colorRange' })),
   'select.refine': requireDoc((d) => (d.state.selection ? setUi({ dialog: 'refineEdge' }) : toast('Maak eerst een selectie.', 'warning'))),
   'select.feather': requireDoc((d) => modify(d, 'feather')),
