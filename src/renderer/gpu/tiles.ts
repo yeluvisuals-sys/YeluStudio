@@ -153,8 +153,22 @@ export class TileStore {
     return this.entries.get(id)?.persisted ?? false;
   }
 
+  /**
+   * Inhoudsversie van een tegel. Een tegel-id is onveranderlijk zodra hij in de geschiedenis staat,
+   * maar tijdens een penseelstreek wordt de nieuwe tegel telkens bijgewerkt: dan stijgt de versie,
+   * zodat de compositiecache weet dat hij opnieuw moet rekenen.
+   */
+  private versions = new Map<string, number>();
+  touch(id: string) {
+    this.versions.set(id, (this.versions.get(id) ?? 0) + 1);
+  }
+  version(id: string): number {
+    return this.versions.get(id) ?? 0;
+  }
+
   release(ids: string[]) {
     for (const id of ids) {
+      this.versions.delete(id);
       const e = this.entries.get(id);
       if (!e) continue;
       e.tex?.destroy();

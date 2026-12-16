@@ -167,5 +167,26 @@ export async function runGpuTests(results: Result[]): Promise<Result[]> {
     await gpu.device.queue.onSubmittedWorkDone();
     results.push({ name: 'weergave en miniatuur', ok: errors.length === 0 && !!th && th.width === 64, detail: errors.join('; ') });
   }
+
+  // weergave tijdens een streek: de cache moet bijwerken als dezelfde tegel verder beschilderd wordt
+  {
+    const target = gpu.device.createTexture({ size: [256, 256], format: 'rgba16float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
+    const base: DocState = { ...newDocument({ title: 't', width: 512, height: 512, space: 'srgb', background: null }), layers: [newPixelLayer('l', {})] };
+    const stroke = new Stroke(gpu, store, { kind: 'pixel', tiles: {}, color: [0, 0, 1], erase: false }, { size: 30, hardness: 1, opacity: 1, flow: 1, spacing: 0.1 }, 512, 512);
+    const view = { view: { zoom: 0.25, rotation: 0, cx: 256, cy: 256 }, width: 256, height: 256, dpr: 1 };
+    const withTiles = (): DocState => ({ ...base, layers: [{ ...(base.layers[0] as any), tiles: stroke.replaced }] });
+    stroke.addPoint(100, 100);
+    let st = withTiles();
+    comp.render(target, st, compile(st), view, 'stroke');
+    stroke.addPoint(400, 400); // zelfde tegel, nieuwe inhoud, zelfde tegel-id
+    st = withTiles();
+    comp.render(target, st, compile(st), view, 'stroke');
+    // documentpunt (400,400) ligt bij zoom 0.25 op scherm (128 + 144*0.25, ...) = (164, 164)
+    const px = new Uint16Array(await gpu.readTexture(target, 8, 1, 1, 164, 164));
+    stroke.end();
+    const [r, b] = [fromHalf(px[0]), fromHalf(px[2])];
+    // blauw in Display P3 is ongeveer (0, 0, 0.96); het lichte dambord (leeg) is grijs
+    results.push({ name: 'weergave volgt een lopende penseelstreek (cache)', ok: b > 0.5 && r < 0.2, detail: `rood ${r.toFixed(3)}, blauw ${b.toFixed(3)}` });
+  }
   return results;
 }

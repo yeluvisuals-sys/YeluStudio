@@ -108,25 +108,26 @@ export function compile(state: DocState, opts: { maskView?: string | null; solo?
   return p;
 }
 
-const refStr = (r: unknown) => (r === undefined ? '-' : typeof r === 'string' ? r : JSON.stringify(r));
-const maskRef = (m: Mask | null, key: string) => (m ? refStr(m.tiles[key] ?? { solid: m.fill }) : '');
+type Ver = (id: string) => number;
+const refStr = (r: unknown, ver?: Ver) => (r === undefined ? '-' : typeof r === 'string' ? (ver ? `${r}@${ver(r)}` : r) : JSON.stringify(r));
+const maskRef = (m: Mask | null, key: string, ver?: Ver) => (m ? refStr(m.tiles[key] ?? { solid: m.fill }, ver) : '');
 
-/** Een sleutel die verandert zodra iets dat deze tegel beïnvloedt verandert. */
-export function tileSignature(p: Program, key: string): string {
+/** Een sleutel die verandert zodra iets dat deze tegel beïnvloedt verandert (ook de inhoud van een tegel tijdens een streek). */
+export function tileSignature(p: Program, key: string, ver?: Ver): string {
   let s = '';
   for (const op of p.ops) {
     switch (op.k) {
       case 'layer': {
         const t = op.l.tiles[key];
         if (t === undefined) continue;
-        s += `L${refStr(t)}|${op.mode}|${op.opacity}|${op.clipped ? 1 : 0}|${maskRef(op.mask, key)};`;
+        s += `L${refStr(t, ver)}|${op.mode}|${op.opacity}|${op.clipped ? 1 : 0}|${maskRef(op.mask, key, ver)};`;
         break;
       }
       case 'push': s += 'P;'; break;
       case 'pushCopy': s += 'C;'; break;
-      case 'merge': s += `M${op.sig}|${maskRef(op.mask, key)};`; break;
-      case 'lerp': s += `X${op.sig}|${maskRef(op.mask, key)};`; break;
-      case 'maskView': s += `V${maskRef(op.mask, key)};`; break;
+      case 'merge': s += `M${op.sig}|${maskRef(op.mask, key, ver)};`; break;
+      case 'lerp': s += `X${op.sig}|${maskRef(op.mask, key, ver)};`; break;
+      case 'maskView': s += `V${maskRef(op.mask, key, ver)};`; break;
     }
   }
   return s;
@@ -173,6 +174,8 @@ export class Compositor {
   private clock = 0;
   private cacheBytes = 0;
   private cacheBudget = 768 * 1024 * 1024;
+
+  private ver: Ver = (id) => this.tiles.version(id);
 
   constructor(private gpu: Gpu, private tiles: TileStore) {
     this.ring = new UniformRing(gpu, 8192);
@@ -336,7 +339,7 @@ export class Compositor {
 
   /** Zorgt dat de cache-tegel up-to-date is; geeft false als tegels nog van schijf komen. */
   private ensureCached(enc: GPUCommandEncoder, p: Program, key: string, lod: number, cacheTag: string): CacheEntry | null {
-    const sig = tileSignature(p, key);
+    const sig = tileSignature(p, key, this.ver);
     const ck = `${cacheTag}|${lod}|${key}`;
     let e = this.cache.get(ck);
     if (e && e.sig === sig) {
@@ -422,7 +425,7 @@ export class Compositor {
         enc = d.createCommandEncoder();
       }
       const e = this.ensureCached(enc, p, k, lod, cacheTag);
-      if (!e || e.sig !== tileSignature(p, k)) complete = false;
+      if (!e || e.sig !== tileSignature(p, k, this.ver)) complete = false;
       if (e) {
         ready.push([k, e]);
         keep.add(`${cacheTag}|${lod}|${k}`);

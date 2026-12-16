@@ -202,6 +202,7 @@ export class Stroke {
     rp.draw(3);
     rp.end();
     this.gpu.genMips(enc, t.newTex, isMask);
+    this.store.touch(t.newId);
     // de buffer wordt na deze opdrachten niet meer gebruikt
     queueMicrotask(() => this.gpu.device.queue.onSubmittedWorkDone().then(() => u.destroy()));
   }
