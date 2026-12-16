@@ -551,6 +551,103 @@ pub fn heal(mask: &[f32], dest: &[[f32; 4]], src: &[[f32; 4]], w: usize, h: usiz
         .collect()
 }
 
+/// Snel retoucheren zonder bron: zoekt rond de plek een stuk beeld waarvan de rand het best
+/// overeenkomt met de rand van de plek, en retoucheert daarmee. Lukt dat niet (te weinig ruimte),
+/// dan wordt de plek glad opgevuld vanuit de rand.
+pub fn spot_heal(mask: &[f32], dest: &[[f32; 4]], w: usize, h: usize) -> Vec<[f32; 4]> {
+    let n = w * h;
+    let inside: Vec<bool> = mask.iter().map(|&m| m > 1e-3).collect();
+    let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0usize, 0usize);
+    for i in 0..n {
+        if inside[i] {
+            let (x, y) = (i % w, i / w);
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x);
+            y1 = y1.max(y);
+        }
+    }
+    if x0 == usize::MAX {
+        return dest.to_vec();
+    }
+    // ring van bekende pixels rond de plek (tot 4 px), om kandidaten te vergelijken
+    let seed: Vec<bool> = inside.clone();
+    let dist = distance(&seed, w, h);
+    let ring: Vec<usize> = (y0.saturating_sub(4)..(y1 + 5).min(h))
+        .flat_map(|y| (x0.saturating_sub(4)..(x1 + 5).min(w)).map(move |x| y * w + x))
+        .filter(|&i| !inside[i] && dist[i] <= 4.0)
+        .collect();
+    let (bw, bh) = ((x1 - x0 + 1) as f32, (y1 - y0 + 1) as f32);
+    let mut best: Option<(f32, isize, isize)> = None;
+    for &scale in &[1.15f32, 1.6, 2.2] {
+        let r = bw.max(bh) * scale + 6.0;
+        for k in 0..24 {
+            let a = k as f32 / 24.0 * std::f32::consts::TAU;
+            let (dx, dy) = ((a.cos() * r).round() as isize, (a.sin() * r).round() as isize);
+            // het verschoven gebied (plek + ring) moet binnen het beeld liggen en buiten de plek
+            let (sx0, sy0) = (x0 as isize - 4 + dx, y0 as isize - 4 + dy);
+            let (sx1, sy1) = (x1 as isize + 4 + dx, y1 as isize + 4 + dy);
+            if sx0 < 0 || sy0 < 0 || sx1 >= w as isize || sy1 >= h as isize {
+                continue;
+            }
+            let mut overlap = false;
+            let mut ssd = 0f32;
+            for &i in &ring {
+                let (x, y) = ((i % w) as isize + dx, (i / w) as isize + dy);
+                let j = y as usize * w + x as usize;
+                if inside[j] {
+                    overlap = true;
+                    break;
+                }
+                let (p, q) = (dest[i], dest[j]);
+                ssd += (p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2);
+            }
+            if overlap {
+                continue;
+            }
+            // de plek zelf mag ook niet over de plek vallen
+            let mut hits = false;
+            'outer: for y in y0..=y1 {
+                for x in x0..=x1 {
+                    if inside[y * w + x] {
+                        let (xx, yy) = (x as isize + dx, y as isize + dy);
+                        if inside[yy as usize * w + xx as usize] {
+                            hits = true;
+                            break 'outer;
+                        }
+                    }
+                }
+            }
+            if hits {
+                continue;
+            }
+            // kleine voorkeur voor dichtbij
+            let score = ssd / ring.len().max(1) as f32 * (1.0 + 0.05 * scale);
+            if best.map_or(true, |b| score < b.0) {
+                best = Some((score, dx, dy));
+            }
+        }
+        if best.is_some() {
+            break;
+        }
+    }
+    match best {
+        Some((_, dx, dy)) => {
+            let src: Vec<[f32; 4]> = (0..n)
+                .map(|i| {
+                    let (x, y) = ((i % w) as isize + dx, (i / w) as isize + dy);
+                    if x >= 0 && y >= 0 && (x as usize) < w && (y as usize) < h { dest[y as usize * w + x as usize] } else { dest[i] }
+                })
+                .collect();
+            heal(mask, dest, &src, w, h)
+        }
+        None => {
+            let known: Vec<bool> = inside.iter().map(|&b| !b).collect();
+            membrane(&known, dest, w, h)
+        }
+    }
+}
+
 // ---------- kleur vervagen (frequentiescheiding) ----------
 
 /// Gaussische vervaging van RGBA met voorvermenigvuldigde alfa (geen donkere randen).
@@ -673,6 +770,24 @@ mod tests {
         // de structuur (het stipje) blijft: 0.4 donkerder dan de omgeving
         assert!((at(31, 20) - at(30, 20) - 0.4).abs() < 0.03, "stip {} {}", at(30, 20), at(31, 20));
         // buiten het masker ongewijzigd
+        assert_eq!(out[0], dest[0]);
+    }
+
+    #[test]
+    fn snel_retoucheren_haalt_vlek_weg() {
+        // ruis-achtige textuur met een zwarte vlek in het midden
+        let (w, h) = (120, 100);
+        let dest: Vec<[f32; 4]> = (0..w * h)
+            .map(|i| {
+                let (x, y) = ((i % w) as f32, (i / w) as f32);
+                let v = 0.5 + 0.1 * ((x * 0.7).sin() * (y * 0.9).cos());
+                if (x - 60.0).powi(2) + (y - 50.0).powi(2) < 25.0 { [0.0, 0.0, 0.0, 1.0] } else { [v, v, v, 1.0] }
+            })
+            .collect();
+        let mask: Vec<f32> = (0..w * h).map(|i| { let (x, y) = ((i % w) as f32 - 60.0, (i / w) as f32 - 50.0); if x * x + y * y < 64.0 { 1.0 } else { 0.0 } }).collect();
+        let out = spot_heal(&mask, &dest, w, h);
+        let c = out[50 * w + 60][0];
+        assert!(c > 0.35 && c < 0.65, "vlek niet weg: {c}");
         assert_eq!(out[0], dest[0]);
     }
 

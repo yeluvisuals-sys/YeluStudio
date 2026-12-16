@@ -25,6 +25,8 @@ export type StrokeTarget = (
       erase: boolean;
       /** kloonstempel / retoucheerpenseel: pixels uit deze bron */
       clone?: CloneSource;
+      /** snel retoucheren: tijdens de streek een grijze voorvertoning, daarna het resultaat */
+      spot?: boolean;
       /** tegenhouden / doordrukken; range 0 = schaduwen, 1 = middentonen, 2 = hooglichten */
       tone?: { mode: 'dodge' | 'burn'; exposure: number; range: 0 | 1 | 2 };
     }
@@ -65,7 +67,8 @@ export class Stroke {
     const u = new Uint32Array(a);
     if (target.kind === 'pixel') {
       f.set([...target.color, 1], 0);
-      u[4] = target.erase ? 1 : target.clone ? 4 : target.tone ? (target.tone.mode === 'dodge' ? 5 : 6) : 0;
+      u[4] = target.erase ? 1 : target.spot ? 0 : target.clone ? 4 : target.tone ? (target.tone.mode === 'dodge' ? 5 : 6) : 0;
+      if (target.spot) f.set([0.45, 0.45, 0.45, 1], 0);
       if (target.tone) {
         f[13] = target.tone.exposure;
         f[14] = target.tone.range;
@@ -74,7 +77,7 @@ export class Stroke {
       f.set([target.value, 0, 0, 1], 0);
       u[4] = 2;
     }
-    f[6] = settings.opacity;
+    f[6] = target.kind === 'pixel' && target.spot ? settings.opacity * 0.5 : settings.opacity;
   }
 
   /** De tegels die door deze streek vervangen zijn: sleutel -> nieuw tegel-id. */
@@ -256,33 +259,78 @@ export class Stroke {
     queueMicrotask(() => this.gpu.device.queue.onSubmittedWorkDone().then(() => u.destroy()));
   }
 
+  /** Gebied (in documentpixels, tegels van de streek) en de dekking van de streek daarin. */
+  private strokeRegion() {
+    const tiles = [...this.tiles.values()];
+    const pos = tiles.map((t) => t.key.split(',').map(Number) as [number, number]);
+    const tx0 = Math.min(...pos.map((p) => p[0])), ty0 = Math.min(...pos.map((p) => p[1]));
+    const tx1 = Math.max(...pos.map((p) => p[0])), ty1 = Math.max(...pos.map((p) => p[1]));
+    const x = tx0 * DOC_TILE, y = ty0 * DOC_TILE;
+    return { tiles, pos, x, y, w: Math.min(this.docW, (tx1 + 1) * DOC_TILE) - x, h: Math.min(this.docH, (ty1 + 1) * DOC_TILE) - y };
+  }
+
+  /** Sleutels van de tegels die deze streek raakt. */
+  get keys(): string[] {
+    return [...this.tiles.keys()];
+  }
+
+  /** Dekking van de streek (half floats, 1 kanaal) in gebied R (x/y op tegelgrens). */
+  async coverage(R: { x: number; y: number; w: number; h: number }): Promise<Uint16Array> {
+    const out = new Uint16Array(R.w * R.h);
+    await Promise.all(
+      [...this.tiles.values()].map(async (t) => {
+        const [tx, ty] = t.key.split(',').map(Number);
+        const x0 = tx * DOC_TILE - R.x, y0 = ty * DOC_TILE - R.y;
+        if (x0 < 0 || y0 < 0 || x0 >= R.w || y0 >= R.h) return;
+        const w = Math.min(DOC_TILE, R.w - x0), h = Math.min(DOC_TILE, R.h - y0);
+        const m = new Uint16Array(await this.gpu.readTexture(t.stroke, 2, w, h));
+        for (let y = 0; y < h; y++) out.set(m.subarray(y * w, (y + 1) * w), (y0 + y) * R.w + x0);
+      }),
+    );
+    return out;
+  }
+
+  /** Zet nieuwe bronpixels (RGBA half floats in gebied R) en past de streek opnieuw toe als klonen. */
+  applySource(R: { x: number; y: number; w: number; h: number }, rgba: Uint16Array) {
+    const d = this.gpu.device;
+    const f = new Float32Array(this.applyBase);
+    new Uint32Array(this.applyBase)[4] = 4;
+    f[6] = this.settings.opacity;
+    const enc = d.createCommandEncoder();
+    for (const t of this.tiles.values()) {
+      if (!t.src) continue;
+      const [tx, ty] = t.key.split(',').map(Number);
+      const x0 = tx * DOC_TILE - R.x, y0 = ty * DOC_TILE - R.y;
+      const w = Math.min(DOC_TILE, R.w - x0), h = Math.min(DOC_TILE, R.h - y0);
+      const part = new Uint16Array(w * h * 4);
+      for (let y = 0; y < h; y++) part.set(rgba.subarray(((y0 + y) * R.w + x0) * 4, ((y0 + y) * R.w + x0 + w) * 4), y * w * 4);
+      d.queue.writeTexture({ texture: t.src }, part, { bytesPerRow: w * 8 }, [w, h]);
+      this.apply(enc, t);
+    }
+    d.queue.submit([enc.finish()]);
+  }
+
   /**
    * Retoucheerpenseel: na de streek de gekloonde pixels aanpassen aan de omgeving.
    * `solve` rekent (in de beeldmotor) met masker + bestemming + bron en geeft de nieuwe bron terug.
    */
   async heal(solve: (w: number, h: number, payload: Uint16Array) => Promise<Uint16Array>) {
-    if (this.target.kind !== 'pixel' || !this.target.clone) return;
-    const tiles = [...this.tiles.values()];
-    if (!tiles.length) return;
-    const pos = tiles.map((t) => t.key.split(',').map(Number) as [number, number]);
-    const tx0 = Math.min(...pos.map((p) => p[0])), ty0 = Math.min(...pos.map((p) => p[1]));
-    const tx1 = Math.max(...pos.map((p) => p[0])), ty1 = Math.max(...pos.map((p) => p[1]));
-    const X = tx0 * DOC_TILE, Y = ty0 * DOC_TILE;
-    const W = Math.min(this.docW, (tx1 + 1) * DOC_TILE) - X, H = Math.min(this.docH, (ty1 + 1) * DOC_TILE) - Y;
+    if (this.target.kind !== 'pixel' || !this.target.clone || !this.tiles.size) return;
+    const R = this.strokeRegion();
+    const { tiles, pos, x: X, y: Y, w: W, h: H } = R;
     const n = W * H;
     const buf = new Uint16Array(n * 9); // masker, bestemming (4), bron (4)
+    buf.set(await this.coverage(R), 0);
     const dest = buf.subarray(n, n * 5), src = buf.subarray(n * 5);
     await Promise.all(
       tiles.map(async (t, i) => {
         const x0 = pos[i][0] * DOC_TILE - X, y0 = pos[i][1] * DOC_TILE - Y;
         const w = Math.min(DOC_TILE, W - x0), h = Math.min(DOC_TILE, H - y0);
-        const m = new Uint16Array(await this.gpu.readTexture(t.stroke, 2, w, h));
         const s = new Uint16Array(await this.gpu.readTexture(t.src!, 8, w, h));
         let o: Uint16Array | null = null;
         if (typeof t.orig === 'string') o = new Uint16Array(await this.gpu.readTexture(this.store.get(t.orig)!, 8, w, h));
         for (let y = 0; y < h; y++) {
           const row = (y0 + y) * W + x0;
-          buf.set(m.subarray(y * w, (y + 1) * w), row);
           src.set(s.subarray(y * w * 4, (y + 1) * w * 4), row * 4);
           if (o) dest.set(o.subarray(y * w * 4, (y + 1) * w * 4), row * 4);
           else if (t.orig && typeof t.orig === 'object') {
@@ -292,18 +340,7 @@ export class Stroke {
         }
       }),
     );
-    const healed = await solve(W, H, buf);
-    const d = this.gpu.device;
-    const enc = d.createCommandEncoder();
-    tiles.forEach((t, i) => {
-      const x0 = pos[i][0] * DOC_TILE - X, y0 = pos[i][1] * DOC_TILE - Y;
-      const w = Math.min(DOC_TILE, W - x0), h = Math.min(DOC_TILE, H - y0);
-      const part = new Uint16Array(w * h * 4);
-      for (let y = 0; y < h; y++) part.set(healed.subarray(((y0 + y) * W + x0) * 4, ((y0 + y) * W + x0 + w) * 4), y * w * 4);
-      d.queue.writeTexture({ texture: t.src! }, part, { bytesPerRow: w * 8 }, [w, h]);
-      this.apply(enc, t);
-    });
-    d.queue.submit([enc.finish()]);
+    this.applySource(R, await solve(W, H, buf));
   }
 
   end() {

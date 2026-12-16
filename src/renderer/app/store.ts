@@ -18,7 +18,7 @@ export interface GradientSettings {
 }
 
 /** gereedschappen die met een penseelpunt werken, en waar hun penseelinstellingen staan */
-export const BRUSH_KEY = { brush: 'brush', eraser: 'eraser', clone: 'stamp', heal: 'stamp', dodge: 'toneBrush', burn: 'toneBrush' } as const;
+export const BRUSH_KEY = { brush: 'brush', eraser: 'eraser', clone: 'stamp', heal: 'stamp', spot: 'stamp', dodge: 'toneBrush', burn: 'toneBrush' } as const;
 export type BrushTool = keyof typeof BRUSH_KEY;
 export const isBrushTool = (t: string): t is BrushTool => t in BRUSH_KEY;
 
@@ -37,7 +37,7 @@ export interface BucketSettings extends WandSettings {
   opacity: number; // 0..1
 }
 
-export type ToolId = 'marquee' | 'ellipse' | 'lasso' | 'polylasso' | 'wand' | 'gradient' | 'bucket' | 'clone' | 'heal' | 'dodge' | 'burn' | 'brush' | 'eraser' | 'eyedropper' | 'hand' | 'zoom' | 'rotate';
+export type ToolId = 'marquee' | 'ellipse' | 'lasso' | 'polylasso' | 'wand' | 'gradient' | 'bucket' | 'clone' | 'heal' | 'spot' | 'dodge' | 'burn' | 'brush' | 'eraser' | 'eyedropper' | 'hand' | 'zoom' | 'rotate';
 
 export interface SelectSettings {
   mode: SelectMode;

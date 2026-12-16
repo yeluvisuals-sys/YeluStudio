@@ -4,6 +4,7 @@ import { TileStore } from '../gpu/tiles';
 import { Compositor, compile } from '../gpu/compositor';
 import { Stroke, invertMaskTiles, type BrushSettings } from '../gpu/brush';
 import { CloneSource } from '../gpu/clone';
+import { gatherColor, regionAround } from './region';
 import { History } from '../../core/history';
 import {
   type DocState, type Selection, type Layer, type PixelLayer, type GroupLayer, type Rgba, type TileRef,
@@ -352,6 +353,8 @@ export class DocSession {
     extra: {
       /** kloonstempel/retoucheerpenseel: bron = doel + offset; heal = retoucheren na de streek */
       clone?: { offset: [number, number]; allLayers: boolean; heal: boolean };
+      /** snel retoucheerpenseel: geen bron, de beeldmotor zoekt zelf een passend stuk */
+      spot?: boolean;
       tone?: { mode: 'dodge' | 'burn'; exposure: number; range: 0 | 1 | 2 };
     } = {},
   ) {
@@ -365,10 +368,13 @@ export class DocSession {
       const pl = l as PixelLayer;
       const clone = extra.clone
         ? new CloneSource(this.gpu, this.tiles, this.compositor, extra.clone.allLayers ? { kind: 'all', program: compile(st) } : { kind: 'layer', tiles: pl.tiles }, st.width, st.height, extra.clone.offset)
-        : undefined;
-      this.stroke = new Stroke(this.gpu, this.tiles, { kind: 'pixel', tiles: pl.tiles, color: fgWorking, erase: mode === 'erase', clone, tone: extra.tone, sel: st.selection?.tiles ?? null }, settings, st.width, st.height);
-      this.strokeLabel = extra.clone ? (extra.clone.heal ? 'Retoucheerpenseel' : 'Kloonstempel') : extra.tone ? (extra.tone.mode === 'dodge' ? 'Tegenhouden' : 'Doordrukken') : mode === 'erase' ? 'Gum' : 'Penseel';
+        : extra.spot
+          ? new CloneSource(this.gpu, this.tiles, this.compositor, { kind: 'layer', tiles: pl.tiles }, st.width, st.height, [0, 0])
+          : undefined;
+      this.stroke = new Stroke(this.gpu, this.tiles, { kind: 'pixel', tiles: pl.tiles, color: fgWorking, erase: mode === 'erase', clone, spot: extra.spot, tone: extra.tone, sel: st.selection?.tiles ?? null }, settings, st.width, st.height);
+      this.strokeLabel = extra.spot ? 'Snel retoucheren' : extra.clone ? (extra.clone.heal ? 'Retoucheerpenseel' : 'Kloonstempel') : extra.tone ? (extra.tone.mode === 'dodge' ? 'Tegenhouden' : 'Doordrukken') : mode === 'erase' ? 'Gum' : 'Penseel';
       this.strokeHeal = !!extra.clone?.heal;
+      this.strokeSpot = !!extra.spot;
     }
     this.working = st;
   }
@@ -408,16 +414,41 @@ export class DocSession {
   }
 
   private strokeHeal = false;
+  private strokeSpot = false;
+  /** meldt een fout aan de gebruiker (wordt door de app ingesteld) */
+  onError: ((msg: string) => void) | null = null;
 
   private async finishStroke() {
     if (!this.stroke) return;
     if (this.strokeHeal) {
+      this.strokeHeal = false;
       try {
         await this.stroke.heal(async (w, h, payload) => new Uint16Array(await this.api.engineOp('heal', { w, h }, payload.buffer as ArrayBuffer)));
-      } catch (e) {
-        console.error(e);
+      } catch (e: any) {
+        // de streek blijft als gewone kloon staan
+        this.onError?.(`Kleur aanpassen is niet gelukt: ${e?.message ?? e}`);
       }
-      this.strokeHeal = false;
+    }
+    if (this.strokeSpot) {
+      this.strokeSpot = false;
+      try {
+        const st = this.history.current;
+        const pl = this.activeLayer as PixelLayer;
+        const R = regionAround(st, this.stroke.keys, TILE)!;
+        const mask = await this.stroke.coverage(R);
+        const dest = await gatherColor(this, pl.tiles, R);
+        const payload = new Uint16Array(mask.length + dest.length);
+        payload.set(mask, 0);
+        payload.set(dest, mask.length);
+        this.stroke.applySource(R, new Uint16Array(await this.api.engineOp('spot_heal', { w: R.w, h: R.h }, payload.buffer as ArrayBuffer)));
+      } catch (e: any) {
+        this.stroke.cancel();
+        this.stroke = null;
+        this.working = null;
+        this.emit();
+        this.onError?.(`Snel retoucheren is niet gelukt: ${e?.message ?? e}`);
+        return;
+      }
     }
     const final = this.working;
     this.stroke.end();

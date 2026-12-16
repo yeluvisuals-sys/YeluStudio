@@ -42,6 +42,7 @@ export const TOOL_GROUPS: ToolGroup[] = [
     tools: [
       { id: 'clone', nl: 'Kloonstempel', en: 'Clone Stamp Tool', icon: 'stamp' },
       { id: 'heal', nl: 'Retoucheerpenseel', en: 'Healing Brush Tool', icon: 'heal' },
+      { id: 'spot', nl: 'Snel retoucheerpenseel', en: 'Spot Healing Brush Tool', icon: 'spot' },
     ],
   },
   {

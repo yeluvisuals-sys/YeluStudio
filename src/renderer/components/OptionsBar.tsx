@@ -174,7 +174,7 @@ export function OptionsBar() {
         <Num label="Grootte" en="Size" value={b.size} min={1} max={2500} unit="px" onChange={(v) => set({ size: v })} />
         <Num label="Hardheid" en="Hardness" value={Math.round(b.hardness * 100)} min={0} max={100} unit="%" onChange={(v) => set({ hardness: v / 100 })} />
         {!isTone && <Num label="Dekking" en="Opacity" value={Math.round(b.opacity * 100)} min={1} max={100} unit="%" onChange={(v) => set({ opacity: v / 100 })} />}
-        {!isTone && tool !== 'heal' && <Num label="Stroom" en="Flow" value={Math.round(b.flow * 100)} min={1} max={100} unit="%" onChange={(v) => set({ flow: v / 100 })} />}
+        {!isTone && tool !== 'heal' && tool !== 'spot' && <Num label="Stroom" en="Flow" value={Math.round(b.flow * 100)} min={1} max={100} unit="%" onChange={(v) => set({ flow: v / 100 })} />}
         {isTone && (
           <>
             <label className="opt" title="Bereik (Range)">
@@ -202,7 +202,8 @@ export function OptionsBar() {
             <span className="opt-note" title={tool === 'heal' ? 'Kleur en licht passen zich aan de omgeving aan zodra je de muis loslaat.' : undefined}>{all.cloneSrc && all.cloneSrc.docId === doc?.id ? 'Bron gekozen (Alt+klik: andere bron).' : 'Alt+klik om de bron te kiezen.'}</span>
           </>
         )}
-        {!isStamp && !isTone && doc?.activeLayer?.mask && (
+        {tool === 'spot' && <span className="opt-note">Schilder over een vlekje; na het loslaten wordt het weggewerkt met de omgeving.</span>}
+        {!isStamp && !isTone && tool !== 'spot' && doc?.activeLayer?.mask && (
           <span className="opt-note" title="Schilderen op laag of masker (Ctrl+\)">
             Je schildert op het <b>{target}</b>.
           </span>

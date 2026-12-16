@@ -146,6 +146,7 @@ kbd {
 .canvas-host.tool-eraser,
 .canvas-host.tool-clone,
 .canvas-host.tool-heal,
+.canvas-host.tool-spot,
 .canvas-host.tool-dodge,
 .canvas-host.tool-burn {
   cursor: none;

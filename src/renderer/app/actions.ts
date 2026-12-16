@@ -13,6 +13,7 @@ const api = () => window.yelu;
 export function addDoc(d: DocSession) {
   d.historyBudgetMB = ui().prefs.historyMemoryMB;
   d.autosaveSeconds = ui().prefs.autosaveSeconds;
+  d.onError = (m) => toast(m, 'error');
   d.subscribe(() => setUi({ rev: ui().rev + 1 }));
   setUi({ docs: [...ui().docs, d], activeId: d.id, rev: ui().rev + 1 });
 }

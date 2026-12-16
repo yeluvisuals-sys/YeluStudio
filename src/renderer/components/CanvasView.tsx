@@ -492,7 +492,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
         toast(why, 'warning');
         return;
       }
-      const retouch = t === 'clone' || t === 'heal' || t === 'dodge' || t === 'burn';
+      const retouch = t === 'clone' || t === 'heal' || t === 'spot' || t === 'dodge' || t === 'burn';
       if (retouch && doc.state.editMask) {
         toast(`${TOOL_BY_ID[t].nl} werkt op de pixels van een laag, niet op een masker. Klik op de laagminiatuur.`, 'warning');
         return;
@@ -511,6 +511,8 @@ export function CanvasView({ doc }: { doc: DocSession }) {
         if (aligned && !cs.offset) setUi({ cloneSrc: { ...cs, offset } });
         st.cloneOffset = offset;
         extra = { clone: { offset, allLayers: ui().clone.allLayers, heal: t === 'heal' } };
+      } else if (t === 'spot') {
+        extra = { spot: true };
       } else if (t === 'dodge' || t === 'burn') {
         extra = { tone: { mode: t, exposure: ui().tone.exposure, range: ui().tone.range } };
       }

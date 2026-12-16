@@ -43,10 +43,15 @@ const setNumber = async (label, v) => {
   await inp.fill(String(v));
 };
 /** wacht tot de laatste geschiedenisstap dit label heeft */
-const waitLabel = (label) => win.waitForFunction((l) => {
-  const d = window.__yelu.activeDoc();
-  return d.history.entries[d.history.index].label === l && !window.__yelu.ui().dialog;
-}, label, { timeout: 120000 }).catch(() => {});
+/** wacht tot de nieuwste geschiedenisstap dit label heeft; een herhaald label telt pas als er een nieuwe stap bij kwam */
+let seenIndex = -1;
+const waitLabel = async (label) => {
+  await win.waitForFunction(([l, seen]) => {
+    const d = window.__yelu.activeDoc();
+    return d.history.entries[d.history.index].label === l && (d.history.index !== seen || d.history.entries[seen]?.label !== l) && !window.__yelu.ui().dialog && !d.painting;
+  }, [label, seenIndex], { timeout: 120000 }).catch(() => {});
+  seenIndex = await ev(() => window.__yelu.activeDoc().history.index);
+};
 const waitPreview = () => win.waitForFunction(() => {
   const h = document.querySelector('.floating .hint:last-of-type');
   return h && !/berekend|voorbereid/.test(h.textContent);
@@ -215,6 +220,33 @@ const he = await compositePixel(win, 3005, 1800);
 console.log(`     boom ${lum(tree).toFixed(3)} water ${lum(water).toFixed(3)} geretoucheerd ${lum(he).toFixed(3)}`);
 ok((await last()) === 'Retoucheerpenseel' && Math.abs(lum(he) - lum(water)) < Math.abs(lum(tree) - lum(water)) * 0.35, 'retoucheerpenseel past kleur en licht aan de omgeving aan');
 await shot(win, 'f2b-07-retoucheren');
+
+// snel retoucheerpenseel: een zelf geschilderde zwarte vlek op het water wegwerken
+const water2 = await compositePixel(win, 3300, 1950);
+await ev(() => window.__yelu.setUi({ fg: '#000000', tool: 'brush', brush: { size: 24, hardness: 1, opacity: 1, flow: 1, spacing: 0.1, smoothing: 0 } }));
+await dragDoc(win, [[3300, 1950], [3302, 1950]], { steps: 2 });
+await win.waitForFunction(() => !window.__yelu.activeDoc().painting, null, { timeout: 60000 });
+const dot = await compositePixel(win, 3300, 1950);
+ok(lum(dot) < 0.01, 'zwarte vlek geschilderd');
+await win.keyboard.press('s');
+await win.keyboard.press('s');
+ok((await ev(() => window.__yelu.ui().tool)) === 'spot', 'S wisselt door naar het snel retoucheerpenseel');
+await ev(() => window.__yelu.setUi({ stamp: { size: 50, hardness: 0.8, opacity: 1, flow: 1, spacing: 0.1, smoothing: 0 } }));
+await dragDoc(win, [[3298, 1950], [3303, 1950]], { steps: 3 });
+await waitLabel('Snel retoucheren');
+const sp = await compositePixel(win, 3300, 1950);
+console.log(`     water ${lum(water2).toFixed(3)} vlek ${lum(dot).toFixed(3)} na ${lum(sp).toFixed(3)}`);
+ok(Math.abs(lum(sp) - lum(water2)) < Math.abs(lum(dot) - lum(water2)) * 0.25, 'snel retoucheren werkt de vlek weg zonder bron te kiezen');
+// echte foto: de rots op het ijs wegwerken
+const rock = await compositePixel(win, 590, 1490);
+const ice = await compositePixel(win, 590, 1650);
+await ev(() => window.__yelu.setUi({ stamp: { size: 150, hardness: 0.6, opacity: 1, flow: 1, spacing: 0.1, smoothing: 0 } }));
+await dragDoc(win, [[400, 1495], [600, 1490], [790, 1500]], { steps: 12 });
+await waitLabel('Snel retoucheren');
+const rockAfter = await compositePixel(win, 590, 1490);
+console.log(`     rots ${lum(rock).toFixed(3)} ijs ${lum(ice).toFixed(3)} na ${lum(rockAfter).toFixed(3)}`);
+ok(Math.abs(lum(rockAfter) - lum(ice)) < Math.abs(lum(rock) - lum(ice)) * 0.5, 'snel retoucheren haalt de rots van het ijs weg');
+await shot(win, 'f2b-08-snel-retoucheren');
 
 await win.keyboard.press('o');
 ok((await ev(() => window.__yelu.ui().tool)) === 'dodge', 'O kiest tegenhouden');

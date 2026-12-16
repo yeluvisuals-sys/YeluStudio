@@ -21,6 +21,7 @@ export const Icon = {
   gradient: P(<><rect x="3" y="4" width="14" height="12" rx="1" /><path d="M6 4v12M9 4v12" strokeOpacity={0.75} /><path d="M12 4v12" strokeOpacity={0.45} /><path d="M15 4v12" strokeOpacity={0.2} /></>),
   bucket: P(<><path d="M4.5 9.5l5-5 6 6-5 5a1.4 1.4 0 01-2 0l-4-4a1.4 1.4 0 010-2z" /><path d="M4.5 9.5h11" /><path d="M7.5 2.5l2 2" /><path d="M16.5 13s1.5 1.8 1.5 2.8a1.5 1.5 0 01-3 0c0-1 1.5-2.8 1.5-2.8z" /></>),
   stamp: P(<><path d="M8 3.5h4l-.6 5h-2.8z" /><path d="M4 11.5a1 1 0 011-1h10a1 1 0 011 1v2H4z" /><path d="M5 16.5h10" /></>),
+  spot: P(<><circle cx="9" cy="11" r="5.2" strokeDasharray="2.2 1.8" /><circle cx="9" cy="11" r="1.4" fill="currentColor" stroke="none" /><path d="M15 2.5v4M13 4.5h4" /></>),
   heal: P(<><rect x="2.8" y="7" width="14.4" height="6" rx="3" transform="rotate(-45 10 10)" /><path d="M8.6 8.6l2.8 2.8M10 7.2l2.8 2.8M7.2 10l2.8 2.8" strokeOpacity={0.6} /></>),
   dodge: P(<><circle cx="10" cy="7" r="4" /><path d="M10 11v6.5" /></>),
   burn: P(<><path d="M10 17.5v-5" /><path d="M5.5 12.5c0-3 2-5.5 4.5-5.5s4.5 2.5 4.5 5.5z" /><path d="M7.5 7.5L6 4.5M12.5 7.5l1.5-3M10 7V3.5" /></>),
