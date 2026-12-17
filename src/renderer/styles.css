@@ -1715,3 +1715,15 @@ button.link { all: unset; cursor: pointer; color: var(--accent, #4a90e2); font-s
 .batch-count { margin-left: auto; }
 .batch-errors { margin: 0; padding-left: 18px; max-height: 200px; overflow-y: auto; }
 .modal.wide:has(.batch-dialog) { width: 860px; }
+
+/* Samenvoegen (HDR, stapelen) */
+.merge-pick { min-width: 560px; padding: 14px 16px 0; }
+.merge-pick .row { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
+.merge-pick .row > span { min-width: 80px; }
+.merge-files { max-height: 260px; min-height: 120px; }
+.merge-controls h3 { font-size: 12px; margin: 14px 0 4px; color: var(--text-dim, #aaa); font-weight: 600; }
+.merge-frames { list-style: none; margin: 0; padding: 0; }
+.merge-frames li { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
+.merge-frames .check { flex: 1; min-width: 0; display: flex; gap: 6px; align-items: center; }
+.merge-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.badge.warn { background: #6a4a12; color: #ffd27a; }

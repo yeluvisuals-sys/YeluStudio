@@ -11,6 +11,7 @@ import { Icon, Logo } from './icons';
 import { SelectionDialogs } from './SelectionDialogs';
 import { RawDialog } from './RawDialog';
 import { ExportDialog } from './ExportDialog';
+import { MergeDialog } from './MergeDialog';
 import { BatchDialog } from './BatchDialog';
 
 const SPACES: SpaceId[] = ['srgb', 'adobergb', 'displayp3', 'prophoto'];
@@ -453,6 +454,7 @@ export function Dialogs() {
       {d === 'new' && <NewDialog />}
       {d === 'export' && <ExportDialog />}
       {d === 'batch' && <BatchDialog />}
+      {d === 'merge' && <MergeDialog />}
       {d === 'convert' && <ConvertDialog />}
       {d === 'shortcuts' && <ShortcutsDialog />}
       {d === 'recovery' && <RecoveryDialog />}

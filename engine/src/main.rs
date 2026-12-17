@@ -20,6 +20,10 @@ mod liquify;
 mod filter;
 mod denoise;
 mod export;
+mod merge;
+
+/// De reeks opnamen die nu samengevoegd wordt (HDR, stapelen, panorama).
+static MERGE: std::sync::Mutex<Option<merge::Set>> = std::sync::Mutex::new(None);
 
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
@@ -175,6 +179,129 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             let base = GEO.lock().ok().and_then(|s| s.clone()).ok_or_else(|| anyhow!("geen foto geladen om recht te zetten"))?;
             let (w, h, px, plan) = base.render(&g, max_long, &|| false).ok_or_else(|| anyhow!("geannuleerd"))?;
             Ok((json!({"ok": true, "w": w, "h": h, "geometry": plan.summary()}), pixels_to_f16(&px)))
+        }
+        "merge_begin" => {
+            let space = color::Space::parse(cmd["space"].as_str().unwrap_or("srgb"))?;
+            *MERGE.lock().map_err(|_| anyhow!("samenvoegen bezet"))? = Some(merge::Set::new(space));
+            Ok((json!({"ok": true}), vec![]))
+        }
+        "merge_add" => {
+            let path = cmd["path"].as_str().ok_or_else(|| anyhow!("pad ontbreekt"))?;
+            let mut slot = MERGE.lock().map_err(|_| anyhow!("samenvoegen bezet"))?;
+            let set = slot.as_mut().ok_or_else(|| anyhow!("geen reeks gestart"))?;
+            let name = Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let (w, h, px) = if cmd["raw"].is_object() {
+                let settings: raw::Settings = serde_json::from_value(cmd["raw"].clone()).unwrap_or_default();
+                let base = raw::load(Path::new(path))?;
+                let (w, h, px, _) = raw::render(&base, &settings, set.space, None, &|| false)?;
+                (w, h, px)
+            } else {
+                let d = codecs::decode(Path::new(path), set.space.id(), set.space)?;
+                (d.info.width as usize, d.info.height as usize, d.pixels)
+            };
+            let exif = std::fs::read(path).ok().and_then(|b| merge::exif_exposure(&b));
+            let i = set.add(name.clone(), w, h, &px, exif)?;
+            Ok((json!({"ok": true, "i": i, "w": w, "h": h, "name": name, "exposure": exif}), vec![]))
+        }
+        "merge_add_pixels" => {
+            let (w, h) = dims(cmd)?;
+            let px = f16_to_pixels(&payload)?;
+            if px.len() != w * h {
+                return Err(anyhow!("pixelgegevens passen niet bij {w} x {h}"));
+            }
+            let mut slot = MERGE.lock().map_err(|_| anyhow!("samenvoegen bezet"))?;
+            let set = slot.as_mut().ok_or_else(|| anyhow!("geen reeks gestart"))?;
+            let i = set.add(cmd["name"].as_str().unwrap_or("laag").to_string(), w, h, &px, cmd["exposure"].as_f64())?;
+            Ok((json!({"ok": true, "i": i}), vec![]))
+        }
+        "merge_align" => {
+            let mut slot = MERGE.lock().map_err(|_| anyhow!("samenvoegen bezet"))?;
+            let set = slot.as_mut().ok_or_else(|| anyhow!("geen reeks gestart"))?;
+            let mode = merge::AlignMode::parse(cmd["mode"].as_str().unwrap_or("auto"));
+            let long = cmd["previewLong"].as_u64().unwrap_or(1400) as usize;
+            let mut r = merge::align(set, mode, long, &|| false)?;
+            if let Some(ex) = cmd["exposures"].as_array() {
+                // vaste belichtingen (tests, of handmatig opgegeven)
+                let v: Vec<f64> = ex.iter().filter_map(|e| e.as_f64()).collect();
+                if v.len() == set.frames.len() {
+                    set.exposures = v;
+                    set.exposure_source = "opgegeven";
+                }
+            }
+            r["ok"] = json!(true);
+            r["pw"] = json!(set.pw);
+            r["ph"] = json!(set.ph);
+            r["exposures"] = json!(set.exposures);
+            r["exposureSource"] = json!(set.exposure_source);
+            r["names"] = json!(set.frames.iter().map(|f| f.name.clone()).collect::<Vec<_>>());
+            Ok((r, vec![]))
+        }
+        "merge_run" => {
+            let slot = MERGE.lock().map_err(|_| anyhow!("samenvoegen bezet"))?;
+            let set = slot.as_ref().ok_or_else(|| anyhow!("geen reeks gestart"))?;
+            if !set.aligned {
+                return Err(anyhow!("de opnamen zijn nog niet uitgelijnd"));
+            }
+            let preview = cmd["preview"].as_bool().unwrap_or(false);
+            let mode = cmd["mode"].as_str().unwrap_or("fusion");
+            let pv: Vec<&[merge::Px]> = set.prev.iter().map(|p| p.as_slice()).collect();
+            let full: Vec<&[merge::Hx]> = set.frames.iter().map(|f| f.px.as_slice()).collect();
+            let sel: Vec<usize> = match cmd["use"].as_array() {
+                Some(a) => a.iter().filter_map(|v| v.as_u64().map(|v| v as usize)).filter(|i| *i < set.frames.len()).collect(),
+                None => (0..set.frames.len()).collect(),
+            };
+            if sel.is_empty() {
+                return Err(anyhow!("geen opnamen gekozen"));
+            }
+            let pv: Vec<&[merge::Px]> = sel.iter().map(|&i| pv[i]).collect();
+            let full: Vec<&[merge::Hx]> = sel.iter().map(|&i| full[i]).collect();
+            let exps: Vec<f64> = sel.iter().map(|&i| set.exposures[i]).collect();
+            let (w, h) = if preview { (set.pw, set.ph) } else { (set.w, set.h) };
+            let out = match mode {
+                "hdr" => {
+                    let p: merge::HdrParams = serde_json::from_value(cmd["params"].clone()).unwrap_or_default();
+                    // geestbasis telt in de gekozen opnamen
+                    let mut p = p;
+                    p.ghost_base = p.ghost_base.and_then(|b| sel.iter().position(|&i| i == b));
+                    if preview {
+                        merge::run_hdr(&pv, w, h, &pv, set.pw, set.ph, &exps, set.space, &p)
+                    } else {
+                        merge::run_hdr(&full, w, h, &pv, set.pw, set.ph, &exps, set.space, &p)
+                    }
+                }
+                "fusion" => {
+                    let p: merge::FusionParams = serde_json::from_value(cmd["params"].clone()).unwrap_or_default();
+                    if preview { merge::run_fusion(&pv, w, h, &p, &|| false)? } else { merge::run_fusion(&full, w, h, &p, &|| false)? }
+                }
+                "stack" => {
+                    let stat = merge::parse_stat(cmd["params"]["stat"].as_str().unwrap_or("mean"))?;
+                    if preview { merge::run_stack(&pv, w, h, stat, &|| false)? } else { merge::run_stack(&full, w, h, stat, &|| false)? }
+                }
+                _ => return Err(anyhow!("onbekende samenvoegmodus {mode}")),
+            };
+            Ok((json!({"ok": true, "w": w, "h": h}), pixels_to_f16(&out)))
+        }
+        "merge_frame" => {
+            let slot = MERGE.lock().map_err(|_| anyhow!("samenvoegen bezet"))?;
+            let set = slot.as_ref().ok_or_else(|| anyhow!("geen reeks gestart"))?;
+            let i = cmd["i"].as_u64().unwrap_or(0) as usize;
+            let f = set.frames.get(i).ok_or_else(|| anyhow!("opname {i} bestaat niet"))?;
+            let px = merge::to_full(&f.px);
+            Ok((json!({"ok": true, "w": set.w, "h": set.h, "name": f.name, "exposure": set.exposures.get(i)}), pixels_to_f16(&px)))
+        }
+        "merge_mask" => {
+            let slot = MERGE.lock().map_err(|_| anyhow!("samenvoegen bezet"))?;
+            let set = slot.as_ref().ok_or_else(|| anyhow!("geen reeks gestart"))?;
+            let r = cmd["reference"].as_u64().unwrap_or(0) as usize;
+            let f = set.frames.get(r).ok_or_else(|| anyhow!("opname {r} bestaat niet"))?;
+            let m = merge::blend_mask(&f.px, set.w, set.h, cmd["darker"].as_bool().unwrap_or(true), num(cmd, "softness", 0.004) as f32);
+            Ok((json!({"ok": true, "w": set.w, "h": set.h}), mono_to_f16(&m)))
+        }
+        "merge_end" => {
+            if let Ok(mut slot) = MERGE.lock() {
+                *slot = None;
+            }
+            Ok((json!({"ok": true}), vec![]))
         }
         "geom_unload" => {
             if let Ok(mut slot) = GEO.lock() {

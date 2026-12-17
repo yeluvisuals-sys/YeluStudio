@@ -197,6 +197,8 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   'file.saveAs': () => saveDoc(true),
   'file.export': requireDoc(() => setUi({ dialog: 'export' })),
   'file.batch': () => setUi({ dialog: 'batch' }),
+  'file.mergeHdr': () => setUi({ dialog: 'merge', mergeStart: 'hdr' }),
+  'file.stack': () => setUi({ dialog: 'merge', mergeStart: 'stack' }),
   'file.close': () => closeDoc(),
   'edit.undo': requireDoc((d) => d.undo()),
   'edit.redo': requireDoc((d) => d.redo()),

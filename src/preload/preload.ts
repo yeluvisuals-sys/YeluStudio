@@ -16,6 +16,7 @@ const api: YeluApi = {
   encodeImage: invoke('encodeImage') as YeluApi['encodeImage'],
   convertPixels: invoke('convertPixels') as YeluApi['convertPixels'],
   engineOp: invoke('engineOp') as YeluApi['engineOp'],
+  engineCall: invoke('engineCall') as YeluApi['engineCall'],
   sessionCreate: invoke('sessionCreate') as YeluApi['sessionCreate'],
   sessionWriteTiles: invoke('sessionWriteTiles') as YeluApi['sessionWriteTiles'],
   sessionReadTile: invoke('sessionReadTile') as YeluApi['sessionReadTile'],

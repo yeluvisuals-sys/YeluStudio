@@ -6,7 +6,7 @@ import { FxStore } from './layerStyles';
 import { Stroke, invertMaskTiles, type BrushSettings } from '../gpu/brush';
 import { CloneSource } from '../gpu/clone';
 import { SmudgeStroke } from '../gpu/smudge';
-import { gatherColor, regionAround } from './region';
+import { gatherColor, regionAround, scatterMask, wholeDoc } from './region';
 import { History } from '../../core/history';
 import type { VectorPath } from '../../core/path';
 import { ADJUST_INFO, type Adjustment } from '../../core/adjust';
@@ -110,6 +110,33 @@ export class DocSession {
     const state: DocState = { ...base, layers: [{ ...layer, raw: { settings } }], activeLayerId: layer.id };
     s.history.reset(state, 'RAW ontwikkelen');
     s.sourcePath = path;
+    s.savedState = null;
+    s.scheduleAutosave();
+    return s;
+  }
+
+  /**
+   * Nieuw document uit kant-en-klare lagen (HDR, stapelen, panorama). `layers` van onder naar boven;
+   * een masker is een f16-vlak van documentgrootte.
+   */
+  static async fromLayers(
+    gpu: Gpu,
+    api: YeluApi,
+    opts: { title: string; width: number; height: number; space: SpaceId },
+    layers: { name: string; pixels: ArrayBuffer; mask?: ArrayBuffer; visible?: boolean }[],
+    label: string,
+  ) {
+    const id = newId('s');
+    await api.sessionCreate(id, { title: opts.title, width: opts.width, height: opts.height });
+    const base = newDocument({ ...opts, background: null });
+    const s = new DocSession(gpu, api, id, base, label);
+    const out = layers.map((l) => {
+      const layer = s.importPixels(l.name, new Uint8Array(l.pixels), opts.width, opts.height, 0, 0);
+      const mask = l.mask ? { tiles: scatterMask(s, new Uint16Array(l.mask), wholeDoc(base)), fill: 1, enabled: true } : null;
+      return { ...layer, mask, visible: l.visible ?? true };
+    });
+    const top = out.reverse();
+    s.history.reset({ ...base, layers: top, activeLayerId: top[0].id }, label);
     s.savedState = null;
     s.scheduleAutosave();
     return s;

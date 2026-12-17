@@ -5,6 +5,7 @@ import { DockviewReact, themeDark, type DockviewReadyEvent, type IDockviewPanelP
 import { useUi, setUi, ui, toast, activeDoc, panels } from './app/store';
 import { run, openFiles, quitApp, saveDoc, exportDoc, exportWithPreset, closeDoc, runBatch, playActionOnActive } from './app/actions';
 import { BUILTIN_EXPORT_PRESETS } from './app/exportPresets';
+import { RAW_DEFAULTS } from '../shared/api';
 import { chordIndex, eventToChord, effectiveKeymap } from '../core/keymap';
 import { screenToDoc, docToScreen } from '../core/viewport';
 import { Gpu } from './gpu/gpu';
@@ -254,6 +255,7 @@ export function App() {
   ui, setUi, activeDoc, run, openFiles, saveDoc, exportDoc, exportWithPreset, closeDoc, compile,
   builtinExportPresets: () => structuredClone(BUILTIN_EXPORT_PRESETS),
   runBatch, playActionOnActive,
+  rawDefaults: () => structuredClone(RAW_DEFAULTS),
   filterIds: () => FILTERS.map((f) => f.id),
   lutFromCube: (name: string, text: string) => lutFromCube(name, text, toHalf),
   /** documentcoördinaat van een punt in het canvas (fracties van de breedte/hoogte) */

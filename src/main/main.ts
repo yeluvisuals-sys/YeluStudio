@@ -282,6 +282,12 @@ if (process.argv.includes('--self-test')) {
     return toArrayBuffer(payload);
   });
 
+  handle('engineCall', async (op: string, params: Record<string, unknown>, pixels: ArrayBuffer) => {
+    if (!(ENGINE_OPS as readonly string[]).includes(op)) throw new Error('onbekende bewerking');
+    const { head, payload } = await engine.request({ ...params, op }, Buffer.from(pixels));
+    return { head, payload: toArrayBuffer(payload) };
+  });
+
   handle('sessionCreate', (id, meta) => sessions.create(id, meta));
   handle('sessionWriteTiles', (id, tiles) => sessions.writeTiles(id, tiles));
   handle('sessionReadTile', (id, tid) => sessions.readTile(id, tid));
