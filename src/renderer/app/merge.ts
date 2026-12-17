@@ -10,7 +10,7 @@ import { toast, ui } from './store';
 
 const api = () => window.yelu;
 
-export type MergeMode = 'fusion' | 'hdr' | 'stack' | 'layers' | 'stackLayers';
+export type MergeMode = 'fusion' | 'hdr' | 'stack' | 'focus' | 'layers' | 'stackLayers';
 export type AlignMode = 'none' | 'shift' | 'auto' | 'perspective';
 export type StackStat = 'mean' | 'median' | 'max' | 'min';
 
@@ -20,6 +20,12 @@ export interface FusionParams {
   exposedness: number;
   sigma: number;
 }
+export interface FocusParams {
+  radius: number;
+  sharpness: number;
+}
+export const FOCUS_DEFAULTS: FocusParams = { radius: 1.5, sharpness: 4 };
+
 export const FUSION_DEFAULTS: FusionParams = { contrast: 1, saturation: 1, exposedness: 1, sigma: 0.2 };
 
 export interface HdrParams {
@@ -61,7 +67,7 @@ export interface MergeSet {
 
 export interface MergeRun {
   mode: Exclude<MergeMode, 'layers' | 'stackLayers'>;
-  params: FusionParams | HdrParams | { stat: StackStat };
+  params: FusionParams | HdrParams | FocusParams | { stat: StackStat };
   use: number[];
 }
 
@@ -107,7 +113,7 @@ export function endSet() {
   return api().engineCall('merge_end', {}, new ArrayBuffer(0)).catch(() => undefined);
 }
 
-const MODE_TITLE: Record<MergeMode, string> = { fusion: 'Belichtingsfusie', hdr: 'HDR', stack: 'Stapel', layers: 'Belichtingen', stackLayers: 'Lagen' };
+const MODE_TITLE: Record<MergeMode, string> = { fusion: 'Belichtingsfusie', hdr: 'HDR', stack: 'Stapel', focus: 'Focus stack', layers: 'Belichtingen', stackLayers: 'Lagen' };
 const STAT_NAME: Record<StackStat, string> = { mean: 'gemiddelde', median: 'mediaan', max: 'maximum', min: 'minimum' };
 
 /** Rekent het resultaat op volle grootte uit en opent het als nieuw document. */
@@ -229,4 +235,61 @@ export async function autoAlignLayers(d: DocSession, mode: AlignMode, progress: 
   } finally {
     endSet();
   }
+}
+
+// ---------- panorama ----------
+
+export type PanoLayout = 'auto' | 'perspective' | 'cylindrical' | 'spherical' | 'collage' | 'reposition';
+export interface PanoParams {
+  tones: boolean;
+  blend: boolean;
+  crop: boolean;
+  maxMp: number;
+}
+export const PANO_DEFAULTS: PanoParams = { tones: true, blend: true, crop: true, maxMp: 60 };
+
+export interface PanoInfo {
+  layout: PanoLayout;
+  placed: number;
+  failed: number[];
+  names: string[];
+  fullW: number;
+  fullH: number;
+  focal35: number | null;
+}
+
+/** Laadt de opnamen (zonder uitlijnen) en plaatst ze als panorama. */
+export async function loadPanorama(files: string[], layout: PanoLayout, progress: (f: number) => void, signal: AbortSignal): Promise<PanoInfo> {
+  const space = ui().prefs.defaultSpace;
+  await api().engineCall('merge_begin', { space }, new ArrayBuffer(0));
+  for (const [i, f] of files.entries()) {
+    abort(signal);
+    progress(i / (files.length + 1));
+    await api().engineCall('merge_add', { path: f, raw: isRawPath(f) ? RAW_DEFAULTS : null }, new ArrayBuffer(0));
+  }
+  abort(signal);
+  progress(files.length / (files.length + 1));
+  return preparePanorama(layout);
+}
+
+export async function preparePanorama(layout: PanoLayout): Promise<PanoInfo> {
+  const { head } = await api().engineCall('pano_prepare', { layout }, new ArrayBuffer(0));
+  return head as PanoInfo;
+}
+
+export async function renderPanorama(p: PanoParams, previewLong: number | null) {
+  const { head, payload } = await api().engineCall('pano_render', { params: p, previewLong }, new ArrayBuffer(0));
+  return { w: head.w as number, h: head.h as number, crop: head.crop as number[] | null, scale: head.scale as number, pixels: payload };
+}
+
+export async function finishPanorama(info: PanoInfo, p: PanoParams, signal: AbortSignal) {
+  const gpu = ui().gpu;
+  if (!gpu) throw new Error('geen videokaart');
+  const out = await renderPanorama(p, null);
+  abort(signal);
+  const title = `${info.names[0]?.replace(/\.[^.]+$/, '') ?? 'panorama'} panorama`;
+  const d = await DocSession.fromLayers(gpu, api(), { title, width: out.w, height: out.h, space: ui().prefs.defaultSpace }, [{ name: 'Panorama', pixels: out.pixels }], 'Panorama');
+  addDoc(d);
+  if (out.scale < 0.999) toast(`Panorama verkleind tot ${Math.round(out.scale * 100)}% om binnen ${p.maxMp} megapixel te blijven.`, 'info', 8000);
+  return d;
 }

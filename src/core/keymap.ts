@@ -19,6 +19,8 @@ export const ACTIONS: ActionDef[] = [
   { id: 'file.batch', nl: 'Batch verwerken…', en: 'Batch', group: 'Bestand', keys: [] },
   { id: 'file.mergeHdr', nl: 'HDR en belichtingen samenvoegen…', en: 'Merge to HDR', group: 'Bestand', keys: [] },
   { id: 'file.stack', nl: 'Opnamen stapelen…', en: 'Stack Images', group: 'Bestand', keys: [] },
+  { id: 'file.focusStack', nl: 'Focus stacking…', en: 'Focus Stacking', group: 'Bestand', keys: [] },
+  { id: 'file.panorama', nl: 'Panorama samenvoegen…', en: 'Photomerge', group: 'Bestand', keys: [] },
   { id: 'file.close', nl: 'Document sluiten', en: 'Close', group: 'Bestand', keys: ['Ctrl+W'] },
   { id: 'edit.undo', nl: 'Ongedaan maken', en: 'Undo', group: 'Bewerken', keys: ['Ctrl+Z'] },
   { id: 'edit.redo', nl: 'Opnieuw', en: 'Redo', group: 'Bewerken', keys: ['Ctrl+Shift+Z', 'Ctrl+Y'] },

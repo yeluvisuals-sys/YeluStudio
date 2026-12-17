@@ -1727,3 +1727,6 @@ button.link { all: unset; cursor: pointer; color: var(--accent, #4a90e2); font-s
 .merge-frames .check { flex: 1; min-width: 0; display: flex; gap: 6px; align-items: center; }
 .merge-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .badge.warn { background: #6a4a12; color: #ffd27a; }
+.merge-pick label.row { display: flex; flex-direction: row; justify-content: flex-start; text-align: left; }
+.modal.merge-dialog:has(.merge-pick) { height: auto; }
+.merge-controls label.check { display: flex; gap: 6px; align-items: center; margin: 5px 0; }

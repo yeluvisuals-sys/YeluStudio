@@ -123,7 +123,7 @@ export interface Task {
   cancel: (() => void) | null;
 }
 
-export type DialogId = null | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange' | 'freqSep' | 'makePath' | 'raw' | 'geometry' | 'liquify' | 'filter' | 'layerStyle' | 'batch' | 'recordAction' | 'merge';
+export type DialogId = null | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange' | 'freqSep' | 'makePath' | 'raw' | 'geometry' | 'liquify' | 'filter' | 'layerStyle' | 'batch' | 'recordAction' | 'merge' | 'panorama';
 
 export interface ConfirmRequest {
   title: string;
@@ -201,7 +201,7 @@ interface UiState {
   /** bij Opnemen: aanvullen van deze actie (anders een nieuwe) */
   recordAppendTo: string | null;
   /** venster Samenvoegen: geopend als HDR of als stapelen */
-  mergeStart: 'hdr' | 'stack' | null;
+  mergeStart: 'hdr' | 'stack' | 'focus' | null;
   filterDialog: { id: string; layerId?: string; filterId?: string; values?: Record<string, number | boolean | string> } | null;
   /** wat het RAW-venster moet doen */
   rawJob: RawJob | null;

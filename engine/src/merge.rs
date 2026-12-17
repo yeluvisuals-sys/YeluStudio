@@ -52,7 +52,7 @@ pub fn to_full<T: AsPx>(px: &[T]) -> Vec<Px> {
 }
 
 #[inline]
-fn luma(c: Px) -> f32 {
+pub(crate) fn luma(c: Px) -> f32 {
     0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
 }
 
@@ -77,11 +77,15 @@ pub struct Set {
     /// Relatieve lineaire belichting per opname (de donkerste = 1).
     pub exposures: Vec<f64>,
     pub exposure_source: &'static str,
+    /// brandpuntsafstand (35 mm-equivalent) van de eerste opname, voor panorama's
+    pub focal35: Option<f32>,
+    /// plaatsing van het panorama (na `pano_prepare`)
+    pub pano: Option<crate::pano::Plan>,
 }
 
 impl Set {
     pub fn new(space: Space) -> Set {
-        Set { space, w: 0, h: 0, frames: Vec::new(), aligned: false, pw: 0, ph: 0, prev: Vec::new(), exposures: Vec::new(), exposure_source: "" }
+        Set { space, w: 0, h: 0, frames: Vec::new(), aligned: false, pw: 0, ph: 0, prev: Vec::new(), exposures: Vec::new(), exposure_source: "", focal35: None, pano: None }
     }
 
     pub fn add(&mut self, name: String, w: usize, h: usize, px: &[Px], exif: Option<f64>) -> Result<usize> {
@@ -96,6 +100,7 @@ impl Set {
         }
         self.frames.push(Frame { name, px: to_half(px), exif });
         self.aligned = false;
+        self.pano = None;
         Ok(self.frames.len() - 1)
     }
 }
@@ -112,7 +117,7 @@ pub fn exif_exposure(bytes: &[u8]) -> Option<f64> {
 // ---------- uitlijnen ----------
 
 /// Gemiddelde helderheid in blokken van `k` × `k`.
-fn luma_small(px: &[Hx], w: usize, h: usize, k: usize) -> (Vec<f32>, usize, usize) {
+pub(crate) fn luma_small(px: &[Hx], w: usize, h: usize, k: usize) -> (Vec<f32>, usize, usize) {
     let (nw, nh) = ((w / k).max(1), (h / k).max(1));
     let mut out = vec![0f32; nw * nh];
     out.par_chunks_mut(nw).enumerate().for_each(|(y, row)| {
@@ -159,7 +164,7 @@ fn translation(dx: f64, dy: f64) -> Homography {
 
 /// Bilineair bemonsteren; `None` buiten het beeld.
 #[inline]
-fn sample(px: &[Hx], w: usize, h: usize, x: f64, y: f64) -> Option<Px> {
+pub(crate) fn sample(px: &[Hx], w: usize, h: usize, x: f64, y: f64) -> Option<Px> {
     if x < 0.0 || y < 0.0 || x > (w - 1) as f64 || y > (h - 1) as f64 {
         return None;
     }
@@ -212,7 +217,7 @@ pub fn align(set: &mut Set, mode: AlignMode, preview_long: usize, crop: bool, re
     order.sort_by(|&a, &b| means[a].total_cmp(&means[b]));
     let reference = reference.filter(|r| *r < n).unwrap_or(order[n / 2]);
     let (sw, sh) = (small[0].1, small[0].2);
-    let eq: Vec<Vec<f32>> = small.iter().map(|(l, _, _)| equalize(l)).collect();
+    let eq: Vec<Vec<f32>> = small.iter().map(|(l, sw, sh)| crate::pano::normalize_local(&equalize(l), *sw, *sh)).collect();
     let mut hs: Vec<Homography> = vec![translation(0.0, 0.0); n];
     let mut report = Vec::new();
     let mut failed = Vec::new();
@@ -698,6 +703,52 @@ fn fusion_weight(px: &[Px], w: usize, h: usize, p: &FusionParams) -> Vec<f32> {
 
 /// Belichtingsfusie: geen radiantie, rechtstreeks een natuurlijk ogend beeld (geen tonemapping).
 pub fn run_fusion<T: AsPx>(frames: &[&[T]], w: usize, h: usize, p: &FusionParams, stop: &dyn Fn() -> bool) -> Result<Vec<Px>> {
+    pyramid_blend(frames, w, h, &|px| fusion_weight(px, w, h, p), stop)
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FocusParams {
+    /// straal (in ‰ van de lange zijde) waarover scherpte gemeten wordt
+    pub radius: f32,
+    /// hoe streng de scherpste opname gekozen wordt (exponent)
+    pub sharpness: f32,
+}
+
+impl Default for FocusParams {
+    fn default() -> Self {
+        FocusParams { radius: 1.5, sharpness: 4.0 }
+    }
+}
+
+/// Scherptegewicht: lokale Laplace-energie, uitgesmeerd, tot een macht (zachte keuze van de
+/// scherpste opname per plek; de piramides voorkomen naden).
+fn focus_weight(px: &[Px], w: usize, h: usize, p: &FocusParams) -> Vec<f32> {
+    let gray: Vec<f32> = px.par_iter().map(|q| luma(*q)).collect();
+    let mut e = vec![0f32; w * h];
+    e.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        let (ym, yp) = (y.saturating_sub(1), (y + 1).min(h - 1));
+        for x in 0..w {
+            let (xm, xp) = (x.saturating_sub(1), (x + 1).min(w - 1));
+            let lap = gray[ym * w + x] + gray[yp * w + x] + gray[y * w + xm] + gray[y * w + xp] - 4.0 * gray[y * w + x];
+            row[x] = lap * lap;
+        }
+    });
+    let r = ((w.max(h) as f32) * p.radius.clamp(0.2, 20.0) / 1000.0).round().max(1.0) as usize;
+    blur_plane(&mut e, w, h, r);
+    let k = p.sharpness.clamp(1.0, 12.0);
+    // vaste schaal (gelijk voor alle opnamen): typische randcontrast ~0,05 wordt 1
+    e.par_iter_mut().zip(px.par_iter()).for_each(|(v, q)| *v = ((v.sqrt() * 20.0).powf(k).min(1e30) + 1e-25) * q[3].clamp(0.0, 1.0).max(1e-6));
+    e
+}
+
+/// Focus stacking: per plek de scherpste opname, naadloos gemengd.
+pub fn run_focus<T: AsPx>(frames: &[&[T]], w: usize, h: usize, p: &FocusParams, stop: &dyn Fn() -> bool) -> Result<Vec<Px>> {
+    pyramid_blend(frames, w, h, &|px| focus_weight(px, w, h, p), stop)
+}
+
+/// Mengt opnamen met gewichten via Laplace-piramides, één opname tegelijk (weinig geheugen).
+fn pyramid_blend<T: AsPx>(frames: &[&[T]], w: usize, h: usize, weight: &dyn Fn(&[Px]) -> Vec<f32>, stop: &dyn Fn() -> bool) -> Result<Vec<Px>> {
     let levels = pyramid::auto_levels(w, h).min(9);
     let mut acc: Option<Vec<pyramid::Level>> = None;
     let mut wsum: Option<Vec<pyramid::Level>> = None;
@@ -707,7 +758,7 @@ pub fn run_fusion<T: AsPx>(frames: &[&[T]], w: usize, h: usize, p: &FusionParams
             return Err(anyhow!("geannuleerd"));
         }
         let full = to_full(f);
-        let wt = fusion_weight(&full, w, h, p);
+        let wt = weight(&full);
         let rgb: Vec<f32> = full.iter().flat_map(|q| [q[0], q[1], q[2]]).collect();
         for (a, q) in alpha.iter_mut().zip(&full) {
             *a = a.max(q[3]);
@@ -873,6 +924,25 @@ mod tests {
         let cw = r["w"].as_u64().unwrap() as i64;
         assert!((cw - (w as i64 - 10)).abs() <= 2, "{r}");
         assert_eq!(set.exposure_source, "geschat");
+    }
+
+    #[test]
+    fn focus_stacking_neemt_het_scherpe_deel() {
+        let (w, h) = (200, 120);
+        let sharp = |x: usize, y: usize| if (x / 4 + y / 4) % 2 == 0 { 0.8 } else { 0.2 };
+        let soft = 0.5f32;
+        // opname a: links scherp, opname b: rechts scherp
+        let a: Vec<Px> = (0..w * h).map(|i| { let (x, y) = (i % w, i / w); let v = if x < w / 2 { sharp(x, y) } else { soft }; [v, v, v, 1.0] }).collect();
+        let b: Vec<Px> = (0..w * h).map(|i| { let (x, y) = (i % w, i / w); let v = if x >= w / 2 { sharp(x, y) } else { soft }; [v, v, v, 1.0] }).collect();
+        let (ha, hb) = (to_half(&a), to_half(&b));
+        let out = run_focus(&[&ha[..], &hb[..]], w, h, &FocusParams::default(), &|| false).unwrap();
+        // contrast links en rechts (weg van het midden) bijna zoals het scherpe patroon
+        let contrast = |x0: usize, x1: usize| {
+            let v: Vec<f32> = (40..80).flat_map(|y| (x0..x1).map(move |x| (x, y))).map(|(x, y)| out[y * w + x][0]).collect();
+            v.iter().cloned().fold(0f32, f32::max) - v.iter().cloned().fold(1f32, f32::min)
+        };
+        assert!(contrast(20, 70) > 0.5, "links {}", contrast(20, 70));
+        assert!(contrast(130, 180) > 0.5, "rechts {}", contrast(130, 180));
     }
 
     #[test]

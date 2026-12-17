@@ -3,8 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { runTask, setUi, toast, useUi } from '../app/store';
 import {
-  FUSION_DEFAULTS, HDR_DEFAULTS, endSet, finishMerge, loadAsLayers, loadSet, mergeAsLayers, runMerge,
-  type AlignMode, type FusionParams, type HdrParams, type MergeMode, type MergeRun, type MergeSet, type StackStat,
+  FOCUS_DEFAULTS, FUSION_DEFAULTS, HDR_DEFAULTS, endSet, finishMerge, loadAsLayers, loadSet, mergeAsLayers, runMerge,
+  type AlignMode, type FocusParams, type FusionParams, type HdrParams, type MergeMode, type MergeRun, type MergeSet, type StackStat,
 } from '../app/merge';
 import { NumSlider } from '../panels/AdjustProps';
 import { toImageData } from './RawDialog';
@@ -19,9 +19,10 @@ const MODES: { id: MergeMode; nl: string; en: string; hint: string }[] = [
   { id: 'hdr', nl: 'HDR met tonemapping', en: 'Merge to HDR', hint: 'Voegt samen tot één beeld met groot bereik en zet dat om met tonemapping. Meer instellingen, sterkere look mogelijk.' },
   { id: 'layers', nl: 'Als lagen met maskers', en: 'Layers with Luminosity Masks', hint: 'Elke opname als laag met een helderheidsmasker: je mengt zelf verder met penseel en maskers.' },
   { id: 'stack', nl: 'Stapelen', en: 'Stack Mode', hint: 'Combineert per pixel alle opnamen: voor lightpainting, polarisatiefilter, bewegende mensen weg of minder ruis.' },
+  { id: 'focus', nl: 'Focus stacking (scherpte samenvoegen)', en: 'Focus Stacking', hint: 'Neemt per plek de scherpste opname: voor details en producten (velgen, logo\'s, interieurdetails) die met verschillende scherpstelling zijn gefotografeerd.' },
   { id: 'stackLayers', nl: 'Als lagen (zelf maskeren)', en: 'Load Files into Stack', hint: 'Elke opname als uitgelijnde laag, zonder samen te voegen. Met overvloeimodus Lichter zie je meteen alle lightpainting en kies je met maskers wat blijft.' },
 ];
-const MODES_FOR = { hdr: ['fusion', 'hdr', 'layers'], stack: ['stack', 'stackLayers'] } as const;
+const MODES_FOR = { hdr: ['fusion', 'hdr', 'layers'], stack: ['stack', 'focus', 'stackLayers'] } as const;
 
 const LAYER_BLENDS: { id: BlendMode; nl: string; en: string }[] = [
   { id: 'lighten', nl: 'Lichter (lightpainting)', en: 'Lighten' },
@@ -65,12 +66,13 @@ export function MergeDialog() {
   const start = useUi((s) => s.mergeStart);
   const last = readLast();
   const [files, setFiles] = useState<string[]>([]);
-  const [align, setAlign] = useState<AlignMode>(start === 'stack' ? (last.alignStack ?? 'auto') : (last.align ?? 'auto'));
+  const kind = start === 'stack' || start === 'focus' ? 'stack' : 'hdr';
+  const [align, setAlign] = useState<AlignMode>(kind === 'stack' ? (last.alignStack ?? 'auto') : (last.align ?? 'auto'));
   const [set, setSet] = useState<MergeSet | null>(null);
-  const kind = start === 'stack' ? 'stack' : 'hdr';
   const allowed = MODES_FOR[kind] as readonly MergeMode[];
   const remembered: MergeMode | undefined = kind === 'stack' ? last.stackMode : last.mode;
-  const [mode, setMode] = useState<MergeMode>(remembered && allowed.includes(remembered) ? remembered : allowed[0]);
+  const [mode, setMode] = useState<MergeMode>(start === 'focus' ? 'focus' : remembered && allowed.includes(remembered) && remembered !== 'focus' ? remembered : allowed[0]);
+  const [focus, setFocus] = useState<FocusParams>({ ...FOCUS_DEFAULTS, ...(last.focus ?? {}) });
   const [layerBlend, setLayerBlend] = useState<BlendMode>(last.layerBlend ?? 'lighten');
   const [fusion, setFusion] = useState<FusionParams>({ ...FUSION_DEFAULTS, ...(last.fusion ?? {}) });
   const [hdr, setHdr] = useState<HdrParams>({ ...HDR_DEFAULTS, ...(last.hdr ?? {}), ghostBase: null });
@@ -114,7 +116,7 @@ export function MergeDialog() {
 
   const run = (): MergeRun | null => {
     if (mode === 'layers' || mode === 'stackLayers') return null;
-    const params = mode === 'fusion' ? fusion : mode === 'hdr' ? { ...hdr, ghostBase: hdr.ghosts ? hdr.ghostBase : null } : { stat };
+    const params = mode === 'fusion' ? fusion : mode === 'focus' ? focus : mode === 'hdr' ? { ...hdr, ghostBase: hdr.ghosts ? hdr.ghostBase : null } : { stat };
     return { mode, params, use };
   };
 
@@ -143,7 +145,7 @@ export function MergeDialog() {
       }
     }, 120);
     return () => clearTimeout(t);
-  }, [set, mode, fusion, hdr, stat, use, reference, layerBlend]);
+  }, [set, mode, fusion, hdr, stat, use, reference, layerBlend, focus]);
 
   useEffect(() => {
     const c = canvas.current;
@@ -164,6 +166,7 @@ export function MergeDialog() {
         mode: kind === 'hdr' ? mode : last.mode,
         stackMode: kind === 'stack' ? mode : last.stackMode,
         fusion,
+        focus,
         hdr: { ...hdr, ghostBase: null },
         stat,
         softness,
@@ -187,7 +190,7 @@ export function MergeDialog() {
     <div className="modal-back">
       <div className="modal raw-dialog merge-dialog" role="dialog" aria-modal aria-label="Opnamen samenvoegen">
         <header title="Merge / Stack">
-          <h2>{start === 'stack' ? 'Opnamen stapelen' : 'HDR en belichtingen samenvoegen'}</h2>
+          <h2>{start === 'focus' ? 'Focus stacking' : kind === 'stack' ? 'Opnamen stapelen' : 'HDR en belichtingen samenvoegen'}</h2>
           <button className="icon-btn" onClick={close} title="Sluiten (Close)">
             <Icon.close size={16} />
           </button>
@@ -195,7 +198,9 @@ export function MergeDialog() {
         {!set ? (
           <div className="form merge-pick">
             <p className="hint">
-              {start === 'stack'
+              {start === 'focus'
+                ? 'Kies de opnamen met verschillende scherpstelling (van voor naar achter). Ze worden uitgelijnd, ook als het beeld een beetje verschuift of vergroot. RAW-bestanden worden neutraal ontwikkeld.'
+                : kind === 'stack'
                 ? 'Kies de opnamen van één reeks (bij voorkeur vanaf statief). RAW-bestanden worden neutraal ontwikkeld.'
                 : 'Kies de opnamen van één belichtingsreeks (bracketing), bijvoorbeeld −2, 0 en +2 EV. RAW-bestanden worden neutraal ontwikkeld; de belichting komt uit de EXIF-gegevens.'}
             </p>
@@ -319,6 +324,14 @@ export function MergeDialog() {
                         </select>
                       </label>
                       <p className="hint">{STATS.find((s) => s.id === stat)!.hint}</p>
+                    </>
+                  )}
+
+                  {mode === 'focus' && (
+                    <>
+                      <NumSlider label="Meetstraal" en="Focus measure radius" min={0.3} max={10} step={0.1} value={focus.radius} def={1.5} unit="‰" onChange={(v) => setFocus({ ...focus, radius: v })} />
+                      <NumSlider label="Strengheid" en="Selection sharpness" min={1} max={10} step={0.5} value={focus.sharpness} def={4} onChange={(v) => setFocus({ ...focus, sharpness: v })} />
+                      <p className="hint">Meer strengheid kiest harder de scherpste opname (minder waas, maar soms meer randen). Een grotere meetstraal geeft rustigere overgangen.</p>
                     </>
                   )}
 

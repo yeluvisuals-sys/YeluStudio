@@ -21,6 +21,7 @@ mod filter;
 mod denoise;
 mod export;
 mod merge;
+mod pano;
 
 /// De reeks opnamen die nu samengevoegd wordt (HDR, stapelen, panorama).
 static MERGE: std::sync::Mutex<Option<merge::Set>> = std::sync::Mutex::new(None);
@@ -199,7 +200,11 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
                 let d = codecs::decode(Path::new(path), set.space.id(), set.space)?;
                 (d.info.width as usize, d.info.height as usize, d.pixels)
             };
-            let exif = std::fs::read(path).ok().and_then(|b| merge::exif_exposure(&b));
+            let bytes = std::fs::read(path).ok();
+            let exif = bytes.as_deref().and_then(merge::exif_exposure);
+            if set.focal35.is_none() {
+                set.focal35 = bytes.as_deref().and_then(raw::focal35);
+            }
             let i = set.add(name.clone(), w, h, &px, exif)?;
             Ok((json!({"ok": true, "i": i, "w": w, "h": h, "name": name, "exposure": exif}), vec![]))
         }
@@ -273,6 +278,10 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
                     let p: merge::FusionParams = serde_json::from_value(cmd["params"].clone()).unwrap_or_default();
                     if preview { merge::run_fusion(&pv, w, h, &p, &|| false)? } else { merge::run_fusion(&full, w, h, &p, &|| false)? }
                 }
+                "focus" => {
+                    let p: merge::FocusParams = serde_json::from_value(cmd["params"].clone()).unwrap_or_default();
+                    if preview { merge::run_focus(&pv, w, h, &p, &|| false)? } else { merge::run_focus(&full, w, h, &p, &|| false)? }
+                }
                 "stack" => {
                     let stat = merge::parse_stat(cmd["params"]["stat"].as_str().unwrap_or("mean"))?;
                     if preview { merge::run_stack(&pv, w, h, stat, &|| false)? } else { merge::run_stack(&full, w, h, stat, &|| false)? }
@@ -296,6 +305,29 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             let f = set.frames.get(r).ok_or_else(|| anyhow!("opname {r} bestaat niet"))?;
             let m = merge::blend_mask(&f.px, set.w, set.h, cmd["darker"].as_bool().unwrap_or(true), num(cmd, "softness", 0.004) as f32);
             Ok((json!({"ok": true, "w": set.w, "h": set.h}), mono_to_f16(&m)))
+        }
+        "pano_prepare" => {
+            let mut slot = MERGE.lock().map_err(|_| anyhow!("samenvoegen bezet"))?;
+            let set = slot.as_mut().ok_or_else(|| anyhow!("geen reeks gestart"))?;
+            let focal = cmd["focal35"].as_f64().map(|f| f as f32).or(set.focal35);
+            let (plan, mut info) = pano::prepare(set, cmd["layout"].as_str().unwrap_or("auto"), focal)?;
+            set.pano = Some(plan);
+            info["ok"] = json!(true);
+            info["names"] = json!(set.frames.iter().map(|f| f.name.clone()).collect::<Vec<_>>());
+            info["focal35"] = json!(focal);
+            Ok((info, vec![]))
+        }
+        "pano_render" => {
+            let slot = MERGE.lock().map_err(|_| anyhow!("samenvoegen bezet"))?;
+            let set = slot.as_ref().ok_or_else(|| anyhow!("geen reeks gestart"))?;
+            let plan = set.pano.as_ref().ok_or_else(|| anyhow!("het panorama is nog niet voorbereid"))?;
+            let p: pano::RenderParams = serde_json::from_value(cmd["params"].clone()).unwrap_or_default();
+            let long = cmd["previewLong"].as_u64().map(|v| v.max(64) as usize);
+            let (w, h, px, mut info) = pano::render(set, plan, &p, long, &|| false)?;
+            info["ok"] = json!(true);
+            info["w"] = json!(w);
+            info["h"] = json!(h);
+            Ok((info, pixels_to_f16(&px)))
         }
         "merge_end" => {
             if let Ok(mut slot) = MERGE.lock() {

@@ -200,6 +200,8 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   'file.batch': () => setUi({ dialog: 'batch' }),
   'file.mergeHdr': () => setUi({ dialog: 'merge', mergeStart: 'hdr' }),
   'file.stack': () => setUi({ dialog: 'merge', mergeStart: 'stack' }),
+  'file.focusStack': () => setUi({ dialog: 'merge', mergeStart: 'focus' }),
+  'file.panorama': () => setUi({ dialog: 'panorama' }),
   'file.close': () => closeDoc(),
   'edit.undo': requireDoc((d) => d.undo()),
   'edit.redo': requireDoc((d) => d.redo()),
