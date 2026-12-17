@@ -1593,3 +1593,57 @@ button.link { all: unset; cursor: pointer; color: var(--accent, #4a90e2); font-s
 .badge.fx {
   font-style: italic;
 }
+
+/* exporteren */
+.export-dialog .export-top {
+  display: flex;
+  gap: 10px;
+  align-items: flex-end;
+}
+.export-dialog .export-top > label {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.export-dialog .export-preset-btns,
+.export-dialog .inline-form {
+  display: flex;
+  gap: 6px;
+}
+.export-dialog .export-cols {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 16px;
+}
+.export-dialog section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.export-dialog section h3 {
+  font-size: 12px;
+  font-weight: 600;
+  margin: 4px 0 0;
+  color: var(--text-dim, #aaa);
+}
+.export-dialog section > label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.export-dialog section > label.check {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+.export-dialog .wm-path {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.modal.wide:has(.export-dialog) {
+  width: 820px;
+}

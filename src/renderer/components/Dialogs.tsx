@@ -3,18 +3,19 @@ import { LiquifyDialog } from './LiquifyDialog';
 import { GeometryDialog } from './GeometryDialog';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useUi, setUi, ui, activeDoc, toast, runTask } from '../app/store';
-import { addDoc, exportDoc, newDocument, spaceName } from '../app/actions';
+import { addDoc, newDocument, spaceName } from '../app/actions';
 import { DocSession } from '../doc/session';
 import { ACTIONS, ACTION_BY_ID, conflicts, effectiveKeymap, eventToChord, prettyChord } from '../../core/keymap';
-import type { EncodeOptions, SpaceId } from '../../shared/api';
+import type { SpaceId } from '../../shared/api';
 import { Icon, Logo } from './icons';
 import { SelectionDialogs } from './SelectionDialogs';
 import { RawDialog } from './RawDialog';
+import { ExportDialog } from './ExportDialog';
 
 const SPACES: SpaceId[] = ['srgb', 'adobergb', 'displayp3', 'prophoto'];
 const api = () => window.yelu;
 
-function Modal({ title, en, children, onClose, wide }: { title: string; en?: string; children: ReactNode; onClose: () => void; wide?: boolean }) {
+export function Modal({ title, en, children, onClose, wide }: { title: string; en?: string; children: ReactNode; onClose: () => void; wide?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
@@ -132,88 +133,6 @@ function NewDialog() {
           <button type="submit" className="primary" disabled={!valid}>Document maken</button>
         </footer>
       </form>
-    </Modal>
-  );
-}
-
-// ---------- exporteren ----------
-type Fmt = EncodeOptions['format'];
-const FMT: Record<Fmt, { nl: string; ext: string; depths: (8 | 16 | 32)[] }> = {
-  jpeg: { nl: 'JPEG', ext: 'jpg', depths: [8] },
-  png: { nl: 'PNG', ext: 'png', depths: [8, 16] },
-  tiff: { nl: 'TIFF', ext: 'tif', depths: [8, 16, 32] },
-  webp: { nl: 'WebP', ext: 'webp', depths: [8] },
-};
-
-function ExportDialog() {
-  const doc = activeDoc();
-  const [fmt, setFmt] = useState<Fmt>('jpeg');
-  const [depth, setDepth] = useState<8 | 16 | 32>(8);
-  const [quality, setQuality] = useState(92);
-  const [lossless, setLossless] = useState(false);
-  const [target, setTarget] = useState<SpaceId>(doc?.state.space ?? 'srgb');
-  const [embed, setEmbed] = useState(true);
-  if (!doc) return null;
-  const depths = FMT[fmt].depths;
-  const d = depths.includes(depth) ? depth : depths[depths.length - 1];
-  const go = async () => {
-    const base = doc.title.replace(/\.[^.]+$/, '');
-    let path = await api().saveDialog({ title: 'Exporteren', defaultPath: `${base}.${FMT[fmt].ext}`, filters: [{ name: FMT[fmt].nl, extensions: fmt === 'jpeg' ? ['jpg', 'jpeg'] : fmt === 'tiff' ? ['tif', 'tiff'] : [FMT[fmt].ext] }] });
-    if (!path) return;
-    if (!/\.[a-z0-9]+$/i.test(path)) path += '.' + FMT[fmt].ext;
-    if (await api().isSourceFile(doc.id, path)) {
-      toast('Dit is het originele bestand. YeluStudio overschrijft het origineel nooit: kies een andere naam.', 'warning', 8000);
-      return;
-    }
-    close();
-    const st = doc.history.current;
-    await exportDoc(doc, { path, format: fmt, width: st.width, height: st.height, bitDepth: d, quality, sourceSpace: st.space, targetSpace: target, embedIcc: embed, lossless });
-  };
-  return (
-    <Modal title="Exporteren" en="Export" onClose={close}>
-      <div className="form">
-        <label title="Format">
-          Bestandstype
-          <select value={fmt} onChange={(e) => setFmt(e.target.value as Fmt)}>
-            {(Object.keys(FMT) as Fmt[]).map((f) => <option key={f} value={f}>{FMT[f].nl}</option>)}
-          </select>
-        </label>
-        <label title="Bit Depth">
-          Bitdiepte
-          <select value={d} onChange={(e) => setDepth(Number(e.target.value) as 8 | 16 | 32)} disabled={depths.length === 1}>
-            {depths.map((x) => <option key={x} value={x}>{x === 32 ? '32-bit kommagetal' : `${x}-bit`}</option>)}
-          </select>
-        </label>
-        {(fmt === 'jpeg' || fmt === 'webp') && (
-          <label title="Quality">
-            Kwaliteit
-            <span className="range-row">
-              <input type="range" min={1} max={100} value={quality} disabled={lossless} onChange={(e) => setQuality(Number(e.target.value))} />
-              <b>{quality}</b>
-            </span>
-          </label>
-        )}
-        {fmt === 'webp' && (
-          <label className="check" title="Lossless">
-            <input type="checkbox" checked={lossless} onChange={(e) => setLossless(e.target.checked)} /> Zonder kwaliteitsverlies
-          </label>
-        )}
-        <label title="Target Profile">
-          Kleurprofiel van het bestand
-          <select value={target} onChange={(e) => setTarget(e.target.value as SpaceId)}>
-            {SPACES.map((s) => <option key={s} value={s}>{spaceName(s)}{s === doc.state.space ? ' (werkruimte)' : ''}</option>)}
-          </select>
-        </label>
-        <p className="hint">Voor web en sociale media: sRGB. Voor de drukker: vraag welk profiel zij willen (vaak Adobe RGB of sRGB).</p>
-        <label className="check" title="Embed Color Profile">
-          <input type="checkbox" checked={embed} onChange={(e) => setEmbed(e.target.checked)} /> Kleurprofiel insluiten (aanbevolen)
-        </label>
-        {fmt === 'jpeg' && <p className="hint">JPEG kent geen transparantie: doorzichtige delen worden wit.</p>}
-        <footer>
-          <button type="button" onClick={close}>Annuleren</button>
-          <button className="primary" onClick={go}>Exporteren…</button>
-        </footer>
-      </div>
     </Modal>
   );
 }

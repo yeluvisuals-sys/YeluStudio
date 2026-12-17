@@ -3,7 +3,8 @@ import { FILTERS } from './app/filters';
 import { useEffect, useRef, useState } from 'react';
 import { DockviewReact, themeDark, type DockviewReadyEvent, type IDockviewPanelProps, type DockviewApi } from 'dockview-react';
 import { useUi, setUi, ui, toast, activeDoc, panels } from './app/store';
-import { run, openFiles, quitApp, saveDoc, exportDoc, closeDoc } from './app/actions';
+import { run, openFiles, quitApp, saveDoc, exportDoc, exportWithPreset, closeDoc } from './app/actions';
+import { BUILTIN_EXPORT_PRESETS } from './app/exportPresets';
 import { chordIndex, eventToChord, effectiveKeymap } from '../core/keymap';
 import { screenToDoc, docToScreen } from '../core/viewport';
 import { Gpu } from './gpu/gpu';
@@ -247,7 +248,8 @@ export function App() {
 
 // handig bij testen vanuit de ontwikkelconsole
 (window as any).__yelu = {
-  ui, setUi, activeDoc, run, openFiles, saveDoc, exportDoc, closeDoc, compile,
+  ui, setUi, activeDoc, run, openFiles, saveDoc, exportDoc, exportWithPreset, closeDoc, compile,
+  builtinExportPresets: () => structuredClone(BUILTIN_EXPORT_PRESETS),
   filterIds: () => FILTERS.map((f) => f.id),
   lutFromCube: (name: string, text: string) => lutFromCube(name, text, toHalf),
   /** documentcoördinaat van een punt in het canvas (fracties van de breedte/hoogte) */

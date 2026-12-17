@@ -56,8 +56,57 @@ export interface ProjectOpenResult {
   state: unknown;
 }
 
+/** Grootte bij exporteren. */
+export interface ExportSize {
+  /** original = volle grootte; long/short/width/height = die zijde op `px`; box = passend binnen w × h; fill = precies w × h, bijsnijden vanuit het midden */
+  mode: 'original' | 'long' | 'short' | 'width' | 'height' | 'box' | 'fill';
+  px?: number;
+  w?: number;
+  h?: number;
+  /** ook vergroten als de foto kleiner is (standaard niet) */
+  upscale?: boolean;
+}
+
+export type WatermarkPos = 'tl' | 'tc' | 'tr' | 'cl' | 'c' | 'cr' | 'bl' | 'bc' | 'br';
+
+export interface Watermark {
+  kind: 'text' | 'image';
+  text: string;
+  font: string;
+  bold: boolean;
+  color: string;
+  /** pad naar een PNG (met transparantie) voor kind = image */
+  imagePath: string;
+  position: WatermarkPos;
+  /** grootte in % van de korte zijde: teksthoogte of breedte van het logo */
+  size: number;
+  /** 0–100 */
+  opacity: number;
+  /** marge in % van de korte zijde */
+  margin: number;
+}
+
+export interface ExportPreset {
+  id: string;
+  name: string;
+  builtin?: boolean;
+  format: EncodeOptions['format'];
+  quality: number;
+  bitDepth: 8 | 16 | 32;
+  targetSpace: SpaceId;
+  embedIcc: boolean;
+  size: ExportSize;
+  /** 0 = uit, 1 laag, 2 standaard, 3 hoog */
+  sharpen: 0 | 1 | 2 | 3;
+  medium: 'screen' | 'print';
+  watermark: Watermark | null;
+  /** achter de bestandsnaam, bv. "_web" */
+  suffix: string;
+}
+
 export interface Prefs {
   defaultSpace: SpaceId;
+  exportPresets: ExportPreset[];
   historyMemoryMB: number;
   autosaveSeconds: number;
   keymap: Record<string, string[]>;
@@ -66,6 +115,7 @@ export interface Prefs {
 
 export const DEFAULT_PREFS: Prefs = {
   defaultSpace: 'adobergb',
+  exportPresets: [],
   historyMemoryMB: 2048,
   autosaveSeconds: 5,
   keymap: {},
@@ -288,7 +338,7 @@ export interface RawRender {
 }
 
 /** Bewerkingen die de beeldmotor op een gebied uitvoert (alleen deze zijn toegestaan). */
-export const ENGINE_OPS = ['mask_blur', 'mask_grow', 'mask_shrink', 'mask_border', 'mask_smooth', 'mask_refine', 'wand', 'color_range', 'blur_rgba', 'heal', 'spot_heal', 'freq_sep', 'oklch', 'img_cache', 'img_has', 'magnetic_snap', 'magnetic_trace', 'quick_select', 'red_eye', 'ca_fill', 'filter', 'liquify_begin', 'liquify_stroke', 'liquify_global', 'liquify_undo', 'liquify_apply', 'liquify_end', 'transform'] as const;
+export const ENGINE_OPS = ['mask_blur', 'mask_grow', 'mask_shrink', 'mask_border', 'mask_smooth', 'mask_refine', 'wand', 'color_range', 'blur_rgba', 'heal', 'spot_heal', 'freq_sep', 'oklch', 'img_cache', 'img_has', 'magnetic_snap', 'magnetic_trace', 'quick_select', 'red_eye', 'ca_fill', 'filter', 'liquify_begin', 'liquify_stroke', 'liquify_global', 'liquify_undo', 'liquify_apply', 'liquify_end', 'transform', 'export_prep'] as const;
 export type EngineOp = (typeof ENGINE_OPS)[number];
 
 /** Voorinstelling voor het RAW-venster; `settings` bevat alleen wat de preset aanpast. */

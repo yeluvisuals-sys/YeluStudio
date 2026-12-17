@@ -19,6 +19,7 @@ mod xform;
 mod liquify;
 mod filter;
 mod denoise;
+mod export;
 
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
@@ -252,6 +253,15 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             }
             out.extend_from_slice(&pixels_to_f16(&o.px));
             Ok((json!({"ok": true}), out))
+        }
+        "export_prep" => {
+            let (w, h) = dims(cmd)?;
+            let px = f16_to_pixels(&payload)?;
+            if px.len() != w * h {
+                return Err(anyhow!("ongeldige pixelgegevens"));
+            }
+            let (ow, oh, out) = export::prepare(cmd, &px, w, h)?;
+            Ok((json!({"ok": true, "w": ow, "h": oh}), pixels_to_f16(&out)))
         }
         "filter" => {
             let (w, h) = dims(cmd)?;

@@ -6,7 +6,8 @@ import { DocSession } from '../doc/session';
 import { convertColor, hexToRgb } from '../../core/color';
 import { nextZoom, zoomAt } from '../../core/viewport';
 import { newId, updateLayer, type PixelLayer, type Rgba } from '../../core/document';
-import { isRawPath, type EncodeOptions, type SpaceId } from '../../shared/api';
+import { isRawPath, type EncodeOptions, type ExportPreset, type SpaceId } from '../../shared/api';
+import { encodeOptionsFor, prepareExport } from './exportPresets';
 import { chooseTool, groupKey } from './tools';
 import { fillPath, pathToSelection, strokePath } from '../doc/paths';
 import { deselect, invertSelection, reselect, selectAll, selectionToLayer, type ModifyKind } from '../doc/selectionOps';
@@ -460,6 +461,29 @@ export async function newDocument(opts: { title: string; width: number; height: 
   }
   const d = await DocSession.blank(gpu, api(), { title: opts.title, width: opts.width, height: opts.height, space: opts.space, background: bg });
   addDoc(d);
+}
+
+/** Exporteert met een exportvoorinstelling (grootte, verscherpen, watermerk). */
+export async function exportWithPreset(d: DocSession, preset: ExportPreset, path: string) {
+  if (await api().isSourceFile(d.id, path)) {
+    toast('Dit is het originele bestand. YeluStudio overschrijft het origineel nooit: kies een andere naam.', 'warning', 8000);
+    return null;
+  }
+  const st = d.history.current;
+  const r = await runTask('Exporteren', async (p, signal) => {
+    const px = await d.compositePixels((f) => p(f * 0.6), signal);
+    if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
+    const out = await prepareExport(api(), px, st.width, st.height, st.space, preset);
+    p(0.85);
+    if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
+    const res = await api().encodeImage(encodeOptionsFor(preset, path, out.width, out.height, st.space), out.pixels);
+    p(1);
+    return { ...res, w: out.width, h: out.height };
+  });
+  if (!r) return null;
+  toast(`Geëxporteerd: ${r.path.split(/[\\/]/).pop()} (${r.w} × ${r.h} px, ${(r.bytes / 1e6).toFixed(1)} MB)`);
+  for (const w of r.warnings) toast(w, 'warning', 9000);
+  return r;
 }
 
 /** Exporteert de samengevoegde afbeelding; het origineel wordt nooit overschreven. */
