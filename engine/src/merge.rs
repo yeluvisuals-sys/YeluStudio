@@ -197,7 +197,9 @@ impl AlignMode {
 
 /// Lijnt alle opnamen uit op de middelste (naar helderheid), snijdt bij tot het gemeenschappelijke
 /// gebied en maakt de voorvertoningen. Geeft per opname de gevonden verschuiving.
-pub fn align(set: &mut Set, mode: AlignMode, preview_long: usize, stop: &dyn Fn() -> bool) -> Result<Value> {
+/// Met `crop` = false blijft het formaat gelijk en wordt wat buiten een opname valt doorzichtig
+/// (lagen uitlijnen in een document).
+pub fn align(set: &mut Set, mode: AlignMode, preview_long: usize, crop: bool, reference: Option<usize>, stop: &dyn Fn() -> bool) -> Result<Value> {
     let n = set.frames.len();
     if n < 2 {
         return Err(anyhow!("kies minstens twee opnamen"));
@@ -208,7 +210,7 @@ pub fn align(set: &mut Set, mode: AlignMode, preview_long: usize, stop: &dyn Fn(
     let means: Vec<f32> = small.iter().map(|(l, _, _)| l.iter().sum::<f32>() / l.len().max(1) as f32).collect();
     let mut order: Vec<usize> = (0..n).collect();
     order.sort_by(|&a, &b| means[a].total_cmp(&means[b]));
-    let reference = order[n / 2];
+    let reference = reference.filter(|r| *r < n).unwrap_or(order[n / 2]);
     let (sw, sh) = (small[0].1, small[0].2);
     let eq: Vec<Vec<f32>> = small.iter().map(|(l, _, _)| equalize(l)).collect();
     let mut hs: Vec<Homography> = vec![translation(0.0, 0.0); n];
@@ -260,8 +262,11 @@ pub fn align(set: &mut Set, mode: AlignMode, preview_long: usize, stop: &dyn Fn(
         t = t.max(c[0].1).max(c[1].1);
         b = b.min(c[2].1).min(c[3].1);
     }
-    let (cx0, cy0) = (l.ceil().max(0.0) as usize, t.ceil().max(0.0) as usize);
-    let (cx1, cy1) = ((r.floor() as usize).min(w), (b.floor() as usize).min(h));
+    let (mut cx0, mut cy0) = (l.ceil().max(0.0) as usize, t.ceil().max(0.0) as usize);
+    let (mut cx1, mut cy1) = ((r.max(0.0).floor() as usize).min(w), (b.max(0.0).floor() as usize).min(h));
+    if !crop {
+        (cx0, cy0, cx1, cy1) = (0, 0, w, h);
+    }
     if cx1 <= cx0 + 16 || cy1 <= cy0 + 16 {
         return Err(anyhow!("de opnamen overlappen te weinig om uit te lijnen"));
     }
@@ -284,7 +289,11 @@ pub fn align(set: &mut Set, mode: AlignMode, preview_long: usize, stop: &dyn Fn(
             o.par_chunks_mut(cw).enumerate().for_each(|(y, row)| {
                 for (x, q) in row.iter_mut().enumerate() {
                     let (sx, sy) = inv.apply((x + cx0) as f64, (y + cy0) as f64);
-                    let p = sample(src, w, h, sx, sy).unwrap_or_else(|| src[(sy.clamp(0.0, (h - 1) as f64) as usize) * w + sx.clamp(0.0, (w - 1) as f64) as usize].px());
+                    let p = match sample(src, w, h, sx, sy) {
+                        Some(p) => p,
+                        None if !crop => [0.0; 4],
+                        None => src[(sy.clamp(0.0, (h - 1) as f64) as usize) * w + sx.clamp(0.0, (w - 1) as f64) as usize].px(),
+                    };
                     *q = [f16::from_f32(p[0]), f16::from_f32(p[1]), f16::from_f32(p[2]), f16::from_f32(p[3])];
                 }
             });
@@ -828,7 +837,7 @@ mod tests {
         for (ev, e) in [(-2.0f32, 0.25), (0.0, 1.0), (2.0, 4.0)] {
             set.add(format!("ev{ev}"), w, h, &shot(&lin, ev, 0, w, h), Some(e)).unwrap();
         }
-        align(&mut set, AlignMode::None, 200, &|| false).unwrap();
+        align(&mut set, AlignMode::None, 200, true, None, &|| false).unwrap();
         assert_eq!(set.exposure_source, "exif");
         assert!((set.exposures[2] / set.exposures[0] - 16.0).abs() < 0.1);
         let f: Vec<&[Hx]> = set.frames.iter().map(|f| f.px.as_slice()).collect();
@@ -859,7 +868,7 @@ mod tests {
         set.add("a".into(), w, h, &shot(&lin, 0.0, 0, w, h), None).unwrap();
         set.add("b".into(), w, h, &shot(&lin, 1.0, 6, w, h), None).unwrap();
         set.add("c".into(), w, h, &shot(&lin, -1.0, -4, w, h), None).unwrap();
-        let r = align(&mut set, AlignMode::Shift, 200, &|| false).unwrap();
+        let r = align(&mut set, AlignMode::Shift, 200, true, None, &|| false).unwrap();
         // Het gemeenschappelijke gebied is ongeveer 10 pixels smaller.
         let cw = r["w"].as_u64().unwrap() as i64;
         assert!((cw - (w as i64 - 10)).abs() <= 2, "{r}");

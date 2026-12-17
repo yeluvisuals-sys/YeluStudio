@@ -60,6 +60,7 @@ export const ACTIONS: ActionDef[] = [
   { id: 'layer.rasterize', nl: 'Laag rasteren', en: 'Rasterize Layer', group: 'Laag', keys: [] },
   { id: 'filter.liquify', nl: 'Uitvloeien…', en: 'Liquify', group: 'Filter', keys: ['Ctrl+Shift+X'] },
   { id: 'layer.freqSep', nl: 'Frequentiescheiding…', en: 'Frequency Separation', group: 'Laag', keys: [] },
+  { id: 'layer.autoAlign', nl: 'Lagen automatisch uitlijnen', en: 'Auto-Align Layers', group: 'Laag', keys: [] },
   { id: 'layer.raise', nl: 'Laag omhoog', en: 'Bring Forward', group: 'Laag', keys: ['Ctrl+]'] },
   { id: 'layer.lower', nl: 'Laag omlaag', en: 'Send Backward', group: 'Laag', keys: ['Ctrl+['] },
   { id: 'layer.selectUp', nl: 'Laag erboven selecteren', en: 'Select Layer Above', group: 'Laag', keys: ['Alt+]'] },

@@ -2,12 +2,15 @@
 // rekenwerk, hier zitten laden met voortgang, de voorvertoning en het nieuwe document.
 import { RAW_DEFAULTS, isRawPath, type SpaceId } from '../../shared/api';
 import { DocSession } from '../doc/session';
+import { gatherColor, scatterColor, wholeDoc } from '../doc/region';
+import { updateLayer, type DocState, type Layer } from '../../core/document';
+import type { BlendMode } from '../../core/blend';
 import { addDoc } from './actions';
-import { ui } from './store';
+import { toast, ui } from './store';
 
 const api = () => window.yelu;
 
-export type MergeMode = 'fusion' | 'hdr' | 'stack' | 'layers';
+export type MergeMode = 'fusion' | 'hdr' | 'stack' | 'layers' | 'stackLayers';
 export type AlignMode = 'none' | 'shift' | 'auto' | 'perspective';
 export type StackStat = 'mean' | 'median' | 'max' | 'min';
 
@@ -57,7 +60,7 @@ export interface MergeSet {
 }
 
 export interface MergeRun {
-  mode: Exclude<MergeMode, 'layers'>;
+  mode: Exclude<MergeMode, 'layers' | 'stackLayers'>;
   params: FusionParams | HdrParams | { stat: StackStat };
   use: number[];
 }
@@ -104,7 +107,7 @@ export function endSet() {
   return api().engineCall('merge_end', {}, new ArrayBuffer(0)).catch(() => undefined);
 }
 
-const MODE_TITLE: Record<MergeMode, string> = { fusion: 'Belichtingsfusie', hdr: 'HDR', stack: 'Stapel', layers: 'Belichtingen' };
+const MODE_TITLE: Record<MergeMode, string> = { fusion: 'Belichtingsfusie', hdr: 'HDR', stack: 'Stapel', layers: 'Belichtingen', stackLayers: 'Lagen' };
 const STAT_NAME: Record<StackStat, string> = { mean: 'gemiddelde', median: 'mediaan', max: 'maximum', min: 'minimum' };
 
 /** Rekent het resultaat op volle grootte uit en opent het als nieuw document. */
@@ -154,4 +157,76 @@ export async function mergeAsLayers(set: MergeSet, use: number[], reference: num
   const d = await DocSession.fromLayers(gpu, api(), { title, width: set.w, height: set.h, space: set.space }, layers, 'Belichtingen als lagen');
   addDoc(d);
   return d;
+}
+
+/**
+ * Bestanden als lagen (uitgelijnd), zonder maskers: voor lightpainting of zelf combineren. De eerste
+ * opname komt onderaan met overvloeimodus Normaal, de rest krijgt `blend` (bv. Lichter).
+ */
+export async function loadAsLayers(set: MergeSet, use: number[], blend: BlendMode, signal: AbortSignal) {
+  const gpu = ui().gpu;
+  if (!gpu) throw new Error('geen videokaart');
+  const layers: { name: string; pixels: ArrayBuffer }[] = [];
+  for (const i of use) {
+    abort(signal);
+    const { payload } = await api().engineCall('merge_frame', { i }, new ArrayBuffer(0));
+    layers.push({ name: set.frames[i].name.replace(/\.[^.]+$/, ''), pixels: payload });
+  }
+  abort(signal);
+  const title = `${set.frames[use[0]].name.replace(/\.[^.]+$/, '')} stapel`;
+  const d = await DocSession.fromLayers(gpu, api(), { title, width: set.w, height: set.h, space: set.space }, layers, 'Bestanden als lagen');
+  if (blend !== 'normal') {
+    const st = d.history.current;
+    const ls = st.layers.map((l, k) => (k === st.layers.length - 1 ? l : { ...l, blend }));
+    d.history.reset({ ...st, layers: ls as Layer[] }, 'Bestanden als lagen');
+  }
+  addDoc(d);
+  return d;
+}
+
+/**
+ * Lagen automatisch uitlijnen: alle zichtbare pixellagen (bovenste niveau) op de actieve laag.
+ * Het documentformaat blijft; wat buiten een laag valt wordt doorzichtig. Eén stap in de geschiedenis.
+ */
+export async function autoAlignLayers(d: DocSession, mode: AlignMode, progress: (f: number) => void, signal: AbortSignal) {
+  const st: DocState = d.history.current;
+  const list = st.layers.filter((l): l is Extract<Layer, { kind: 'pixel' }> => l.kind === 'pixel' && l.visible && !l.smart);
+  if (list.length < 2) {
+    toast('Lagen automatisch uitlijnen werkt op minstens twee zichtbare pixellagen (geen slimme objecten).', 'info', 7000);
+    return false;
+  }
+  const refIdx = Math.max(0, list.findIndex((l) => l.id === st.activeLayerId));
+  const R = wholeDoc(st);
+  await api().engineCall('merge_begin', { space: st.space }, new ArrayBuffer(0));
+  try {
+    for (const [k, l] of list.entries()) {
+      abort(signal);
+      progress((k / list.length) * 0.5);
+      const data = await gatherColor(d, l.tiles, R, signal);
+      await api().engineCall('merge_add_pixels', { w: R.w, h: R.h, name: l.name }, data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer);
+    }
+    abort(signal);
+    progress(0.55);
+    const { head } = await api().engineCall('merge_align', { mode, crop: false, previewLong: 256, reference: refIdx }, new ArrayBuffer(0));
+    let next = d.history.current;
+    for (const [k, l] of list.entries()) {
+      abort(signal);
+      if (k === refIdx) continue;
+      progress(0.6 + (k / list.length) * 0.4);
+      const { payload } = await api().engineCall('merge_frame', { i: k }, new ArrayBuffer(0));
+      const tiles = scatterColor(d, new Uint16Array(payload), R);
+      const clean: Record<string, any> = {};
+      for (const [key, v] of Object.entries(tiles)) if (v !== undefined) clean[key] = v;
+      // een RAW-laag wordt een gewone pixellaag: opnieuw ontwikkelen zou de uitlijning ongedaan maken
+      next = updateLayer(next, l.id, { tiles: clean, raw: undefined } as Partial<Layer>);
+    }
+    abort(signal);
+    d.commit(next, 'Lagen automatisch uitlijnen');
+    const failed = (head.failed as number[]).map((i) => list[i].name);
+    if (failed.length) toast(`Niet uitgelijnd (te weinig gemeenschappelijke details): ${failed.join(', ')}.`, 'warning', 9000);
+    else toast(`${list.length - 1} ${list.length === 2 ? 'laag' : 'lagen'} uitgelijnd op "${list[refIdx].name}".`);
+    return true;
+  } finally {
+    endSet();
+  }
 }

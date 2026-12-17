@@ -3,12 +3,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { runTask, setUi, toast, useUi } from '../app/store';
 import {
-  FUSION_DEFAULTS, HDR_DEFAULTS, endSet, finishMerge, loadSet, mergeAsLayers, runMerge,
+  FUSION_DEFAULTS, HDR_DEFAULTS, endSet, finishMerge, loadAsLayers, loadSet, mergeAsLayers, runMerge,
   type AlignMode, type FusionParams, type HdrParams, type MergeMode, type MergeRun, type MergeSet, type StackStat,
 } from '../app/merge';
 import { NumSlider } from '../panels/AdjustProps';
 import { toImageData } from './RawDialog';
 import { Icon } from './icons';
+import type { BlendMode } from '../../core/blend';
 
 const api = () => window.yelu;
 const LAST_KEY = 'yelu.merge.v1';
@@ -18,6 +19,15 @@ const MODES: { id: MergeMode; nl: string; en: string; hint: string }[] = [
   { id: 'hdr', nl: 'HDR met tonemapping', en: 'Merge to HDR', hint: 'Voegt samen tot één beeld met groot bereik en zet dat om met tonemapping. Meer instellingen, sterkere look mogelijk.' },
   { id: 'layers', nl: 'Als lagen met maskers', en: 'Layers with Luminosity Masks', hint: 'Elke opname als laag met een helderheidsmasker: je mengt zelf verder met penseel en maskers.' },
   { id: 'stack', nl: 'Stapelen', en: 'Stack Mode', hint: 'Combineert per pixel alle opnamen: voor lightpainting, polarisatiefilter, bewegende mensen weg of minder ruis.' },
+  { id: 'stackLayers', nl: 'Als lagen (zelf maskeren)', en: 'Load Files into Stack', hint: 'Elke opname als uitgelijnde laag, zonder samen te voegen. Met overvloeimodus Lichter zie je meteen alle lightpainting en kies je met maskers wat blijft.' },
+];
+const MODES_FOR = { hdr: ['fusion', 'hdr', 'layers'], stack: ['stack', 'stackLayers'] } as const;
+
+const LAYER_BLENDS: { id: BlendMode; nl: string; en: string }[] = [
+  { id: 'lighten', nl: 'Lichter (lightpainting)', en: 'Lighten' },
+  { id: 'darken', nl: 'Donkerder', en: 'Darken' },
+  { id: 'screen', nl: 'Bleken', en: 'Screen' },
+  { id: 'normal', nl: 'Normaal', en: 'Normal' },
 ];
 
 const STATS: { id: StackStat; nl: string; en: string; hint: string }[] = [
@@ -57,7 +67,11 @@ export function MergeDialog() {
   const [files, setFiles] = useState<string[]>([]);
   const [align, setAlign] = useState<AlignMode>(start === 'stack' ? (last.alignStack ?? 'auto') : (last.align ?? 'auto'));
   const [set, setSet] = useState<MergeSet | null>(null);
-  const [mode, setMode] = useState<MergeMode>(start === 'stack' ? 'stack' : (last.mode && last.mode !== 'stack' ? last.mode : 'fusion'));
+  const kind = start === 'stack' ? 'stack' : 'hdr';
+  const allowed = MODES_FOR[kind] as readonly MergeMode[];
+  const remembered: MergeMode | undefined = kind === 'stack' ? last.stackMode : last.mode;
+  const [mode, setMode] = useState<MergeMode>(remembered && allowed.includes(remembered) ? remembered : allowed[0]);
+  const [layerBlend, setLayerBlend] = useState<BlendMode>(last.layerBlend ?? 'lighten');
   const [fusion, setFusion] = useState<FusionParams>({ ...FUSION_DEFAULTS, ...(last.fusion ?? {}) });
   const [hdr, setHdr] = useState<HdrParams>({ ...HDR_DEFAULTS, ...(last.hdr ?? {}), ghostBase: null });
   const [stat, setStat] = useState<StackStat>(last.stat ?? 'max');
@@ -99,7 +113,7 @@ export function MergeDialog() {
   };
 
   const run = (): MergeRun | null => {
-    if (mode === 'layers') return null;
+    if (mode === 'layers' || mode === 'stackLayers') return null;
     const params = mode === 'fusion' ? fusion : mode === 'hdr' ? { ...hdr, ghostBase: hdr.ghosts ? hdr.ghostBase : null } : { stat };
     return { mode, params, use };
   };
@@ -111,7 +125,13 @@ export function MergeDialog() {
     const t = setTimeout(async () => {
       setBusy(true);
       try {
-        const r = run() ?? { mode: 'stack' as const, params: { stat: 'mean' as const }, use: [reference] };
+        // lagen: de basisopname, of bij lightpainting alvast het resultaat met Lichter/Donkerder
+        const asStat: Partial<Record<BlendMode, StackStat>> = { lighten: 'max', darken: 'min' };
+        const r =
+          run() ??
+          (mode === 'stackLayers' && asStat[layerBlend]
+            ? { mode: 'stack' as const, params: { stat: asStat[layerBlend]! }, use }
+            : { mode: 'stack' as const, params: { stat: 'mean' as const }, use: mode === 'stackLayers' ? [use[0]] : [reference] });
         const out = await runMerge(r, true);
         if (my !== seq.current) return;
         setImg(toImageData({ w: out.w, h: out.h, pixels: out.pixels } as any));
@@ -123,7 +143,7 @@ export function MergeDialog() {
       }
     }, 120);
     return () => clearTimeout(t);
-  }, [set, mode, fusion, hdr, stat, use, reference]);
+  }, [set, mode, fusion, hdr, stat, use, reference, layerBlend]);
 
   useEffect(() => {
     const c = canvas.current;
@@ -137,11 +157,23 @@ export function MergeDialog() {
     if (!set) return;
     localStorage.setItem(
       LAST_KEY,
-      JSON.stringify({ ...last, align: mode === 'stack' ? last.align : align, alignStack: mode === 'stack' ? align : last.alignStack, mode, fusion, hdr: { ...hdr, ghostBase: null }, stat, softness }),
+      JSON.stringify({
+        ...last,
+        align: kind === 'stack' ? last.align : align,
+        alignStack: kind === 'stack' ? align : last.alignStack,
+        mode: kind === 'hdr' ? mode : last.mode,
+        stackMode: kind === 'stack' ? mode : last.stackMode,
+        fusion,
+        hdr: { ...hdr, ghostBase: null },
+        stat,
+        softness,
+        layerBlend,
+      }),
     );
     const r = run();
-    const ok = await runTask(mode === 'layers' ? 'Lagen maken' : 'Samenvoegen op volle grootte', async (_p, signal) => {
+    const ok = await runTask(r ? 'Samenvoegen op volle grootte' : 'Lagen maken', async (_p, signal) => {
       if (r) await finishMerge(set, r, signal);
+      else if (mode === 'stackLayers') await loadAsLayers(set, use, layerBlend, signal);
       else await mergeAsLayers(set, use, reference, softness / 100, signal);
       return true;
     });
@@ -216,7 +248,7 @@ export function MergeDialog() {
                   <label className="adj-row" title="Methode (Method)">
                     <span>Methode</span>
                     <select value={mode} onChange={(e) => setMode(e.target.value as MergeMode)}>
-                      {MODES.map((m) => (
+                      {MODES.filter((m) => allowed.includes(m.id)).map((m) => (
                         <option key={m.id} value={m.id} title={m.en}>{m.nl}</option>
                       ))}
                     </select>
@@ -290,6 +322,17 @@ export function MergeDialog() {
                     </>
                   )}
 
+                  {mode === 'stackLayers' && (
+                    <label className="adj-row" title="Overvloeimodus van de bovenste lagen (Blend Mode)">
+                      <span>Overvloeien</span>
+                      <select value={layerBlend} onChange={(e) => setLayerBlend(e.target.value as BlendMode)}>
+                        {LAYER_BLENDS.map((b) => (
+                          <option key={b.id} value={b.id} title={b.en}>{b.nl}</option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+
                   {mode === 'layers' && (
                     <>
                       <label className="adj-row" title="Basisopname (Base Exposure)">
@@ -331,8 +374,8 @@ export function MergeDialog() {
               </button>
               <span className="spacer" />
               <button type="button" onClick={close}>Annuleren</button>
-              <button className="primary" disabled={!img || use.length < (mode === 'layers' ? 2 : 1)} onClick={apply} title="Merge">
-                {mode === 'layers' ? 'Lagen maken' : 'Samenvoegen'}
+              <button className="primary" disabled={!img || use.length < (mode === 'layers' || mode === 'stackLayers' ? 2 : 1)} onClick={apply} title="Merge">
+                {mode === 'layers' || mode === 'stackLayers' ? 'Lagen maken' : 'Samenvoegen'}
               </button>
             </footer>
           </>

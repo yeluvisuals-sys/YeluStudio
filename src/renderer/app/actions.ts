@@ -1,4 +1,5 @@
 // Alle acties van menu's, knoppen en sneltoetsen op één plek.
+import { autoAlignLayers } from './merge';
 import { BRUSH_KEY, activeDoc, confirmDialog, isBrushTool, panels, runTask, setUi, toast, ui, useUi } from './store';
 import { defaultAdjustment, lutFromCube, type AdjustType } from '../../core/adjust';
 import { toHalf } from '../../core/half';
@@ -237,6 +238,7 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     const l = d.activeLayer;
     if (l?.mask) d.setUiState({ editMask: !d.state.editMask });
   }),
+  'layer.autoAlign': requireDoc((d) => runTask('Lagen automatisch uitlijnen', (p, signal) => autoAlignLayers(d, 'auto', p, signal))),
   'layer.raise': requireDoc((d) => d.raiseLower(-1)),
   'layer.lower': requireDoc((d) => d.raiseLower(1)),
   'layer.selectUp': requireDoc((d) => d.selectNeighbour(-1)),

@@ -219,7 +219,7 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             let set = slot.as_mut().ok_or_else(|| anyhow!("geen reeks gestart"))?;
             let mode = merge::AlignMode::parse(cmd["mode"].as_str().unwrap_or("auto"));
             let long = cmd["previewLong"].as_u64().unwrap_or(1400) as usize;
-            let mut r = merge::align(set, mode, long, &|| false)?;
+            let mut r = merge::align(set, mode, long, cmd["crop"].as_bool().unwrap_or(true), cmd["reference"].as_u64().map(|v| v as usize), &|| false)?;
             if let Some(ex) = cmd["exposures"].as_array() {
                 // vaste belichtingen (tests, of handmatig opgegeven)
                 let v: Vec<f64> = ex.iter().filter_map(|e| e.as_f64()).collect();

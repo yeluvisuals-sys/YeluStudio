@@ -189,6 +189,50 @@ try {
   ok(mn.mean <= single[0].mean + 0.02, `donkerste (minimum): ${mn.mean.toFixed(3)} ≤ −2 EV ${single[0].mean.toFixed(3)}`);
   await closeAll();
 
+  // ---------- als lagen (lightpainting) en lagen automatisch uitlijnen ----------
+  await ev(() => window.__yelu.run('file.stack'));
+  await win.waitForSelector('.merge-dialog');
+  await win.locator('.merge-dialog button:has-text("Foto\'s toevoegen")').click();
+  await win.locator('.merge-pick select').selectOption('none');
+  await win.locator('.merge-dialog button:has-text("Laden en uitlijnen")').click();
+  await win.waitForSelector('.merge-dialog .raw-preview canvas', { timeout: 120000 });
+  await setMode('stackLayers');
+  await win.waitForSelector('.merge-controls label[title^="Overvloeimodus"]');
+  ok((await win.locator('.merge-controls select').nth(1).inputValue()) === 'lighten', 'als lagen: standaard overvloeien met Lichter');
+  await merge();
+  const st = await ev(() => {
+    const s = window.__yelu.activeDoc().state;
+    return { n: s.layers.length, blends: s.layers.map((l) => l.blend), w: s.width };
+  });
+  ok(st.n === 3 && st.blends.join() === 'lighten,lighten,normal' && st.w === single[0].w, `3 lagen op volle grootte, bovenste twee op Lichter (${st.blends.join(', ')})`);
+  // onderste laag (−2 EV, niet verschoven) actief maken en de rest erop uitlijnen
+  await ev(() => {
+    const d = window.__yelu.activeDoc();
+    const ls = d.state.layers;
+    d.history.reset({ ...d.history.current, activeLayerId: ls[ls.length - 1].id }, 'test');
+    window.__tilesBefore = ls[0].tiles;
+  });
+  await ev(() => window.__yelu.run('layer.autoAlign'));
+  await win
+    .waitForFunction(() => window.__yelu.activeDoc().state.layers[0].tiles !== window.__tilesBefore, null, { timeout: 300000 })
+    .catch(() => ok(false, 'lagen automatisch uitlijnen veranderde niets: ' + JSON.stringify([])));
+  await waitIdle(win);
+  console.log('     meldingen: ' + JSON.stringify(await ev(() => window.__yelu.ui().toasts.map((t) => t.text ?? t.message))));
+  const alpha = await ev(async () => {
+    const d = window.__yelu.activeDoc();
+    const ls = d.state.layers;
+    // alleen de bovenste laag (+2 EV, inhoud 11 px naar links en 7 omlaag verschoven) zichtbaar
+    for (const l of ls.slice(1)) d.setLayerProps(l.id, { visible: false }, 'test');
+    const w = d.state.width;
+    const h = new Uint16Array(await d.compositePixels());
+    const a = (x, y) => h[(y * w + x) * 4 + 3];
+    const H = d.state.height;
+    return { left: a(4, 300), leftIn: a(30, 300), bottom: a(300, H - 3), bottomIn: a(300, H - 20) };
+  });
+  ok(alpha.left === 0 && alpha.leftIn !== 0 && alpha.bottom === 0 && alpha.bottomIn !== 0, `lagen automatisch uitlijnen: opgeschoven laag heeft een doorzichtige rand links en onder (${JSON.stringify(alpha)})`);
+  await shot(win, 'hdr5-lightpainting-lagen');
+  await closeAll();
+
   // venster: annuleren ruimt op
   await ev(() => window.__yelu.run('file.mergeHdr'));
   await win.waitForSelector('.merge-dialog');
