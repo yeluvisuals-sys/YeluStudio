@@ -112,6 +112,8 @@ pub struct Settings {
     pub noise_color: f32,
     pub noise_luminance_detail: f32,
     pub noise_color_detail: f32,
+    /// Ruis verwijderen in één schuifregelaar (0…100), sterker dan de handmatige ruisreductie.
+    pub denoise: f32,
     /// Lens en perspectief.
     pub geometry: Geometry,
     /// Tooncurve: vier gebieden (−100…100) met hun grenzen (0…100), en curven met punten (0…255).
@@ -213,6 +215,7 @@ impl Default for Settings {
             noise_color: 0.0,
             noise_luminance_detail: 50.0,
             noise_color_detail: 50.0,
+            denoise: 0.0,
             geometry: Geometry::default(),
             curve_highlights: 0.0,
             curve_lights: 0.0,
@@ -679,6 +682,13 @@ pub fn render(base: &RawBase, s: &Settings, space: Space, max_long: Option<usize
         .collect();
     if stop() {
         return Err(anyhow!("geannuleerd"));
+    }
+    // 3b. Ruis verwijderen (één schuifregelaar), vóór het verscherpen.
+    if s.denoise > 0.0 {
+        crate::denoise::denoise(&mut out, w, h, s.denoise, stop);
+        if stop() {
+            return Err(anyhow!("geannuleerd"));
+        }
     }
     // 4. Toon, presence, detail en ruis met de ontwikkelstappen van craft-develop.
     let mut p = CameraRaw::default();

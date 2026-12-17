@@ -153,6 +153,7 @@ const GROUPS: { title: string; en: string; sliders: SliderDef[] }[] = [
     title: 'Ruisreductie',
     en: 'Noise Reduction',
     sliders: [
+      { key: 'denoise', label: 'Ruis verwijderen', en: 'Denoise (measures the noise level itself)', min: 0, max: 100 },
       { key: 'noiseLuminance', label: 'Luminantie', en: 'Luminance', min: 0, max: 100 },
       { key: 'noiseLuminanceDetail', label: 'Detail luminantie', en: 'Luminance Detail', min: 0, max: 100 },
       { key: 'noiseColor', label: 'Kleur', en: 'Color', min: 0, max: 100 },

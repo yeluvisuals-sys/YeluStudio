@@ -142,6 +142,8 @@ export interface RawSettings {
   noiseColor: number;
   noiseLuminanceDetail: number;
   noiseColorDetail: number;
+  /** ruis verwijderen in één schuifregelaar (0…100), meet zelf het ruisniveau */
+  denoise: number;
   geometry: GeometrySettings;
   // tooncurve
   curveHighlights: number;
@@ -228,6 +230,7 @@ export const RAW_DEFAULTS: RawSettings = {
   noiseColor: 25,
   noiseLuminanceDetail: 50,
   noiseColorDetail: 50,
+  denoise: 0,
   geometry: GEOMETRY_DEFAULTS,
   curveHighlights: 0,
   curveLights: 0,

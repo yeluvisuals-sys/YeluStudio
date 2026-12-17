@@ -18,6 +18,7 @@ mod retouch;
 mod xform;
 mod liquify;
 mod filter;
+mod denoise;
 
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
