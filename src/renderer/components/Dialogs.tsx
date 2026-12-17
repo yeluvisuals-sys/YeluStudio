@@ -363,7 +363,7 @@ function AboutDialog() {
   return (
     <Modal title="Over YeluStudio" en="About" onClose={close}>
       <div className="form about">
-        <div className="about-head"><Logo size={56} /><p><b>YeluStudio</b> 0.4 · fase 4 (gereedschappen, tekst, filters), in ontwikkeling</p></div>
+        <div className="about-head"><Logo size={56} /><p><b>YeluStudio</b> 0.5 · fase 5 (HDR, panorama, acties en batch, export, PSD), in ontwikkeling</p></div>
         <p>Gebouwd met open-source onderdelen:</p>
         <ul>
           <li>Electron, React, zustand, dockview (MIT)</li>
@@ -371,8 +371,8 @@ function AboutDialog() {
           <li>image-rs, jpeg-encoder, tiff (MIT/Apache-2.0)</li>
           <li>libwebp via webp-crate (BSD/MIT)</li>
           <li>rayon (MIT/Apache-2.0) voor rekenwerk op alle processorkernen</li>
-          <li>craft-libs van storytold: craft-raw, craft-develop, craft-color-transform, craft-metadata (MIT/Apache-2.0) voor RAW-bestanden</li>
-          <li>photocraft van storytold: photocraft-algo, -geom, -raster, -color (MIT/Apache-2.0) voor filters, uitvloeien, magnetische lasso, snelle selectie en retoucheren</li>
+          <li>craft-libs van storytold: craft-raw, craft-develop, craft-color-transform, craft-metadata, craft-psd (MIT/Apache-2.0) voor RAW- en PSD-bestanden</li>
+          <li>photocraft van storytold: photocraft-algo, -geom, -raster, -color (MIT/Apache-2.0) voor filters, uitvloeien, magnetische lasso, snelle selectie, retoucheren, HDR, panorama en uitlijnen</li>
           <li>Gezichtsherkenning voor rode ogen: libfacedetection-gewichten (BSD-3-Clause)</li>
           <li>Camerakleurdata afgeleid van rawtoaces-data, Academy Software Foundation (Apache-2.0; CIE-kleurfuncties CC-BY-4.0)</li>
           <li>moxcms, zune-jpeg, jxl-onderdelen, brotli-decompressor, zlib-rs en andere (MIT, Apache-2.0, BSD of Zlib)</li>

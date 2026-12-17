@@ -103,8 +103,8 @@ Het formaat krijgt een versienummer, zodat oudere projecten altijd blijven opene
 | LittleCMS 2 | ICC-kleurbeheer | MIT | De standaard in open-source fotosoftware |
 | Lensfun | Lenscorrectie | LGPL 3 (database CC BY-SA 3.0) | Controle in fase 3 welke Sony-lenzen erin zitten |
 | libjpeg-turbo, libpng, libtiff, libwebp (of Rust-equivalenten) | Bestandsformaten | Vrije BSD-achtige licenties | Industriestandaard |
-| OpenCV | Uitlijnen, HDR, panorama, focus stacking | Apache 2.0 | Zeer actief |
-| ag-psd | PSD lezen en schrijven | MIT | Wordt in fase 5 getest op jouw soort bestanden |
+| photocraft-algo (storytold/photocraft) | Uitlijnen, HDR, panorama, focus stacking (in fase 5 gekozen in plaats van OpenCV: zuiver Rust, geen extra installatie) | MIT of Apache 2.0 | Actief |
+| craft-psd (storytold/craft-libs) | PSD en PSB lezen en schrijven (in fase 5 gekozen in plaats van ag-psd: zit al in de beeldmotor) | MIT of Apache 2.0 | Actief |
 | ONNX Runtime + OpenVINO | AI-modellen draaien op Intel | MIT / Apache 2.0 | OpenVINO is van Intel en haalt het meeste uit jouw chip |
 
 LGPL betekent: je mag het gebruiken, ook commercieel, zolang de bibliotheek los meegeleverd wordt. Dat doe ik.
@@ -216,6 +216,7 @@ Stand 17 december 2026: alles hieronder is gebouwd en getest (zie FEATURES.md vo
 - Acties opnemen en in batch toepassen
 - Exportpresets (web, Instagram, druk) met watermerk
 - PSD importeren en exporteren, met een duidelijke melding van wat niet exact wordt overgenomen. Omdat je geen PSD's uitwisselt, krijgt dit een lagere prioriteit binnen de fase
+- Stand 17 december 2026: alles gebouwd en automatisch getest (versie 0.5.0). HDR en panorama zijn getest met reeksen die uit één ARW nagebootst zijn, omdat er nog geen echte reeksen waren
 
 ### Fase 6: AI-tools, lokaal
 Op vraag van Yenthe (16 december 2026) komen hier ook bij: objecten selecteren door eroverheen te bewegen of een kader te trekken, automatisch lucht, onderwerp en mensen selecteren, object vervangen met een tekstopdracht, verscherpen met AI, ruis verminderen met AI en superresolutie. Doel: uiteindelijk uitgebreider dan Photoshop.
