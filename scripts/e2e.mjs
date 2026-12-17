@@ -56,7 +56,7 @@ const shot = async (win, name) => {
 };
 // pixel uit een geëxporteerd bestand (0..255), via Python/Pillow
 import { execFileSync } from 'node:child_process';
-const filePixel = (f, x, y) => JSON.parse(execFileSync('python3', ['-c', `import sys,json;from PIL import Image;im=Image.open(sys.argv[1]).convert('RGB');print(json.dumps(im.getpixel((int(sys.argv[2]),int(sys.argv[3])))))`, f, String(x), String(y)]).toString());
+const filePixel = (f, x, y) => JSON.parse(execFileSync('python3', ['-c', `import sys,json;from PIL import Image;im=Image.open(sys.argv[1]).convert('RGB');print(json.dumps(im.getpixel((int(sys.argv[2]),int(sys.argv[3])))))`, f, String(Math.round(x)), String(Math.round(y))]).toString());
 
 async function canvasBox(win) {
   return win.locator('.canvas-host').boundingBox();

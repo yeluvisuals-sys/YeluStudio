@@ -175,7 +175,9 @@ try {
   ok(false, 'onverwachte fout: ' + (e?.stack ?? e));
   await shot(win, 'psd5-fout').catch(() => {});
 } finally {
-  await app.close().catch(() => {});
+  // twee gewijzigde documenten: niet wachten op de vraag om op te slaan
+  await Promise.race([app.close().catch(() => {}), new Promise((r) => setTimeout(r, 10000))]);
+  try { app.process().kill(); } catch {}
 }
 console.log(failed() ? `${failed()} FOUT(EN)` : 'ALLES OK');
 process.exit(failed() ? 1 : 0);

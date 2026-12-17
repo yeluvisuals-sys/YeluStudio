@@ -51,7 +51,7 @@ export const shot = async (win, name) => {
   await win.waitForFunction(() => !document.querySelector('.layer-row .thumb .thumb-empty'), null, { timeout: 20000 }).catch(() => {});
   await win.screenshot({ path: path.join(shots, name + '.png') });
 };
-export const filePixel = (f, x, y) => JSON.parse(execFileSync('python3', ['-c', `import sys,json;from PIL import Image;im=Image.open(sys.argv[1]).convert('RGB');print(json.dumps(im.getpixel((int(sys.argv[2]),int(sys.argv[3])))))`, f, String(x), String(y)]).toString());
+export const filePixel = (f, x, y) => JSON.parse(execFileSync('python3', ['-c', `import sys,json;from PIL import Image;im=Image.open(sys.argv[1]).convert('RGB');print(json.dumps(im.getpixel((int(sys.argv[2]),int(sys.argv[3])))))`, f, String(Math.round(x)), String(Math.round(y))]).toString());
 export const canvasBox = (win) => win.locator('.canvas-host').boundingBox();
 
 /** Schermpunt van een documentpunt. */
