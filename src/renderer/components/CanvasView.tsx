@@ -8,7 +8,9 @@ import { convertColor, rgbToHex } from '../../core/color';
 import { ellipsePoly, rectPoly, type Pt, type SelectMode } from '../../core/selection';
 import { selectShape, deselect, magicWand, bucketFill, magicErase, applyGradient } from '../doc/selectionOps';
 import { compile } from '../gpu/compositor';
-import { SELECTION_TOOLS, TOOL_BY_ID } from '../app/tools';
+import { SELECTION_TOOLS, SHAPE_TOOLS, TOOL_BY_ID } from '../app/tools';
+import { addShapeLayer, dragShape, shapePath, SHAPE_NAMES } from '../doc/shapeOps';
+import type { ShapeInfo } from '../../core/document';
 import { runTask, BRUSH_KEY, isBrushTool } from '../app/store';
 import { PulledString } from '../../core/smoothing';
 import { PenController, isPenToolId } from './penTool';
@@ -33,7 +35,7 @@ function gradientEnd(a: Pt, b: Pt, snap: boolean): Pt {
 const TEST_READBACK = new URLSearchParams(location.search).has('readback');
 
 interface Drag {
-  kind: 'pan' | 'rotate' | 'zoom' | 'paint' | 'guide' | 'marquee' | 'lasso' | 'gradient' | 'pen' | 'quick' | 'patch' | 'xform';
+  kind: 'pan' | 'rotate' | 'zoom' | 'paint' | 'guide' | 'marquee' | 'lasso' | 'gradient' | 'pen' | 'quick' | 'patch' | 'xform' | 'shape';
   bounds?: Rect;
   moveTool?: boolean;
   patchTool?: boolean;
@@ -150,6 +152,16 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     return ellipsePoly(x0, y0, x1, y1);
   };
 
+  /** De vorm die je nu sleept (of null als ze nog te klein is). */
+  const pendingShapeInfo = (a: Pt, b: Pt): ShapeInfo | null => {
+    const kind = SHAPE_TOOLS[ui().tool];
+    if (!kind) return null;
+    const [p0, p1] = dragShape(kind, a, b, state.current.modifiers.shift, state.current.modifiers.alt);
+    if (Math.abs(p1[0] - p0[0]) < 2 && Math.abs(p1[1] - p0[1]) < 2) return null;
+    const { fillFromFg, ...style } = ui().shapeStyle;
+    return { ...style, fill: style.fill === null ? null : fillFromFg ? ui().fg : style.fill, kind, a: p0, b: p1 };
+  };
+
   const drawOverlay = () => {
     const st = state.current;
     const c = overlay.current;
@@ -201,6 +213,26 @@ export function CanvasView({ doc }: { doc: DocSession }) {
         g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
       }
       g.setLineDash([]);
+    }
+    // vorm in wording
+    if (st.drag?.kind === 'shape' && st.mouse) {
+      const info = pendingShapeInfo(st.drag.docStart!, toDoc(st.mouse));
+      if (info) {
+        const o = docToScreen(v, w, h, 0, 0), ex = docToScreen(v, w, h, 1, 0), ey = docToScreen(v, w, h, 0, 1);
+        const path = shapePath(info, new DOMMatrix([ex[0] - o[0], ex[1] - o[1], ey[0] - o[0], ey[1] - o[1], o[0], o[1]]));
+        const fill = info.fill ?? (info.kind === 'line' ? info.stroke : null);
+        if (fill) {
+          g.globalAlpha = 0.5;
+          g.fillStyle = fill;
+          g.fill(path, 'evenodd');
+          g.globalAlpha = 1;
+        }
+        for (const [col, lw] of [['#000', 3], ['#fff', 1]] as const) {
+          g.strokeStyle = col;
+          g.lineWidth = lw;
+          g.stroke(path);
+        }
+      }
     }
     // verloop in wording: lijn van begin naar eind
     if (st.drag?.kind === 'gradient' && st.mouse) {
@@ -525,6 +557,12 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       } else if (dp[0] >= 0 && dp[1] >= 0 && dp[0] <= doc.state.width && dp[1] <= doc.state.height) newTextAt(doc, dp[0], dp[1], t === 'vtext');
       return;
     }
+    if (SHAPE_TOOLS[t]) {
+      st.modifiers = { shift: e.shiftKey, alt: e.altKey };
+      st.drag = { kind: 'shape', startX: p[0], startY: p[1], view: doc.view, docStart: toDoc(p) };
+      request();
+      return;
+    }
     // een venster (zoals Kleurbereik) wil een kleur uit de foto kiezen
     const pick = ui().pickHandler;
     if (pick) {
@@ -791,6 +829,9 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     } else if (d?.kind === 'pen') {
       pen.move(toDoc(p), 6 / doc.view.zoom, { shift: e.shiftKey });
       request();
+    } else if (d?.kind === 'shape') {
+      st.modifiers = { shift: e.shiftKey, alt: e.altKey };
+      request();
     } else if (d?.kind === 'gradient') {
       st.modifiers = { shift: e.shiftKey, alt: false };
       request();
@@ -861,6 +902,11 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       doc.endStroke();
     }
     else if (d.kind === 'pen') pen.up(6 / doc.view.zoom);
+    else if (d.kind === 'shape') {
+      const info = pendingShapeInfo(d.docStart!, toDoc(p));
+      request();
+      if (info) runTask(`${SHAPE_NAMES[info.kind]} tekenen`, () => addShapeLayer(doc, info), false);
+    }
     else if (d.kind === 'gradient') {
       const a = d.docStart!;
       const b = gradientEnd(a, toDoc(p), e.shiftKey);

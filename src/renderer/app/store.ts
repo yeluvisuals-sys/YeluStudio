@@ -9,7 +9,7 @@ import type { BrushSettings } from '../gpu/brush';
 import type { SelectMode } from '../../core/selection';
 import type { ModifyKind, WandSettings } from '../doc/selectionOps';
 import type { MagneticSettings } from '../doc/smartSelect';
-import type { TextInfo, TextStyle } from '../../core/document';
+import type { ShapeStyle, TextInfo, TextStyle } from '../../core/document';
 import type { MoveMode, PatchMode } from '../doc/retouchOps';
 import type { TransformInfo } from '../components/transformTool';
 import type { GradientType } from '../gpu/maskops';
@@ -98,6 +98,11 @@ export type ToolId =
   | 'redeye'
   | 'quicksel'
   | 'text'
+  | 'rectShape'
+  | 'ellipseShape'
+  | 'lineShape'
+  | 'polyShape'
+  | 'customShape'
   | 'vtext'
   | 'marquee' | 'ellipse' | 'lasso' | 'polylasso' | 'wand' | 'gradient' | 'bucket' | 'clone' | 'heal' | 'spot' | 'dodge' | 'burn' | 'brush' | 'eraser' | 'pen' | 'direct' | 'eyedropper' | 'hand' | 'zoom' | 'rotate';
 
@@ -154,6 +159,8 @@ interface UiState {
   redEye: { pupil: number; darken: number };
   /** opmaak voor nieuwe tekst */
   textStyle: TextStyle;
+  /** opmaak voor nieuwe vormen; vulling volgt de voorgrondkleur tot je zelf een kleur kiest */
+  shapeStyle: ShapeStyle & { fillFromFg: boolean };
   /** tekst die nu in het tekstvak op het canvas bewerkt wordt */
   textEdit: { docId: string; layerId: string | null; info: TextInfo } | null;
   clone: CloneSettings;
@@ -220,6 +227,7 @@ export const useUi = create<UiState>(() => ({
   redEye: { pupil: 50, darken: 50 },
   textStyle: { font: 'Arial', size: 120, bold: false, italic: false, color: '#ffffff', align: 'left', leading: 1.2, tracking: 0 },
   textEdit: null,
+  shapeStyle: { fill: '#ffffff', stroke: null, strokeWidth: 6, radius: 0, sides: 5, star: false, starDepth: 0.5, custom: 'heart', arrow: false, fillFromFg: true },
   clone: { aligned: true, allLayers: false },
   cloneSrc: null,
   tone: { range: 1, exposure: 0.3 },

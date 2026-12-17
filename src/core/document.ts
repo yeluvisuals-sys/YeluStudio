@@ -80,6 +80,35 @@ export interface TextInfo extends TextStyle {
   vertical: boolean;
 }
 
+export type ShapeKind = 'rect' | 'ellipse' | 'line' | 'polygon' | 'custom';
+
+/** Opmaak van een vorm (zonder de plaats). Kleuren in sRGB (#rrggbb). */
+export interface ShapeStyle {
+  fill: string | null;
+  stroke: string | null;
+  /** lijndikte van de omlijning, of de dikte van een lijn (px) */
+  strokeWidth: number;
+  /** afgeronde hoeken van een rechthoek (px) */
+  radius: number;
+  /** aantal hoeken of punten van een veelhoek/ster */
+  sides: number;
+  star: boolean;
+  /** hoe diep de ster ingesneden is, 0..1 */
+  starDepth: number;
+  /** naam van de eigen vorm */
+  custom: string;
+  /** pijlpunt aan het eind van een lijn */
+  arrow: boolean;
+}
+
+/** Vormlaag: de vorm blijft aan te passen; de pixels worden eruit getekend (als bron van een slim object). */
+export interface ShapeInfo extends ShapeStyle {
+  kind: ShapeKind;
+  /** begin- en eindpunt van het slepen (hoeken van het kader, of de uiteinden van een lijn) */
+  a: [number, number];
+  b: [number, number];
+}
+
 export interface PixelLayer extends LayerBase {
   kind: 'pixel';
   tiles: Record<string, TileRef>;
@@ -87,6 +116,8 @@ export interface PixelLayer extends LayerBase {
   smart?: SmartObject;
   /** tekstlaag (altijd ook een slim object: de getekende tekst is de bron) */
   text?: TextInfo;
+  /** vormlaag (altijd ook een slim object) */
+  shape?: ShapeInfo;
   /** RAW-laag: ontwikkeld uit het originele RAW-bestand van de sessie, altijd opnieuw te ontwikkelen */
   raw?: { settings: RawSettings };
 }

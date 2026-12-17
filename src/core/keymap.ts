@@ -103,6 +103,7 @@ export const ACTIONS: ActionDef[] = [
   { id: 'tool.eraser', nl: 'Gum (gewoon/achtergrond/tover)', en: 'Eraser Tools', group: 'Gereedschap', keys: ['E'] },
   { id: 'tool.eyedropper', nl: 'Pipet', en: 'Eyedropper Tool', group: 'Gereedschap', keys: ['I'] },
   { id: 'tool.text', nl: 'Tekst (horizontaal/verticaal)', en: 'Type Tools', group: 'Gereedschap', keys: ['T'] },
+  { id: 'tool.shape', nl: 'Vormen', en: 'Shape Tools', group: 'Gereedschap', keys: ['U'] },
   { id: 'tool.hand', nl: 'Hand', en: 'Hand Tool', group: 'Gereedschap', keys: ['H'] },
   { id: 'tool.zoom', nl: 'Zoomen', en: 'Zoom Tool', group: 'Gereedschap', keys: ['Z'] },
   { id: 'tool.rotate', nl: 'Weergave roteren', en: 'Rotate View Tool', group: 'Gereedschap', keys: ['R'] },

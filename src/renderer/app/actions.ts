@@ -291,6 +291,7 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   'tool.move': () => groupKey('move'),
   'tool.pathsel': () => groupKey('pathsel'),
   'tool.text': () => groupKey('text'),
+  'tool.shape': () => groupKey('shape'),
   'path.toSelection': requireDoc((d) => {
     const p = d.activePath;
     if (!p) return toast('Er is geen pad. Teken er een met de pen (P) of kies er een in het paneel Paden.', 'warning');

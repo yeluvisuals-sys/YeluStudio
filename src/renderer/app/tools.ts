@@ -130,6 +130,17 @@ export const TOOL_GROUPS: ToolGroup[] = [
       { id: 'vtext', nl: 'Verticale tekst', en: 'Vertical Type Tool', icon: 'vtext' },
     ],
   },
+  {
+    id: 'shape',
+    action: 'tool.shape',
+    tools: [
+      { id: 'rectShape', nl: 'Rechthoek', en: 'Rectangle Tool', icon: 'rectShape' },
+      { id: 'ellipseShape', nl: 'Ovaal', en: 'Ellipse Tool', icon: 'ellipseShape' },
+      { id: 'polyShape', nl: 'Veelhoek', en: 'Polygon Tool', icon: 'polyShape' },
+      { id: 'lineShape', nl: 'Lijn', en: 'Line Tool', icon: 'lineShape' },
+      { id: 'customShape', nl: 'Eigen vorm', en: 'Custom Shape Tool', icon: 'customShape' },
+    ],
+  },
   { id: 'hand', action: 'tool.hand', tools: [{ id: 'hand', nl: 'Hand', en: 'Hand Tool', icon: 'hand' }] },
   { id: 'zoom', action: 'tool.zoom', tools: [{ id: 'zoom', nl: 'Zoomen', en: 'Zoom Tool', icon: 'zoom' }] },
   { id: 'rotate', action: 'tool.rotate', tools: [{ id: 'rotate', nl: 'Weergave roteren', en: 'Rotate View Tool', icon: 'rotate' }] },
@@ -137,6 +148,8 @@ export const TOOL_GROUPS: ToolGroup[] = [
 
 export const TOOL_BY_ID = Object.fromEntries(TOOL_GROUPS.flatMap((g) => g.tools.map((t) => [t.id, t]))) as Record<ToolId, ToolDef>;
 export const GROUP_OF = Object.fromEntries(TOOL_GROUPS.flatMap((g) => g.tools.map((t) => [t.id, g]))) as Record<ToolId, ToolGroup>;
+
+export const SHAPE_TOOLS: Partial<Record<ToolId, import('../../core/document').ShapeKind>> = { rectShape: 'rect', ellipseShape: 'ellipse', lineShape: 'line', polyShape: 'polygon', customShape: 'custom' };
 
 export const SELECTION_TOOLS: ToolId[] = ['marquee', 'ellipse', 'circle', 'lasso', 'polylasso', 'maglasso', 'quicksel', 'wand'];
 

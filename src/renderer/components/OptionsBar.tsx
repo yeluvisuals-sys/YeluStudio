@@ -9,6 +9,9 @@ import { isPenToolId } from './penTool';
 import { activeTransform, cancelTransform, commitTransform } from './transformTool';
 import { cancelTextEdit, commitTextEdit, updateTextEdit } from './textTool';
 import { FONTS, updateTextLayer } from '../doc/textOps';
+import { CUSTOM_SHAPES, updateShapeLayer } from '../doc/shapeOps';
+import { SHAPE_TOOLS } from '../app/tools';
+import type { ShapeStyle } from '../../core/document';
 import { runTask } from '../app/store';
 import type { TextInfo, TextStyle } from '../../core/document';
 
@@ -277,6 +280,76 @@ function Field({ label, en, value, unit, digits = 1, onCommit }: { label: string
   );
 }
 
+function ShapeOptions() {
+  const tool = useUi((s) => s.tool);
+  const style = useUi((s) => s.shapeStyle);
+  const fg = useUi((s) => s.fg);
+  useUi((s) => s.rev);
+  const doc = activeDoc();
+  const al = doc?.activeLayer;
+  // de gekozen laag aanpassen als ze dezelfde soort vorm is als het gereedschap
+  const layer = al && al.kind === 'pixel' && al.shape && al.shape.kind === SHAPE_TOOLS[tool] ? al : null;
+  const kind = SHAPE_TOOLS[tool]!;
+  const cur: ShapeStyle = layer ? layer.shape! : { ...style, fill: style.fill === null ? null : style.fillFromFg ? fg : style.fill };
+  const set = (patch: Partial<ShapeStyle>) => {
+    const extra = 'fill' in patch && patch.fill ? { fillFromFg: false } : {};
+    setUi({ shapeStyle: { ...ui().shapeStyle, ...patch, ...extra } });
+    if (layer && doc) {
+      const id = layer.id, info = { ...layer.shape!, ...patch };
+      void runTask('Vorm aanpassen', () => updateShapeLayer(doc, id, info), false);
+    }
+  };
+  const isLine = kind === 'line';
+  return (
+    <div className="options-bar">
+      <span className="opt-title">{layer ? `${layer.name}` : TOOL_BY_ID[tool]?.nl}</span>
+      <label className="opt" title={isLine ? 'Kleur van de lijn (Line Color)' : 'Vulling (Fill)'}>
+        {!isLine && <input type="checkbox" checked={cur.fill !== null} onChange={(e) => set({ fill: e.currentTarget.checked ? (cur.fill ?? fg) : null })} />}
+        <span>{isLine ? 'Kleur' : 'Vulling'}</span>
+        <input type="color" value={cur.fill ?? fg} disabled={!isLine && cur.fill === null} onChange={(e) => set({ fill: e.currentTarget.value })} />
+      </label>
+      {!isLine && (
+        <label className="opt" title="Omlijning (Stroke)">
+          <input type="checkbox" checked={cur.stroke !== null} onChange={(e) => set({ stroke: e.currentTarget.checked ? (cur.stroke ?? '#000000') : null })} />
+          <span>Omlijning</span>
+          <input type="color" value={cur.stroke ?? '#000000'} disabled={cur.stroke === null} onChange={(e) => set({ stroke: e.currentTarget.value })} />
+        </label>
+      )}
+      <Field label={isLine ? 'Dikte' : 'Lijndikte'} en={isLine ? 'Weight' : 'Stroke Width'} value={cur.strokeWidth} unit="px" digits={1} onCommit={(v) => v >= 0 && v <= 2000 && set({ strokeWidth: v })} />
+      {kind === 'rect' && <Field label="Hoeken" en="Corner Radius" value={cur.radius} unit="px" digits={0} onCommit={(v) => v >= 0 && set({ radius: v })} />}
+      {kind === 'polygon' && (
+        <>
+          <Field label="Hoeken" en="Number of Sides" value={cur.sides} unit="" digits={0} onCommit={(v) => v >= 3 && v <= 100 && set({ sides: Math.round(v) })} />
+          <label className="opt" title="Ster (Star)">
+            <input type="checkbox" checked={cur.star} onChange={(e) => set({ star: e.currentTarget.checked })} />
+            <span>Ster</span>
+          </label>
+          {cur.star && <Field label="Inspringen" en="Indent Sides By" value={cur.starDepth * 100} unit="%" digits={0} onCommit={(v) => v >= 5 && v <= 95 && set({ starDepth: v / 100 })} />}
+        </>
+      )}
+      {kind === 'custom' && (
+        <label className="opt" title="Vorm (Shape)">
+          <span>Vorm</span>
+          <select value={cur.custom} onChange={(e) => set({ custom: e.currentTarget.value })}>
+            {CUSTOM_SHAPES.map((c) => (
+              <option key={c.id} value={c.id} title={c.en}>
+                {c.nl}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {isLine && (
+        <label className="opt" title="Pijlpunt aan het eind (Arrowhead)">
+          <input type="checkbox" checked={cur.arrow} onChange={(e) => set({ arrow: e.currentTarget.checked })} />
+          <span>Pijlpunt</span>
+        </label>
+      )}
+      <span className="opt-note">{layer ? 'Wijzigingen gelden voor de gekozen vormlaag. Verplaatsen, schalen en draaien: Ctrl+T.' : 'Sleep om te tekenen. Shift: gelijke zijden (lijn per 45°), Alt: vanuit het midden.'}</span>
+    </div>
+  );
+}
+
 function TextOptions() {
   const tool = useUi((s) => s.tool);
   const te = useUi((s) => s.textEdit);
@@ -532,6 +605,7 @@ export function OptionsBar() {
   }
   if (SELECTION_TOOLS.includes(tool)) return <SelectOptions />;
   if (tool === 'text' || tool === 'vtext') return <TextOptions />;
+  if (SHAPE_TOOLS[tool]) return <ShapeOptions />;
   if (tool === 'gradient') return <GradientOptions />;
   if (tool === 'bucket') return <BucketOptions />;
   if (tool === 'magiceraser') return <MagicEraserOptions />;

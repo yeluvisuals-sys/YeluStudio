@@ -578,7 +578,7 @@ export class DocSession {
     this.commit(updateLayer(this.state, id, { adjust }), `${ADJUST_INFO[adjust.type].nl} wijzigen`, mergeKey ?? undefined);
   }
 
-  private nextName(base: string) {
+  nextName(base: string) {
     const names = new Set(flatList(this.state.layers).map((l) => l.name));
     for (let i = 1; ; i++) if (!names.has(`${base} ${i}`)) return `${base} ${i}`;
   }

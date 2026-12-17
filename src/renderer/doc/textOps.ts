@@ -148,7 +148,7 @@ function textSource(d: DocSession, info: TextInfo): Pick<SmartObject, 'tiles' | 
 }
 
 /** Een vierhoek-transformatie meenemen naar een nieuwe begrenzing (zelfde draaiing/schaal/perspectief). */
-function carryTransform(t: SmartObject['transform'], from: SmartObject['bounds'], to: SmartObject['bounds']): SmartObject['transform'] {
+export function carryTransform(t: SmartObject['transform'], from: SmartObject['bounds'], to: SmartObject['bounds']): SmartObject['transform'] {
   if (!t || !('quad' in t)) return null;
   const m = squareToQuad(t.quad as Pt[]);
   if (!m) return null;

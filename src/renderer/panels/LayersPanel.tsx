@@ -213,7 +213,10 @@ function Row({ doc, layer, depth, parentId, index }: { doc: DocSession; layer: L
         {layer.kind === 'pixel' && layer.text && (
           <span className="badge smart" title="Tekstlaag (Type Layer): kies het tekstgereedschap (T) en klik op de tekst om te bewerken">T</span>
         )}
-        {layer.kind === 'pixel' && layer.smart && !(layer.text && !layer.smart.filters.length) && (
+        {layer.kind === 'pixel' && layer.shape && (
+          <span className="badge smart" title="Vormlaag (Shape Layer): kies een vormgereedschap (U) om kleur en lijn aan te passen">◆</span>
+        )}
+        {layer.kind === 'pixel' && layer.smart && !((layer.text || layer.shape) && !layer.smart.filters.length) && (
           <span className="badge smart" title={`Slim object (Smart Object)${layer.smart.filters.length ? ` met ${layer.smart.filters.length} slim${layer.smart.filters.length === 1 ? '' : 'me'} filter${layer.smart.filters.length === 1 ? '' : 's'}` : ''}`}>
             Slim{layer.smart.filters.length ? ` · ${layer.smart.filters.length} fx` : ''}
           </span>

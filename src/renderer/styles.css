@@ -160,6 +160,11 @@ kbd {
 .canvas-host.tool-gradient,
 .canvas-host.tool-bucket,
 .canvas-host.tool-pen,
+.canvas-host.tool-rectShape,
+.canvas-host.tool-ellipseShape,
+.canvas-host.tool-polyShape,
+.canvas-host.tool-lineShape,
+.canvas-host.tool-customShape,
 .canvas-host.tool-pick {
   cursor: crosshair;
 }
