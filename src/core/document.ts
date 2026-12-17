@@ -31,9 +31,37 @@ interface LayerBase {
   mask: Mask | null;
 }
 
+/** Slim filter: een filter (instellingen in het formaat van de beeldmotor) dat altijd aan te passen blijft. */
+export interface SmartFilter {
+  id: string;
+  /** naam in het lagenpaneel, bv. "Gaussiaans vervagen" */
+  name: string;
+  /** de filterinstellingen zoals de beeldmotor ze kent, bv. { filter: 'gaussianBlur', radius: 4 } */
+  params: Record<string, unknown>;
+  enabled: boolean;
+  /** welk filter uit het menu en de stand van de schuifjes, om het later aan te passen */
+  spec?: string;
+  values?: Record<string, number | boolean | string>;
+}
+
+/**
+ * Slim object: de oorspronkelijke pixels blijven bewaard. De tegels van de laag zijn het resultaat
+ * van (transformatie, dan slimme filters) op die bron, en worden daaruit opnieuw berekend.
+ */
+export interface SmartObject {
+  tiles: Record<string, TileRef>;
+  /** exacte begrenzing van de bron (documentpixels) */
+  bounds: { x: number; y: number; w: number; h: number };
+  /** vierhoek (projectief) of 4×4 Bézier-raster, in documentcoördinaten; null = onveranderd */
+  transform: { quad: [number, number][] } | { mesh: [number, number][] } | null;
+  filters: SmartFilter[];
+}
+
 export interface PixelLayer extends LayerBase {
   kind: 'pixel';
   tiles: Record<string, TileRef>;
+  /** slim object: de bron en wat erop toegepast wordt (ontbreekt bij een gewone laag) */
+  smart?: SmartObject;
   /** RAW-laag: ontwikkeld uit het originele RAW-bestand van de sessie, altijd opnieuw te ontwikkelen */
   raw?: { settings: RawSettings };
 }
@@ -253,10 +281,18 @@ export function moveLayer(s: DocState, id: string, parentId: string | null, inde
   return { ...s, layers: insertLayer(without, parentId, idx, f.layer) };
 }
 
+export const SMART_MSG = 'Dit is een slim object: de oorspronkelijke pixels blijven bewaard. Gebruik Ctrl+T of een filter, of kies Laag > Laag rasteren om er rechtstreeks op te werken.';
+
+/** Gooit een duidelijke fout als je rechtstreeks op de pixels van een slim object wilt werken. */
+export function assertNotSmart(l: Layer | null | undefined, editMask = false) {
+  if (l && l.kind === 'pixel' && l.smart && !editMask) throw new Error(SMART_MSG);
+}
+
 // ---------- tegelverwijzingen ----------
 
 export function tileIdsOfLayer(l: Layer, out: Set<string>) {
   if (l.kind === 'pixel') for (const t of Object.values(l.tiles)) if (typeof t === 'string') out.add(t);
+  if (l.kind === 'pixel' && l.smart) for (const t of Object.values(l.smart.tiles)) if (typeof t === 'string') out.add(t);
   if (l.mask) for (const t of Object.values(l.mask.tiles)) if (typeof t === 'string') out.add(t);
   if (l.kind === 'group') for (const c of l.children) tileIdsOfLayer(c, out);
 }

@@ -112,7 +112,11 @@ export class TransformController {
     return this.mesh ? { mesh: this.mesh } : { quad: this.quad };
   }
 
+  /** de kaart waarmee begonnen werd (bij een slim object de vorige transformatie) */
+  startMap: string | null = null;
+
   identity(): boolean {
+    if (this.startMap !== null) return JSON.stringify(this.map()) === this.startMap;
     const b = this.src.bounds;
     if (this.mesh) {
       return this.mesh.every((p, k) => Math.abs(p[0] - (b.x + ((k % 4) / 3) * b.w)) < 1e-6 && Math.abs(p[1] - (b.y + (Math.floor(k / 4) / 3) * b.h)) < 1e-6);
@@ -494,6 +498,7 @@ function tri(g: CanvasRenderingContext2D, img: ImageBitmap, s0: Pt, s1: Pt, s2: 
 // ---------- één actieve transformatie tegelijk ----------
 
 let active: TransformController | null = null;
+let applying: Promise<void> = Promise.resolve();
 const listeners = new Set<() => void>();
 
 export const activeTransform = () => active;
@@ -509,6 +514,8 @@ export async function startTransform(d: DocSession, warp = false, label = warp ?
     if (warp && !active.warp) active.toggleWarp();
     return active;
   }
+  // een vorige transformatie wordt nog toegepast: eerst die afwachten
+  await applying;
   const res = await runTask('Transformeren voorbereiden', async (pr, signal) => {
     const src = await beginTransform(d, signal);
     pr(0.6);
@@ -517,7 +524,16 @@ export async function startTransform(d: DocSession, warp = false, label = warp ?
   });
   if (!res) return null;
   const c = new TransformController(d, res.src, res.bitmap, res.scale, label);
-  if (warp) c.toggleWarp();
+  const prev = res.src.smart?.transform;
+  if (prev) {
+    if ('quad' in prev) c.quad = prev.quad.map((p) => [p[0], p[1]] as Pt);
+    else {
+      c.mesh = prev.mesh.map((p) => [p[0], p[1]] as Pt);
+      c.quad = [0, 3, 15, 12].map((k) => [prev.mesh[k][0], prev.mesh[k][1]] as Pt);
+    }
+  }
+  if (res.src.smart) c.startMap = JSON.stringify(c.map());
+  if (warp && !c.warp) c.toggleWarp();
   active = c;
   d.previewLayers = res.src.previewLayers;
   setUi({ xform: c.info() });
@@ -545,6 +561,8 @@ export async function commitTransform() {
   setUi({ xform: null });
   notify();
   const label = c.warp ? 'Verdraaien' : c.label;
+  let done = () => {};
+  applying = new Promise<void>((r) => (done = r));
   try {
     await runTask(label, (pr, signal) => applyTransform(c.doc, c.src, c.map(), c.interp, label, pr, signal));
   } catch (e) {
@@ -553,6 +571,7 @@ export async function commitTransform() {
     c.doc.previewLayers = null;
     c.bitmap.close();
     c.doc.emit();
+    done();
   }
 }
 

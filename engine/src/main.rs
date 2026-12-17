@@ -17,6 +17,7 @@ mod smart;
 mod retouch;
 mod xform;
 mod liquify;
+mod filter;
 
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
@@ -244,6 +245,30 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             let sx = cmd["sx"].as_i64().unwrap_or(0) as i32;
             let sy = cmd["sy"].as_i64().unwrap_or(0) as i32;
             let o = xform::transform(cmd, &px, sx, sy, w, h)?;
+            let mut out = Vec::with_capacity(16 + o.px.len() * 8);
+            for v in o.rect {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+            out.extend_from_slice(&pixels_to_f16(&o.px));
+            Ok((json!({"ok": true}), out))
+        }
+        "filter" => {
+            let (w, h) = dims(cmd)?;
+            let n = w * h;
+            let has_sel = cmd["sel"].as_bool().unwrap_or(false);
+            let (mask, rest) = if has_sel {
+                if payload.len() != n * 10 {
+                    return Err(anyhow!("ongeldige gegevens voor het filter"));
+                }
+                (Some(f16_to_mono(&payload[..n * 2])), &payload[n * 2..])
+            } else {
+                (None, &payload[..])
+            };
+            let px = f16_to_pixels(rest)?;
+            if px.len() != n {
+                return Err(anyhow!("ongeldige pixelgegevens"));
+            }
+            let o = filter::run(cmd, &px, mask.as_deref(), w, h)?;
             let mut out = Vec::with_capacity(16 + o.px.len() * 8);
             for v in o.rect {
                 out.extend_from_slice(&v.to_le_bytes());

@@ -12,6 +12,9 @@ import { fillPath, pathToSelection, strokePath } from '../doc/paths';
 import { deselect, invertSelection, reselect, selectAll, selectionToLayer, type ModifyKind } from '../doc/selectionOps';
 import { contentAwareFill } from '../doc/retouchOps';
 import { isPenToolId } from '../components/penTool';
+import { activePixelLayer, applyFilter, convertToSmart, rasterize } from '../doc/filterOps';
+import { SMART_MSG } from '../../core/document';
+import { FILTER_BY_ID } from './filters';
 import { quickTransform, startTransform } from '../components/transformTool';
 
 const api = () => window.yelu;
@@ -342,10 +345,23 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     d.addAdjustment(lut, lut.type === 'lut' ? lut.name : undefined);
     panels.show('properties');
   }),
+  'filter.last': requireDoc((d) => {
+    const f = lastFilter;
+    if (!f) return toast('Je hebt nog geen filter gebruikt.', 'info');
+    activePixelLayer(d);
+    return runTask(f.nl, (pr, signal) => applyFilter(d, FILTER_BY_ID[f.id].build(f.values), f.nl, pr, signal, { spec: f.id, values: f.values }));
+  }),
+  'layer.toSmart': requireDoc((d) => runTask('Omzetten naar slim object', (_p, signal) => convertToSmart(d, signal))),
+  'layer.rasterize': requireDoc((d) => {
+    const l = d.activeLayer;
+    if (!l || l.kind !== 'pixel' || !l.smart) return toast('De actieve laag is geen slim object.', 'info');
+    rasterize(d);
+  }),
   'filter.liquify': requireDoc((d) => {
     const l = d.activeLayer;
     if (!l || l.kind !== 'pixel' || !Object.keys(l.tiles).length) return toast('Uitvloeien werkt op een pixellaag met inhoud. Kies eerst zo\'n laag.', 'warning');
     if (d.state.editMask) return toast('Uitvloeien werkt op de pixels, niet op een masker. Klik op de laagminiatuur.', 'warning');
+    if (l.smart) return toast(SMART_MSG, 'warning');
     setUi({ dialog: 'liquify' });
   }),
   'layer.freqSep': requireDoc((d) => {
@@ -385,7 +401,31 @@ function resizeBrush(dir: 1 | -1) {
   setUi({ [key]: { ...b, size: Math.max(1, Math.min(2500, b.size + dir * step)) } } as any);
 }
 
+/** het laatst gebruikte filter, voor Filter > Laatste filter herhalen */
+let lastFilter: { id: string; nl: string; values: Record<string, number | boolean | string> } | null = null;
+export function rememberFilter(id: string, values: Record<string, number | boolean | string>) {
+  lastFilter = { id, nl: FILTER_BY_ID[id].nl, values };
+}
+
+function openFilter(id: string) {
+  const d = activeDoc();
+  if (!d) return;
+  if (!FILTER_BY_ID[id]) return;
+  try {
+    activePixelLayer(d);
+  } catch (e: any) {
+    return toast(String(e?.message ?? e), 'warning');
+  }
+  if (!FILTER_BY_ID[id].params.length) {
+    rememberFilter(id, {});
+    void runTask(FILTER_BY_ID[id].nl, (pr, signal) => applyFilter(d, FILTER_BY_ID[id].build({}), FILTER_BY_ID[id].nl, pr, signal, { spec: id, values: {} }));
+    return;
+  }
+  setUi({ dialog: 'filter', filterDialog: { id } });
+}
+
 export function run(id: string) {
+  if (id.startsWith('filter.open:')) return openFilter(id.slice('filter.open:'.length));
   const fn = ACTIONS_IMPL[id];
   if (!fn) return;
   try {

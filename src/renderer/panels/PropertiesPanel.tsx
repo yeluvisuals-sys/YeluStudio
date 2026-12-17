@@ -3,6 +3,7 @@ import { useActiveDoc, setUi } from '../app/store';
 import { run, spaceName } from '../app/actions';
 import { BLEND_BY_ID } from '../../core/blend';
 import { AdjustProps } from './AdjustProps';
+import { SmartProps } from './SmartProps';
 
 export function PropertiesPanel() {
   const doc = useActiveDoc();
@@ -64,6 +65,7 @@ export function PropertiesPanel() {
           </dl>
         </section>
       )}
+      {l?.kind === 'pixel' && l.smart && <SmartProps doc={doc} layer={l} />}
       {l && (
         <section>
           <h3 title="Layer Mask">Laagmasker</h3>

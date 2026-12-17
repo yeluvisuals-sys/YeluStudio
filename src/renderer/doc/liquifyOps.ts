@@ -2,7 +2,7 @@
 // hier sturen we de penseelstreken door en tekenen we de gewijzigde stukjes van het voorbeeld.
 // Toepassen herberekent de volle pixels van de laag (binnen de selectie, als er een is).
 import type { DocSession } from './session';
-import { updateLayer, type PixelLayer, type TileRef } from '../../core/document';
+import { assertNotSmart, updateLayer, type PixelLayer, type TileRef } from '../../core/document';
 import { fromHalf, toHalf } from '../../core/half';
 import { convertColor } from '../../core/color';
 import { gatherColor, gatherMask, regionAround, scatterColor, type Region } from './region';
@@ -40,6 +40,7 @@ function layerOf(d: DocSession): PixelLayer {
   if (!l || l.kind !== 'pixel') throw new Error('Uitvloeien werkt op een pixellaag. Kies eerst zo\'n laag.');
   if (d.state.editMask) throw new Error('Uitvloeien werkt op de pixels van een laag, niet op een masker. Klik op de laagminiatuur.');
   if (!l.visible) throw new Error('De actieve laag is verborgen.');
+  assertNotSmart(l);
   return l;
 }
 

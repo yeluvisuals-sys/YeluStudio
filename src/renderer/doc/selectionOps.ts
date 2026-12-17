@@ -5,8 +5,7 @@ import { MaskOps, type GradientSpec, type MaskMode } from '../gpu/maskops';
 import { rasterize, type Pt, type SelectMode } from '../../core/selection';
 import {
   TILE, allTileKeys, find, insertLayer, newId, parseKey, updateLayer,
-  type DocState, type Layer, type MaskTileRef, type PixelLayer, type Selection, type TileRef,
-} from '../../core/document';
+  type DocState, type Layer, type MaskTileRef, type PixelLayer, type Selection, type TileRef, assertNotSmart } from '../../core/document';
 import { engine, gatherColor, gatherMask, regionAround, regionKeys, scatterMask, wholeDoc, type Region } from './region';
 import { fromHalf } from '../../core/half';
 
@@ -124,6 +123,7 @@ export async function invertSelection(d: DocSession) {
 
 /** Vult de actieve laag (of het masker) met een kleur, alleen binnen de selectie (of de gegeven vorm). */
 export async function fillSelection(d: DocSession, color: [number, number, number], label: string, area?: Selection, opacity = 1) {
+  assertNotSmart(d.activeLayer, d.history.current.editMask && !!d.activeLayer?.mask);
   const st = d.history.current;
   const sel = area ?? st.selection!;
   const l = d.activeLayer!;
@@ -163,6 +163,7 @@ async function paintMask(d: DocSession, mask: Record<string, MaskTileRef>, fill:
 
 /** Wist de pixels binnen de selectie (masker: maakt het binnen de selectie wit). */
 export async function clearSelection(d: DocSession, area?: Selection, label = 'Selectie wissen') {
+  assertNotSmart(d.activeLayer, d.history.current.editMask && !!d.activeLayer?.mask);
   const st = d.state;
   const sel = area ?? st.selection!;
   const l = d.activeLayer!;
@@ -378,6 +379,7 @@ export async function magicWand(d: DocSession, x: number, y: number, s: WandSett
 
 /** Emmer: vult aaneengesloten pixels met een gelijkaardige kleur (binnen een eventuele selectie). */
 export async function bucketFill(d: DocSession, x: number, y: number, s: WandSettings, color: [number, number, number], opacity: number, onProgress?: (f: number) => void, signal?: AbortSignal) {
+  assertNotSmart(d.activeLayer, d.history.current.editMask && !!d.activeLayer?.mask);
   let area = await wandArea(d, x, y, s, onProgress, signal);
   if (!area) return;
   const sel = d.history.current.selection;
@@ -388,6 +390,7 @@ export async function bucketFill(d: DocSession, x: number, y: number, s: WandSet
 
 /** Tovergum: wist aaneengesloten pixels met een gelijkaardige kleur (binnen een eventuele selectie). */
 export async function magicErase(d: DocSession, x: number, y: number, s: WandSettings, onProgress?: (f: number) => void, signal?: AbortSignal) {
+  assertNotSmart(d.activeLayer, d.history.current.editMask && !!d.activeLayer?.mask);
   if (d.activeLayer?.kind !== 'pixel') return;
   let area = await wandArea(d, x, y, s, onProgress, signal);
   if (!area) return;
@@ -401,6 +404,7 @@ export async function magicErase(d: DocSession, x: number, y: number, s: WandSet
 
 /** Tekent een verloop op de actieve laag of het masker, binnen de selectie als die er is. */
 export async function applyGradient(d: DocSession, g: GradientSpec) {
+  assertNotSmart(d.activeLayer, d.history.current.editMask && !!d.activeLayer?.mask);
   const st = d.history.current;
   const l = d.activeLayer!;
   const sel = st.selection;

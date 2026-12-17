@@ -1,7 +1,8 @@
 // Vrije transformatie en verdraaien: de pixels die meegaan ophalen, een voorbeeldbeeld maken
 // en het resultaat (berekend in de beeldmotor) terugzetten op de laag.
 import type { DocSession } from './session';
-import { TILE, find, mapLayer, updateLayer, type Layer, type MaskTileRef, type PixelLayer, type Selection, type TileRef } from '../../core/document';
+import { TILE, find, mapLayer, updateLayer, type Layer, type MaskTileRef, type PixelLayer, type Selection, type SmartObject, type TileRef } from '../../core/document';
+import { renderSmart } from './filterOps';
 import { fromHalf, toHalf } from '../../core/half';
 import { convertColor } from '../../core/color';
 import { MaskOps } from '../gpu/maskops';
@@ -23,6 +24,8 @@ export interface FloatSource {
   selection: Selection | null;
   /** de getoonde lagen tijdens het transformeren */
   previewLayers: Layer[];
+  /** slim object: de bron wordt getransformeerd, zonder kwaliteitsverlies bij opnieuw transformeren */
+  smart?: SmartObject;
 }
 
 const isSolid = (r: MaskTileRef | undefined): r is { solid: number } => typeof r === 'object';
@@ -42,6 +45,15 @@ export async function beginTransform(d: DocSession, signal?: AbortSignal): Promi
   if (!l || l.kind !== 'pixel') throw new Error('Kies een pixellaag om te transformeren.');
   if (st.editMask) throw new Error('Transformeren werkt op de pixels van een laag. Klik op de laagminiatuur.');
   if (!l.visible) throw new Error('De actieve laag is verborgen.');
+  if (l.smart) {
+    // slim object: altijd het hele object, vanaf de bewaarde bron
+    const s = l.smart;
+    const R = regionAround(st, Object.keys(s.tiles), 0);
+    if (!R) throw new Error('Dit slimme object is leeg.');
+    const px = await gatherColor(d, s.tiles, R, signal);
+    const previewLayers = mapLayer(st.layers, l.id, (x) => ({ ...x, visible: false }) as Layer);
+    return { layerId: l.id, R, px, bounds: s.bounds, rest: {}, whole: true, selection: null, previewLayers, smart: s };
+  }
   const sel = st.selection ?? null;
   let float: Record<string, TileRef> = l.tiles;
   let rest: Record<string, TileRef> = {};
@@ -142,6 +154,12 @@ async function runEngine(d: DocSession, src: Uint16Array, R: Region, bounds: Rec
 
 /** Zet het resultaat op de laag (en verplaatst de selectie mee). */
 export async function applyTransform(d: DocSession, src: FloatSource, map: TransformMap, interp: string, label: string, onProgress?: (f: number) => void, signal?: AbortSignal) {
+  if (src.smart) {
+    const smart: SmartObject = { ...src.smart, transform: map as SmartObject['transform'] };
+    const tiles = await renderSmart(d, smart, onProgress, signal);
+    d.commit(updateLayer(d.history.current, src.layerId, { smart, tiles } as Partial<PixelLayer>), label);
+    return;
+  }
   onProgress?.(0.1);
   const out = await runEngine(d, src.px, src.R, src.bounds, map, interp);
   if (signal?.aborted) throw new DOMException('Geannuleerd', 'AbortError');

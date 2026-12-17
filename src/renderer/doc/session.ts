@@ -12,8 +12,7 @@ import { ADJUST_INFO, type Adjustment } from '../../core/adjust';
 import {
   type DocState, type Selection, type Layer, type PixelLayer, type GroupLayer, type Rgba, type TileRef,
   newDocument, newPixelLayer, newGroup, newAdjustLayer, newId, find, updateLayer, removeLayer, insertLayer, moveLayer,
-  tileIds, tileKey, tilesX, tilesY, solidTiles, flatList, mapLayer,
-} from '../../core/document';
+  tileIds, tileKey, tilesX, tilesY, solidTiles, flatList, mapLayer, SMART_MSG } from '../../core/document';
 import { convertColor } from '../../core/color';
 import { fitView, type View } from '../../core/viewport';
 import { clearSelection, fillSelection, maskFromSelection, selectionToLayer } from './selectionOps';
@@ -434,6 +433,10 @@ export class DocSession {
       this.strokeLabel = 'Masker schilderen';
     } else {
       const pl = l as PixelLayer;
+      if (pl.smart) {
+        this.onError?.(SMART_MSG);
+        return;
+      }
       if (extra.smudge) {
         this.stroke = new SmudgeStroke(this.gpu, this.tiles, pl.tiles, st.selection?.tiles ?? null, settings, extra.smudge.strength, st.width, st.height);
         this.strokeLabel = extra.label ?? 'Natte vinger';
@@ -762,15 +765,18 @@ export class DocSession {
       layers.map((l) => {
         if (l.kind === 'group') return { ...l, children: conv(l.children) };
         if (l.kind === 'adjust') return l;
-        const tiles: Record<string, TileRef> = {};
-        for (const [k, t] of Object.entries(l.tiles)) {
-          if (typeof t === 'string') tiles[k] = map.get(t)!;
-          else {
-            const c = convertColor([t.solid[0], t.solid[1], t.solid[2]], from, space);
-            tiles[k] = { solid: [c[0], c[1], c[2], t.solid[3]] };
+        const remap = (rec: Record<string, TileRef>) => {
+          const tiles: Record<string, TileRef> = {};
+          for (const [k, t] of Object.entries(rec)) {
+            if (typeof t === 'string') tiles[k] = map.get(t)!;
+            else {
+              const c = convertColor([t.solid[0], t.solid[1], t.solid[2]], from, space);
+              tiles[k] = { solid: [c[0], c[1], c[2], t.solid[3]] };
+            }
           }
-        }
-        return { ...l, tiles };
+          return tiles;
+        };
+        return { ...l, tiles: remap(l.tiles), ...(l.smart ? { smart: { ...l.smart, tiles: remap(l.smart.tiles) } } : {}) };
       });
     this.commit({ ...st, space, layers: conv(st.layers) }, 'Profiel omzetten');
   }

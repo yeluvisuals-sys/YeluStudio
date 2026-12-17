@@ -1525,3 +1525,10 @@ button.link { all: unset; cursor: pointer; color: var(--accent, #4a90e2); font-s
 .liquify-cursor { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .liquify-dialog .raw-controls h3 { margin: 10px 0 2px; font-size: 12px; }
 .liquify-dialog .row-buttons { display: flex; gap: 6px; flex-wrap: wrap; }
+.badge.smart { background: #2d4b6e; color: #cfe3ff; }
+.smart-filters { list-style: none; margin: 4px 0 8px; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.smart-filters li { display: flex; align-items: center; gap: 6px; }
+.smart-filters li.off .link { opacity: 0.5; text-decoration: line-through; }
+.smart-filters .link { flex: 1; text-align: left; background: none; border: none; color: var(--text); padding: 2px 0; cursor: pointer; }
+.smart-filters .link:hover { text-decoration: underline; }
+.props-panel h4 { margin: 8px 0 2px; font-size: 11px; color: var(--text-dim); font-weight: 600; }

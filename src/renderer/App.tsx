@@ -1,4 +1,5 @@
 // Hoofdvenster: menubalk, optiebalk, gereedschap links, canvas in het midden, panelen rechts.
+import { FILTERS } from './app/filters';
 import { useEffect, useRef, useState } from 'react';
 import { DockviewReact, themeDark, type DockviewReadyEvent, type IDockviewPanelProps, type DockviewApi } from 'dockview-react';
 import { useUi, setUi, ui, toast, activeDoc, panels } from './app/store';
@@ -247,6 +248,7 @@ export function App() {
 // handig bij testen vanuit de ontwikkelconsole
 (window as any).__yelu = {
   ui, setUi, activeDoc, run, openFiles, saveDoc, exportDoc, closeDoc, compile,
+  filterIds: () => FILTERS.map((f) => f.id),
   lutFromCube: (name: string, text: string) => lutFromCube(name, text, toHalf),
   /** documentcoördinaat van een punt in het canvas (fracties van de breedte/hoogte) */
   toDoc(fx: number, fy: number) {

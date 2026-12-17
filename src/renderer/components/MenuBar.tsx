@@ -4,8 +4,9 @@ import { useUi, activeDoc } from '../app/store';
 import { run, openFiles } from '../app/actions';
 import { ACTION_BY_ID, prettyChord } from '../../core/keymap';
 import { Icon, Logo } from './icons';
+import { FILTERS, FILTER_GROUPS } from '../app/filters';
 
-type Item = { id: string; nl?: string; en?: string; check?: () => boolean } | 'sep' | { recent: true };
+type Item = { id: string; nl?: string; en?: string; check?: () => boolean } | 'sep' | { recent: true } | { sub: string; en: string; items: Item[] };
 
 const EXTRA: Record<string, { nl: string; en: string }> = {
   'layer.addMaskHide': { nl: 'Laagmasker toevoegen (alles verbergen)', en: 'Add Layer Mask: Hide All' },
@@ -42,13 +43,18 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
       { id: 'layer.addMask' }, { id: 'layer.addMaskHide' }, { id: 'layer.toggleMask' }, { id: 'layer.invertMask' }, { id: 'layer.toggleMaskTarget' }, { id: 'layer.deleteMask' }, 'sep',
       { id: 'adjust.curves' }, { id: 'adjust.levels' }, { id: 'adjust.exposure' }, { id: 'adjust.hsl' }, { id: 'adjust.colorBalance' }, { id: 'adjust.blackWhite' }, { id: 'adjust.lut' }, 'sep',
       { id: 'layer.rawEdit' }, { id: 'layer.freqSep' }, 'sep',
+      { id: 'layer.toSmart' }, { id: 'layer.rasterize' }, 'sep',
       { id: 'layer.raise' }, { id: 'layer.lower' }, { id: 'layer.selectUp' }, { id: 'layer.selectDown' },
     ],
   },
   {
     nl: 'Filter',
     en: 'Filter',
-    items: [{ id: 'filter.liquify' }],
+    items: [
+      { id: 'filter.last' }, 'sep',
+      { id: 'filter.liquify' }, 'sep',
+      ...FILTER_GROUPS.map((g) => ({ sub: g, en: g, items: FILTERS.filter((f) => f.group === g).map((f) => ({ id: `filter.open:${f.id}`, nl: `${f.nl}${f.params.length ? '…' : ''}`, en: f.en })) })),
+    ],
   },
   {
     nl: 'Selecteren',
@@ -116,8 +122,20 @@ export function MenuBar() {
           </button>
           {open === i && (
             <div className="menu-pop" role="menu">
-              {m.items.map((it, j) => {
+              {m.items.map(function item(it: Item, j: number): React.ReactElement {
                 if (it === 'sep') return <div key={j} className="menu-sep" />;
+                if ('sub' in it) {
+                  return (
+                    <div key={j} className="menu-sub">
+                      <div className="menu-item has-sub" title={it.en}>
+                        <span className="mi-check" />
+                        <span className="mi-label">{it.sub}</span>
+                        <Icon.chevronRight size={12} />
+                      </div>
+                      <div className="menu-pop sub">{it.items.map(item)}</div>
+                    </div>
+                  );
+                }
                 if ('recent' in it) {
                   return (
                     <div key={j} className="menu-sub">
@@ -141,9 +159,9 @@ export function MenuBar() {
                 const def = ACTION_BY_ID[it.id] ?? EXTRA[it.id];
                 const k = keymap[it.id]?.[0];
                 return (
-                  <button key={j} className="menu-item" role="menuitem" title={def?.en} onClick={() => choose(it.id)}>
+                  <button key={j} className="menu-item" role="menuitem" title={it.en ?? def?.en} onClick={() => choose(it.id)}>
                     <span className="mi-check">{it.check?.() ? '✓' : ''}</span>
-                    <span className="mi-label">{def?.nl ?? it.id}</span>
+                    <span className="mi-label">{it.nl ?? def?.nl ?? it.id}</span>
                     <span className="mi-key">{k ? prettyChord(k) : ''}</span>
                   </button>
                 );

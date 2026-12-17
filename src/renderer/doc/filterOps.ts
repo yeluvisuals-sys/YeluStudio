@@ -1,0 +1,164 @@
+// Filters en slimme objecten. Een filter op een gewone laag verandert de pixels (binnen de
+// selectie, als die er is). Op een slim object wordt het een slim filter: de bron blijft bewaard en
+// het resultaat wordt opnieuw berekend als je het filter aanpast, uitzet of weghaalt.
+import type { DocSession } from './session';
+import { TILE, find, newId, updateLayer, type PixelLayer, type SmartFilter, type SmartObject, type TileRef } from '../../core/document';
+import { gatherColor, gatherMask, regionAround, scatterColor, type Region } from './region';
+import { cover, selectionBounds } from './retouchOps';
+
+export type FilterParams = Record<string, unknown> & { filter: string };
+
+const abort = (s?: AbortSignal) => {
+  if (s?.aborted) throw new DOMException('Geannuleerd', 'AbortError');
+};
+const bufOf = (a: Uint16Array) => (a.byteOffset === 0 && a.byteLength === a.buffer.byteLength ? (a.buffer as ArrayBuffer) : (a.slice().buffer as ArrayBuffer));
+
+interface Pixels {
+  rect: Region;
+  px: Uint16Array;
+}
+
+/** Eén filter in de beeldmotor op pixels over `R` (optioneel met selectiemasker over hetzelfde gebied). */
+async function runFilter(d: DocSession, src: Pixels, params: FilterParams, mask: Uint16Array | null, signal?: AbortSignal): Promise<Pixels | null> {
+  const st = d.history.current;
+  const R = src.rect;
+  let payload = src.px;
+  if (mask) {
+    payload = new Uint16Array(mask.length + src.px.length);
+    payload.set(mask, 0);
+    payload.set(src.px, mask.length);
+  }
+  const res = await d.api.engineOp('filter', { w: R.w, h: R.h, x: R.x, y: R.y, docW: st.width, docH: st.height, tile: TILE, params, sel: !!mask }, bufOf(payload));
+  abort(signal);
+  const [x, y, w, h] = new Int32Array(res, 0, 4);
+  if (!w || !h) return null;
+  return { rect: { x, y, w, h }, px: new Uint16Array(res, 16, w * h * 4) };
+}
+
+async function runTransform(d: DocSession, src: Pixels, t: NonNullable<SmartObject['transform']>, bounds: SmartObject['bounds'], signal?: AbortSignal): Promise<Pixels | null> {
+  const st = d.history.current;
+  const R = src.rect;
+  const res = await d.api.engineOp('transform', { w: R.w, h: R.h, sx: R.x, sy: R.y, bounds: [bounds.x, bounds.y, bounds.x + bounds.w, bounds.y + bounds.h], ...t, docW: st.width, docH: st.height, tile: TILE, interp: 'bicubic' }, bufOf(src.px));
+  abort(signal);
+  const [x, y, w, h] = new Int32Array(res, 0, 4);
+  if (!w || !h) return null;
+  return { rect: { x, y, w, h }, px: new Uint16Array(res, 16, w * h * 4) };
+}
+
+function clean(rec: Record<string, TileRef | undefined>): Record<string, TileRef> {
+  const out: Record<string, TileRef> = {};
+  for (const [k, v] of Object.entries(rec)) if (v !== undefined) out[k] = v;
+  return out;
+}
+
+/** Berekent de tegels van een slim object uit zijn bron: transformatie, dan de slimme filters. */
+export async function renderSmart(d: DocSession, s: SmartObject, onProgress?: (f: number) => void, signal?: AbortSignal): Promise<Record<string, TileRef>> {
+  const R = regionAround(d.history.current, Object.keys(s.tiles), 0);
+  if (!R) return {};
+  let cur: Pixels | null = { rect: R, px: await gatherColor(d, s.tiles, R, signal) };
+  abort(signal);
+  const steps = (s.transform ? 1 : 0) + s.filters.filter((f) => f.enabled).length;
+  let done = 0;
+  if (s.transform) {
+    cur = await runTransform(d, cur, s.transform, s.bounds, signal);
+    onProgress?.(++done / (steps + 1));
+  }
+  for (const f of s.filters) {
+    if (!f.enabled || !cur) continue;
+    cur = await runFilter(d, cur, f.params as FilterParams, null, signal);
+    onProgress?.(++done / (steps + 1));
+  }
+  return cur ? clean(scatterColor(d, cur.px, cur.rect)) : {};
+}
+
+export function activePixelLayer(d: DocSession): PixelLayer {
+  const l = d.activeLayer;
+  if (!l || l.kind !== 'pixel') throw new Error('Kies eerst een pixellaag.');
+  if (d.state.editMask) throw new Error('Dit werkt op de pixels van een laag, niet op een masker. Klik op de laagminiatuur.');
+  if (!Object.keys(l.tiles).length && !l.smart) throw new Error('Deze laag is leeg.');
+  return l;
+}
+
+/** De laag met het filter toegepast (zonder geschiedenisstap): tegels, en bij een slim object de nieuwe bron. */
+export async function filteredLayer(d: DocSession, l: PixelLayer, params: FilterParams, name: string, onProgress?: (f: number) => void, signal?: AbortSignal, meta?: Pick<SmartFilter, 'spec' | 'values'>): Promise<Partial<PixelLayer>> {
+  if (l.smart) {
+    const smart: SmartObject = { ...l.smart, filters: [...l.smart.filters, { id: newId('f'), name, params, enabled: true, ...meta }] };
+    return { smart, tiles: await renderSmart(d, smart, onProgress, signal) };
+  }
+  const st = d.history.current;
+  const sel = st.selection ?? null;
+  let R = regionAround(st, Object.keys(l.tiles), 0);
+  if (!R) throw new Error('Deze laag is leeg.');
+  let mask: Uint16Array | null = null;
+  if (sel) {
+    const b = await selectionBounds(d, sel, signal);
+    if (!b) throw new Error('De selectie is leeg.');
+    const x = Math.min(R.x, b.x), y = Math.min(R.y, b.y);
+    R = cover(st, { x, y, w: Math.max(R.x + R.w, b.x + b.w) - x, h: Math.max(R.y + R.h, b.y + b.h) - y })!;
+    mask = await gatherMask(d, sel.tiles, 0, R, signal);
+  }
+  const px = await gatherColor(d, l.tiles, R, signal);
+  abort(signal);
+  onProgress?.(0.2);
+  const out = await runFilter(d, { rect: R, px }, params, mask, signal);
+  onProgress?.(0.9);
+  const tiles: Record<string, TileRef> = { ...l.tiles };
+  if (out) {
+    for (const [k, v] of Object.entries(scatterColor(d, out.px, out.rect))) {
+      if (v === undefined) delete tiles[k];
+      else tiles[k] = v;
+    }
+  }
+  return { tiles };
+}
+
+/** Filter toepassen op de actieve laag (op een slim object: als slim filter). */
+export async function applyFilter(d: DocSession, params: FilterParams, name: string, onProgress?: (f: number) => void, signal?: AbortSignal, meta?: Pick<SmartFilter, 'spec' | 'values'>) {
+  const l = activePixelLayer(d);
+  const patch = await filteredLayer(d, l, params, name, onProgress, signal, meta);
+  d.commit(updateLayer(d.history.current, l.id, patch), name);
+}
+
+// ---------- slimme objecten ----------
+
+/** Maakt van de actieve pixellaag een slim object (de pixels blijven bewaard als bron). */
+export async function convertToSmart(d: DocSession, signal?: AbortSignal) {
+  const l = activePixelLayer(d);
+  if (l.smart) return;
+  if (l.raw) throw new Error('Een RAW-laag blijft al altijd aan te passen in het RAW-venster. Rasteren of dupliceren kan wel.');
+  const st = d.history.current;
+  const R = regionAround(st, Object.keys(l.tiles), 0);
+  if (!R) throw new Error('Deze laag is leeg.');
+  // exacte begrenzing van de inhoud (alfa > 0)
+  const px = await gatherColor(d, l.tiles, R, signal);
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (let y = 0; y < R.h; y++) {
+    let o = y * R.w * 4 + 3;
+    for (let x = 0; x < R.w; x++, o += 4)
+      if (px[o] & 0x7fff && !(px[o] & 0x8000)) {
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        y1 = y;
+      }
+  }
+  if (x1 < x0) throw new Error('Deze laag is leeg.');
+  const smart: SmartObject = { tiles: l.tiles, bounds: { x: R.x + x0, y: R.y + y0, w: x1 - x0 + 1, h: y1 - y0 + 1 }, transform: null, filters: [] };
+  d.commit(updateLayer(st, l.id, { smart } as Partial<PixelLayer>), 'Omzetten naar slim object');
+}
+
+/** Maakt van een slim object weer een gewone laag (de huidige pixels blijven, de bron verdwijnt). */
+export function rasterize(d: DocSession) {
+  const l = d.activeLayer;
+  if (!l || l.kind !== 'pixel' || !l.smart) return;
+  d.commit(updateLayer(d.history.current, l.id, { smart: undefined } as Partial<PixelLayer>), 'Laag rasteren');
+}
+
+/** Slim filter aanpassen (aan/uit, nieuwe instellingen of weghalen) en de laag opnieuw berekenen. */
+export async function updateSmartFilters(d: DocSession, layerId: string, change: (fs: SmartFilter[]) => SmartFilter[], label: string, onProgress?: (f: number) => void, signal?: AbortSignal) {
+  const f = find(d.history.current.layers, layerId);
+  if (!f || f.layer.kind !== 'pixel' || !f.layer.smart) return;
+  const smart: SmartObject = { ...f.layer.smart, filters: change(f.layer.smart.filters) };
+  const tiles = await renderSmart(d, smart, onProgress, signal);
+  d.commit(updateLayer(d.history.current, layerId, { smart, tiles } as Partial<PixelLayer>), label);
+}

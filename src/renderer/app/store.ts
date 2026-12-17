@@ -115,7 +115,7 @@ export interface Task {
   cancel: (() => void) | null;
 }
 
-export type DialogId = null | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange' | 'freqSep' | 'makePath' | 'raw' | 'geometry' | 'liquify';
+export type DialogId = null | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange' | 'freqSep' | 'makePath' | 'raw' | 'geometry' | 'liquify' | 'filter';
 
 export interface ConfirmRequest {
   title: string;
@@ -179,6 +179,8 @@ interface UiState {
   toasts: Toast[];
   task: Task | null;
   dialog: DialogId;
+  /** het filter in het venster Filter; met filterId: een bestaand slim filter aanpassen */
+  filterDialog: { id: string; layerId?: string; filterId?: string; values?: Record<string, number | boolean | string> } | null;
   /** wat het RAW-venster moet doen */
   rawJob: RawJob | null;
   confirm: ConfirmRequest | null;
@@ -233,6 +235,7 @@ export const useUi = create<UiState>(() => ({
   toasts: [],
   task: null,
   dialog: null,
+  filterDialog: null,
   rawJob: null,
   confirm: null,
   cursorDoc: null,

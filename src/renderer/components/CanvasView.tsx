@@ -1121,5 +1121,8 @@ function distToLine(p: [number, number], a: [number, number], b: [number, number
 
 export function isTyping(e: Event) {
   const t = e.target as HTMLElement | null;
-  return !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+  if (!t) return false;
+  // een aangevinkt vakje of schuifje houdt de sneltoetsen niet tegen
+  if (t.tagName === 'INPUT' && ['checkbox', 'radio', 'range', 'button', 'color'].includes((t as HTMLInputElement).type)) return false;
+  return t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable;
 }

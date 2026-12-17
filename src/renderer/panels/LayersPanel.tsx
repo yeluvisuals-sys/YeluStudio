@@ -210,6 +210,11 @@ function Row({ doc, layer, depth, parentId, index }: { doc: DocSession; layer: L
         )}
         {layer.blend !== 'normal' && layer.blend !== 'passThrough' && <span className="badge" title="Overvloeimodus (Blend Mode)">{BLEND_GROUPS.flat().find((b) => b.id === layer.blend)?.nl}</span>}
         {layer.opacity < 1 && <span className="badge">{Math.round(layer.opacity * 100)}%</span>}
+        {layer.kind === 'pixel' && layer.smart && (
+          <span className="badge smart" title={`Slim object (Smart Object)${layer.smart.filters.length ? ` met ${layer.smart.filters.length} slim${layer.smart.filters.length === 1 ? '' : 'me'} filter${layer.smart.filters.length === 1 ? '' : 's'}` : ''}`}>
+            Slim{layer.smart.filters.length ? ` · ${layer.smart.filters.length} fx` : ''}
+          </span>
+        )}
       </div>
       {layer.kind === 'group' && layer.expanded && layer.children.map((c, i) => <Row key={c.id} doc={doc} layer={c} depth={depth + 1} parentId={layer.id} index={i} />)}
     </>

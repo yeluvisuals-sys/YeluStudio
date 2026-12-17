@@ -13,6 +13,7 @@ import {
 } from '../doc/selectionOps';
 import { Icon } from './icons';
 import { FreqSepDialog } from './FreqSepDialog';
+import { FilterDialog } from './FilterDialog';
 import { selectionToPath } from '../doc/paths';
 import { isPenToolId } from './penTool';
 
@@ -322,6 +323,7 @@ export function SelectionDialogs() {
   if (d === 'refineEdge') return <RefineDialog />;
   if (d === 'colorRange') return <ColorRangeDialog />;
   if (d === 'freqSep') return <FreqSepDialog />;
+  if (d === 'filter') return <FilterDialog />;
   if (d === 'makePath') return <MakePathDialog />;
   return null;
 }

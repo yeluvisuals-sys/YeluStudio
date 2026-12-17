@@ -1,7 +1,7 @@
 // Retoucheren met de beeldmotor: rode ogen, inhoudbewust vullen, patch en inhoudbewust verplaatsen.
 // Alles werkt op de pixels van de actieve laag en maakt nieuwe tegels (ongedaan maken blijft werken).
 import type { DocSession } from './session';
-import { TILE, parseKey, updateLayer, type MaskTileRef, type PixelLayer, type Selection, type TileRef } from '../../core/document';
+import { TILE, assertNotSmart, parseKey, updateLayer, type MaskTileRef, type PixelLayer, type Selection, type TileRef } from '../../core/document';
 import { fromHalf, toHalf } from '../../core/half';
 import { engine, gatherColor, gatherMask, regionKeys, scatterColor, scatterMask, type Region } from './region';
 
@@ -111,6 +111,7 @@ export function samplingWindow(st: { width: number; height: number }, hole: Rect
 function pixelLayer(d: DocSession): PixelLayer {
   const l = d.activeLayer;
   if (!l || l.kind !== 'pixel') throw new Error('Kies een pixellaag.');
+  assertNotSmart(l, d.state.editMask);
   if (d.state.editMask) throw new Error('Dit werkt op de pixels van een laag, niet op een masker. Klik op de laagminiatuur.');
   return l;
 }
