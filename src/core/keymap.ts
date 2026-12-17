@@ -15,6 +15,7 @@ export const ACTIONS: ActionDef[] = [
   { id: 'file.place', nl: 'Afbeelding plaatsen als laag', en: 'Place Image as Layer', group: 'Bestand', keys: ['Ctrl+Shift+P'] },
   { id: 'file.save', nl: 'Project opslaan', en: 'Save', group: 'Bestand', keys: ['Ctrl+S'] },
   { id: 'file.saveAs', nl: 'Project opslaan als', en: 'Save As', group: 'Bestand', keys: ['Ctrl+Shift+S'] },
+  { id: 'file.savePsd', nl: 'Opslaan als PSD…', en: 'Save as Photoshop (PSD)', group: 'Bestand', keys: [] },
   { id: 'file.export', nl: 'Exporteren', en: 'Export', group: 'Bestand', keys: ['Ctrl+Alt+Shift+W'] },
   { id: 'file.batch', nl: 'Batch verwerken…', en: 'Batch', group: 'Bestand', keys: [] },
   { id: 'file.mergeHdr', nl: 'HDR en belichtingen samenvoegen…', en: 'Merge to HDR', group: 'Bestand', keys: [] },

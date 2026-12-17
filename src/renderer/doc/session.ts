@@ -142,6 +142,40 @@ export class DocSession {
     return s;
   }
 
+  /**
+   * Nieuw document waarvan de lagen door `build` gemaakt worden (bv. bij het openen van een PSD).
+   * `build` krijgt hulpfuncties om pixels en maskers in tegels om te zetten; lagen bovenste eerst.
+   */
+  static async fromTree(
+    gpu: Gpu,
+    api: YeluApi,
+    opts: { title: string; width: number; height: number; space: SpaceId },
+    build: (h: {
+      pixels: (name: string, px: Uint8Array, w: number, h: number, x: number, y: number) => PixelLayer;
+      mask: (data: Uint16Array, R: { x: number; y: number; w: number; h: number }) => Record<string, import('../../core/document').MaskTileRef>;
+    }) => Promise<Layer[]>,
+    label: string,
+  ) {
+    const id = newId('s');
+    await api.sessionCreate(id, { title: opts.title, width: opts.width, height: opts.height });
+    const base = newDocument({ ...opts, background: null });
+    const s = new DocSession(gpu, api, id, base, label);
+    try {
+      const layers = await build({
+        pixels: (name, px, w, h, x, y) => s.importPixels(name, px, w, h, x, y),
+        mask: (data, R) => scatterMask(s, data, R),
+      });
+      if (!layers.length) throw new Error('het bestand bevat geen lagen');
+      s.history.reset({ ...base, layers, activeLayerId: firstPixel(layers) ?? layers[0].id }, label);
+    } catch (e) {
+      await s.close();
+      throw e;
+    }
+    s.savedState = null;
+    s.scheduleAutosave();
+    return s;
+  }
+
   /** Vervangt de pixels van een RAW-laag door een nieuwe ontwikkeling (ongedaan te maken). */
   applyRaw(layerId: string, r: RawRender, settings: RawSettings) {
     const cur = this.state;
@@ -823,4 +857,16 @@ export class DocSession {
   setGuides(h: number[], v: number[], label: string, merge?: string) {
     this.commit({ ...this.state, guides: { h, v } }, label, merge);
   }
+}
+
+/** id van de bovenste pixellaag (ook in groepen), om als actieve laag te kiezen */
+function firstPixel(layers: Layer[]): string | null {
+  for (const l of layers) {
+    if (l.kind === 'pixel') return l.id;
+    if (l.kind === 'group') {
+      const f = firstPixel(l.children);
+      if (f) return f;
+    }
+  }
+  return null;
 }

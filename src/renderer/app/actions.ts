@@ -1,5 +1,6 @@
 // Alle acties van menu's, knoppen en sneltoetsen op één plek.
 import { autoAlignLayers } from './merge';
+import { openPsd, savePsd } from './psd';
 import { BRUSH_KEY, activeDoc, confirmDialog, isBrushTool, panels, runTask, setUi, toast, ui, useUi } from './store';
 import { defaultAdjustment, lutFromCube, type AdjustType } from '../../core/adjust';
 import { toHalf } from '../../core/half';
@@ -48,6 +49,16 @@ async function openPaths(paths: string[]) {
     if (p.toLowerCase().endsWith('.yelu')) {
       const d = await runTask(`Project openen`, () => DocSession.fromProject(gpu, api(), p), false);
       if (d) addDoc(d);
+      continue;
+    }
+    if (/\.ps[db]$/i.test(p)) {
+      const r = await runTask(`${p.split(/[\\/]/).pop()} openen`, (progress, signal) => openPsd(p, progress, signal));
+      if (r) {
+        addDoc(r.doc);
+        if (r.info.converted) toast(`Het kleurprofiel "${r.info.profile ?? 'sRGB'}" is omgezet naar ${spaceName(r.info.space)}.`, 'info', 7000);
+        if (r.notes.length)
+          toast(`Niet als bewerkbare laag overgenomen: ${r.notes.join(', ')}. Het samengevoegde beeld uit de PSD staat verborgen bovenaan.`, 'warning', 12000);
+      }
       continue;
     }
     if (isRawPath(p)) {
@@ -114,6 +125,22 @@ export async function saveDoc(asNew = false): Promise<boolean> {
   }, false);
   if (r) toast(`Opgeslagen: ${target.split(/[\\/]/).pop()}`);
   return !!r;
+}
+
+export async function saveAsPsd(): Promise<boolean> {
+  const d = activeDoc();
+  if (!d) return false;
+  const base = d.title.replace(/\.[^.]+$/, '');
+  let path = await api().saveDialog({ title: 'Opslaan als PSD', defaultPath: base + '.psd', filters: [{ name: 'Photoshop (PSD)', extensions: ['psd'] }, { name: 'Groot document (PSB)', extensions: ['psb'] }] });
+  if (!path) return false;
+  if (!/\.ps[db]$/i.test(path)) path += '.psd';
+  const target = path;
+  const r = await runTask('Opslaan als PSD', (progress, signal) => savePsd(d, target, progress, signal));
+  if (!r) return false;
+  const mb = (r.bytes / 1048576).toFixed(r.bytes > 1048576 * 10 ? 0 : 1);
+  toast(`Opgeslagen als PSD: ${target.split(/[\\/]/).pop()} (${r.layers} lagen, ${mb} MB)`);
+  if (r.notes.length) toast(`Alleen in het samengevoegde beeld van de PSD, niet als aparte laag: ${r.notes.join(', ')}. Bewaar ook het .yelu-project om alles bewerkbaar te houden.`, 'warning', 12000);
+  return true;
 }
 
 export async function closeDoc(id?: string): Promise<boolean> {
@@ -196,6 +223,7 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   'file.place': requireDoc(() => placeImage()),
   'file.save': () => saveDoc(),
   'file.saveAs': () => saveDoc(true),
+  'file.savePsd': () => saveAsPsd(),
   'file.export': requireDoc(() => setUi({ dialog: 'export' })),
   'file.batch': () => setUi({ dialog: 'batch' }),
   'file.mergeHdr': () => setUi({ dialog: 'merge', mergeStart: 'hdr' }),
@@ -561,6 +589,7 @@ async function openForBatch(p: string, raw: BatchOptions['raw'], rawPresetSettin
     if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
     return DocSession.fromRaw(gpu, api(), p, r, space, s);
   }
+  if (/\.ps[db]$/i.test(p)) return (await openPsd(p, () => undefined, signal)).doc;
   const img = await api().decodeImage(p, 'auto');
   if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
   return DocSession.fromImage(gpu, api(), img);

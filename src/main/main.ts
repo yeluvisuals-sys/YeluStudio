@@ -24,7 +24,7 @@ let sessions: SessionStore;
 let win: BrowserWindow | null = null;
 let closeConfirmed = false;
 
-const IMAGE_EXT = ['jpg', 'jpeg', 'png', 'tif', 'tiff', 'webp', ...RAW_EXT];
+const IMAGE_EXT = ['jpg', 'jpeg', 'png', 'tif', 'tiff', 'webp', 'psd', 'psb', ...RAW_EXT];
 
 // Prestatietest: YeluStudio.exe --bench <uitvoer.json> [foto]
 const benchIdx = process.argv.indexOf('--bench');
@@ -200,6 +200,21 @@ if (process.argv.includes('--self-test')) {
         info: { width: head.w, height: head.h, format: 'raw', sourceBitDepth: 14, sourceFloat: false, hasAlpha: false, embeddedProfile: `${info.info.make} ${info.info.model}`.trim(), matchedSpace: null, space, converted: false },
         pixels: toArrayBuffer(payload),
       };
+    }
+    if (/\.ps[db]$/i.test(p)) {
+      // PSD als één afbeelding (plaatsen, samenvoegen): het samengevoegde beeld uit het bestand
+      const { head: info } = await engine.request({ op: 'psd_open', path: p, space: target, fallback: prefs.defaultSpace });
+      try {
+        const { payload } = await engine.request({ op: 'psd_composite' });
+        return {
+          path: p,
+          name: path.basename(p),
+          info: { width: info.w, height: info.h, format: 'psd', sourceBitDepth: info.depth, sourceFloat: info.depth === 32, hasAlpha: true, embeddedProfile: info.profile ?? null, matchedSpace: info.converted ? null : info.space, space: info.space, converted: info.converted },
+          pixels: toArrayBuffer(payload),
+        };
+      } finally {
+        await engine.request({ op: 'psd_close' });
+      }
     }
     const { head, payload } = await engine.request({ op: 'decode', path: p, target, fallback: prefs.defaultSpace });
     const recent = [p, ...prefs.recentFiles.filter((f) => f !== p)].slice(0, 10);

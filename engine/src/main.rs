@@ -22,9 +22,12 @@ mod denoise;
 mod export;
 mod merge;
 mod pano;
+mod psd;
 
 /// De reeks opnamen die nu samengevoegd wordt (HDR, stapelen, panorama).
 static MERGE: std::sync::Mutex<Option<merge::Set>> = std::sync::Mutex::new(None);
+static PSD_OUT: std::sync::Mutex<Option<psd::Writer>> = std::sync::Mutex::new(None);
+static PSD_IN: std::sync::Mutex<Option<psd::Reader>> = std::sync::Mutex::new(None);
 
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
@@ -328,6 +331,96 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             info["w"] = json!(w);
             info["h"] = json!(h);
             Ok((info, pixels_to_f16(&px)))
+        }
+        "psd_begin" => {
+            let (w, h) = dims(&cmd)?;
+            let space = color::Space::parse(cmd["space"].as_str().unwrap_or("srgb"))?;
+            let wr = psd::Writer::new(w, h, space)?;
+            *PSD_OUT.lock().map_err(|_| anyhow!("PSD bezet"))? = Some(wr);
+            Ok((json!({"ok": true}), vec![]))
+        }
+        "psd_layer" => {
+            let mut slot = PSD_OUT.lock().map_err(|_| anyhow!("PSD bezet"))?;
+            let wr = slot.as_mut().ok_or_else(|| anyhow!("geen PSD gestart"))?;
+            let (x, y) = (cmd["x"].as_i64().unwrap_or(0), cmd["y"].as_i64().unwrap_or(0));
+            let (w, h) = (cmd["w"].as_u64().unwrap_or(0) as usize, cmd["h"].as_u64().unwrap_or(0) as usize);
+            let n = w * h * 8;
+            if payload.len() < n {
+                return Err(anyhow!("ongeldige laaggegevens"));
+            }
+            let px = f16_to_pixels(&payload[..n])?;
+            let m = &cmd["mask"];
+            let mask_px;
+            let mask = if m.is_object() {
+                let (mw, mh) = (m["w"].as_u64().unwrap_or(0) as usize, m["h"].as_u64().unwrap_or(0) as usize);
+                if payload.len() != n + mw * mh * 2 {
+                    return Err(anyhow!("ongeldige maskergegevens"));
+                }
+                mask_px = f16_to_mono(&payload[n..]);
+                Some((m["x"].as_i64().unwrap_or(0), m["y"].as_i64().unwrap_or(0), mw, mh, &mask_px[..], num(m, "fill", 1.0) as f32))
+            } else {
+                None
+            };
+            wr.layer(&cmd, x, y, w, h, &px, mask)?;
+            Ok((json!({"ok": true}), vec![]))
+        }
+        "psd_group_begin" => {
+            let mut slot = PSD_OUT.lock().map_err(|_| anyhow!("PSD bezet"))?;
+            slot.as_mut().ok_or_else(|| anyhow!("geen PSD gestart"))?.begin_group(&cmd);
+            Ok((json!({"ok": true}), vec![]))
+        }
+        "psd_group_end" => {
+            let mut slot = PSD_OUT.lock().map_err(|_| anyhow!("PSD bezet"))?;
+            slot.as_mut().ok_or_else(|| anyhow!("geen PSD gestart"))?.end_group()?;
+            Ok((json!({"ok": true}), vec![]))
+        }
+        "psd_finish" => {
+            let wr = PSD_OUT.lock().map_err(|_| anyhow!("PSD bezet"))?.take().ok_or_else(|| anyhow!("geen PSD gestart"))?;
+            let path = cmd["path"].as_str().ok_or_else(|| anyhow!("pad ontbreekt"))?;
+            let layers = wr.layers;
+            let comp = f16_to_pixels(&payload)?;
+            let bytes = wr.finish(path, &comp)?;
+            Ok((json!({"ok": true, "bytes": bytes, "layers": layers}), vec![]))
+        }
+        "psd_cancel" => {
+            if let Ok(mut s) = PSD_OUT.lock() {
+                *s = None;
+            }
+            Ok((json!({"ok": true}), vec![]))
+        }
+        "psd_open" => {
+            let path = cmd["path"].as_str().ok_or_else(|| anyhow!("pad ontbreekt"))?;
+            let fallback = color::Space::parse(cmd["fallback"].as_str().unwrap_or("srgb"))?;
+            let (rd, mut info) = psd::Reader::open(path, cmd["space"].as_str().unwrap_or("auto"), fallback)?;
+            *PSD_IN.lock().map_err(|_| anyhow!("PSD bezet"))? = Some(rd);
+            info["ok"] = json!(true);
+            Ok((info, vec![]))
+        }
+        "psd_layer_pixels" => {
+            let mut slot = PSD_IN.lock().map_err(|_| anyhow!("PSD bezet"))?;
+            let rd = slot.as_mut().ok_or_else(|| anyhow!("geen PSD geopend"))?;
+            let (x, y, w, h, px) = rd.layer_pixels(cmd["index"].as_u64().unwrap_or(0) as usize)?;
+            Ok((json!({"ok": true, "x": x, "y": y, "w": w, "h": h}), pixels_to_f16(&px)))
+        }
+        "psd_layer_mask" => {
+            let slot = PSD_IN.lock().map_err(|_| anyhow!("PSD bezet"))?;
+            let rd = slot.as_ref().ok_or_else(|| anyhow!("geen PSD geopend"))?;
+            match rd.layer_mask(cmd["index"].as_u64().unwrap_or(0) as usize, cmd["tile"].as_u64().unwrap_or(512) as usize)? {
+                Some((x, y, w, h, m, fill)) => Ok((json!({"ok": true, "mask": true, "x": x, "y": y, "w": w, "h": h, "fill": fill}), mono_to_f16(&m))),
+                None => Ok((json!({"ok": true, "mask": false}), vec![])),
+            }
+        }
+        "psd_composite" => {
+            let slot = PSD_IN.lock().map_err(|_| anyhow!("PSD bezet"))?;
+            let rd = slot.as_ref().ok_or_else(|| anyhow!("geen PSD geopend"))?;
+            let px = rd.composite()?;
+            Ok((json!({"ok": true, "w": rd.file.header.width, "h": rd.file.header.height}), pixels_to_f16(&px)))
+        }
+        "psd_close" => {
+            if let Ok(mut s) = PSD_IN.lock() {
+                *s = None;
+            }
+            Ok((json!({"ok": true}), vec![]))
         }
         "merge_end" => {
             if let Ok(mut slot) = MERGE.lock() {
