@@ -40,6 +40,8 @@ export const Icon = {
   heal: P(<><rect x="2.8" y="7" width="14.4" height="6" rx="3" transform="rotate(-45 10 10)" /><path d="M8.6 8.6l2.8 2.8M10 7.2l2.8 2.8M7.2 10l2.8 2.8" strokeOpacity={0.6} /></>),
   dodge: P(<><circle cx="10" cy="7" r="4" /><path d="M10 11v6.5" /></>),
   burn: P(<><path d="M10 17.5v-5" /><path d="M5.5 12.5c0-3 2-5.5 4.5-5.5s4.5 2.5 4.5 5.5z" /><path d="M7.5 7.5L6 4.5M12.5 7.5l1.5-3M10 7V3.5" /></>),
+  text: P(<><path d="M4 4.5V3h12v1.5M10 3v14M7.5 17h5" /></>),
+  vtext: P(<><path d="M3 5.5V4h9v1.5M7.5 4v9.5M5.5 13.5h4" /><path d="M15.5 3v14M13.5 15l2 2 2-2" /></>),
   pen: P(<><path d="M10 2.5l5 6-2.5 7h-5L5 8.5z" /><path d="M10 2.5v6.3" /><circle cx="10" cy="10" r="1.2" /><path d="M7.5 17.5h5" /></>),
   direct: P(<path d="M5.5 2.5l9 7-4.2.6 2.6 5.2-1.8.9-2.6-5.2-3 3z" />),
   pathSel: P(<path d="M5.5 2.5l9 7-4.2.6 2.6 5.2-1.8.9-2.6-5.2-3 3z" fill="currentColor" />),

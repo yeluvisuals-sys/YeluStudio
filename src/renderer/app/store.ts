@@ -9,6 +9,7 @@ import type { BrushSettings } from '../gpu/brush';
 import type { SelectMode } from '../../core/selection';
 import type { ModifyKind, WandSettings } from '../doc/selectionOps';
 import type { MagneticSettings } from '../doc/smartSelect';
+import type { TextInfo, TextStyle } from '../../core/document';
 import type { MoveMode, PatchMode } from '../doc/retouchOps';
 import type { TransformInfo } from '../components/transformTool';
 import type { GradientType } from '../gpu/maskops';
@@ -96,6 +97,8 @@ export type ToolId =
   | 'camove'
   | 'redeye'
   | 'quicksel'
+  | 'text'
+  | 'vtext'
   | 'marquee' | 'ellipse' | 'lasso' | 'polylasso' | 'wand' | 'gradient' | 'bucket' | 'clone' | 'heal' | 'spot' | 'dodge' | 'burn' | 'brush' | 'eraser' | 'pen' | 'direct' | 'eyedropper' | 'hand' | 'zoom' | 'rotate';
 
 export interface SelectSettings {
@@ -149,6 +152,10 @@ interface UiState {
   patch: { mode: PatchMode };
   caMove: { mode: MoveMode; adapt: boolean };
   redEye: { pupil: number; darken: number };
+  /** opmaak voor nieuwe tekst */
+  textStyle: TextStyle;
+  /** tekst die nu in het tekstvak op het canvas bewerkt wordt */
+  textEdit: { docId: string; layerId: string | null; info: TextInfo } | null;
   clone: CloneSettings;
   /** bronpunt van kloonstempel/retoucheerpenseel (Alt+klik), per document */
   cloneSrc: { docId: string; point: [number, number]; offset: [number, number] | null } | null;
@@ -211,6 +218,8 @@ export const useUi = create<UiState>(() => ({
   patch: { mode: 'source' },
   caMove: { mode: 'move', adapt: true },
   redEye: { pupil: 50, darken: 50 },
+  textStyle: { font: 'Arial', size: 120, bold: false, italic: false, color: '#ffffff', align: 'left', leading: 1.2, tracking: 0 },
+  textEdit: null,
   clone: { aligned: true, allLayers: false },
   cloneSrc: null,
   tone: { range: 1, exposure: 0.3 },

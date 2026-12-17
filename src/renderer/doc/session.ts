@@ -401,6 +401,7 @@ export class DocSession {
     }
     if (l.kind === 'group') return 'Op een groep kun je niet schilderen. Kies een laag of het groepsmasker.';
     if (l.kind === 'adjust') return 'Een aanpassingslaag heeft geen pixels. Klik op haar masker om te schilderen waar de aanpassing werkt.';
+    if (l.kind === 'pixel' && l.smart) return SMART_MSG;
     return null;
   }
 
@@ -551,7 +552,7 @@ export class DocSession {
 
   // ---------- laagbewerkingen ----------
 
-  private activeContext() {
+  activeContext() {
     const f = find(this.state.layers, this.state.activeLayerId);
     return { parentId: f?.parent?.id ?? null, index: f ? f.index : 0 };
   }
@@ -731,7 +732,11 @@ export class DocSession {
     const st = this.state;
     const ox = Math.round((st.width - img.info.width) / 2);
     const oy = Math.round((st.height - img.info.height) / 2);
-    const l = this.importPixels(img.name.replace(/\.[^.]+$/, ''), new Uint8Array(img.pixels), img.info.width, img.info.height, ox, oy);
+    const imported = this.importPixels(img.name.replace(/\.[^.]+$/, ''), new Uint8Array(img.pixels), img.info.width, img.info.height, ox, oy);
+    // geplaatste afbeeldingen worden een slim object: schalen en filters zonder kwaliteitsverlies
+    const x0 = Math.max(0, ox), y0 = Math.max(0, oy);
+    const x1 = Math.min(st.width, ox + img.info.width), y1 = Math.min(st.height, oy + img.info.height);
+    const l = x1 > x0 && y1 > y0 ? { ...imported, smart: { tiles: imported.tiles, bounds: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, transform: null, filters: [] } } : imported;
     const { parentId, index } = this.activeContext();
     const cur = this.state;
     this.commit({ ...cur, layers: insertLayer(cur.layers, parentId, index, l), activeLayerId: l.id, editMask: false }, 'Afbeelding plaatsen');

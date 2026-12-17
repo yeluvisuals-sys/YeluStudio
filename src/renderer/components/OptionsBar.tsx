@@ -1,5 +1,5 @@
 // Optiebalk boven het canvas: instellingen van het gekozen gereedschap.
-import { useUi, setUi, activeDoc, BRUSH_KEY, isBrushTool } from '../app/store';
+import { useUi, setUi, ui, activeDoc, BRUSH_KEY, isBrushTool } from '../app/store';
 import { run } from '../app/actions';
 import type { BrushSettings } from '../gpu/brush';
 import { GRADIENT_TYPES, type GradientType } from '../gpu/maskops';
@@ -7,6 +7,10 @@ import { SELECT_MODES } from '../../core/selection';
 import { SELECTION_TOOLS, TOOL_BY_ID } from '../app/tools';
 import { isPenToolId } from './penTool';
 import { activeTransform, cancelTransform, commitTransform } from './transformTool';
+import { cancelTextEdit, commitTextEdit, updateTextEdit } from './textTool';
+import { FONTS, updateTextLayer } from '../doc/textOps';
+import { runTask } from '../app/store';
+import type { TextInfo, TextStyle } from '../../core/document';
 
 const MODE_ICON: Record<string, string> = { replace: '▭', add: '+', subtract: '−', intersect: '∩' };
 
@@ -273,6 +277,91 @@ function Field({ label, en, value, unit, digits = 1, onCommit }: { label: string
   );
 }
 
+function TextOptions() {
+  const tool = useUi((s) => s.tool);
+  const te = useUi((s) => s.textEdit);
+  const def = useUi((s) => s.textStyle);
+  useUi((s) => s.rev);
+  const doc = activeDoc();
+  const al = doc?.activeLayer;
+  const layer = !te && al && al.kind === 'pixel' && al.text ? al : null;
+  const cur: TextStyle & { vertical?: boolean } = te ? te.info : layer ? layer.text! : { ...def, color: ui().fg };
+  const set = (patch: Partial<TextInfo>) => {
+    const { content: _c, x: _x, y: _y, vertical: _v, ...style } = patch;
+    if (Object.keys(style).length) setUi({ textStyle: { ...ui().textStyle, ...style } });
+    if (patch.color) setUi({ fg: patch.color });
+    if (te) updateTextEdit(patch);
+    else if (layer && doc) {
+      const id = layer.id, info = { ...layer.text!, ...patch };
+      void runTask('Tekstopmaak', () => updateTextLayer(doc, id, info, 'Tekstopmaak'), false);
+    }
+  };
+  return (
+    <div className="options-bar">
+      <span className="opt-title">{TOOL_BY_ID[tool]?.nl ?? 'Tekst'}</span>
+      <label className="opt" title="Lettertype (Font Family)">
+        <span>Lettertype</span>
+        <input
+          key={cur.font}
+          className="opt-font"
+          list="yelu-fonts"
+          defaultValue={cur.font}
+          onBlur={(e) => e.currentTarget.value.trim() && e.currentTarget.value !== cur.font && set({ font: e.currentTarget.value.trim() })}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') e.currentTarget.blur();
+            e.stopPropagation();
+          }}
+          onChange={(e) => FONTS.includes(e.currentTarget.value) && set({ font: e.currentTarget.value })}
+        />
+        <datalist id="yelu-fonts">
+          {FONTS.map((f) => (
+            <option key={f} value={f} />
+          ))}
+        </datalist>
+      </label>
+      <button className={cur.bold ? 'active' : ''} title="Vet (Bold)" style={{ fontWeight: 700 }} onClick={() => set({ bold: !cur.bold })}>
+        B
+      </button>
+      <button className={cur.italic ? 'active' : ''} title="Cursief (Italic)" style={{ fontStyle: 'italic' }} onClick={() => set({ italic: !cur.italic })}>
+        I
+      </button>
+      <Field label="Grootte" en="Font Size" value={cur.size} unit="px" digits={0} onCommit={(v) => v >= 1 && v <= 5000 && set({ size: v })} />
+      {!cur.vertical && (
+        <div className="seg" role="group" aria-label="Uitlijning">
+          {(['left', 'center', 'right'] as const).map((a) => (
+            <button key={a} className={cur.align === a ? 'active' : ''} title={a === 'left' ? 'Links uitlijnen (Left Align Text)' : a === 'center' ? 'Centreren (Center Text)' : 'Rechts uitlijnen (Right Align Text)'} onClick={() => set({ align: a })}>
+              {a === 'left' ? '⯇≡' : a === 'center' ? '≡' : '≡⯈'}
+            </button>
+          ))}
+        </div>
+      )}
+      <Field label="Regelafstand" en="Leading" value={cur.leading * 100} unit="%" digits={0} onCommit={(v) => v >= 50 && v <= 400 && set({ leading: v / 100 })} />
+      <Field label="Spatiëring" en="Tracking" value={cur.tracking} unit="px" digits={0} onCommit={(v) => set({ tracking: v })} />
+      <label className="opt" title="Tekstkleur (Text Color)">
+        <span>Kleur</span>
+        <input type="color" value={cur.color} onChange={(e) => set({ color: e.currentTarget.value })} />
+      </label>
+      {layer && (
+        <button title="Horizontaal/verticaal omzetten (Toggle Text Orientation)" onClick={() => set({ vertical: !layer.text!.vertical })}>
+          ⇄ Richting
+        </button>
+      )}
+      {te ? (
+        <>
+          <button className="primary" title="Toepassen (Commit) — Ctrl+Enter" onClick={() => void commitTextEdit()}>
+            ✓ Toepassen
+          </button>
+          <button title="Annuleren (Cancel) — Esc" onClick={() => cancelTextEdit()}>
+            ✕ Annuleren
+          </button>
+        </>
+      ) : (
+        <span className="opt-note">{layer ? 'Klik op de tekst om ze te bewerken; wijzigingen hier gelden voor de hele tekstlaag.' : 'Klik in de foto en typ. Klik op bestaande tekst om ze te bewerken. Verplaatsen en schalen: Ctrl+T.'}</span>
+      )}
+    </div>
+  );
+}
+
 function TransformOptions() {
   const x = useUi((s) => s.xform)!;
   const c = activeTransform();
@@ -442,6 +531,7 @@ export function OptionsBar() {
     );
   }
   if (SELECTION_TOOLS.includes(tool)) return <SelectOptions />;
+  if (tool === 'text' || tool === 'vtext') return <TextOptions />;
   if (tool === 'gradient') return <GradientOptions />;
   if (tool === 'bucket') return <BucketOptions />;
   if (tool === 'magiceraser') return <MagicEraserOptions />;

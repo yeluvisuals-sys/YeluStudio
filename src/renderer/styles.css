@@ -1532,3 +1532,16 @@ button.link { all: unset; cursor: pointer; color: var(--accent, #4a90e2); font-s
 .smart-filters .link { flex: 1; text-align: left; background: none; border: none; color: var(--text); padding: 2px 0; cursor: pointer; }
 .smart-filters .link:hover { text-decoration: underline; }
 .props-panel h4 { margin: 8px 0 2px; font-size: 11px; color: var(--text-dim); font-weight: 600; }
+.canvas-host.tool-text {
+  cursor: text;
+}
+.canvas-host.tool-vtext {
+  cursor: vertical-text;
+}
+.canvas-host .text-box::selection {
+  background: rgba(90, 150, 255, 0.45);
+}
+.opt select.opt-font,
+.opt input.opt-font {
+  width: 150px;
+}

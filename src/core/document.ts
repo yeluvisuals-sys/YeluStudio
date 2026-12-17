@@ -57,11 +57,36 @@ export interface SmartObject {
   filters: SmartFilter[];
 }
 
+/** Opmaak van tekst. Kleur in sRGB (#rrggbb); maten in documentpixels. */
+export interface TextStyle {
+  font: string;
+  size: number;
+  bold: boolean;
+  italic: boolean;
+  color: string;
+  align: 'left' | 'center' | 'right';
+  /** regelafstand als factor van de lettergrootte */
+  leading: number;
+  /** extra ruimte tussen letters (px) */
+  tracking: number;
+}
+
+/** Tekstlaag: de tekst blijft bewerkbaar; de pixels worden eruit getekend (als bron van een slim object). */
+export interface TextInfo extends TextStyle {
+  content: string;
+  /** ankerpunt: horizontaal = begin van de eerste regel (bovenkant), verticaal = midden-boven van de eerste kolom */
+  x: number;
+  y: number;
+  vertical: boolean;
+}
+
 export interface PixelLayer extends LayerBase {
   kind: 'pixel';
   tiles: Record<string, TileRef>;
   /** slim object: de bron en wat erop toegepast wordt (ontbreekt bij een gewone laag) */
   smart?: SmartObject;
+  /** tekstlaag (altijd ook een slim object: de getekende tekst is de bron) */
+  text?: TextInfo;
   /** RAW-laag: ontwikkeld uit het originele RAW-bestand van de sessie, altijd opnieuw te ontwikkelen */
   raw?: { settings: RawSettings };
 }

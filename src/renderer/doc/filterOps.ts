@@ -151,7 +151,7 @@ export async function convertToSmart(d: DocSession, signal?: AbortSignal) {
 export function rasterize(d: DocSession) {
   const l = d.activeLayer;
   if (!l || l.kind !== 'pixel' || !l.smart) return;
-  d.commit(updateLayer(d.history.current, l.id, { smart: undefined } as Partial<PixelLayer>), 'Laag rasteren');
+  d.commit(updateLayer(d.history.current, l.id, { smart: undefined, text: undefined } as Partial<PixelLayer>), l.text ? 'Tekst rasteren' : 'Laag rasteren');
 }
 
 /** Slim filter aanpassen (aan/uit, nieuwe instellingen of weghalen) en de laag opnieuw berekenen. */

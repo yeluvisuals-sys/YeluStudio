@@ -210,7 +210,10 @@ function Row({ doc, layer, depth, parentId, index }: { doc: DocSession; layer: L
         )}
         {layer.blend !== 'normal' && layer.blend !== 'passThrough' && <span className="badge" title="Overvloeimodus (Blend Mode)">{BLEND_GROUPS.flat().find((b) => b.id === layer.blend)?.nl}</span>}
         {layer.opacity < 1 && <span className="badge">{Math.round(layer.opacity * 100)}%</span>}
-        {layer.kind === 'pixel' && layer.smart && (
+        {layer.kind === 'pixel' && layer.text && (
+          <span className="badge smart" title="Tekstlaag (Type Layer): kies het tekstgereedschap (T) en klik op de tekst om te bewerken">T</span>
+        )}
+        {layer.kind === 'pixel' && layer.smart && !(layer.text && !layer.smart.filters.length) && (
           <span className="badge smart" title={`Slim object (Smart Object)${layer.smart.filters.length ? ` met ${layer.smart.filters.length} slim${layer.smart.filters.length === 1 ? '' : 'me'} filter${layer.smart.filters.length === 1 ? '' : 's'}` : ''}`}>
             Slim{layer.smart.filters.length ? ` · ${layer.smart.filters.length} fx` : ''}
           </span>

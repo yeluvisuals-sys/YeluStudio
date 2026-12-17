@@ -122,6 +122,14 @@ export const TOOL_GROUPS: ToolGroup[] = [
       { id: 'direct', nl: 'Direct selecteren', en: 'Direct Selection Tool', icon: 'direct' },
     ],
   },
+  {
+    id: 'text',
+    action: 'tool.text',
+    tools: [
+      { id: 'text', nl: 'Horizontale tekst', en: 'Horizontal Type Tool', icon: 'text' },
+      { id: 'vtext', nl: 'Verticale tekst', en: 'Vertical Type Tool', icon: 'vtext' },
+    ],
+  },
   { id: 'hand', action: 'tool.hand', tools: [{ id: 'hand', nl: 'Hand', en: 'Hand Tool', icon: 'hand' }] },
   { id: 'zoom', action: 'tool.zoom', tools: [{ id: 'zoom', nl: 'Zoomen', en: 'Zoom Tool', icon: 'zoom' }] },
   { id: 'rotate', action: 'tool.rotate', tools: [{ id: 'rotate', nl: 'Weergave roteren', en: 'Rotate View Tool', icon: 'rotate' }] },

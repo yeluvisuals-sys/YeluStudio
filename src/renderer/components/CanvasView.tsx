@@ -16,6 +16,9 @@ import { MagneticLasso, prepareImage, quickSelect } from '../doc/smartSelect';
 import { contentAwareMove, patch, redEye, selectionBounds, type Rect } from '../doc/retouchOps';
 import type { Selection } from '../../core/document';
 import { activeTransform, cancelTransform, commitTransform, startTransform } from './transformTool';
+import { commitTextEdit, beginTextEdit, newTextAt } from './textTool';
+import { textLayerAt } from '../doc/textOps';
+import { TextBox } from './TextBox';
 
 const RULER = 20;
 
@@ -506,6 +509,20 @@ export function CanvasView({ doc }: { doc: DocSession }) {
         await commitTransform();
       }
       request();
+      return;
+    }
+    if (t === 'text' || t === 'vtext') {
+      st.down = false;
+      if (ui().textEdit) {
+        await commitTextEdit();
+        return;
+      }
+      const dp = toDoc(p);
+      const hit = textLayerAt(doc, dp[0], dp[1]);
+      if (hit && hit.text) {
+        doc.setUiState({ activeLayerId: hit.id, editMask: false });
+        beginTextEdit(doc, hit.id, { ...hit.text });
+      } else if (dp[0] >= 0 && dp[1] >= 0 && dp[0] <= doc.state.width && dp[1] <= doc.state.height) newTextAt(doc, dp[0], dp[1], t === 'vtext');
       return;
     }
     // een venster (zoals Kleurbereik) wil een kleur uit de foto kiezen
@@ -1012,6 +1029,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
   // ander gereedschap gekozen: halve veelhoek vergeten
   useEffect(() => {
     if (activeTransform() && tool !== 'move') void commitTransform();
+    if (ui().textEdit && tool !== 'text' && tool !== 'vtext') void commitTextEdit();
     if (tool !== 'polylasso') state.current.poly = null;
     if (tool !== 'maglasso' && state.current.mag) {
       state.current.mag.closed = true;
@@ -1102,6 +1120,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     >
       <canvas ref={gpuCanvas} className="gpu-canvas" />
       <canvas ref={overlay} className="overlay-canvas" />
+      <TextBox doc={doc} size={state.current.size} />
       {(doc.beforeView || clipWarn) && (
         <div className="view-badges">
           {doc.beforeView && <span title="Before">Voor: zonder aanpassingslagen ({'\\'} = terug)</span>}
