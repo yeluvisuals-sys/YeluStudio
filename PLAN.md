@@ -188,6 +188,7 @@ Criteria: elk gereedschap werkt op 16-bit float zonder kwaliteitsverlies (automa
 Criteria: RAW-ontwikkeling is niet-destructief en altijd opnieuw aanpasbaar; aanpassingslagen hebben live voorbeeld; rechte verticalen getest op een echte vastgoedfoto van jou.
 
 ### Fase 4: Transformeren, tekst en filters
+Stand 17 december 2026: alles hieronder is gebouwd en getest (zie FEATURES.md voor de beperkingen); wacht op de test en goedkeuring van Yenthe. Open vraag: 'kleurverlopen' in het RAW-venster (kleurgradatie is er; een verloopfilter nog niet).
 - Vrij transformeren, perspectief, verdraaien (warp), uitvloeien (liquify)
 - Slimme objecten en bewerkbare slimme filters
 - Tekst, vormen, laagstijlen (slagschaduw, gloed, lijn, …)

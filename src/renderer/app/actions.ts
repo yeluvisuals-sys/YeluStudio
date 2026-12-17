@@ -282,7 +282,7 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   'tool.eyedropper': () => groupKey('eyedropper'),
   'tool.hand': () => groupKey('hand'),
   'tool.zoom': () => groupKey('zoom'),
-  'tool.rotate': () => groupKey('rotate'),
+  'tool.rotate': () => chooseTool('rotate'),
   'select.all': requireDoc((d) => selectAll(d)),
   'select.deselect': requireDoc((d) => deselect(d)),
   'select.reselect': requireDoc((d) => reselect(d)),

@@ -63,8 +63,9 @@ await win.waitForFunction(() => window.__yelu.ui().docs.length === 1, null, { ti
 await waitIdle(win);
 
 // ---------- toverstaf ----------
+await win.keyboard.press('w'); // fase 4: W = snelle selectie, nog eens W = toverstaf
 await win.keyboard.press('w');
-ok((await ev(() => window.__yelu.ui().tool)) === 'wand', 'W kiest de toverstaf');
+ok((await ev(() => window.__yelu.ui().tool)) === 'wand', 'W W kiest de toverstaf');
 let t = Date.now();
 await clickDoc(2000, 200);
 await win.waitForFunction(() => window.__yelu.activeDoc().history.entries.at(-1).label === 'Toverstaf', null, { timeout: 120000 });
@@ -230,8 +231,8 @@ await dragDoc(win, [[3300, 1950], [3302, 1950]], { steps: 2 });
 await win.waitForFunction(() => !window.__yelu.activeDoc().painting, null, { timeout: 60000 });
 const dot = await compositePixel(win, 3300, 1950);
 ok(lum(dot) < 0.01, 'zwarte vlek geschilderd');
-await win.keyboard.press('j');
-await win.keyboard.press('j');
+// fase 4: de groep is snel retoucheren, retoucheren, patch, inhoudbewust verplaatsen, rode ogen
+for (let k = 0; k < 5; k++) await win.keyboard.press('j'); // eerst terug naar retoucheren, dan 4 verder
 ok((await ev(() => window.__yelu.ui().tool)) === 'spot', 'J wisselt door naar het snel retoucheerpenseel');
 await ev(() => window.__yelu.setUi({ stamp: { size: 50, hardness: 0.8, opacity: 1, flow: 1, spacing: 0.1, smoothing: 0 } }));
 await dragDoc(win, [[3298, 1950], [3303, 1950]], { steps: 3 });

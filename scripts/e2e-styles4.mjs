@@ -130,6 +130,18 @@ try {
   await waitIdle(win);
   ok((await waitPx(500, 350, (c) => c[2] > 0.8 && c[0] < 0.2))[2] > 0.8, 'ongedaan maken brengt de stijl terug');
 
+  // ---------- bewaren en heropenen ----------
+  const proj = path.join(tmp, `styles-${process.pid}.yelu`);
+  await ev(async (p) => { await window.__yelu.activeDoc().saveProject(p); }, proj);
+  await ev(() => window.__yelu.activeDoc().close().then(() => window.__yelu.setUi({ docs: [], activeId: null })));
+  await ev((p) => window.__yelu.openFiles([p]), proj);
+  await win.waitForFunction(() => window.__yelu.ui().docs.length === 1, null, { timeout: 120000 });
+  await waitIdle(win);
+  const re = await ev(() => window.__yelu.activeDoc().state.layers.map((l) => ({ shape: l.shape?.kind ?? null, smart: !!l.smart, fx: Object.keys(l.style ?? {}).length })));
+  ok(re.some((l) => l.shape === 'rect' && l.smart && l.fx > 0), `na heropenen: vorm blijft een bewerkbare vorm met laagstijl (${JSON.stringify(re)})`);
+  const reLine = await waitPx(144, 350, (c) => c[0] > 0.8 && c[1] < 0.2);
+  ok(reLine[0] > 0.8 && reLine[1] < 0.2, 'na heropenen staat de rode lijn er nog');
+
   ok(errors.length === 0, `geen fouten in de console${errors.length ? ': ' + errors.join(' | ') : ''}`);
 } catch (e) {
   ok(false, 'onverwachte fout: ' + (e?.stack ?? e));

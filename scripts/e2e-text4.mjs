@@ -150,6 +150,18 @@ try {
   const R = await layer();
   ok(!R.text && !R.smart && R.n > 0, 'tekst rasteren maakt er een gewone laag van');
 
+  // ---------- bewaren en heropenen ----------
+  await win.keyboard.press('Control+z'); // rasteren ongedaan: de tekstlaag is terug
+  await waitIdle(win);
+  const proj = path.join(tmp, `text-${process.pid}.yelu`);
+  await ev(async (p) => { await window.__yelu.activeDoc().saveProject(p); }, proj);
+  await ev(() => window.__yelu.activeDoc().close().then(() => window.__yelu.setUi({ docs: [], activeId: null })));
+  await ev((p) => window.__yelu.openFiles([p]), proj);
+  await win.waitForFunction(() => window.__yelu.ui().docs.length === 1, null, { timeout: 120000 });
+  await waitIdle(win);
+  const reT = await ev(() => window.__yelu.activeDoc().state.layers.filter((l) => l.text).map((l) => ({ c: l.text.content, smart: !!l.smart, q: !!(l.smart?.transform && 'quad' in l.smart.transform) })));
+  ok(reT.length > 0 && reT.every((l) => l.smart && l.q), `na heropenen blijft de gedraaide tekstlaag bewerkbare tekst (${JSON.stringify(reT)})`);
+
   ok(errors.length === 0, `geen fouten in de console${errors.length ? ': ' + errors.join(' | ') : ''}`);
 } catch (e) {
   ok(false, 'onverwachte fout: ' + (e?.stack ?? e));

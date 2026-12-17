@@ -141,9 +141,15 @@ export const TOOL_GROUPS: ToolGroup[] = [
       { id: 'customShape', nl: 'Eigen vorm', en: 'Custom Shape Tool', icon: 'customShape' },
     ],
   },
-  { id: 'hand', action: 'tool.hand', tools: [{ id: 'hand', nl: 'Hand', en: 'Hand Tool', icon: 'hand' }] },
+  {
+    id: 'hand',
+    action: 'tool.hand',
+    tools: [
+      { id: 'hand', nl: 'Hand', en: 'Hand Tool', icon: 'hand' },
+      { id: 'rotate', nl: 'Weergave roteren', en: 'Rotate View Tool', icon: 'rotate' },
+    ],
+  },
   { id: 'zoom', action: 'tool.zoom', tools: [{ id: 'zoom', nl: 'Zoomen', en: 'Zoom Tool', icon: 'zoom' }] },
-  { id: 'rotate', action: 'tool.rotate', tools: [{ id: 'rotate', nl: 'Weergave roteren', en: 'Rotate View Tool', icon: 'rotate' }] },
 ];
 
 export const TOOL_BY_ID = Object.fromEntries(TOOL_GROUPS.flatMap((g) => g.tools.map((t) => [t.id, t]))) as Record<ToolId, ToolDef>;
