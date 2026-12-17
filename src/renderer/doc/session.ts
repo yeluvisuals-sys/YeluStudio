@@ -2,6 +2,7 @@
 import { Gpu, TILE } from '../gpu/gpu';
 import { TileStore } from '../gpu/tiles';
 import { Compositor, compile } from '../gpu/compositor';
+import { FxStore } from './layerStyles';
 import { Stroke, invertMaskTiles, type BrushSettings } from '../gpu/brush';
 import { CloneSource } from '../gpu/clone';
 import { SmudgeStroke } from '../gpu/smudge';
@@ -55,6 +56,8 @@ export class DocSession {
   selectionView = false;
   /** tijdens transformeren: de lagen zoals ze getoond worden (zonder het stuk dat verplaatst wordt) */
   previewLayers: import('../../core/document').Layer[] | null = null;
+  /** berekende laagstijlen */
+  readonly fx = new FxStore(this);
 
   private constructor(readonly gpu: Gpu, readonly api: YeluApi, id: string, state: DocState, label: string) {
     this.id = id;
@@ -224,7 +227,7 @@ export class DocSession {
 
   get program() {
     const st = this.previewLayers ? { ...this.state, layers: this.previewLayers } : this.state;
-    return compile(st, { maskView: this.maskViewLayer, selectionView: this.selectionView, before: this.beforeView });
+    return compile(st, { maskView: this.maskViewLayer, selectionView: this.selectionView, before: this.beforeView, fx: this.fx });
   }
 
   /**
@@ -359,7 +362,8 @@ export class DocSession {
 
   async compositePixels(onProgress?: (f: number) => void, signal?: AbortSignal, region?: { x: number; y: number; w: number; h: number }) {
     const st = this.history.current;
-    return this.compositor.readComposite(st, compile(st), onProgress, signal, region);
+    await this.fx.ensure(st.layers);
+    return this.compositor.readComposite(st, compile(st, { fx: this.fx }), onProgress, signal, region);
   }
 
   async close() {
@@ -371,6 +375,7 @@ export class DocSession {
     } catch {
       /* negeren */
     }
+    this.fx.dispose();
     this.compositor.destroy();
     this.tiles.destroyAll();
     await this.api.sessionClose(this.id);
@@ -449,7 +454,7 @@ export class DocSession {
       const clone = extra.filter
         ? new CloneSource(this.gpu, this.tiles, this.compositor, { kind: 'layer', tiles: pl.tiles }, st.width, st.height, [0, 0], extra.filter)
         : extra.clone
-        ? new CloneSource(this.gpu, this.tiles, this.compositor, extra.clone.allLayers ? { kind: 'all', program: compile(st) } : { kind: 'layer', tiles: pl.tiles }, st.width, st.height, extra.clone.offset)
+        ? new CloneSource(this.gpu, this.tiles, this.compositor, extra.clone.allLayers ? { kind: 'all', program: compile(st, { fx: this.fx }) } : { kind: 'layer', tiles: pl.tiles }, st.width, st.height, extra.clone.offset)
         : extra.spot
           ? new CloneSource(this.gpu, this.tiles, this.compositor, { kind: 'layer', tiles: pl.tiles }, st.width, st.height, [0, 0])
           : undefined;

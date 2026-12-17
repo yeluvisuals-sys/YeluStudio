@@ -109,6 +109,24 @@ export interface ShapeInfo extends ShapeStyle {
   b: [number, number];
 }
 
+/** Laagstijl: effecten die uit de vorm (alfa) van de laag berekend worden en altijd aan te passen blijven. */
+export interface FxShadow { enabled: boolean; color: string; opacity: number; blend: BlendMode; angle: number; distance: number; spread: number; size: number }
+export interface FxGlow { enabled: boolean; color: string; opacity: number; blend: BlendMode; spread: number; size: number }
+export interface FxStroke { enabled: boolean; color: string; opacity: number; blend: BlendMode; size: number; position: 'outside' | 'inside' | 'center' }
+export interface FxOverlay { enabled: boolean; color: string; opacity: number; blend: BlendMode }
+export interface FxGradient { enabled: boolean; from: string; to: string; opacity: number; blend: BlendMode; angle: number; reverse: boolean }
+export interface FxBevel { enabled: boolean; size: number; depth: number; angle: number; altitude: number; soften: number; highlight: number; shadow: number; down: boolean }
+export interface LayerStyle {
+  dropShadow?: FxShadow;
+  innerShadow?: FxShadow;
+  outerGlow?: FxGlow;
+  innerGlow?: FxGlow;
+  bevel?: FxBevel;
+  colorOverlay?: FxOverlay;
+  gradientOverlay?: FxGradient;
+  stroke?: FxStroke;
+}
+
 export interface PixelLayer extends LayerBase {
   kind: 'pixel';
   tiles: Record<string, TileRef>;
@@ -118,6 +136,8 @@ export interface PixelLayer extends LayerBase {
   text?: TextInfo;
   /** vormlaag (altijd ook een slim object) */
   shape?: ShapeInfo;
+  /** laagstijl (slagschaduw, gloed, lijn, ...) */
+  style?: LayerStyle;
   /** RAW-laag: ontwikkeld uit het originele RAW-bestand van de sessie, altijd opnieuw te ontwikkelen */
   raw?: { settings: RawSettings };
 }

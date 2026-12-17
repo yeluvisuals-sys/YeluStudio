@@ -1550,3 +1550,46 @@ button.link { all: unset; cursor: pointer; color: var(--accent, #4a90e2); font-s
 .opt input.opt-font {
   width: 150px;
 }
+.modal.floating:has(.fx-dialog) {
+  width: 600px;
+}
+.fx-dialog {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr);
+  gap: 12px;
+}
+.fx-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-right: 1px solid var(--border, #3a3a3a);
+}
+.fx-list li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.fx-list li:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+.fx-list li.active {
+  background: rgba(90, 150, 255, 0.18);
+}
+.fx-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.fx-form h3 {
+  margin: 0 0 4px;
+  font-size: 13px;
+}
+.fx-form .slider {
+  grid-template-columns: 84px minmax(0, 1fr) 56px 18px;
+}
+.badge.fx {
+  font-style: italic;
+}

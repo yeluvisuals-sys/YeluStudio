@@ -14,6 +14,7 @@ import {
 import { Icon } from './icons';
 import { FreqSepDialog } from './FreqSepDialog';
 import { FilterDialog } from './FilterDialog';
+import { LayerStyleDialog } from './LayerStyleDialog';
 import { selectionToPath } from '../doc/paths';
 import { isPenToolId } from './penTool';
 
@@ -324,6 +325,7 @@ export function SelectionDialogs() {
   if (d === 'colorRange') return <ColorRangeDialog />;
   if (d === 'freqSep') return <FreqSepDialog />;
   if (d === 'filter') return <FilterDialog />;
+  if (d === 'layerStyle') return <LayerStyleDialog />;
   if (d === 'makePath') return <MakePathDialog />;
   return null;
 }

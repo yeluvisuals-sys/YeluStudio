@@ -10,6 +10,7 @@ import { buildLut, LUT_N } from '../../core/adjust';
 import { toHalf } from '../../core/half';
 import { linearMatrix, SPACES, trcCode } from '../../core/color';
 import { lodForZoom, screenToDoc, type View } from '../../core/viewport';
+import type { FxRender } from '../doc/layerStyles';
 import type { SpaceId } from '../../shared/api';
 
 type Op =
@@ -39,6 +40,12 @@ function hash(s: string): string {
 }
 
 let emitSpace: SpaceId = 'srgb';
+/** levert de berekende laagstijl-effecten van een laag (of null) */
+export interface FxSource {
+  version: number;
+  get(l: PixelLayer): FxRender | null;
+}
+let emitFx: FxSource | null = null;
 
 function emitLayer(l: Layer, ops: Op[], over?: { mode: number; opacity: number; noMask?: boolean }, clipped = false) {
   const mask = over?.noMask ? null : activeMask(l);
@@ -50,6 +57,11 @@ function emitLayer(l: Layer, ops: Op[], over?: { mode: number; opacity: number; 
     return;
   }
   if (l.kind === 'pixel') {
+    const fx = l.style && emitFx ? emitFx.get(l) : null;
+    if (fx && (fx.below.length || fx.inner.length || fx.above.length)) {
+      emitStyled(l, fx, ops, over?.mode ?? modeCode(l.blend), over?.opacity ?? l.opacity, mask, clipped);
+      return;
+    }
     ops.push({ k: 'layer', l, clipped, mode: over?.mode ?? modeCode(l.blend), opacity: over?.opacity ?? l.opacity, mask });
     return;
   }
@@ -69,6 +81,22 @@ function emitLayer(l: Layer, ops: Op[], over?: { mode: number; opacity: number; 
   emitList(g.children, ops);
   const mode = over?.mode ?? (g.blend === 'passThrough' ? 0 : modeCode(g.blend));
   ops.push({ k: 'merge', mode: clipped ? -1 - mode : mode, opacity, mask, sig: `${g.id}:${mode}:${opacity}:${clipped}` });
+}
+
+/**
+ * Laag met laagstijl: effecten eronder (slagschaduw, gloed) mengen met wat eronder ligt, de laag zelf
+ * met de effecten erin (uitgeknipt op haar vorm) als groep, en de lijn erboven. De dekking van de
+ * laag geldt voor alles.
+ */
+function emitStyled(l: PixelLayer, fx: FxRender, ops: Op[], mode: number, opacity: number, mask: Mask | null, clipped: boolean) {
+  for (const p of fx.below) ops.push({ k: 'layer', l: p, clipped, mode: modeCode(p.blend), opacity: p.opacity * opacity, mask: null });
+  if (fx.inner.length) {
+    ops.push({ k: 'push' });
+    ops.push({ k: 'layer', l, clipped: false, mode: 0, opacity: 1, mask });
+    for (const p of fx.inner) ops.push({ k: 'layer', l: p, clipped: true, mode: modeCode(p.blend), opacity: p.opacity, mask: null });
+    ops.push({ k: 'merge', mode: clipped ? -1 - mode : mode, opacity, mask: null, sig: `fx:${l.id}:${fx.sig}:${mode}:${opacity}:${clipped}` });
+  } else ops.push({ k: 'layer', l, clipped, mode, opacity, mask });
+  for (const p of fx.above) ops.push({ k: 'layer', l: p, clipped, mode: modeCode(p.blend), opacity: p.opacity * opacity, mask: null });
 }
 
 /** Lagen van onder naar boven, met uitknipgroepen. */
@@ -95,19 +123,21 @@ function hasBase(layers: Layer[], i: number) {
   return false;
 }
 
-const progCache = new WeakMap<object, Program & { space: SpaceId }>();
-const progCacheBefore = new WeakMap<object, Program & { space: SpaceId }>();
+const progCache = new WeakMap<object, Program & { space: SpaceId; fxv: number }>();
+const progCacheBefore = new WeakMap<object, Program & { space: SpaceId; fxv: number }>();
 /** Lagen zonder aanpassingslagen: de "voor"-weergave. */
 function withoutAdjust(ls: Layer[]): Layer[] {
   return ls.filter((l) => l.kind !== 'adjust').map((l) => (l.kind === 'group' ? { ...l, children: withoutAdjust(l.children) } : l));
 }
 
-export function compile(state: DocState, opts: { maskView?: string | null; solo?: string | null; selectionView?: boolean; before?: boolean } = {}): Program {
+export function compile(state: DocState, opts: { maskView?: string | null; solo?: string | null; selectionView?: boolean; before?: boolean; fx?: FxSource | null } = {}): Program {
   const key = opts.maskView || opts.solo || opts.selectionView ? null : state.layers;
   const cache = opts.before ? progCacheBefore : progCache;
   const cached = key && cache.get(key);
-  if (cached && cached.space === state.space) return cached;
+  const fxv = opts.fx ? opts.fx.version : -1;
+  if (cached && cached.space === state.space && cached.fxv === fxv) return cached;
   emitSpace = state.space;
+  emitFx = opts.fx ?? null;
   const ops: Op[] = [];
   if (opts.selectionView) {
     // selectie als grijswaarden: wit = geselecteerd
@@ -139,7 +169,8 @@ export function compile(state: DocState, opts: { maskView?: string | null; solo?
     const l = find(state.layers);
     if (l) emitLayer({ ...l, visible: true } as Layer, ops, { mode: 0, opacity: 1, noMask: true });
   } else emitList(opts.before ? withoutAdjust(state.layers) : state.layers, ops);
-  const p = { ops, space: state.space };
+  emitFx = null;
+  const p = { ops, space: state.space, fxv };
   if (key) cache.set(key, p);
   return p;
 }

@@ -5,7 +5,7 @@ import { toHalf } from '../../core/half';
 import { DocSession } from '../doc/session';
 import { convertColor, hexToRgb } from '../../core/color';
 import { nextZoom, zoomAt } from '../../core/viewport';
-import { newId, type Rgba } from '../../core/document';
+import { newId, updateLayer, type PixelLayer, type Rgba } from '../../core/document';
 import { isRawPath, type EncodeOptions, type SpaceId } from '../../shared/api';
 import { chooseTool, groupKey } from './tools';
 import { fillPath, pathToSelection, strokePath } from '../doc/paths';
@@ -354,6 +354,16 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     return runTask(f.nl, (pr, signal) => applyFilter(d, FILTER_BY_ID[f.id].build(f.values), f.nl, pr, signal, { spec: f.id, values: f.values }));
   }),
   'layer.toSmart': requireDoc((d) => runTask('Omzetten naar slim object', (_p, signal) => convertToSmart(d, signal))),
+  'layer.style': requireDoc((d) => {
+    const l = d.activeLayer;
+    if (!l || l.kind !== 'pixel') return toast('Laagstijlen werken op een pixel-, tekst- of vormlaag. Kies eerst zo\'n laag.', 'warning');
+    setUi({ dialog: 'layerStyle', styleDialog: { layerId: l.id } });
+  }),
+  'layer.clearStyle': requireDoc((d) => {
+    const l = d.activeLayer;
+    if (!l || l.kind !== 'pixel' || !l.style) return toast('De actieve laag heeft geen laagstijl.', 'info');
+    d.commit(updateLayer(d.history.current, l.id, { style: undefined } as Partial<PixelLayer>), 'Laagstijl wissen');
+  }),
   'layer.rasterize': requireDoc((d) => {
     const l = d.activeLayer;
     if (!l || l.kind !== 'pixel' || !l.smart) return toast('De actieve laag is geen slim object.', 'info');
