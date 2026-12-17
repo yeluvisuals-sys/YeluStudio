@@ -3,7 +3,7 @@ import { FILTERS } from './app/filters';
 import { useEffect, useRef, useState } from 'react';
 import { DockviewReact, themeDark, type DockviewReadyEvent, type IDockviewPanelProps, type DockviewApi } from 'dockview-react';
 import { useUi, setUi, ui, toast, activeDoc, panels } from './app/store';
-import { run, openFiles, quitApp, saveDoc, exportDoc, exportWithPreset, closeDoc } from './app/actions';
+import { run, openFiles, quitApp, saveDoc, exportDoc, exportWithPreset, closeDoc, runBatch, playActionOnActive } from './app/actions';
 import { BUILTIN_EXPORT_PRESETS } from './app/exportPresets';
 import { chordIndex, eventToChord, effectiveKeymap } from '../core/keymap';
 import { screenToDoc, docToScreen } from '../core/viewport';
@@ -24,6 +24,7 @@ import { PropertiesPanel } from './panels/PropertiesPanel';
 import { HistoryPanel } from './panels/HistoryPanel';
 import { PathsPanel } from './panels/PathsPanel';
 import { HistogramPanel } from './panels/HistogramPanel';
+import { ActionsPanel } from './panels/ActionsPanel';
 
 const PANELS: Record<string, React.FunctionComponent<IDockviewPanelProps>> = {
   layers: () => <LayersPanel />,
@@ -31,8 +32,9 @@ const PANELS: Record<string, React.FunctionComponent<IDockviewPanelProps>> = {
   history: () => <HistoryPanel />,
   paths: () => <PathsPanel />,
   histogram: () => <HistogramPanel />,
+  actions: () => <ActionsPanel />,
 };
-const TITLES: Record<string, string> = { layers: 'Lagen', properties: 'Eigenschappen', history: 'Geschiedenis', paths: 'Paden', histogram: 'Histogram' };
+const TITLES: Record<string, string> = { layers: 'Lagen', properties: 'Eigenschappen', history: 'Geschiedenis', paths: 'Paden', histogram: 'Histogram', actions: 'Acties' };
 const LAYOUT_KEY = 'yelu.layout.v1';
 
 function defaultLayout(api: DockviewApi) {
@@ -42,6 +44,7 @@ function defaultLayout(api: DockviewApi) {
   api.addPanel({ id: 'histogram', component: 'histogram', title: TITLES.histogram, position: { referencePanel: 'properties', direction: 'within' } });
   api.addPanel({ id: 'layers', component: 'layers', title: TITLES.layers, position: { referencePanel: 'properties', direction: 'below' } });
   api.addPanel({ id: 'paths', component: 'paths', title: TITLES.paths, position: { referencePanel: 'layers', direction: 'within' } });
+  api.addPanel({ id: 'actions', component: 'actions', title: TITLES.actions, position: { referencePanel: 'layers', direction: 'within' } });
   api.getPanel('layers')?.api.setActive();
   api.getPanel('properties')?.api.setActive();
 }
@@ -250,6 +253,7 @@ export function App() {
 (window as any).__yelu = {
   ui, setUi, activeDoc, run, openFiles, saveDoc, exportDoc, exportWithPreset, closeDoc, compile,
   builtinExportPresets: () => structuredClone(BUILTIN_EXPORT_PRESETS),
+  runBatch, playActionOnActive,
   filterIds: () => FILTERS.map((f) => f.id),
   lutFromCube: (name: string, text: string) => lutFromCube(name, text, toHalf),
   /** documentcoördinaat van een punt in het canvas (fracties van de breedte/hoogte) */

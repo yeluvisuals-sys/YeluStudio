@@ -7,6 +7,10 @@ const invoke = (ch: string) => (...args: unknown[]) => ipcRenderer.invoke(ch, ..
 const api: YeluApi = {
   platform: process.platform,
   openImageDialog: invoke('openImageDialog') as YeluApi['openImageDialog'],
+  openFolderDialog: invoke('openFolderDialog') as YeluApi['openFolderDialog'],
+  listImages: invoke('listImages') as YeluApi['listImages'],
+  pathExists: invoke('pathExists') as YeluApi['pathExists'],
+  makeDir: invoke('makeDir') as YeluApi['makeDir'],
   decodeImage: invoke('decodeImage') as YeluApi['decodeImage'],
   saveDialog: invoke('saveDialog') as YeluApi['saveDialog'],
   encodeImage: invoke('encodeImage') as YeluApi['encodeImage'],

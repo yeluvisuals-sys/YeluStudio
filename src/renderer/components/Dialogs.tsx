@@ -11,6 +11,7 @@ import { Icon, Logo } from './icons';
 import { SelectionDialogs } from './SelectionDialogs';
 import { RawDialog } from './RawDialog';
 import { ExportDialog } from './ExportDialog';
+import { BatchDialog } from './BatchDialog';
 
 const SPACES: SpaceId[] = ['srgb', 'adobergb', 'displayp3', 'prophoto'];
 const api = () => window.yelu;
@@ -451,6 +452,7 @@ export function Dialogs() {
     <>
       {d === 'new' && <NewDialog />}
       {d === 'export' && <ExportDialog />}
+      {d === 'batch' && <BatchDialog />}
       {d === 'convert' && <ConvertDialog />}
       {d === 'shortcuts' && <ShortcutsDialog />}
       {d === 'recovery' && <RecoveryDialog />}

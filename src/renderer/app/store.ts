@@ -123,7 +123,7 @@ export interface Task {
   cancel: (() => void) | null;
 }
 
-export type DialogId = null | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange' | 'freqSep' | 'makePath' | 'raw' | 'geometry' | 'liquify' | 'filter' | 'layerStyle';
+export type DialogId = null | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange' | 'freqSep' | 'makePath' | 'raw' | 'geometry' | 'liquify' | 'filter' | 'layerStyle' | 'batch' | 'recordAction';
 
 export interface ConfirmRequest {
   title: string;
@@ -196,6 +196,10 @@ interface UiState {
   /** het filter in het venster Filter; met filterId: een bestaand slim filter aanpassen */
   /** venster Laagstijl: welke laag en welk effect eerst */
   styleDialog: { layerId?: string; focus?: import('../doc/layerStyles').FxKey } | null;
+  /** actie die nu opgenomen wordt (naam en aantal stappen) */
+  recording: { name: string; steps: number } | null;
+  /** bij Opnemen: aanvullen van deze actie (anders een nieuwe) */
+  recordAppendTo: string | null;
   filterDialog: { id: string; layerId?: string; filterId?: string; values?: Record<string, number | boolean | string> } | null;
   /** wat het RAW-venster moet doen */
   rawJob: RawJob | null;
@@ -256,6 +260,8 @@ export const useUi = create<UiState>(() => ({
   dialog: null,
   filterDialog: null,
   styleDialog: null,
+  recording: null,
+  recordAppendTo: null,
   rawJob: null,
   confirm: null,
   cursorDoc: null,

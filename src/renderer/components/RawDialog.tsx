@@ -1,6 +1,7 @@
 // RAW ontwikkelen: een groot venster met voorvertoning, histogram en de schuifregelaars die
 // fotografen kennen. Bij openen maakt het een document met een RAW-laag; bij bewerken
 // ontwikkelt het de RAW-laag opnieuw. Het originele RAW-bestand wordt nooit gewijzigd.
+import { recordStep } from '../app/automation';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { activeDoc, runTask, setUi, toast, ui, useUi } from '../app/store';
 import { addDoc } from '../app/actions';
@@ -377,6 +378,7 @@ export function RawDialog() {
     } else {
       const d = ui().docs.find((x) => x.id === job.docId);
       if (!d) return;
+      recordStep({ type: 'raw', nl: 'RAW-instellingen', settings: structuredClone(s) });
       await runTask('RAW opnieuw ontwikkelen', async (_p, signal) => {
         const r = await api().rawRender(path, s, d.state.space, null);
         if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');

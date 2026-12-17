@@ -1,4 +1,5 @@
 // Lagenpaneel: boom met groepen, zichtbaarheid, miniaturen, maskers, slepen om te ordenen.
+import { recordSelectLayer } from '../app/automation';
 import { useEffect, useState, type DragEvent } from 'react';
 import { setUi, useActiveDoc } from '../app/store';
 import { hasEffects } from '../doc/layerStyles';
@@ -88,7 +89,11 @@ function Row({ doc, layer, depth, parentId, index }: { doc: DocSession; layer: L
   const [drop, setDrop] = useState<'before' | 'after' | 'into' | null>(null);
 
   // een aanpassingslaag heeft geen pixels: schilderen gaat altijd naar haar masker
-  const select = (mask: boolean) => doc.setUiState({ activeLayerId: layer.id, editMask: (mask || layer.kind === 'adjust') && !!layer.mask });
+  const select = (mask: boolean) => {
+    const m = (mask || layer.kind === 'adjust') && !!layer.mask;
+    recordSelectLayer(doc, layer.id, m);
+    doc.setUiState({ activeLayerId: layer.id, editMask: m });
+  };
 
   const onDragOver = (e: DragEvent) => {
     if (!dragging || dragging.id === layer.id) return;

@@ -159,6 +159,22 @@ if (process.argv.includes('--self-test')) {
     });
     return r.canceled ? null : r.filePaths;
   });
+  handle('openFolderDialog', async (title: string) => {
+    const r = await dialog.showOpenDialog(win!, { title: title || 'Map kiezen', properties: ['openDirectory', 'createDirectory'] });
+    return r.canceled ? null : r.filePaths[0];
+  });
+  handle('listImages', (folder: string) => {
+    const ok = new Set([...IMAGE_EXT, ...RAW_EXT].map((e) => e.toLowerCase()));
+    return fs
+      .readdirSync(folder, { withFileTypes: true })
+      .filter((e) => e.isFile() && ok.has(path.extname(e.name).slice(1).toLowerCase()))
+      .map((e) => path.join(folder, e.name))
+      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  });
+  handle('pathExists', (p: string) => fs.existsSync(p));
+  handle('makeDir', (p: string) => {
+    fs.mkdirSync(p, { recursive: true });
+  });
   handle('openProjectDialog', async () => {
     const r = await dialog.showOpenDialog(win!, {
       title: 'Project openen',

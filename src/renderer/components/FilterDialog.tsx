@@ -1,5 +1,6 @@
 // Venster voor een filter uit het menu Filter: instellingen met voorvertoning op het canvas.
 // Op een slim object wordt het een slim filter dat later nog aan te passen is.
+import { recordStep } from '../app/automation';
 import { useEffect, useRef, useState } from 'react';
 import { activeDoc, runTask, setUi, useUi } from '../app/store';
 import { FILTER_BY_ID, defaults } from '../app/filters';
@@ -86,6 +87,7 @@ export function FilterDialog() {
   const apply = async () => {
     remembered[req.id] = values;
     if (!editing) rememberFilter(req.id, values);
+    if (!editing) recordStep({ type: 'filter', spec: req.id, values: structuredClone(values), nl: spec.nl });
     const ready = last.current?.key === JSON.stringify(values) ? last.current.patch : null;
     job.current?.abort();
     applying.current = true;

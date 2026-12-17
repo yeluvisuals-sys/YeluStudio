@@ -104,9 +104,26 @@ export interface ExportPreset {
   suffix: string;
 }
 
+/** Eén stap van een opgenomen actie. */
+export type ActionStep =
+  | { type: 'run'; id: string; nl: string }
+  | { type: 'filter'; spec: string; values: Record<string, unknown>; nl: string }
+  | { type: 'adjust'; nl: string; name: string; adjust: unknown; opacity: number; blend: string }
+  | { type: 'geometry'; nl: string; geometry: GeometrySettings }
+  | { type: 'raw'; nl: string; settings: RawSettings }
+  /** een laag kiezen: op naam, anders op plaats van onderen geteld */
+  | { type: 'selectLayer'; nl: string; name: string; fromBottom: number; mask: boolean };
+
+export interface RecordedAction {
+  id: string;
+  name: string;
+  steps: ActionStep[];
+}
+
 export interface Prefs {
   defaultSpace: SpaceId;
   exportPresets: ExportPreset[];
+  actions: RecordedAction[];
   historyMemoryMB: number;
   autosaveSeconds: number;
   keymap: Record<string, string[]>;
@@ -116,6 +133,7 @@ export interface Prefs {
 export const DEFAULT_PREFS: Prefs = {
   defaultSpace: 'adobergb',
   exportPresets: [],
+  actions: [],
   historyMemoryMB: 2048,
   autosaveSeconds: 5,
   keymap: {},
@@ -362,6 +380,11 @@ export interface PresetImportResult {
 export interface YeluApi {
   platform: string;
   openImageDialog(): Promise<string[] | null>;
+  openFolderDialog(title?: string): Promise<string | null>;
+  /** afbeeldingen en RAW-bestanden in een map (niet in submappen), op naam gesorteerd */
+  listImages(folder: string): Promise<string[]>;
+  pathExists(p: string): Promise<boolean>;
+  makeDir(p: string): Promise<void>;
   decodeImage(path: string, target: SpaceId | 'auto'): Promise<OpenedImage>;
   saveDialog(opts: { title: string; defaultPath: string; filters: { name: string; extensions: string[] }[] }): Promise<string | null>;
   encodeImage(opts: EncodeOptions, pixels: ArrayBuffer): Promise<EncodeResult>;

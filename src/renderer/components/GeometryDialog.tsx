@@ -9,6 +9,7 @@ import { updateLayer } from '../../core/document';
 import { GeometryControls, GuideOverlay } from './GeometryPanel';
 import { toImageData } from './RawDialog';
 import { Icon } from './icons';
+import { recordStep } from '../app/automation';
 
 const PREVIEW_LONG = 1600;
 const api = () => window.yelu;
@@ -97,6 +98,7 @@ export function GeometryDialog() {
     if (!d || !id) return;
     const geo = g;
     setUi({ dialog: null });
+    recordStep({ type: 'geometry', nl: 'Lens en perspectief', geometry: structuredClone(geo) });
     await runTask('Lens en perspectief toepassen', async (_p, signal) => {
       const r = await api().geomRender(geo, null);
       if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');

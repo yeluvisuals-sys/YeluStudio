@@ -16,6 +16,7 @@ export const ACTIONS: ActionDef[] = [
   { id: 'file.save', nl: 'Project opslaan', en: 'Save', group: 'Bestand', keys: ['Ctrl+S'] },
   { id: 'file.saveAs', nl: 'Project opslaan als', en: 'Save As', group: 'Bestand', keys: ['Ctrl+Shift+S'] },
   { id: 'file.export', nl: 'Exporteren', en: 'Export', group: 'Bestand', keys: ['Ctrl+Alt+Shift+W'] },
+  { id: 'file.batch', nl: 'Batch verwerken…', en: 'Batch', group: 'Bestand', keys: [] },
   { id: 'file.close', nl: 'Document sluiten', en: 'Close', group: 'Bestand', keys: ['Ctrl+W'] },
   { id: 'edit.undo', nl: 'Ongedaan maken', en: 'Undo', group: 'Bewerken', keys: ['Ctrl+Z'] },
   { id: 'edit.redo', nl: 'Opnieuw', en: 'Redo', group: 'Bewerken', keys: ['Ctrl+Shift+Z', 'Ctrl+Y'] },

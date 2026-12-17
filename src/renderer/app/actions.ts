@@ -7,7 +7,10 @@ import { convertColor, hexToRgb } from '../../core/color';
 import { nextZoom, zoomAt } from '../../core/viewport';
 import { newId, updateLayer, type PixelLayer, type Rgba } from '../../core/document';
 import { isRawPath, type EncodeOptions, type ExportPreset, type SpaceId } from '../../shared/api';
-import { encodeOptionsFor, prepareExport } from './exportPresets';
+import { encodeOptionsFor, FORMAT_EXT, prepareExport } from './exportPresets';
+import { freePath, playAction, recordRun, recordStep, safeName, type BatchOptions, type BatchResult } from './automation';
+import { applyPreset } from '../../core/presets';
+import { RAW_DEFAULTS, type RawSettings } from '../../shared/api';
 import { chooseTool, groupKey } from './tools';
 import { fillPath, pathToSelection, strokePath } from '../doc/paths';
 import { deselect, invertSelection, reselect, selectAll, selectionToLayer, type ModifyKind } from '../doc/selectionOps';
@@ -193,6 +196,7 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   'file.save': () => saveDoc(),
   'file.saveAs': () => saveDoc(true),
   'file.export': requireDoc(() => setUi({ dialog: 'export' })),
+  'file.batch': () => setUi({ dialog: 'batch' }),
   'file.close': () => closeDoc(),
   'edit.undo': requireDoc((d) => d.undo()),
   'edit.redo': requireDoc((d) => d.redo()),
@@ -352,6 +356,7 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     const f = lastFilter;
     if (!f) return toast('Je hebt nog geen filter gebruikt.', 'info');
     activePixelLayer(d);
+    recordStep({ type: 'filter', spec: f.id, values: structuredClone(f.values), nl: f.nl });
     return runTask(f.nl, (pr, signal) => applyFilter(d, FILTER_BY_ID[f.id].build(f.values), f.nl, pr, signal, { spec: f.id, values: f.values }));
   }),
   'layer.toSmart': requireDoc((d) => runTask('Omzetten naar slim object', (_p, signal) => convertToSmart(d, signal))),
@@ -431,10 +436,18 @@ function openFilter(id: string) {
   }
   if (!FILTER_BY_ID[id].params.length) {
     rememberFilter(id, {});
+    recordStep({ type: 'filter', spec: id, values: {}, nl: FILTER_BY_ID[id].nl });
     void runTask(FILTER_BY_ID[id].nl, (pr, signal) => applyFilter(d, FILTER_BY_ID[id].build({}), FILTER_BY_ID[id].nl, pr, signal, { spec: id, values: {} }));
     return;
   }
   setUi({ dialog: 'filter', filterDialog: { id } });
+}
+
+/** Voert een menuopdracht uit en wacht tot ze klaar is (voor acties en batch). */
+export async function runAsync(id: string) {
+  const fn = ACTIONS_IMPL[id];
+  if (!fn) throw new Error(`onbekende opdracht "${id}"`);
+  await fn();
 }
 
 export function run(id: string) {
@@ -443,6 +456,7 @@ export function run(id: string) {
   if (!fn) return;
   try {
     const r = fn();
+    recordRun(id, r);
     if (r && typeof (r as Promise<unknown>).catch === 'function') (r as Promise<unknown>).catch((e) => toast(String(e?.message ?? e), 'error'));
   } catch (e: any) {
     toast(String(e?.message ?? e), 'error');
@@ -503,4 +517,126 @@ export async function exportDoc(d: DocSession, opts: EncodeOptions) {
   toast(`Geëxporteerd: ${r.path.split(/[\\/]/).pop()} (${(r.bytes / 1e6).toFixed(1)} MB, ${r.bitDepth}-bit)`);
   for (const w of r.warnings) toast(w, 'warning', 9000);
   return r;
+}
+
+// ---------- acties en batch ----------
+
+/** Speelt een opgenomen actie af op het actieve document. */
+export async function playActionOnActive(actionId: string) {
+  const d = activeDoc();
+  const a = (ui().prefs.actions ?? []).find((x) => x.id === actionId);
+  if (!d || !a) return;
+  const ctl = new AbortController();
+  try {
+    setUi({ task: { label: `Actie "${a.name}"`, progress: 0, cancel: () => ctl.abort() } });
+    await playAction(d, a, runAsync, ctl.signal, (i) => setUi({ task: { label: `Actie "${a.name}": ${a.steps[i].nl}`, progress: i / a.steps.length, cancel: () => ctl.abort() } }));
+    toast(`Actie "${a.name}" afgespeeld (${a.steps.length} ${a.steps.length === 1 ? 'stap' : 'stappen'}).`);
+  } catch (e: any) {
+    if (e?.name === 'AbortError') toast(`Actie "${a.name}" gestopt.`);
+    else toast(`Actie "${a.name}" is niet gelukt bij ${e?.message ?? e}`, 'error', 9000);
+  } finally {
+    setUi({ task: null });
+  }
+}
+
+/** Opent een bestand voor de batch zonder venster: RAW met de gekozen instellingen. */
+async function openForBatch(p: string, raw: BatchOptions['raw'], rawPresetSettings: Record<string, unknown> | null, signal: AbortSignal) {
+  const gpu = ui().gpu;
+  if (!gpu) throw new Error('geen videokaart');
+  if (isRawPath(p)) {
+    let s: RawSettings = RAW_DEFAULTS;
+    if (raw.mode === 'sidecar') {
+      const sc = await api().rawSidecar(p);
+      if (sc) s = applyPreset(RAW_DEFAULTS, sc.preset.settings);
+    } else if (raw.mode === 'preset' && rawPresetSettings) s = applyPreset(RAW_DEFAULTS, rawPresetSettings);
+    const space = ui().prefs.defaultSpace;
+    await api().rawOpen(p);
+    const r = await api().rawRender(p, s, space, null);
+    if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
+    return DocSession.fromRaw(gpu, api(), p, r, space, s);
+  }
+  const img = await api().decodeImage(p, 'auto');
+  if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
+  return DocSession.fromImage(gpu, api(), img);
+}
+
+/** Sluit een document zonder te vragen (batch: alles is al weggeschreven). */
+async function discardDoc(d: DocSession) {
+  const docs = ui().docs.filter((x) => x !== d);
+  setUi({ docs, activeId: ui().activeId === d.id ? (docs[docs.length - 1]?.id ?? null) : ui().activeId });
+  await d.close();
+}
+
+const dirSep = (dir: string) => (dir.includes('\\') && !dir.includes('/') ? '\\' : '/');
+const baseName = (p: string) => p.split(/[\\/]/).pop()!.replace(/\.[^.]+$/, '');
+
+/**
+ * Batch: elk bestand openen (RAW met de gekozen instellingen), de actie afspelen en exporteren met
+ * elke gekozen voorinstelling. Bestaande bestanden worden nooit overschreven (er komt " (2)" achter).
+ */
+export async function runBatch(o: BatchOptions): Promise<BatchResult> {
+  const res: BatchResult = { done: 0, failed: [], written: [], cancelled: false };
+  const action = o.actionId ? ((ui().prefs.actions ?? []).find((a) => a.id === o.actionId) ?? null) : null;
+  let rawPreset: Record<string, unknown> | null = null;
+  if (o.raw.mode === 'preset' && o.raw.presetId) rawPreset = (await api().presetList()).find((x) => x.id === o.raw.presetId)?.settings ?? null;
+  const ctl = new AbortController();
+  const taken = new Set<string>();
+  const n = o.files.length;
+  const status = (i: number, what: string, f = 0) =>
+    setUi({ task: { label: `Batch ${i + 1} van ${n}: ${o.files[i].split(/[\\/]/).pop()} (${what})`, progress: (i + f) / n, cancel: () => ctl.abort() } });
+  try {
+    for (let i = 0; i < n; i++) {
+      if (ctl.signal.aborted) {
+        res.cancelled = true;
+        break;
+      }
+      const file = o.files[i];
+      let d: DocSession | null = null;
+      try {
+        status(i, 'openen');
+        d = await openForBatch(file, o.raw, rawPreset, ctl.signal);
+        addDoc(d);
+        if (action) {
+          status(i, `actie "${action.name}"`, 0.3);
+          await playAction(d, action, runAsync, ctl.signal);
+        }
+        const st = d.history.current;
+        if (o.presets.length) {
+          status(i, 'samenvoegen', 0.5);
+          const px = await d.compositePixels(undefined, ctl.signal);
+          for (const [k, pr] of o.presets.entries()) {
+            if (ctl.signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
+            status(i, `exporteren: ${pr.name}`, 0.5 + (0.45 * k) / o.presets.length);
+            let dir = o.outDir;
+            if (o.subfolders) {
+              dir = `${o.outDir}${o.outDir.endsWith(dirSep(o.outDir)) ? '' : dirSep(o.outDir)}${safeName(pr.name)}`;
+              await api().makeDir(dir);
+            }
+            const path = await freePath(dir, safeName(baseName(file) + (pr.suffix ?? '')), FORMAT_EXT[pr.format], taken);
+            const out = await prepareExport(api(), px, st.width, st.height, st.space, pr);
+            await api().encodeImage(encodeOptionsFor(pr, path, out.width, out.height, st.space), out.pixels);
+            res.written.push(path);
+          }
+        }
+        if (o.saveProject) {
+          status(i, 'project opslaan', 0.95);
+          const path = await freePath(o.outDir, safeName(baseName(file)), 'yelu', taken);
+          await d.saveProject(path);
+          res.written.push(path);
+        }
+        res.done++;
+      } catch (e: any) {
+        if (e?.name === 'AbortError' || ctl.signal.aborted) {
+          res.cancelled = true;
+          break;
+        }
+        res.failed.push({ file, error: String(e?.message ?? e) });
+      } finally {
+        if (d) await discardDoc(d).catch(() => undefined);
+      }
+    }
+  } finally {
+    setUi({ task: null });
+  }
+  return res;
 }
