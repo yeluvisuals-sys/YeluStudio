@@ -11,6 +11,8 @@ struct U {
   mode: u32, hasA: u32, hasB: u32, _p: u32, aSolid: vec4f, bSolid: vec4f, color: vec4f,
   // verloop: tweede kleur, begin- en eindpunt, tegeloorsprong + soort + dekking, omkeren + dithering
   color2: vec4f, line: vec4f, info: vec4f, info2: vec4f,
+  // meerdere kleurpunten (max 8): aantal, posities, kleuren
+  nstops: vec4f, spos: array<vec4f, 2>, scol: array<vec4f, 8>,
 };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var ta: texture_2d<f32>;
@@ -43,9 +45,24 @@ fn gradient(q: vec2f) -> vec4f {
   t = clamp(t, 0.0, 1.0);
   if (u.info2.x > 0.5) { t = 1.0 - t; }
   // voorvermenigvuldigd mengen: geen donkere randen naar transparant
-  let c0 = vec4f(u.color.rgb * u.color.a, u.color.a);
-  let c1 = vec4f(u.color2.rgb * u.color2.a, u.color2.a);
-  let m = mix(c0, c1, t);
+  var m: vec4f;
+  let n = u32(u.nstops.x);
+  if (n >= 2u) {
+    var lo = 0u;
+    for (var i = 1u; i < n - 1u; i++) {
+      if (t >= u.spos[i / 4u][i % 4u]) { lo = i; }
+    }
+    let p0 = u.spos[lo / 4u][lo % 4u];
+    let p1 = u.spos[(lo + 1u) / 4u][(lo + 1u) % 4u];
+    let k = clamp((t - p0) / max(p1 - p0, 1e-6), 0.0, 1.0);
+    let a0 = u.scol[lo];
+    let a1 = u.scol[lo + 1u];
+    m = mix(vec4f(a0.rgb * a0.a, a0.a), vec4f(a1.rgb * a1.a, a1.a), k);
+  } else {
+    let c0 = vec4f(u.color.rgb * u.color.a, u.color.a);
+    let c1 = vec4f(u.color2.rgb * u.color2.a, u.color2.a);
+    m = mix(c0, c1, t);
+  }
   var rgb = vec3f(0.0);
   if (m.a > 0.0) { rgb = m.rgb / m.a; }
   if (u.info2.y > 0.5) { rgb += (hash(q) - 0.5) / 255.0; }
@@ -152,6 +169,8 @@ export interface GradientSpec {
   to: [number, number];
   c0: number[];
   c1: number[];
+  /** meerdere kleurpunten (pos 0..1, kleur rgba rechte alfa); overschrijft c0/c1 als er 2 of meer zijn */
+  stops?: { pos: number; color: number[] }[];
   opacity: number;
   reverse: boolean;
   dither: boolean;
@@ -221,12 +240,12 @@ export class MaskOps {
     const isColor = MODE[mode] >= 10;
     const pipe = isColor ? this.colorPipe : this.maskPipe;
     const out: string[] = [];
-    const ubuf = d.createBuffer({ size: Math.max(1, jobs.length) * 256, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    const data = new ArrayBuffer(Math.max(1, jobs.length) * 256);
+    const ubuf = d.createBuffer({ size: Math.max(1, jobs.length) * 512, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    const data = new ArrayBuffer(Math.max(1, jobs.length) * 512);
     const enc = d.createCommandEncoder();
     jobs.forEach((j, i) => {
-      const f = new Float32Array(data, i * 256, 64);
-      const u = new Uint32Array(data, i * 256, 64);
+      const f = new Float32Array(data, i * 512, 128);
+      const u = new Uint32Array(data, i * 512, 128);
       u[0] = MODE[mode];
       let aView: GPUTextureView = (isColor ? this.gpu.dummyColor : this.gpu.dummyMask).createView();
       if (typeof j.a === 'string') {
@@ -255,13 +274,16 @@ export class MaskOps {
         f.set([grad.from[0], grad.from[1], grad.to[0], grad.to[1]], 20);
         f.set([j.origin?.[0] ?? 0, j.origin?.[1] ?? 0, GRADIENT_TYPES.indexOf(grad.type), grad.opacity], 24);
         f.set([grad.reverse ? 1 : 0, grad.dither ? 1 : 0, 0, 0], 28);
+        const st = (grad.stops ?? []).slice(0, 8).sort((a, b) => a.pos - b.pos);
+        f[32] = st.length >= 2 ? st.length : 0;
+        st.forEach((s, k) => { f[36 + k] = s.pos; f.set(s.color, 44 + k * 4); });
       }
       const { id, tex } = store.create(isColor ? 'color' : 'mask');
       out.push(id);
       const bg = d.createBindGroup({
         layout: pipe.getBindGroupLayout(0),
         entries: [
-          { binding: 0, resource: { buffer: ubuf, offset: i * 256, size: 128 } },
+          { binding: 0, resource: { buffer: ubuf, offset: i * 512, size: 304 } },
           { binding: 1, resource: aView },
           { binding: 2, resource: bView },
         ],

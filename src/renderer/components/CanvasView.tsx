@@ -4,7 +4,7 @@ import { useUi, ui, setUi, toast, activeDoc } from '../app/store';
 import { bgWorking, fgWorking } from '../app/actions';
 import type { DocSession } from '../doc/session';
 import { docToScreen, screenToDoc, zoomAt, clampZoom } from '../../core/viewport';
-import { convertColor, rgbToHex } from '../../core/color';
+import { convertColor, hexToRgb, rgbToHex } from '../../core/color';
 import { ellipsePoly, rectPoly, type Pt, type SelectMode } from '../../core/selection';
 import { selectShape, deselect, magicWand, bucketFill, magicErase, applyGradient } from '../doc/selectionOps';
 import { compile } from '../gpu/compositor';
@@ -932,7 +932,9 @@ export function CanvasView({ doc }: { doc: DocSession }) {
         const gs = ui().gradient;
         const fg = fgWorking(), bg = bgWorking();
         const [c0, c1] = gs.colors === 'bw' ? [[0, 0, 0, 1], [1, 1, 1, 1]] : gs.colors === 'fgtrans' ? [[...fg, 1], [...fg, 0]] : [[...fg, 1], [...bg, 1]];
-        runTask('Verloop', () => applyGradient(doc, { type: gs.type, from: a, to: b, c0, c1, opacity: gs.opacity, reverse: gs.reverse, dither: gs.dither }), false);
+        const sp = doc.state.space;
+        const stops = gs.colors === 'custom' && gs.stops && gs.stops.length >= 2 ? gs.stops.map((s) => ({ pos: s.pos, color: [...convertColor(hexToRgb(s.hex), 'srgb', sp), s.alpha] })) : undefined;
+        runTask('Verloop', () => applyGradient(doc, { type: gs.type, from: a, to: b, c0, c1, stops, opacity: gs.opacity, reverse: gs.reverse, dither: gs.dither }), false);
       }
     }
     else if (d.kind === 'marquee') {

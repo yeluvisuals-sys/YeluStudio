@@ -14,9 +14,17 @@ import type { MoveMode, PatchMode } from '../doc/retouchOps';
 import type { TransformInfo } from '../components/transformTool';
 import type { GradientType } from '../gpu/maskops';
 
+export interface GradientStop {
+  pos: number;
+  hex: string;
+  alpha: number;
+}
+
 export interface GradientSettings {
   type: GradientType;
-  colors: 'fgbg' | 'fgtrans' | 'bw';
+  colors: 'fgbg' | 'fgtrans' | 'bw' | 'custom';
+  /** eigen verloop: kleurpunten in sRGB (hex) met dekking 0..1, positie 0..1 */
+  stops?: GradientStop[];
   reverse: boolean;
   opacity: number; // 0..1
   dither: boolean;

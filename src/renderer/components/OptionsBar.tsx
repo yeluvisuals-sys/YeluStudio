@@ -1,5 +1,6 @@
+import { useRef, useState } from 'react';
 // Optiebalk boven het canvas: instellingen van het gekozen gereedschap.
-import { useUi, setUi, ui, activeDoc, BRUSH_KEY, isBrushTool } from '../app/store';
+import { useUi, setUi, ui, activeDoc, BRUSH_KEY, isBrushTool, type GradientStop } from '../app/store';
 import { run } from '../app/actions';
 import type { BrushSettings } from '../gpu/brush';
 import { GRADIENT_TYPES, type GradientType } from '../gpu/maskops';
@@ -93,6 +94,76 @@ const GRADIENT_LABELS: Record<GradientType, [string, string]> = {
   diamond: ['Ruit', 'Diamond Gradient'],
 };
 
+export const DEFAULT_STOPS: GradientStop[] = [
+  { pos: 0, hex: '#1f3b73', alpha: 1 },
+  { pos: 0.5, hex: '#e0662e', alpha: 1 },
+  { pos: 1, hex: '#f7d774', alpha: 1 },
+];
+export const GRADIENT_PRESETS: { name: string; stops: GradientStop[] }[] = [
+  { name: 'Zonsondergang', stops: DEFAULT_STOPS },
+  { name: 'Blauw uur', stops: [{ pos: 0, hex: '#0b1d3a', alpha: 1 }, { pos: 0.6, hex: '#3c6eb4', alpha: 1 }, { pos: 1, hex: '#a9c7ea', alpha: 1 }] },
+  { name: 'Koper', stops: [{ pos: 0, hex: '#5a2e12', alpha: 1 }, { pos: 0.45, hex: '#c87533', alpha: 1 }, { pos: 0.7, hex: '#f3c49b', alpha: 1 }, { pos: 1, hex: '#7a3d17', alpha: 1 }] },
+  { name: 'Regenboog', stops: ['#e53935', '#fb8c00', '#fdd835', '#43a047', '#1e88e5', '#8e24aa'].map((hex, i) => ({ pos: i / 5, hex, alpha: 1 })) },
+  { name: 'Zwart naar transparant', stops: [{ pos: 0, hex: '#000000', alpha: 1 }, { pos: 1, hex: '#000000', alpha: 0 }] },
+];
+
+/** Balk met kleurpunten: klik op de balk = punt toevoegen, slepen = verschuiven, dubbelklik = verwijderen. */
+function StopsEditor({ stops, onChange }: { stops: GradientStop[]; onChange: (s: GradientStop[]) => void }) {
+  const [sel, setSel] = useState(0);
+  const bar = useRef<HTMLDivElement>(null);
+  const sorted = [...stops].sort((a, b) => a.pos - b.pos);
+  const css = `linear-gradient(90deg, ${sorted.map((s) => `${s.hex}${Math.round(s.alpha * 255).toString(16).padStart(2, '0')} ${(s.pos * 100).toFixed(1)}%`).join(', ')})`;
+  const at = (x: number) => { const r = bar.current!.getBoundingClientRect(); return Math.min(1, Math.max(0, (x - r.left) / r.width)); };
+  const cur = stops[Math.min(sel, stops.length - 1)];
+  const upd = (i: number, p: Partial<GradientStop>) => onChange(stops.map((s, k) => (k === i ? { ...s, ...p } : s)));
+  return (
+    <>
+      <label className="opt" title="Voorinstelling (Gradient Preset)">
+        <select value="" onChange={(e) => { const p = GRADIENT_PRESETS[+e.target.value]; if (p) { onChange(p.stops); setSel(0); } }}>
+          <option value="">Voorinstelling…</option>
+          {GRADIENT_PRESETS.map((p, i) => <option key={p.name} value={i}>{p.name}</option>)}
+        </select>
+      </label>
+      <div
+        ref={bar}
+        className="grad-bar"
+        title="Kleurpunten (Color Stops): klik om toe te voegen, sleep om te verschuiven, dubbelklik om te verwijderen"
+        style={{ background: `${css}, repeating-conic-gradient(#888 0 25%, #555 0 50%) 0 0 / 8px 8px` }}
+        onPointerDown={(e) => {
+          if (e.target !== bar.current) return;
+          const pos = at(e.clientX);
+          onChange([...stops, { pos, hex: cur?.hex ?? '#ffffff', alpha: 1 }]);
+          setSel(stops.length);
+        }}
+      >
+        {stops.map((s, i) => (
+          <span
+            key={i}
+            className={'grad-stop' + (i === sel ? ' active' : '')}
+            style={{ left: `${s.pos * 100}%`, background: s.hex }}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              setSel(i);
+              const el = e.currentTarget;
+              el.setPointerCapture(e.pointerId);
+              const mv = (ev: PointerEvent) => upd(i, { pos: at(ev.clientX) });
+              el.addEventListener('pointermove', mv);
+              el.addEventListener('pointerup', () => el.removeEventListener('pointermove', mv), { once: true });
+            }}
+            onDoubleClick={() => { if (stops.length > 2) { onChange(stops.filter((_, k) => k !== i)); setSel(0); } }}
+          />
+        ))}
+      </div>
+      {cur && (
+        <>
+          <input type="color" title="Kleur van het punt (Stop Color)" value={cur.hex} onChange={(e) => upd(sel, { hex: e.target.value })} />
+          <Num label="Dekking punt" en="Stop Opacity" value={Math.round(cur.alpha * 100)} min={0} max={100} unit="%" onChange={(v) => upd(sel, { alpha: v / 100 })} />
+        </>
+      )}
+    </>
+  );
+}
+
 function GradientOptions() {
   const g = useUi((s) => s.gradient);
   const set = (p: Partial<typeof g>) => setUi({ gradient: { ...g, ...p } });
@@ -105,8 +176,10 @@ function GradientOptions() {
           <option value="fgbg">Voorgrond naar achtergrond</option>
           <option value="fgtrans">Voorgrond naar transparant</option>
           <option value="bw">Zwart naar wit</option>
+          <option value="custom">Eigen kleuren…</option>
         </select>
       </label>
+      {g.colors === 'custom' && <StopsEditor stops={g.stops ?? DEFAULT_STOPS} onChange={(stops) => set({ stops })} />}
       <div className="seg" role="group" aria-label="Soort verloop">
         {GRADIENT_TYPES.map((t) => (
           <button key={t} className={g.type === t ? 'active' : ''} title={`${GRADIENT_LABELS[t][0]} (${GRADIENT_LABELS[t][1]})`} onClick={() => set({ type: t })}>
