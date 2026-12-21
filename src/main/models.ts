@@ -76,6 +76,23 @@ export const MODELS: ModelDef[] = [
     files: [{ name: 'lama_fp32.onnx', url: `${HF}/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx`, bytes: 208044816, sha256: '1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6' }],
   },
   {
+    id: 'sd15-inpaint',
+    title: 'Generatief vullen en uitbreiden',
+    en: 'Stable Diffusion 1.5 Inpainting (fp16)',
+    purpose: 'Tekent nieuwe inhoud in een selectie of buiten de rand van de foto, eventueel volgens een korte beschrijving. Duurt 1 tot 3 minuten.',
+    licence: 'CreativeML OpenRAIL-M, met gebruiksbeperkingen (niet misleiden, niemand schaden)',
+    licenceUrl: 'https://huggingface.co/spaces/CompVis/stable-diffusion-license',
+    source: `${HF}/sona-forge/sd15-inpainting-fp16 en ${HF}/sona-forge/sd15-base-fp16`,
+    files: [
+      { name: 'unet/model.onnx', url: `${HF}/sona-forge/sd15-inpainting-fp16/resolve/main/unet/model.onnx`, bytes: 1720173976, sha256: 'a3726e1944ec2fbc9596096cd001520aea789367f329360ee34eb520c751de16' },
+      { name: 'text_encoder/model.onnx', url: `${HF}/sona-forge/sd15-base-fp16/resolve/main/text_encoder/model.onnx`, bytes: 246476214, sha256: 'da837d5d2df136df347d0e8d7114d295d634d32b37b77be60418a7117d1f669b' },
+      { name: 'vae_encoder/model.onnx', url: `${HF}/sona-forge/sd15-base-fp16/resolve/main/vae_encoder/model.onnx`, bytes: 68430493, sha256: 'f089c1a57c6f68370fc4def7d3eeabb860a4e625e0d352c04acd8707c46683e2' },
+      { name: 'vae_decoder/model.onnx', url: `${HF}/sona-forge/sd15-base-fp16/resolve/main/vae_decoder/model.onnx`, bytes: 99094195, sha256: 'ff78d16a387ece4e102e2548a8dbd93f048269bc23ac65fac3acff0ba88b6161' },
+      { name: 'vocab.json', url: `${HF}/sona-forge/sd15-base-fp16/resolve/main/tokenizer/vocab.json`, bytes: 1059962, sha256: 'e089ad92ba36837a0d31433e555c8f45fe601ab5c221d4f607ded32d9f7a4349' },
+      { name: 'merges.txt', url: `${HF}/sona-forge/sd15-base-fp16/resolve/main/tokenizer/merges.txt`, bytes: 524619, sha256: '9fd691f7c8039210e0fced15865466c65820d09b63988b0174bfe25de299051a' },
+    ],
+  },
+  {
     id: 'realesr-general',
     title: 'Opschalen',
     en: 'Real-ESRGAN general x4v3',
@@ -157,6 +174,7 @@ export async function downloadModel(id: string, progress: (done: number, total: 
       const res = await net.fetch(f.url, { signal: ctrl.signal });
       if (!res.ok || !res.body) throw new Error(`Downloaden mislukt (${res.status}) voor ${f.name}. Controleer je internetverbinding en probeer opnieuw.`);
       const tmp = path.join(dir, f.name + '.part');
+      fs.mkdirSync(path.dirname(tmp), { recursive: true });
       const out = fs.createWriteStream(tmp);
       const hash = crypto.createHash('sha256');
       let n = 0;

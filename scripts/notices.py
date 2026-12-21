@@ -84,6 +84,9 @@ fp = os.path.join(root, 'models', 'realesr-general', 'LICENSE.txt')
 if not os.path.exists(fp):
     raise SystemExit(f'{fp} ontbreekt')
 add('Real-ESRGAN realesr-general-x4v3 (meegeleverd model, models/realesr-general)', 'LICENSE', open(fp, encoding='utf-8').read().strip())
+# AI-model voor generatief vullen (niet meegeleverd, met toestemming gedownload): de licentie moet mee
+fp = os.path.join(root, 'models', 'licences', 'LICENSE-CreativeML-OpenRAIL-M.txt')
+add('Stable Diffusion 1.5 Inpainting (gedownload model voor generatief vullen)', 'CreativeML OpenRAIL-M', open(fp, encoding='utf-8').read().strip())
 for t, (name, owners) in groups.items():
     out += ["", f"---- {name}: " + ', '.join(owners) + " ----", t]
 path = os.path.join(root, 'build', 'THIRD-PARTY-NOTICES.txt')

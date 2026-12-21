@@ -14,6 +14,7 @@ import { ExportDialog } from './ExportDialog';
 import { MergeDialog } from './MergeDialog';
 import { PanoramaDialog } from './PanoramaDialog';
 import { BatchDialog } from './BatchDialog';
+import { GenExpandDialog, GenFillDialog } from './GenFillDialog';
 
 const SPACES: SpaceId[] = ['srgb', 'adobergb', 'displayp3', 'prophoto'];
 const api = () => window.yelu;
@@ -455,6 +456,8 @@ export function Dialogs() {
       {d === 'new' && <NewDialog />}
       {d === 'export' && <ExportDialog />}
       {d === 'batch' && <BatchDialog />}
+      {d === 'genFill' && <GenFillDialog />}
+      {d === 'genExpand' && <GenExpandDialog />}
       {d === 'merge' && <MergeDialog />}
       {d === 'panorama' && <PanoramaDialog />}
       {d === 'convert' && <ConvertDialog />}

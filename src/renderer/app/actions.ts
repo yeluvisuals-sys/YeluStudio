@@ -252,6 +252,11 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     if (paintCheck(d)) return runTask('Inhoudbewust vullen', (pr, signal) => contentAwareFill(d, pr, signal));
   }),
   'edit.replaceSky': requireDoc((d) => replaceSky(d)),
+  'edit.genFill': requireDoc((d) => {
+    if (!d.state.selection) return toast('Selecteer eerst waar iets nieuws moet komen (bv. met de lasso of Objectselectie).', 'warning');
+    setUi({ dialog: 'genFill' });
+  }),
+  'image.genExpand': requireDoc(() => setUi({ dialog: 'genExpand' })),
   'image.upscale2': requireDoc((d) => upscaleImage(d, 2)),
   'image.upscale4': requireDoc((d) => upscaleImage(d, 4)),
   'edit.removeObject': requireDoc((d) => {

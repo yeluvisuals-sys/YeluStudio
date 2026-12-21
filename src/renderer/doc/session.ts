@@ -793,6 +793,11 @@ export class DocSession {
     this.setLayerProps(l.id, { tiles: {} }, 'Laag wissen');
   }
 
+  /** Gewone pixellaag uit pixels (rechte RGBA, f16) op plaats ox,oy (nog niet vastgelegd). */
+  pixelLayerFrom(name: string, px: Uint8Array, w: number, h: number, ox: number, oy: number): PixelLayer {
+    return this.importPixels(name, px, w, h, ox, oy);
+  }
+
   /** Slim object uit pixels die helemaal binnen het document vallen (nog niet vastgelegd). */
   smartLayer(name: string, px: Uint8Array, w: number, h: number, ox: number, oy: number): PixelLayer {
     const l = this.importPixels(name, px, w, h, ox, oy);
