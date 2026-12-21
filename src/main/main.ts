@@ -129,7 +129,9 @@ async function selfTest(): Promise<string> {
   const back = dec.payload.readUInt16LE(0);
   fs.rmSync(dir, { recursive: true, force: true });
   if (back !== 0x3c00) throw new Error('beeldmotor gaf een verkeerde pixel terug: ' + back.toString(16));
-  return 'OK ' + JSON.stringify(ping.head) + ' ' + dec.head.info.width + 'x' + dec.head.info.height;
+  // de AI-rekenmotor (ONNX Runtime) moet naast de beeldmotor staan en laden
+  const ai = await engine.request({ op: 'ai_info' });
+  return 'OK ' + JSON.stringify(ping.head) + ' ' + dec.head.info.width + 'x' + dec.head.info.height + ' ai ' + JSON.stringify(ai.head);
 }
 
 if (process.argv.includes('--self-test')) {

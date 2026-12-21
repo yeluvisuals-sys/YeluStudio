@@ -1,7 +1,7 @@
 {
   "name": "yelustudio",
   "productName": "YeluStudio",
-  "version": "0.5.1",
+  "version": "0.6.0-test1",
   "private": true,
   "description": "YeluStudio - foto-editor voor auto- en vastgoedfotografie",
   "main": "out/main/main.js",
@@ -62,10 +62,6 @@
       {
         "from": "engine/ort-win/onnxruntime.dll",
         "to": "engine/onnxruntime.dll"
-      },
-      {
-        "from": "engine/ort-win/DirectML.dll",
-        "to": "engine/DirectML.dll"
       },
       {
         "from": "engine/ort-win/onnxruntime_providers_shared.dll",

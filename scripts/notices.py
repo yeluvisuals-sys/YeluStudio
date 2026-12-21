@@ -15,6 +15,11 @@ out = [
     "Magnetische lasso en snelle selectie: photocraft-algo (MIT OR Apache-2.0); de naam en het merk",
     "ArtCraft/PhotoCraft worden niet gebruikt.",
     "",
+    "AI-modellen: worden niet met de installer meegeleverd. Ze worden pas na jouw toestemming gedownload",
+    "van huggingface.co en lokaal gebruikt. Licenties: SAM 2.1 small (Meta, Apache-2.0, ONNX-versie",
+    "onnx-community/sam2.1-hiera-small-ONNX), BiRefNet_lite (ZhengPeng7, MIT, onnx-community/BiRefNet_lite-ONNX),",
+    "LaMa (Samsung AI / advimman, Apache-2.0, ONNX-versie Carve/LaMa-ONNX). Commercieel gebruik is toegestaan.",
+    "",
 ]
 
 def license_texts(d):
@@ -68,6 +73,12 @@ for p in pkgs:
 for n in npm:
     for name, t in license_texts(os.path.join(root, 'node_modules', n)):
         add(f"{n} (npm)", name, t)
+# ONNX Runtime (Microsoft, MIT): de bibliotheek waarmee de AI-modellen lokaal rekenen
+for f, owner in [('LICENSE-onnxruntime.txt', 'ONNX Runtime 1.22.0 (onnxruntime.dll)'), ('ThirdPartyNotices-onnxruntime.txt', 'ONNX Runtime 1.22.0: onderdelen van derden')]:
+    fp = os.path.join(root, 'engine', 'ort-win', f)
+    if not os.path.exists(fp):
+        raise SystemExit(f'{fp} ontbreekt: draai eerst python3 scripts/fetch-ort.py')
+    add(owner, f, open(fp, encoding='utf-8', errors='replace').read().strip())
 for t, (name, owners) in groups.items():
     out += ["", f"---- {name}: " + ', '.join(owners) + " ----", t]
 path = os.path.join(root, 'build', 'THIRD-PARTY-NOTICES.txt')
