@@ -72,14 +72,7 @@ fn f16_to_pixels(b: &[u8]) -> Result<Vec<[f32; 4]>> {
 }
 
 fn pixels_to_f16(px: &[[f32; 4]]) -> Vec<u8> {
-    let flat: &[f32] = unsafe { std::slice::from_raw_parts(px.as_ptr() as *const f32, px.len() * 4) };
-    let mut h = vec![half::f16::ZERO; flat.len()];
-    half::slice::HalfFloatSliceExt::convert_from_f32_slice(&mut h[..], flat);
-    let mut out = Vec::with_capacity(h.len() * 2);
-    for v in h {
-        out.extend_from_slice(&v.to_le_bytes());
-    }
-    out
+    codecs::f32_to_f16_bytes(px)
 }
 
 fn f16_to_mono(b: &[u8]) -> Vec<f32> {
@@ -147,8 +140,8 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             let path = cmd["path"].as_str().ok_or_else(|| anyhow!("pad ontbreekt"))?;
             let target = cmd["target"].as_str().unwrap_or("auto");
             let fallback = color::Space::parse(cmd["fallback"].as_str().unwrap_or("srgb"))?;
-            let d = codecs::decode(Path::new(path), target, fallback)?;
-            Ok((json!({"ok": true, "info": d.info}), pixels_to_f16(&d.pixels)))
+            let (info, px) = codecs::decode_f16(Path::new(path), target, fallback)?;
+            Ok((json!({"ok": true, "info": info}), px))
         }
         "raw_open" => {
             let path = cmd["path"].as_str().ok_or_else(|| anyhow!("pad ontbreekt"))?;

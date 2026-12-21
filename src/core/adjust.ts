@@ -332,20 +332,66 @@ export const LUT_N = 49;
 
 /** De 3D-LUT (RGBA, half float bits, r het snelst) voor de videokaart. */
 export function buildLut(a: Adjustment, space: SpaceId, n = LUT_N, toHalf: (v: number) => number): Uint16Array {
-  const f = adjustFn(a, space);
   const out = new Uint16Array(n * n * n * 4);
   const one = toHalf(1);
+  const sep = separable(a, space);
+  if (sep) {
+    // per kanaal onafhankelijk (curven, niveaus, belichting): 3 × n waarden uitrekenen in plaats van n³
+    const t = sep.map((fn) => {
+      const v = new Uint16Array(n);
+      for (let i = 0; i < n; i++) v[i] = toHalf(fn(i / (n - 1)));
+      return v;
+    });
+    let i = 0;
+    for (let b = 0; b < n; b++)
+      for (let g = 0; g < n; g++)
+        for (let r = 0; r < n; r++) {
+          out[i++] = t[0][r];
+          out[i++] = t[1][g];
+          out[i++] = t[2][b];
+          out[i++] = one;
+        }
+    return out;
+  }
+  const f = adjustFn(a, space);
+  const c: [number, number, number] = [0, 0, 0];
   let i = 0;
   for (let b = 0; b < n; b++)
     for (let g = 0; g < n; g++)
       for (let r = 0; r < n; r++) {
-        const c = f([r / (n - 1), g / (n - 1), b / (n - 1)]);
-        out[i++] = toHalf(c[0]);
-        out[i++] = toHalf(c[1]);
-        out[i++] = toHalf(c[2]);
+        c[0] = r / (n - 1);
+        c[1] = g / (n - 1);
+        c[2] = b / (n - 1);
+        const o = f(c);
+        out[i++] = toHalf(o[0]);
+        out[i++] = toHalf(o[1]);
+        out[i++] = toHalf(o[2]);
         out[i++] = one;
       }
   return out;
+}
+
+/** Voor aanpassingen die elk kanaal apart behandelen: de functie per kanaal (anders null). */
+function separable(a: Adjustment, space: SpaceId): [(x: number) => number, (x: number) => number, (x: number) => number] | null {
+  switch (a.type) {
+    case 'curves': {
+      const m = curveFn(a.curves.rgb);
+      const ch = [curveFn(a.curves.r), curveFn(a.curves.g), curveFn(a.curves.b)];
+      return [(x) => ch[0](m(x)), (x) => ch[1](m(x)), (x) => ch[2](m(x))];
+    }
+    case 'levels': {
+      const m = levelsFn(a.levels.rgb);
+      const ch = [levelsFn(a.levels.r), levelsFn(a.levels.g), levelsFn(a.levels.b)];
+      return [(x) => ch[0](m(x)), (x) => ch[1](m(x)), (x) => ch[2](m(x))];
+    }
+    case 'exposure': {
+      const f = adjustFn(a, space);
+      const one = (x: number) => f([x, x, x])[0];
+      return [one, one, one];
+    }
+    default:
+      return null;
+  }
 }
 
 // ---------- .cube-bestanden (3D-LUT) ----------

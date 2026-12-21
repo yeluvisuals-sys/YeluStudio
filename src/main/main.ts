@@ -67,6 +67,8 @@ function writePrefs(p: Prefs) {
 }
 
 function toArrayBuffer(b: Buffer): ArrayBuffer {
+  // grote antwoorden van de beeldmotor hebben hun eigen geheugenblok: dan niet nog eens kopiëren
+  if (b.byteOffset === 0 && b.byteLength === b.buffer.byteLength) return b.buffer as ArrayBuffer;
   return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
 }
 

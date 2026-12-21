@@ -32,6 +32,44 @@ pub struct Decoded {
 /// `target`: "auto" (ingesloten werkruimte behouden indien herkend, anders omzetten naar `fallback`)
 /// of een vaste werkruimte waarnaar altijd wordt omgezet.
 pub fn decode(path: &Path, target: &str, fallback: Space) -> Result<Decoded> {
+    let (info, px) = decode_inner(path, target, fallback, false)?;
+    match px {
+        Px::F32(pixels) => Ok(Decoded { info, pixels }),
+        Px::F16(_) => unreachable!(),
+    }
+}
+
+/// Zoals `decode`, maar meteen als half floats (RGBA, little-endian) voor de interface. Een 8-bit
+/// foto zonder kleuromzetting (de gewone JPG) gaat rechtstreeks van 8 bit naar half float, zonder
+/// tussenbuffers van 32 bit: dat scheelt bij 33 MP ongeveer een gigabyte aan kopieën.
+pub fn decode_f16(path: &Path, target: &str, fallback: Space) -> Result<(DecodeInfo, Vec<u8>)> {
+    let (info, px) = decode_inner(path, target, fallback, true)?;
+    Ok(match px {
+        Px::F16(b) => (info, b),
+        Px::F32(p) => (info, f32_to_f16_bytes(&p)),
+    })
+}
+
+enum Px {
+    F32(Vec<[f32; 4]>),
+    F16(Vec<u8>),
+}
+
+/// RGBA f32 naar half-float-bytes, verdeeld over alle kernen.
+pub fn f32_to_f16_bytes(px: &[[f32; 4]]) -> Vec<u8> {
+    use rayon::prelude::*;
+    let mut out = vec![0u8; px.len() * 8];
+    out.par_chunks_mut(8 * 4096).zip(px.par_chunks(4096)).for_each(|(o, p)| {
+        for (dst, src) in o.chunks_exact_mut(8).zip(p) {
+            for c in 0..4 {
+                dst[c * 2..c * 2 + 2].copy_from_slice(&half::f16::from_f32(src[c]).to_le_bytes());
+            }
+        }
+    });
+    out
+}
+
+fn decode_inner(path: &Path, target: &str, fallback: Space, want_f16: bool) -> Result<(DecodeInfo, Px)> {
     let reader = ImageReader::open(path)
         .with_context(|| format!("kan {} niet openen", path.display()))?
         .with_guessed_format()?;
@@ -52,9 +90,6 @@ pub fn decode(path: &Path, target: &str, fallback: Space) -> Result<Decoded> {
     let source_float = matches!(color_type, image::ColorType::Rgb32F | image::ColorType::Rgba32F);
     let has_alpha = color_type.has_alpha();
 
-    let rgba = img.into_rgba32f();
-    let mut pixels: Vec<[f32; 4]> = rgba.into_raw().chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]).collect();
-
     let embedded = icc.as_deref().and_then(|b| Profile::new_icc(b).ok());
     // Grijswaarden- of CMYK-profielen horen niet bij RGB-pixels: dan negeren we ze.
     let embedded = embedded.filter(|p| p.color_space() == lcms2::ColorSpaceSignature::RgbData);
@@ -74,12 +109,29 @@ pub fn decode(path: &Path, target: &str, fallback: Space) -> Result<Decoded> {
         Space::parse(target)?
     };
     let converted = source_space != Some(dest);
-    if converted {
-        let t = color::transform(&source_profile, &color::profile(dest)?)?;
-        color::apply(&t, &mut pixels);
-    }
-    Ok(Decoded {
-        info: DecodeInfo {
+    let eight = matches!(color_type, image::ColorType::Rgb8 | image::ColorType::Rgba8 | image::ColorType::L8 | image::ColorType::La8);
+    let px = if want_f16 && !converted && eight {
+        use rayon::prelude::*;
+        let lut: Vec<[u8; 2]> = (0..256).map(|v| half::f16::from_f32(v as f32 / 255.0).to_le_bytes()).collect();
+        let rgba = img.into_rgba8().into_raw();
+        let mut out = vec![0u8; rgba.len() * 2];
+        out.par_chunks_mut(2 * 65536).zip(rgba.par_chunks(65536)).for_each(|(o, i)| {
+            for (d, &v) in o.chunks_exact_mut(2).zip(i) {
+                d.copy_from_slice(&lut[v as usize]);
+            }
+        });
+        Px::F16(out)
+    } else {
+        let rgba = img.into_rgba32f();
+        let mut pixels: Vec<[f32; 4]> = rgba.into_raw().chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]).collect();
+        if converted {
+            let t = color::transform(&source_profile, &color::profile(dest)?)?;
+            color::apply(&t, &mut pixels);
+        }
+        Px::F32(pixels)
+    };
+    Ok((
+        DecodeInfo {
             width,
             height,
             format,
@@ -91,8 +143,8 @@ pub fn decode(path: &Path, target: &str, fallback: Space) -> Result<Decoded> {
             space: dest.id(),
             converted,
         },
-        pixels,
-    })
+        px,
+    ))
 }
 
 fn tiff_icc(path: &Path) -> Option<Vec<u8>> {
