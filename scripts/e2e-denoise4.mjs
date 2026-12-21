@@ -1,5 +1,6 @@
 // End-to-end test fase 4: "Ruis verwijderen" in het RAW-venster, op een echte RAW.
 // Gebruik: xvfb-run -a -s "-screen 0 1600x1000x24" node scripts/e2e-denoise4.mjs <bestand.ARW>
+// Kies een foto met zichtbare ruis (bv. _DSC1244); bij een heel schone foto is het verschil te klein om te meten.
 import fs from 'node:fs';
 import path from 'node:path';
 import { launch, ok, failed, shot } from './e2e-lib.mjs';

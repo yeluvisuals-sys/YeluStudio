@@ -44,7 +44,7 @@ const open = async (p, n) => {
 
 try {
   await open(pngs[0], 1);
-  await win.locator('.dv-tab:has-text("Acties")').click();
+  await win.evaluate(() => document.querySelector('[data-flyout=actions]:not(.active)')?.click());
   await win.waitForSelector('.actions-panel');
 
   // ---------- opnemen ----------
@@ -72,7 +72,7 @@ try {
   await win.locator('.dv-tab:has-text("Lagen")').click();
   await win.locator('.layers-panel:not(.actions-panel):not(.paths-panel) .layer-row:has-text("Achtergrond") .layer-name').click();
   ok(await ev(() => window.__yelu.activeDoc().activeLayer.kind === 'pixel'), 'achtergrond gekozen in het lagenpaneel');
-  await win.locator('.dv-tab:has-text("Acties")').click();
+  await win.evaluate(() => document.querySelector('[data-flyout=actions]:not(.active)')?.click());
   await ev(() => window.__yelu.run('filter.open:gaussianBlur'));
   await win.waitForSelector('.modal.floating');
   await win.locator('.modal.floating label[title^="Straal"] input[type=number]').fill('3');

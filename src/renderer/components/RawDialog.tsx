@@ -198,6 +198,10 @@ function RawSlider({ d, value, onChange }: { d: SliderDef; value: number; onChan
 
 /** Grootte van de voorvertoning: de lange zijde, scherp genoeg voor het venster maar snel. */
 const PREVIEW_LONG = 1600;
+/** Tussenversie tijdens slepen: een kwart van de pixels, dus ongeveer vier keer sneller. */
+const PREVIEW_DRAFT = 800;
+/** Zo lang moet het stil zijn (ms) voor de scherpe voorvertoning volgt. */
+const SETTLE_MS = 180;
 
 export function RawDialog() {
   const job = useUi((s) => s.rawJob);
@@ -270,26 +274,79 @@ export function RawDialog() {
     })();
   }, [job]);
 
-  // 2. voorvertoning na elke wijziging (kort wachten, alleen de laatste telt)
+  // 2. voorvertoning na elke wijziging. Er loopt hooguit één berekening tegelijk: verandert er iets
+  // terwijl ze loopt, dan volgt daarna één nieuwe met de laatste instellingen. Zo stapelen
+  // verzoeken zich niet op bij slepen (kleurwielen, schuiven) en blijft het beeld meteen volgen.
+  // Tijdens slepen rekenen we een kleinere tussenversie (snel), en zodra het even stil is de scherpe.
+  const latest = useRef(settings);
+  latest.current = settings;
+  const inFlight = useRef(false);
+  const again = useRef(false);
+  const lastChange = useRef(0);
+  const changeGap = useRef(Infinity);
+  const wake = useRef<(() => void) | null>(null);
+  const renderPreview = useRef<() => void>(() => {});
+  renderPreview.current = async () => {
+    if (!path) return;
+    if (inFlight.current) {
+      again.current = true;
+      return;
+    }
+    inFlight.current = true;
+    setBusy(true);
+    const my = seq.current;
+    try {
+      let sharp = false;
+      do {
+        again.current = false;
+        const dragging = changeGap.current < SETTLE_MS && performance.now() - lastChange.current < SETTLE_MS;
+        try {
+          const r = await api().rawRender(path, latest.current, 'srgb', dragging ? PREVIEW_DRAFT : PREVIEW_LONG);
+          if (my !== seq.current) return;
+          setImg(toImageData(r));
+          setSummary(r.geometry);
+          setError(null);
+          sharp = !dragging;
+        } catch (e: any) {
+          if (my === seq.current && !again.current) setError(e?.message ?? String(e));
+          sharp = true;
+        }
+        // tussenversie getoond en niets nieuws: wacht tot het stil is en reken dan de scherpe
+        if (!again.current && !sharp && my === seq.current) {
+          const wait = SETTLE_MS - (performance.now() - lastChange.current);
+          if (wait > 0 && changeGap.current < SETTLE_MS)
+            await new Promise<void>((r) => {
+              const t = setTimeout(() => { wake.current = null; r(); }, wait);
+              wake.current = () => { clearTimeout(t); wake.current = null; r(); };
+            });
+          again.current = true;
+        }
+      } while (again.current && my === seq.current);
+    } finally {
+      inFlight.current = false;
+      if (my === seq.current) setBusy(false);
+    }
+  };
   useEffect(() => {
     if (!path || !info) return;
-    const my = ++seq.current;
-    const t = setTimeout(async () => {
-      setBusy(true);
-      try {
-        const r = await api().rawRender(path, settings, 'srgb', PREVIEW_LONG);
-        if (my !== seq.current) return;
-        setImg(toImageData(r));
-        setSummary(r.geometry);
-        setError(null);
-      } catch (e: any) {
-        if (my === seq.current) setError(e?.message ?? String(e));
-      } finally {
-        if (my === seq.current) setBusy(false);
-      }
-    }, 90);
+    const now = performance.now();
+    changeGap.current = now - lastChange.current;
+    lastChange.current = now;
+    const t = setTimeout(() => renderPreview.current(), inFlight.current ? 0 : 30);
     return () => clearTimeout(t);
   }, [path, info, settings]);
+  // muis losgelaten: niet wachten op de stilte, meteen de scherpe voorvertoning
+  useEffect(() => {
+    const up = () => {
+      changeGap.current = Infinity;
+      wake.current?.();
+    };
+    window.addEventListener('pointerup', up, true);
+    return () => window.removeEventListener('pointerup', up, true);
+  }, []);
+  useEffect(() => {
+    seq.current++;
+  }, [path]);
 
   // "voor" = standaardinstellingen, één keer
   useEffect(() => {

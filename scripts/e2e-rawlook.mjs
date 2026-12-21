@@ -50,6 +50,11 @@ try {
   await settled();
   const s2 = await stats();
   ok(s2[1] > s1[1] + 2, `puntcurve omhoog maakt lichter (${s1[1].toFixed(0)} → ${s2[1].toFixed(0)})`);
+  // kanaal rood: kleurassen van cyaan naar rood
+  await win.locator(`${tc} .channel-chip:has-text("Rood")`).click();
+  ok((await win.locator(`${tc} .curve-wrap.ch-r .curve-ramp-h`).count()) === 1, 'rood kanaal toont de kleuras cyaan → rood');
+  await shot(win, 'rawlook-01b-curve-rood');
+  await win.locator(`${tc} .channel-chip:has-text("RGB")`).click();
   await shot(win, 'rawlook-01-tooncurve');
 
   // kleurmixer: alle kleuren ontzadigen via verzadiging
@@ -78,6 +83,13 @@ try {
   await settled();
   const s4 = await stats();
   ok(dist(before, s4) > 0.3, `puntkleur verandert de foto (${dist(before, s4).toFixed(2)})`);
+  // tweede kleur erbij
+  await win.locator(pcs).getByRole('button', { name: '+ Kleur toevoegen' }).click();
+  await win.locator('.pick-overlay').click({ position: { x: cv.width * 0.2, y: cv.height * 0.2 } });
+  await win.waitForFunction(() => document.querySelectorAll('.raw-dialog .point-row .swatch').length === 2, null, { timeout: 10000 });
+  const sw = await win.locator(`${pcs} .point-row .swatch`).first().boundingBox();
+  ok(sw && sw.width >= 18 && sw.height >= 18, 'twee kleurvakjes zichtbaar naast de knop');
+  ok((await win.locator(`${pcs} .point-current .big`).count()) === 1 && /Kleur 2 van 2/.test(await win.locator(`${pcs} .point-current`).textContent()), 'gekozen kleur getoond als vakje ("Kleur 2 van 2")');
   await shot(win, 'rawlook-03-puntkleur');
 
   // kleurgradatie: in het wiel klikken kleurt de middentonen
@@ -111,7 +123,7 @@ try {
   await waitIdle(win);
   const st = await ev(() => window.__yelu.activeDoc().state.layers[0].raw.settings);
   ok(st.curveShadows === 80 && st.pointCurve.length >= 3, 'tooncurve bewaard op de laag');
-  ok(st.pointColors.length === 1 && st.pointColors[0].lumShift === -100, 'puntkleur bewaard');
+  ok(st.pointColors.length === 2 && st.pointColors[0].lumShift === -100 && st.pointColors[1].lumShift === 0, 'twee puntkleuren bewaard (eerste met luminantie -100)');
   ok(st.gradeMidtones.sat > 50 && st.vignetteAmount === -80 && st.glow === 60, 'kleurgradatie en effecten bewaard');
   await shot(win, 'rawlook-06-geopend');
 } catch (e) {

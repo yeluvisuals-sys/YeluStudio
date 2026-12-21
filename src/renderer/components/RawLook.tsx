@@ -176,7 +176,7 @@ export function PointColorPanel({ s, set, picking, onPick }: { s: RawSettings; s
     <Fold title="Puntkleur" en="Point Color" changed={pts.length > 0}>
       <div className="point-row">
         <button type="button" className={picking ? 'active' : ''} onClick={pick} title="Klik daarna op een kleur in de foto (Pick a color)">
-          {picking ? 'Klik op de foto…' : '+ Kleur kiezen'}
+          {picking ? 'Klik op de foto…' : pts.length ? '+ Kleur toevoegen' : '+ Kleur kiezen'}
         </button>
         {pts.map((p, i) => (
           <button
@@ -198,6 +198,13 @@ export function PointColorPanel({ s, set, picking, onPick }: { s: RawSettings; s
       {!cur && <p className="hint">Kies een kleur in de foto (bijvoorbeeld een huidskleur, een lak of een gevel) en verschuif alleen die kleur. Maximaal 8 kleuren.</p>}
       {cur && (
         <>
+          <div className="point-current">
+            <span className="big" style={{ background: lchToCss(cur.lum, cur.chroma, cur.hue) }} />
+            <span>
+              Kleur {sel + 1} van {pts.length}
+              {pts.length < 8 && <span className="dim"> · klik op een vakje om te wisselen</span>}
+            </span>
+          </div>
           <NumSlider label="Kleurtoon" en="Hue Shift" min={-100} max={100} value={cur.hueShift} def={0} onChange={(v) => put({ hueShift: v })} />
           <NumSlider label="Verzadiging" en="Saturation Shift" min={-100} max={100} value={cur.satShift} def={0} onChange={(v) => put({ satShift: v })} />
           <NumSlider label="Luminantie" en="Luminance Shift" min={-100} max={100} value={cur.lumShift} def={0} onChange={(v) => put({ lumShift: v })} />

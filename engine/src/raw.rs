@@ -58,7 +58,8 @@ pub struct RawBase {
     color: ColorData,
     as_shot: Xy,
     /// De laatst gemaakte verkleinde kopie (lange zijde, pixels, breedte, hoogte).
-    proxy: Mutex<Option<Proxy>>,
+    /// Verkleinde kopieën per maat (voorvertoning en tussenversie tijdens slepen), hooguit drie.
+    proxy: Mutex<Vec<Proxy>>,
     /// Wat de camera over de lens vastlegde.
     lens: LensInfo,
     /// Vaste kleine kopie voor de lijnzoeker, zodat voorvertoning en eindresultaat hetzelfde rechtzetten.
@@ -69,16 +70,24 @@ type Proxy = Arc<(usize, Vec<[f32; 3]>, usize, usize)>;
 
 impl RawBase {
     fn proxy(&self, max_long: usize) -> Proxy {
-        if let Ok(p) = self.proxy.lock()
-            && let Some(p) = p.as_ref()
-            && p.0 == max_long
+        if let Ok(list) = self.proxy.lock()
+            && let Some(p) = list.iter().find(|p| p.0 == max_long)
         {
             return p.clone();
         }
-        let (px, w, h) = downscale(&self.px, self.w, self.h, max_long);
+        // Een kleinere maat maken we uit een al bestaande grotere kopie: veel sneller dan uit 33 MP.
+        let bigger = self.proxy.lock().ok().and_then(|l| l.iter().filter(|p| p.0 > max_long).min_by_key(|p| p.0).cloned());
+        let (px, w, h) = match &bigger {
+            Some(b) => downscale(&b.1, b.2, b.3, max_long),
+            None => downscale(&self.px, self.w, self.h, max_long),
+        };
         let p = Arc::new((max_long, px, w, h));
-        if let Ok(mut slot) = self.proxy.lock() {
-            *slot = Some(p.clone());
+        if let Ok(mut list) = self.proxy.lock() {
+            list.retain(|q| q.0 != max_long);
+            if list.len() >= 3 {
+                list.remove(0);
+            }
+            list.push(p.clone());
         }
         p
     }
@@ -327,7 +336,7 @@ fn decode(bytes: &[u8]) -> Result<RawBase> {
         px,
         color: raw.color.clone(),
         as_shot,
-        proxy: Mutex::new(None),
+        proxy: Mutex::new(Vec::new()),
         lens,
         detect: Mutex::new(None),
     })
@@ -970,6 +979,32 @@ mod tools {
 #[cfg(test)]
 mod echte_bestanden {
     use super::*;
+
+    /// Voorvertoningstijd per maat en instelling op een echte RAW:
+    /// `YELU_RAW=... cargo test --release voorvertoning_echt -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn voorvertoning_echt() {
+        let base = load(Path::new(&std::env::var("YELU_RAW").expect("YELU_RAW"))).expect("laden");
+        let g = Wheel { hue: 40.0, sat: 30.0, lum: 0.0 };
+        let cases = [
+            ("neutraal", Settings::default()),
+            ("ruis verwijderen", Settings { denoise: 60.0, ..Default::default() }),
+            ("korrel", Settings { grain_amount: 50.0, ..Default::default() }),
+            ("kleurgradatie", Settings { grade_midtones: g.clone(), grade_shadows: g.clone(), ..Default::default() }),
+            ("helderheid", Settings { clarity: 30.0, ..Default::default() }),
+        ];
+        for m in [1600usize, 800] {
+            render(&base, &Settings::default(), Space::Srgb, Some(m), &|| false).expect("render");
+            for (name, s) in &cases {
+                let t = std::time::Instant::now();
+                for _ in 0..3 {
+                    render(&base, s, Space::Srgb, Some(m), &|| false).expect("render");
+                }
+                println!("{m} px {name}: {:?}", t.elapsed() / 3);
+            }
+        }
+    }
 
     /// Ontwikkelt elke RAW in `YELU_RAW_DIR` met standaardinstellingen tot een JPEG in `YELU_RAW_OUT`.
     #[test]

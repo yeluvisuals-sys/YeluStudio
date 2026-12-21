@@ -1730,3 +1730,126 @@ button.link { all: unset; cursor: pointer; color: var(--accent, #4a90e2); font-s
 .merge-pick label.row { display: flex; flex-direction: row; justify-content: flex-start; text-align: left; }
 .modal.merge-dialog:has(.merge-pick) { height: auto; }
 .merge-controls label.check { display: flex; gap: 6px; align-items: center; margin: 5px 0; }
+
+/* ---------- strook met uitklappanelen (geschiedenis, acties) ---------- */
+.flyout-anchor {
+  position: relative;
+  display: flex;
+  flex-shrink: 0;
+}
+.flyout-strip {
+  width: 70px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 3px;
+  background: var(--bg-1);
+  border-left: 1px solid var(--line);
+}
+.flyout-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 0 4px;
+  background: none;
+  border: 0;
+  border-radius: 4px;
+  color: var(--text-dim);
+  font-size: 9px;
+  line-height: 1.1;
+}
+.flyout-btn span {
+  max-width: 66px;
+  font-size: 9.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.flyout-btn:hover {
+  background: var(--bg-3, rgba(255, 255, 255, 0.06));
+  color: var(--text);
+}
+.flyout-btn.active {
+  background: var(--bg-2);
+  color: var(--text);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.flyout {
+  position: absolute;
+  right: 100%;
+  top: 6px;
+  width: 290px;
+  max-height: calc(100% - 12px);
+  height: 520px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+  z-index: 40;
+  overflow: hidden;
+}
+.flyout-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 30px;
+  padding: 0 6px 0 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-1);
+  font-size: 12px;
+  font-weight: 600;
+}
+.flyout-head .icon-btn {
+  font-size: 16px;
+  color: var(--text-dim);
+  width: 22px;
+  height: 22px;
+}
+.flyout-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* curven: kanaalknoppen en kleurassen zoals in Lightroom Classic */
+.channel-row { align-items: center; }
+.channel-chips { display: flex; gap: 3px; flex-wrap: wrap; }
+.channel-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px;
+  font-size: 11px;
+  border-radius: 4px;
+  background: var(--bg-3);
+  border: 1px solid transparent;
+  color: var(--text-dim);
+}
+.channel-chip i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+.channel-chip.sel { color: var(--text); border-color: var(--accent); background: var(--bg-2); }
+.curve-wrap {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 260px);
+  grid-template-rows: auto 8px;
+  gap: 3px;
+  margin: 4px 0;
+}
+.curve-ramp-v { background: linear-gradient(to top, var(--ramp-lo), var(--ramp-hi)); border-radius: 2px; }
+.curve-ramp-h { background: linear-gradient(to right, var(--ramp-lo), var(--ramp-hi)); border-radius: 2px; }
+
+/* puntkleur: de gekozen kleuren als vakjes */
+.point-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.point-row .swatch {
+  position: static;
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  outline: none;
+  padding: 0;
+}
+.point-row .swatch.sel { box-shadow: 0 0 0 2px var(--bg-2), 0 0 0 4px var(--accent); }
+.point-current { display: flex; align-items: center; gap: 8px; margin: 6px 0 2px; font-size: 12px; }
+.point-current .big { width: 34px; height: 22px; border-radius: 4px; border: 1px solid rgba(255, 255, 255, 0.35); }

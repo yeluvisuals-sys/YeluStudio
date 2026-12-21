@@ -363,7 +363,7 @@ function AboutDialog() {
   return (
     <Modal title="Over YeluStudio" en="About" onClose={close}>
       <div className="form about">
-        <div className="about-head"><Logo size={56} /><p><b>YeluStudio</b> 0.5 · fase 5 (HDR, panorama, acties en batch, export, PSD), in ontwikkeling</p></div>
+        <div className="about-head"><Logo size={56} /><p><b>YeluStudio</b> 0.5.1 · fase 5 (HDR, panorama, acties en batch, export, PSD), in ontwikkeling</p></div>
         <p>Gebouwd met open-source onderdelen:</p>
         <ul>
           <li>Electron, React, zustand, dockview (MIT)</li>

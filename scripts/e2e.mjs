@@ -160,12 +160,13 @@ const after = await doc(win, () => window.__yelu.activeDoc().history.index);
 ok(mid === before - 2 && after === before, `ongedaan maken / opnieuw (${before} → ${mid} → ${after})`);
 
 // geschiedenispaneel klikbaar
-await win.locator('.dv-tab', { hasText: 'Geschiedenis' }).click().catch(() => {});
+await win.locator('[data-flyout=history]').click();
 await settle(win);
 await win.waitForFunction(() => document.querySelectorAll('.hist-row').length > 0, null, { timeout: 5000 }).catch(() => {});
 const histRows = await win.locator('.hist-row').count();
 ok(histRows >= 8, `geschiedenispaneel toont ${histRows} stappen`);
 await shot(win, '06-geschiedenis');
+await win.locator('.flyout-head .icon-btn').click();
 await win.locator('.dv-tab', { hasText: 'Eigenschappen' }).click().catch(() => {});
 
 // zoom, roteren, hulplijnen

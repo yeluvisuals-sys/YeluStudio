@@ -54,18 +54,30 @@ const CHANNELS: { id: Channel; nl: string; en: string }[] = [
 ];
 const CH_COLOR: Record<Channel, string> = { rgb: '#d8d8d8', r: '#ff5d5d', g: '#5dd35d', b: '#6a8dff' };
 
+/** Kleurverloop van elk kanaal: van de tegenkleur naar de kanaalkleur (zoals de assen in Lightroom Classic). */
+const CH_RAMP: Record<Channel, [string, string]> = { rgb: ['#000000', '#ffffff'], r: ['#00ffff', '#ff0000'], g: ['#ff00ff', '#00ff00'], b: ['#ffff00', '#0000ff'] };
+
 function ChannelSelect({ value, onChange }: { value: Channel; onChange: (c: Channel) => void }) {
   return (
-    <label className="adj-row" title="Kanaal (Channel)">
+    <div className="adj-row channel-row" role="radiogroup" aria-label="Kanaal" title="Kanaal (Channel)">
       <span>Kanaal</span>
-      <select value={value} onChange={(e) => onChange(e.target.value as Channel)}>
+      <div className="channel-chips">
         {CHANNELS.map((c) => (
-          <option key={c.id} value={c.id} title={c.en}>
+          <button
+            key={c.id}
+            type="button"
+            role="radio"
+            aria-checked={value === c.id}
+            className={'channel-chip ch-' + c.id + (value === c.id ? ' sel' : '')}
+            title={`${c.nl} (${c.en})`}
+            onClick={() => onChange(c.id)}
+          >
+            <i style={{ background: c.id === 'rgb' ? 'linear-gradient(135deg,#ff5d5d,#5dd35d,#6a8dff)' : CH_COLOR[c.id] }} />
             {c.nl}
-          </option>
+          </button>
         ))}
-      </select>
-    </label>
+      </div>
+    </div>
   );
 }
 
@@ -143,6 +155,8 @@ export function CurveBox({ curves, onChange, onGestureEnd }: { curves: Record<Ch
   return (
     <>
       <ChannelSelect value={ch} onChange={(c) => { setCh(c); setSel(null); }} />
+      <div className={'curve-wrap ch-' + ch} style={{ ['--ramp-lo' as any]: CH_RAMP[ch][0], ['--ramp-hi' as any]: CH_RAMP[ch][1] }}>
+      <div className="curve-ramp-v" title="Uitvoer (Output)" />
       <svg
         ref={svg}
         className="curves"
@@ -158,6 +172,17 @@ export function CurveBox({ curves, onChange, onGestureEnd }: { curves: Record<Ch
           }
         }}
       >
+        {ch !== 'rgb' && (
+          <>
+            <defs>
+              <linearGradient id={'cv-tint-' + ch} x1="0" y1="1" x2="1" y2="0">
+                <stop offset="0" stopColor={CH_RAMP[ch][0]} stopOpacity={0.1} />
+                <stop offset="1" stopColor={CH_RAMP[ch][1]} stopOpacity={0.14} />
+              </linearGradient>
+            </defs>
+            <rect x={0} y={0} width={SZ} height={SZ} fill={`url(#cv-tint-${ch})`} pointerEvents="none" />
+          </>
+        )}
         {[1, 2, 3].map((k) => (
           <g key={k} className="grid">
             <line x1={(k * SZ) / 4} y1={0} x2={(k * SZ) / 4} y2={SZ} />
@@ -184,6 +209,9 @@ export function CurveBox({ curves, onChange, onGestureEnd }: { curves: Record<Ch
           />
         ))}
       </svg>
+      <div />
+      <div className="curve-ramp-h" title="Invoer (Input)" />
+      </div>
       <p className="hint">Klik op de lijn om een punt te zetten en sleep het. Sleep een punt uit het vak of druk op Delete om het weg te halen.</p>
       {sel != null && pts[sel] && (
         <div className="adj-io">
