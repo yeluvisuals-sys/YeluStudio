@@ -28,6 +28,8 @@ photocraft-raster = { git = "https://github.com/storytold/photocraft", rev = "bc
 photocraft-color = { git = "https://github.com/storytold/photocraft", rev = "bc86ba41b911f3e8c939e2dda695e9f9ea6f45f4" }
 zip = { version = "9.8.2", default-features = false, features = ["deflate-flate2"] }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+# Lokale AI: ort (MIT OR Apache-2.0) laadt ONNX Runtime (MIT) als DLL bij het starten van de AI.
+ort = { version = "=2.0.0-rc.10", default-features = false, features = ["load-dynamic", "std", "directml"] }
 
 [profile.release]
 lto = "thin"

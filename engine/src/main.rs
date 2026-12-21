@@ -23,6 +23,7 @@ mod export;
 mod merge;
 mod pano;
 mod psd;
+mod ai;
 
 /// De reeks opnamen die nu samengevoegd wordt (HDR, stapelen, panorama).
 static MERGE: std::sync::Mutex<Option<merge::Set>> = std::sync::Mutex::new(None);
