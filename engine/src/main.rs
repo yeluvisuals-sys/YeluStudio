@@ -580,6 +580,25 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             let (w, h) = dims(cmd)?;
             Ok((smart::cache(cmd, w, h, &payload)?, Vec::new()))
         }
+        "ai_info" => Ok((json!({"ok": true, "version": ai::runtime()?}), Vec::new())),
+        "ai_unload" => {
+            ai::unload_all();
+            Ok((json!({"ok": true}), Vec::new()))
+        }
+        "ai_sam_ready" => Ok((json!({"ok": true, "ready": ai::sam_ready(cmd["key"].as_str().unwrap_or_default())}), Vec::new())),
+        "ai_select" => Ok((json!({"ok": true}), ai::sam_select(cmd)?)),
+        "ai_subject" => Ok((json!({"ok": true}), ai::subject(cmd)?)),
+        "ai_inpaint" => {
+            let (w, h) = dims(cmd)?;
+            let n = w * h;
+            if payload.len() != n * 10 {
+                return Err(anyhow!("ongeldige gegevens voor object verwijderen"));
+            }
+            let mask = f16_to_mono(&payload[..n * 2]);
+            let px = f16_to_pixels(&payload[n * 2..])?;
+            let model = std::path::PathBuf::from(cmd["model"].as_str().ok_or_else(|| anyhow!("model ontbreekt"))?);
+            Ok((json!({"ok": true}), pixels_to_f16(&ai::inpaint(&model.join("lama_fp32.onnx"), &px, &mask, w, h)?)))
+        }
         "img_has" => Ok((json!({"ok": true, "has": smart::has(cmd)}), Vec::new())),
         "magnetic_snap" => Ok((json!({"ok": true}), smart::snap(cmd)?)),
         "magnetic_trace" => Ok((json!({"ok": true}), smart::trace(cmd)?)),

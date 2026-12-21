@@ -91,6 +91,15 @@ pub fn cache(cmd: &Value, w: usize, h: usize, payload: &[u8]) -> Result<Value> {
     Ok(json!({"ok": true}))
 }
 
+/// Geeft het bewaarde beeld (8-bit RGBA) van het document met deze sleutel door aan `f`.
+pub fn with_image<T>(key: &str, f: impl FnOnce(usize, usize, &[[u8; 4]]) -> T) -> Result<T> {
+    let g = IMG.lock().map_err(|_| anyhow!("beeldgeheugen geblokkeerd"))?;
+    match g.as_ref() {
+        Some(img) if img.key == key => Ok(f(img.w, img.h, &img.px)),
+        _ => Err(anyhow!("geen beeld")),
+    }
+}
+
 pub fn has(cmd: &Value) -> bool {
     with_img(cmd, |_| ()).is_ok()
 }
