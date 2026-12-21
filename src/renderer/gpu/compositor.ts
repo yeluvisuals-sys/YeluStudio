@@ -6,7 +6,7 @@ import { MaskOps } from './maskops';
 import type { Selection } from '../../core/document';
 import { BLEND_BY_ID } from '../../core/blend';
 import { TILE as DOC_TILE, type AdjustLayer, type DocState, type GroupLayer, type Layer, type Mask, type PixelLayer, tileKey, tilesX, tilesY, parseKey } from '../../core/document';
-import { buildLut, LUT_N } from '../../core/adjust';
+import { buildLut, isSeparable, LUT_N } from '../../core/adjust';
 import { toHalf } from '../../core/half';
 import { linearMatrix, SPACES, trcCode } from '../../core/color';
 import { lodForZoom, screenToDoc, type View } from '../../core/viewport';
@@ -180,7 +180,7 @@ const refStr = (r: unknown, ver?: Ver) => (r === undefined ? '-' : typeof r === 
 const maskRef = (m: Mask | null, key: string, ver?: Ver) => (m ? refStr(m.tiles[key] ?? { solid: m.fill }, ver) : '');
 
 /** Een sleutel die verandert zodra iets dat deze tegel beïnvloedt verandert (ook de inhoud van een tegel tijdens een streek). */
-export function tileSignature(p: Program, key: string, ver?: Ver): string {
+export function tileSignature(p: Program, key: string, ver?: Ver, lut?: (lutKey: string) => string): string {
   let s = '';
   for (const op of p.ops) {
     switch (op.k) {
@@ -195,7 +195,7 @@ export function tileSignature(p: Program, key: string, ver?: Ver): string {
       case 'merge': s += `M${op.sig}|${maskRef(op.mask, key, ver)};`; break;
       case 'lerp': s += `X${op.sig}|${maskRef(op.mask, key, ver)};`; break;
       case 'maskView': s += `V${maskRef(op.mask, key, ver)};`; break;
-      case 'adjust': s += `A${op.sig}|${maskRef(op.mask, key, ver)};`; break;
+      case 'adjust': s += `A${op.sig}${lut ? lut(op.lutKey) : ''}|${maskRef(op.mask, key, ver)};`; break;
     }
   }
   return s;
@@ -246,20 +246,35 @@ export class Compositor {
   private cacheBudget = 768 * 1024 * 1024;
 
   private ver: Ver = (id) => this.tiles.version(id);
-  private luts = new Map<string, { tex: GPUTexture; lastUse: number }>();
+  private luts = new Map<string, { tex: GPUTexture; lastUse: number; draft: boolean }>();
+  /** Wanneer de laatste (niet per kanaal te splitsen) tabel berekend werd. */
+  private lastLutBuild = -Infinity;
+  /** Bij opslaan en samenvoegen: altijd de volledige tabellen, nooit een snelle tussenversie. */
+  private exactLuts = false;
+
+  /** Bouwt de tabel. Volgen wijzigingen elkaar snel op (schuiven), dan eerst een grovere tussenversie. */
+  private buildLutTex(op: Extract<Op, { k: 'adjust' }>, old?: GPUTexture): { tex: GPUTexture; draft: boolean } {
+    const n = LUT_N;
+    const sep = isSeparable(op.l.adjust);
+    const now = performance.now();
+    const draft = !sep && !this.exactLuts && now - this.lastLutBuild < 300;
+    const data = buildLut(op.l.adjust, op.space, n, toHalf, draft);
+    if (!sep) this.lastLutBuild = performance.now();
+    const tex = old ?? this.gpu.device.createTexture({ size: [n, n, n], dimension: '3d', format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+    this.gpu.device.queue.writeTexture({ texture: tex }, data, { bytesPerRow: n * 8, rowsPerImage: n }, [n, n, n]);
+    return { tex, draft };
+  }
 
   /** De 3D-opzoektabel van een aanpassing (gemaakt bij het eerste gebruik, daarna hergebruikt). */
   private lutTexture(op: Extract<Op, { k: 'adjust' }>): GPUTexture {
     const hit = this.luts.get(op.lutKey);
     if (hit) {
       hit.lastUse = ++this.clock;
+      if (hit.draft && this.exactLuts) hit.draft = this.buildLutTex(op, hit.tex).draft;
       return hit.tex;
     }
-    const n = LUT_N;
-    const data = buildLut(op.l.adjust, op.space, n, toHalf);
-    const tex = this.gpu.device.createTexture({ size: [n, n, n], dimension: '3d', format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
-    this.gpu.device.queue.writeTexture({ texture: tex }, data, { bytesPerRow: n * 8, rowsPerImage: n }, [n, n, n]);
-    this.luts.set(op.lutKey, { tex, lastUse: ++this.clock });
+    const { tex, draft } = this.buildLutTex(op);
+    this.luts.set(op.lutKey, { tex, lastUse: ++this.clock, draft });
     // oude tabellen opruimen (bij het schuiven ontstaan er veel)
     if (this.luts.size > 24) {
       const old = [...this.luts.entries()].sort((a, b) => a[1].lastUse - b[1].lastUse).slice(0, this.luts.size - 16);
@@ -269,6 +284,37 @@ export class Compositor {
       }
     }
     return tex;
+  }
+
+  private exact<T>(f: () => T): T {
+    this.exactLuts = true;
+    try {
+      return f();
+    } finally {
+      this.exactLuts = false;
+    }
+  }
+
+  /** Voor de tegelsleutel: hoort bij deze aanpassing nog een grove tussentabel? */
+  private lutState = (key: string) => (this.luts.get(key)?.draft ? 'd' : '');
+
+  /**
+   * Vóór het samenstellen: tabellen klaarzetten (zodat de tegelsleutel klopt) en tussenversies
+   * vervangen zodra het schuiven even stilligt. Geeft true als er nog een tussenversie in gebruik is.
+   */
+  private prepareLuts(p: Program): boolean {
+    let draft = false;
+    for (const op of p.ops) {
+      if (op.k !== 'adjust') continue;
+      this.lutTexture(op);
+      const e = this.luts.get(op.lutKey)!;
+      if (e.draft && performance.now() - this.lastLutBuild >= 250) {
+        this.lastLutBuild = -Infinity;
+        e.draft = this.buildLutTex(op, e.tex).draft;
+      }
+      draft ||= e.draft;
+    }
+    return draft;
   }
 
   constructor(private gpu: Gpu, private tiles: TileStore) {
@@ -455,7 +501,7 @@ export class Compositor {
   /** Stelt één tegel samen in `dst` (COLOR_FORMAT, TILE×TILE). De tegels moeten geladen zijn. */
   composeInto(p: Program, key: string, dst: GPUTexture): boolean {
     const enc = this.gpu.device.createCommandEncoder();
-    const acc = this.composeTile(enc, p, key, 0);
+    const acc = this.exact(() => this.composeTile(enc, p, key, 0));
     if (!acc) return false;
     this.copyTo(enc, acc, dst);
     this.submit(enc);
@@ -474,7 +520,7 @@ export class Compositor {
 
   /** Zorgt dat de cache-tegel up-to-date is; geeft false als tegels nog van schijf komen. */
   private ensureCached(enc: GPUCommandEncoder, p: Program, key: string, lod: number, cacheTag: string): CacheEntry | null {
-    const sig = tileSignature(p, key, this.ver);
+    const sig = tileSignature(p, key, this.ver, this.lutState);
     const ck = `${cacheTag}|${lod}|${key}`;
     let e = this.cache.get(ck);
     if (e && e.sig === sig) {
@@ -552,7 +598,8 @@ export class Compositor {
         for (let tx = Math.floor(minX / DOC_TILE); tx <= Math.min(tilesX(state) - 1, Math.floor(maxX / DOC_TILE)); tx++) keys.push(tileKey(tx, ty));
     }
     const d = this.gpu.device;
-    let complete = true;
+    // een grove tussentabel: zo meteen nog eens tekenen met de volledige
+    let complete = !this.prepareLuts(p);
     const ready: [string, CacheEntry][] = [];
     const keep = new Set<string>();
     let enc = d.createCommandEncoder();
@@ -562,7 +609,7 @@ export class Compositor {
         enc = d.createCommandEncoder();
       }
       const e = this.ensureCached(enc, p, k, lod, cacheTag);
-      if (!e || e.sig !== tileSignature(p, k, this.ver)) complete = false;
+      if (!e || e.sig !== tileSignature(p, k, this.ver, this.lutState)) complete = false;
       if (e) {
         ready.push([k, e]);
         keep.add(`${cacheTag}|${lod}|${k}`);
@@ -659,12 +706,17 @@ export class Compositor {
         const batch = keys.slice(i0, i0 + BATCH);
         await this.tiles.ensure(batch.flatMap((k) => tilesNeeded(p, k)));
         const enc = this.gpu.device.createCommandEncoder();
-        batch.forEach((k, j) => {
-          const acc = this.composeTile(enc, p, k, 0);
-          if (!acc) throw new Error('tegel kon niet geladen worden');
-          this.copyTo(enc, acc, tmps[j]);
-          this.releaseAcc(acc);
-        });
+        this.exactLuts = true;
+        try {
+          batch.forEach((k, j) => {
+            const acc = this.composeTile(enc, p, k, 0);
+            if (!acc) throw new Error('tegel kon niet geladen worden');
+            this.copyTo(enc, acc, tmps[j]);
+            this.releaseAcc(acc);
+          });
+        } finally {
+          this.exactLuts = false;
+        }
         this.submit(enc);
         await Promise.all(
           batch.map(async (k, j) => {
@@ -692,7 +744,7 @@ export class Compositor {
     const k = tileKey(tx, ty);
     await this.tiles.ensure(tilesNeeded(p, k));
     const enc = this.gpu.device.createCommandEncoder();
-    const acc = this.composeTile(enc, p, k, 0);
+    const acc = this.exact(() => this.composeTile(enc, p, k, 0));
     this.submit(enc);
     if (!acc) return [0, 0, 0, 0];
     const data = new Float32Array(await this.gpu.readTexture(acc, 16, 1, 1, Math.floor(x) - tx * TILE, Math.floor(y) - ty * TILE));

@@ -134,6 +134,19 @@ export async function runBench(photo: string | null) {
     });
     out.curvesLive = { frameMs: curve.frameMs };
 
+    // kleurbalans live (niet per kanaal te splitsen: de zwaarste soort tabel)
+    phase = 'kleurbalans';
+    const cb = d.addAdjustment(defaultAdjustment('colorBalance'));
+    const bal = await frames(async () => {
+      for (let i = 0; i < 40; i++) {
+        const v = Math.round(40 * Math.sin(i / 5));
+        const a = defaultAdjustment('colorBalance') as any;
+        d.setAdjust(cb.id, { ...a, midtones: [v, -v / 2, 0] });
+        await new Promise((r) => requestAnimationFrame(r));
+      }
+    });
+    out.colorBalanceLive = { frameMs: bal.frameMs };
+
     // filter op de achtergrondlaag (gaussiaans vervagen 8 px), volledige foto
     phase = 'filter';
     d.setUiState({ activeLayerId: ids[ids.length - 1], editMask: false });

@@ -113,3 +113,26 @@ describe('aanpassingen', () => {
     expect(fromHalf(t[i + 2])).toBeCloseTo(want[2], 2);
   });
 });
+
+describe('tussenversie van de tabel tijdens schuiven', () => {
+  it('ligt dicht bij de volledige tabel', () => {
+    for (const t of ['colorBalance', 'hsl', 'blackWhite'] as AdjustType[]) {
+      const a = defaultAdjustment(t) as any;
+      if (t === 'colorBalance') a.midtones = [40, -20, 10];
+      if (t === 'hsl') a.master = { hue: 20, sat: 30, lum: 0 };
+      const full = buildLut(a, 'srgb', 49, toHalf);
+      const draft = buildLut(a, 'srgb', 49, toHalf, true);
+      expect(draft.length).toBe(full.length);
+      let worst = 0;
+      let sum = 0;
+      for (let i = 0; i < full.length; i++) {
+        const e = Math.abs(fromHalf(full[i]) - fromHalf(draft[i]));
+        worst = Math.max(worst, e);
+        sum += e;
+      }
+      // kort zichtbaar tijdens het schuiven; meteen daarna komt de volledige tabel
+      expect(worst, t).toBeLessThan(0.12);
+      expect(sum / full.length, t).toBeLessThan(0.004);
+    }
+  });
+});

@@ -331,7 +331,9 @@ export function adjustFn(a: Adjustment, space: SpaceId): (c: [number, number, nu
 export const LUT_N = 49;
 
 /** De 3D-LUT (RGBA, half float bits, r het snelst) voor de videokaart. */
-export function buildLut(a: Adjustment, space: SpaceId, n = LUT_N, toHalf: (v: number) => number): Uint16Array {
+export function buildLut(a: Adjustment, space: SpaceId, n = LUT_N, toHalf: (v: number) => number, draft = false): Uint16Array {
+  // tussenversie tijdens het schuiven: op de helft van de punten rekenen, de rest middelen
+  if (draft && !separable(a, space) && n % 2 === 1 && n >= 9) return upsampleLut(buildLutF(a, space, (n + 1) / 2), (n + 1) / 2, toHalf);
   const out = new Uint16Array(n * n * n * 4);
   const one = toHalf(1);
   const sep = separable(a, space);
@@ -369,6 +371,57 @@ export function buildLut(a: Adjustment, space: SpaceId, n = LUT_N, toHalf: (v: n
         out[i++] = one;
       }
   return out;
+}
+
+/** De tabel in gewone getallen (RGB, r het snelst). */
+function buildLutF(a: Adjustment, space: SpaceId, n: number): Float32Array {
+  const f = adjustFn(a, space);
+  const out = new Float32Array(n * n * n * 3);
+  const c: [number, number, number] = [0, 0, 0];
+  let i = 0;
+  for (let b = 0; b < n; b++)
+    for (let g = 0; g < n; g++)
+      for (let r = 0; r < n; r++) {
+        c[0] = r / (n - 1);
+        c[1] = g / (n - 1);
+        c[2] = b / (n - 1);
+        const o = f(c);
+        out[i++] = o[0];
+        out[i++] = o[1];
+        out[i++] = o[2];
+      }
+  return out;
+}
+
+/** Van m punten per as naar 2m − 1: tussenliggende punten zijn het gemiddelde van de buren (trilineair). */
+function upsampleLut(src: Float32Array, m: number, toHalf: (v: number) => number): Uint16Array {
+  const n = 2 * m - 1;
+  const out = new Uint16Array(n * n * n * 4);
+  const one = toHalf(1);
+  const at = (r: number, g: number, b: number, ch: number) => src[((b * m + g) * m + r) * 3 + ch];
+  let i = 0;
+  for (let b = 0; b < n; b++) {
+    const b0 = b >> 1, b1 = (b + 1) >> 1;
+    for (let g = 0; g < n; g++) {
+      const g0 = g >> 1, g1 = (g + 1) >> 1;
+      for (let r = 0; r < n; r++) {
+        const r0 = r >> 1, r1 = (r + 1) >> 1;
+        for (let ch = 0; ch < 3; ch++) {
+          const v =
+            (at(r0, g0, b0, ch) + at(r1, g0, b0, ch) + at(r0, g1, b0, ch) + at(r1, g1, b0, ch) + at(r0, g0, b1, ch) + at(r1, g0, b1, ch) + at(r0, g1, b1, ch) + at(r1, g1, b1, ch)) /
+            8;
+          out[i++] = toHalf(v);
+        }
+        out[i++] = one;
+      }
+    }
+  }
+  return out;
+}
+
+/** Wordt deze aanpassing per kanaal apart berekend (dan is de tabel altijd snel)? */
+export function isSeparable(a: Adjustment): boolean {
+  return a.type === 'curves' || a.type === 'levels' || a.type === 'exposure';
 }
 
 /** Voor aanpassingen die elk kanaal apart behandelen: de functie per kanaal (anders null). */
