@@ -18,9 +18,30 @@ pub struct Out {
 
 fn surface(px: impl Iterator<Item = f32>, r: Rect) -> Surface {
     let flat: Vec<f32> = px.collect();
+    surface_flat(&flat, r)
+}
+
+fn surface_flat(flat: &[f32], r: Rect) -> Surface {
     let mut s = Surface::new(PixelFormat::RGBA32F);
-    s.write_region(r, &flat);
+    s.write_region(r, flat);
     s
+}
+
+/// RGBA-pixels als platte rij getallen bekijken (zonder kopie).
+fn flat(px: &[[f32; 4]]) -> &[f32] {
+    // [f32; 4] ligt aaneengesloten in het geheugen, met dezelfde uitlijning als f32
+    unsafe { std::slice::from_raw_parts(px.as_ptr() as *const f32, px.len() * 4) }
+}
+
+/// Een platte rij getallen omzetten naar RGBA-pixels, zonder kopie als dat kan.
+fn to_pixels(v: Vec<f32>) -> Vec<[f32; 4]> {
+    if v.len() % 4 == 0 && v.capacity() % 4 == 0 {
+        let mut v = std::mem::ManuallyDrop::new(v);
+        // zelfde uitlijning en grootte per element ×4; lengte en capaciteit zijn veelvouden van 4
+        unsafe { Vec::from_raw_parts(v.as_mut_ptr() as *mut [f32; 4], v.len() / 4, v.capacity() / 4) }
+    } else {
+        v.chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]).collect()
+    }
 }
 
 /// `px` over (x, y, w, h); `mask` (optioneel, zelfde gebied) = de selectie.
@@ -33,7 +54,7 @@ pub fn run(cmd: &Value, px: &[[f32; 4]], mask: Option<&[f32]>, w: usize, h: usiz
     let tile = cmd["tile"].as_i64().unwrap_or(512).max(1) as i32;
     let r = Rect::new(x, y, x + w as i32, y + h as i32);
     let doc = Rect::new(0, 0, doc_w, doc_h);
-    let src = surface(px.iter().flat_map(|p| p.iter().copied()), r);
+    let src = surface_flat(flat(px), r);
     let sel = mask.map(|m| surface(m.iter().flat_map(|&v| [v, v, v, 1.0]), r));
     let sel_bounds = sel.as_ref().map(|s| s.content_bounds_channel0());
     let content = src.content_bounds().intersect(&doc);
@@ -48,7 +69,7 @@ pub fn run(cmd: &Value, px: &[[f32; 4]], mask: Option<&[f32]>, w: usize, h: usiz
     let y1 = ((area.y1 + tile - 1).div_euclid(tile) * tile).min(doc_h);
     let o = Rect::new(x0, y0, x1, y1);
     let data = out.read_region(o);
-    Ok(Out { rect: [x0, y0, x1 - x0, y1 - y0], px: data.chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]).collect() })
+    Ok(Out { rect: [x0, y0, x1 - x0, y1 - y0], px: to_pixels(data) })
 }
 
 trait Channel0 {
@@ -116,5 +137,28 @@ mod tests {
             assert!(!o.px.is_empty());
             assert!(o.px.iter().zip(img()).any(|(a, b)| (a[0] - b[0]).abs() > 0.01));
         }
+    }
+}
+
+#[cfg(test)]
+mod tijd {
+    #[test]
+    #[ignore]
+    fn gauss_tijd() {
+        use photocraft_geom::Rect;
+        let (w, h) = (3200usize, 4000usize);
+        let px: Vec<[f32; 4]> = (0..w * h).map(|i| [(i % 97) as f32 / 97.0, 0.5, 0.2, 1.0]).collect();
+        let r = Rect::new(0, 0, w as i32, h as i32);
+        let t = std::time::Instant::now();
+        let src = super::surface_flat(super::flat(&px), r);
+        eprintln!("surface {:?}", t.elapsed());
+        let p: photocraft_algo::FilterParams = serde_json::from_value(serde_json::json!({"filter": "gaussianBlur", "radius": 8})).unwrap();
+        let t = std::time::Instant::now();
+        let out = photocraft_algo::apply_in(&src, &p, r, r, None, r);
+        eprintln!("apply {:?}", t.elapsed());
+        let t = std::time::Instant::now();
+        let d = out.read_region(r);
+        let v = super::to_pixels(d);
+        eprintln!("lezen {:?} {}", t.elapsed(), v.len());
     }
 }
