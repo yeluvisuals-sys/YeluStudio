@@ -169,6 +169,8 @@ export interface DocState {
   space: SpaceId;
   layers: Layer[]; // bovenste eerst, zoals in het lagenpaneel
   activeLayerId: string | null;
+  /** extra geselecteerde lagen naast de actieve (Ctrl/Shift-klik in het lagenpaneel) */
+  selectedIds?: string[];
   /** schilderen gaat naar het masker in plaats van de pixels */
   editMask: boolean;
   guides: Guides;

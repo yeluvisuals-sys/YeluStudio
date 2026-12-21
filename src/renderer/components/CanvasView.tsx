@@ -12,6 +12,7 @@ import { SELECTION_TOOLS, SHAPE_TOOLS, TOOL_BY_ID } from '../app/tools';
 import { addShapeLayer, dragShape, shapePath, SHAPE_NAMES } from '../doc/shapeOps';
 import type { ShapeInfo } from '../../core/document';
 import { runTask, BRUSH_KEY, isBrushTool } from '../app/store';
+import { shiftLayers } from '../doc/layerOps';
 import { PulledString } from '../../core/smoothing';
 import { PenController, isPenToolId } from './penTool';
 import { MagneticLasso, prepareImage, quickSelect } from '../doc/smartSelect';
@@ -36,7 +37,7 @@ function gradientEnd(a: Pt, b: Pt, snap: boolean): Pt {
 const TEST_READBACK = new URLSearchParams(location.search).has('readback');
 
 interface Drag {
-  kind: 'pan' | 'rotate' | 'zoom' | 'paint' | 'guide' | 'marquee' | 'lasso' | 'gradient' | 'pen' | 'quick' | 'patch' | 'xform' | 'shape';
+  kind: 'pan' | 'rotate' | 'zoom' | 'paint' | 'guide' | 'marquee' | 'lasso' | 'gradient' | 'pen' | 'quick' | 'patch' | 'xform' | 'shape' | 'multimove';
   bounds?: Rect;
   moveTool?: boolean;
   patchTool?: boolean;
@@ -521,6 +522,11 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     if (e.button !== 0) return;
     // vrije transformatie loopt: alle klikken gaan naar het kader
     const xf = activeTransform();
+    if (t === 'move' && doc.selectedLayerIds().length > 1) {
+      if (activeTransform()) await commitTransform();
+      st.drag = { kind: 'multimove', startX: p[0], startY: p[1], view: doc.view, docStart: toDoc(p) };
+      return;
+    }
     if (xf && xf.doc === doc) {
       const [w, h] = st.size;
       const hd = xf.hit(p, (q) => docToScreen(doc.view, w, h, q[0], q[1]), toDoc);
@@ -889,6 +895,12 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     st.drag = null;
     const p = local(e);
     if (!d) return;
+    if (d.kind === 'multimove') {
+      const q = toDoc(p);
+      const ids = doc.selectedLayerIds();
+      void runTask('Lagen verplaatsen', () => shiftLayers(doc, ids, q[0] - d.docStart![0], q[1] - d.docStart![1]), false);
+      return;
+    }
     if (d.kind === 'xform') {
       activeTransform()?.up();
       if (d.moveTool) void commitTransform();

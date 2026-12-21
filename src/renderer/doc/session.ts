@@ -306,9 +306,10 @@ export class DocSession {
   }
 
   /** Alleen een selectie/weergavekeuze (geen geschiedenisstap): bv. actieve laag. */
-  setUiState(patch: Partial<Pick<DocState, 'activeLayerId' | 'editMask' | 'activePathId'>>) {
+  setUiState(patch: Partial<Pick<DocState, 'activeLayerId' | 'editMask' | 'activePathId' | 'selectedIds'>>) {
     const cur = this.history.current;
-    const next = { ...cur, ...patch };
+    // een andere actieve laag zonder meerkeuze wist de meerkeuze
+    const next = { ...cur, ...('activeLayerId' in patch && !('selectedIds' in patch) ? { selectedIds: undefined } : {}), ...patch };
     this.history.entries[this.history.index] = { ...this.history.entries[this.history.index], state: next };
     if (this.savedState === cur) this.savedState = next;
     this.emit();
@@ -666,6 +667,126 @@ export class DocSession {
     const { parentId, index } = this.activeContext();
     const st = this.state;
     this.commit({ ...st, layers: insertLayer(st.layers, parentId, index, c), activeLayerId: c.id }, 'Laag dupliceren');
+  }
+
+  /** De geselecteerde lagen (actieve laag + meerkeuze), van boven naar onder, zonder lagen binnen een geselecteerde groep. */
+  selectedLayerIds(): string[] {
+    const st = this.state;
+    const set = new Set([...(st.selectedIds ?? []), ...(st.activeLayerId ? [st.activeLayerId] : [])]);
+    const out: string[] = [];
+    const walk = (ls: Layer[]) => {
+      for (const l of ls) {
+        if (set.has(l.id)) out.push(l.id);
+        else if (l.kind === 'group') walk(l.children);
+      }
+    };
+    walk(st.layers);
+    return out;
+  }
+
+  /** Verwijdert alle geselecteerde lagen in één stap. */
+  deleteSelected() {
+    const ids = this.selectedLayerIds();
+    if (ids.length <= 1) return this.deleteLayer();
+    const st = this.state;
+    let layers = st.layers;
+    for (const id of ids) layers = removeLayer(layers, id);
+    this.commit({ ...st, layers, activeLayerId: flatList(layers)[0]?.id ?? null, selectedIds: undefined, editMask: false }, `${ids.length} lagen verwijderen`);
+  }
+
+  /** Zet alle geselecteerde lagen samen in een nieuwe groep, op de plaats van de bovenste. */
+  groupSelected() {
+    const ids = this.selectedLayerIds();
+    if (ids.length <= 1) return this.groupActive();
+    const st = this.state;
+    const first = find(st.layers, ids[0]);
+    if (!first) return;
+    const members = ids.map((id) => find(st.layers, id)!.layer);
+    let layers = st.layers;
+    for (const id of ids) layers = removeLayer(layers, id);
+    const parentId = first.parent && !ids.includes(first.parent.id) && find(layers, first.parent.id) ? first.parent.id : null;
+    const pf = parentId ? find(layers, parentId)! : null;
+    const sibs = pf ? (pf.layer as GroupLayer).children : layers;
+    const g = newGroup(this.nextName('Groep'), members);
+    this.commit({ ...st, layers: insertLayer(layers, parentId, Math.min(first.index, sibs.length), g), activeLayerId: g.id, selectedIds: undefined }, 'Lagen groeperen');
+  }
+
+  /** Kopieert alle geselecteerde lagen (elke kopie komt boven het origineel). */
+  duplicateSelected() {
+    const ids = this.selectedLayerIds();
+    if (ids.length <= 1) return this.duplicateLayer();
+    let st = this.state;
+    const copies: string[] = [];
+    for (const id of ids) {
+      const f = find(st.layers, id);
+      if (!f) continue;
+      const c = this.cloneLayer(f.layer);
+      copies.push(c.id);
+      st = { ...st, layers: insertLayer(st.layers, f.parent?.id ?? null, f.index, c) };
+    }
+    this.commit({ ...st, activeLayerId: copies[0] ?? st.activeLayerId, selectedIds: copies.slice(1) }, `${copies.length} lagen dupliceren`);
+  }
+
+  /**
+   * Voegt lagen samen tot één pixellaag (zoals ze er samen uitzien, over transparant).
+   * `ids` van boven naar onder; de nieuwe laag komt op de plaats van de onderste.
+   */
+  async mergeLayers(ids: string[], label: string, keep = false, onProgress?: (f: number) => void, signal?: AbortSignal) {
+    const st = this.history.current;
+    const set = new Set(ids);
+    const only = (ls: Layer[]): Layer[] =>
+      ls.flatMap((l) => (set.has(l.id) ? [l] : l.kind === 'group' ? (() => { const c = only(l.children); return c.length ? [{ ...l, children: c } as Layer] : []; })() : []));
+    const sub = { ...st, layers: only(st.layers), selection: null };
+    await this.fx.ensure(sub.layers);
+    const px = await this.compositor.readComposite(sub, compile(sub, { fx: this.fx }), onProgress, signal);
+    const lowest = find(st.layers, ids[ids.length - 1]);
+    if (!lowest) return;
+    const name = keep ? this.nextName('Samengevoegd') : find(st.layers, ids[0])!.layer.name;
+    const merged = this.importPixels(name, new Uint8Array(px), st.width, st.height, 0, 0);
+    let layers = st.layers;
+    if (keep) {
+      // stempel: nieuwe laag bovenaan, de originelen blijven
+      layers = insertLayer(layers, null, 0, merged);
+    } else {
+      // eerst de nieuwe laag naast de onderste zetten, dan de originelen weghalen
+      layers = insertLayer(layers, lowest.parent?.id ?? null, lowest.index + 1, merged);
+      for (const id of ids) layers = removeLayer(layers, id);
+    }
+    this.commit({ ...st, layers, activeLayerId: merged.id, selectedIds: undefined, editMask: false }, label);
+  }
+
+  /** Ctrl+E: geselecteerde lagen samenvoegen, of de actieve laag met die eronder. */
+  async mergeDown(onProgress?: (f: number) => void, signal?: AbortSignal) {
+    const ids = this.selectedLayerIds();
+    if (ids.length > 1) return this.mergeLayers(ids, 'Lagen samenvoegen', false, onProgress, signal);
+    const f = find(this.state.layers, this.state.activeLayerId);
+    const below = f?.siblings[f.index + 1];
+    if (!f || !below) throw new Error('Er staat geen laag onder deze laag om mee samen te voegen.');
+    return this.mergeLayers([f.layer.id, below.id], 'Omlaag samenvoegen', false, onProgress, signal);
+  }
+
+  /** Zichtbare lagen samenvoegen (verborgen lagen blijven); met `keep` als nieuwe laag bovenaan (stempel). */
+  async mergeVisible(keep: boolean, onProgress?: (f: number) => void, signal?: AbortSignal) {
+    const ids = this.state.layers.filter((l) => l.visible).map((l) => l.id);
+    if (!ids.length) throw new Error('Er zijn geen zichtbare lagen.');
+    if (keep) return this.mergeLayers(ids, 'Zichtbare lagen stempelen', true, onProgress, signal);
+    return this.mergeLayers(ids, 'Zichtbare lagen samenvoegen', false, onProgress, signal);
+  }
+
+  /** Afbeelding plat maken: alle zichtbare lagen worden één achtergrond; verborgen lagen vallen weg. */
+  async flatten(onProgress?: (f: number) => void, signal?: AbortSignal) {
+    const st = this.state;
+    await this.fx.ensure(st.layers);
+    const px = await this.compositor.readComposite({ ...st, selection: null }, compile({ ...st, selection: null }, { fx: this.fx }), onProgress, signal);
+    const bg = this.importPixels('Achtergrond', new Uint8Array(px), st.width, st.height, 0, 0);
+    this.commit({ ...st, layers: [bg], activeLayerId: bg.id, selectedIds: undefined, editMask: false }, 'Plat maken');
+  }
+
+  /** Zichtbaarheid van alle geselecteerde lagen tegelijk. */
+  setSelectedVisible(visible: boolean) {
+    let st = this.state;
+    for (const id of this.selectedLayerIds()) st = updateLayer(st, id, { visible } as Partial<Layer>);
+    this.commit(st, visible ? 'Lagen tonen' : 'Lagen verbergen');
   }
 
   deleteLayer(id = this.state.activeLayerId) {

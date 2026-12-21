@@ -558,6 +558,9 @@ kbd {
 .layer-row.active {
   background: var(--accent-bg);
 }
+.layer-row.picked {
+  background: color-mix(in srgb, var(--accent-bg) 55%, transparent);
+}
 .layer-row.drop-before::before,
 .layer-row.drop-after::after {
   content: '';

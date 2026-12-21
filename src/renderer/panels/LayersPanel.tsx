@@ -8,6 +8,7 @@ import type { DocSession } from '../doc/session';
 import { BLEND_GROUPS } from '../../core/blend';
 import { compile } from '../gpu/compositor';
 import type { Layer, Mask } from '../../core/document';
+import { flatList } from '../../core/document';
 import { Icon, AdjustIcon } from '../components/icons';
 import { ADJUST_INFO, type AdjustType } from '../../core/adjust';
 import { panels } from '../app/store';
@@ -85,6 +86,7 @@ let dragging: DragInfo | null = null;
 function Row({ doc, layer, depth, parentId, index }: { doc: DocSession; layer: Layer; depth: number; parentId: string | null; index: number }) {
   const st = doc.state;
   const active = st.activeLayerId === layer.id;
+  const picked = !active && !!st.selectedIds?.includes(layer.id);
   const [editing, setEditing] = useState(false);
   const [drop, setDrop] = useState<'before' | 'after' | 'into' | null>(null);
 
@@ -115,7 +117,7 @@ function Row({ doc, layer, depth, parentId, index }: { doc: DocSession; layer: L
   return (
     <>
       <div
-        className={`layer-row ${active ? 'active' : ''} ${drop ? 'drop-' + drop : ''} ${layer.visible ? '' : 'hidden-layer'}`}
+        className={`layer-row ${active ? 'active' : ''} ${picked ? 'picked' : ''} ${drop ? 'drop-' + drop : ''} ${layer.visible ? '' : 'hidden-layer'}`}
         style={{ paddingLeft: 4 + depth * 16 }}
         draggable={!editing}
         onDragStart={(e) => {
@@ -129,7 +131,23 @@ function Row({ doc, layer, depth, parentId, index }: { doc: DocSession; layer: L
         onDragOver={onDragOver}
         onDragLeave={() => setDrop(null)}
         onDrop={onDrop}
-        onClick={() => select(false)}
+        onClick={(e) => {
+          // Ctrl-klik: laag erbij of eraf; Shift-klik: alles tussen de actieve laag en deze
+          if ((e.ctrlKey || e.metaKey) && st.activeLayerId && st.activeLayerId !== layer.id) {
+            const cur = new Set(st.selectedIds ?? []);
+            if (cur.has(layer.id)) cur.delete(layer.id);
+            else cur.add(layer.id);
+            doc.setUiState({ selectedIds: [...cur] });
+            return;
+          }
+          if (e.shiftKey && st.activeLayerId && st.activeLayerId !== layer.id) {
+            const flat = flatList(st.layers).map((l) => l.id);
+            const a = flat.indexOf(st.activeLayerId), b = flat.indexOf(layer.id);
+            doc.setUiState({ selectedIds: flat.slice(Math.min(a, b), Math.max(a, b) + 1).filter((id) => id !== st.activeLayerId) });
+            return;
+          }
+          select(false);
+        }}
       >
         <button
           className="icon-btn eye"
