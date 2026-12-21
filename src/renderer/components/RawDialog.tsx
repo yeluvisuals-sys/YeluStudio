@@ -3,6 +3,7 @@
 // ontwikkelt het de RAW-laag opnieuw. Het originele RAW-bestand wordt nooit gewijzigd.
 import { recordStep } from '../app/automation';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { LocalOverlay, LocalPanel, type BrushState } from './LocalPanel';
 import { activeDoc, runTask, setUi, toast, ui, useUi } from '../app/store';
 import { addDoc } from '../app/actions';
 import { DocSession } from '../doc/session';
@@ -104,7 +105,7 @@ export function HistogramView({ h, height = 96 }: { h: Histogram | null; height?
   return <canvas ref={ref} className="histogram" width={256} height={height} />;
 }
 
-type NumKey = { [K in keyof RawSettings]: RawSettings[K] extends number ? K : never }[keyof RawSettings];
+type NumKey = { [K in keyof RawSettings]-?: RawSettings[K] extends number ? K : never }[keyof RawSettings];
 
 interface SliderDef {
   key: NumKey;
@@ -218,6 +219,9 @@ export function RawDialog() {
   const [error, setError] = useState<string | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const seq = useRef(0);
+  const [localSel, setLocalSel] = useState<string | null>(null);
+  const [brush, setBrush] = useState<BrushState>({ radius: 0.05, feather: 0.5, flow: 1, erase: false });
+  const localCur = (settings.local ?? []).find((l) => l.id === localSel) ?? null;
   const [picker, setPicker] = useState<((lch: [number, number, number]) => void) | null>(null);
   const pickRef = useRef(false);
   const onPick = (cb: ((lch: [number, number, number]) => void) | null) => {
@@ -461,7 +465,10 @@ export function RawDialog() {
             {img ? (
               <div className="preview-stack">
                 <canvas ref={canvas} />
-                {!showBefore && <GuideOverlay w={img.width} h={img.height} g={settings.geometry} summary={summary} grid={grid} onGuides={(guides) => setGeo({ guides })} />}
+                {!showBefore && localCur && localCur.kind !== 'subject' && localCur.kind !== 'sky' && (
+                  <LocalOverlay w={img.width} h={img.height} l={localCur} brush={brush} onChange={(p) => set({ local: (settings.local ?? []).map((l) => (l.id === localCur.id ? { ...l, ...p } : l)) })} />
+                )}
+                {!showBefore && !localCur && <GuideOverlay w={img.width} h={img.height} g={settings.geometry} summary={summary} grid={grid} onGuides={(guides) => setGeo({ guides })} />}
                 {picker && <div className="pick-overlay" title="Klik op de kleur die je wilt aanpassen (Esc om te stoppen)" onPointerDown={pickAt} />}
               </div>
             ) : <p className="hint">{info ? 'Voorvertoning wordt gemaakt…' : 'RAW-bestand wordt ingelezen…'}</p>}
@@ -526,6 +533,7 @@ export function RawDialog() {
                   ))}
                 </section>
               ))}
+              <LocalPanel s={settings} set={set} sel={localSel} setSel={setLocalSel} img={img} brush={brush} setBrush={setBrush} />
               <ToneCurvePanel s={settings} set={set} />
               <MixerPanel s={settings} set={set} />
               <PointColorPanel s={settings} set={set} picking={!!picker} onPick={onPick} />

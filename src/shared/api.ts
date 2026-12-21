@@ -194,6 +194,37 @@ export interface GeometrySummary {
   report: { lines: number; applied: boolean; message: string };
 }
 
+export interface LocalStroke {
+  pts: [number, number][];
+  radius: number;
+  feather: number;
+  flow: number;
+  erase: boolean;
+}
+export type LocalKind = 'linear' | 'radial' | 'brush' | 'subject' | 'sky';
+/** Lokale aanpassing in het RAW-venster; coördinaten genormaliseerd 0..1. */
+export interface LocalAdjust {
+  id: string;
+  name: string;
+  kind: LocalKind;
+  enabled: boolean;
+  invert: boolean;
+  geom: [number, number, number, number];
+  feather: number;
+  strokes: LocalStroke[];
+  mask: string;
+  maskW: number;
+  maskH: number;
+  exposure: number;
+  contrast: number;
+  highlights: number;
+  shadows: number;
+  temperature: number;
+  tint: number;
+  saturation: number;
+  clarity: number;
+}
+
 export interface RawSettings {
   /** kelvin; 0 = zoals opgenomen */
   temperature: number;
@@ -243,6 +274,8 @@ export interface RawSettings {
   gradeBlending: number;
   gradeBalance: number;
   pointColors: PointColor[];
+  /** lokale aanpassingen: maskers met eigen schuifregelaars */
+  local?: LocalAdjust[];
   // effecten
   vignetteAmount: number;
   vignetteMidpoint: number;
@@ -363,7 +396,7 @@ export interface RawRender {
 }
 
 /** Bewerkingen die de beeldmotor op een gebied uitvoert (alleen deze zijn toegestaan). */
-export const ENGINE_OPS = ['mask_blur', 'mask_grow', 'mask_shrink', 'mask_border', 'mask_smooth', 'mask_refine', 'wand', 'color_range', 'blur_rgba', 'heal', 'spot_heal', 'freq_sep', 'oklch', 'img_cache', 'img_has', 'magnetic_snap', 'magnetic_trace', 'quick_select', 'red_eye', 'ca_fill', 'filter', 'liquify_begin', 'liquify_stroke', 'liquify_global', 'liquify_undo', 'liquify_apply', 'liquify_end', 'transform', 'export_prep', 'merge_begin', 'merge_add', 'merge_add_pixels', 'merge_align', 'merge_run', 'merge_frame', 'merge_mask', 'merge_end', 'pano_prepare', 'pano_render', 'psd_begin', 'psd_layer', 'psd_group_begin', 'psd_group_end', 'psd_finish', 'psd_cancel', 'psd_open', 'psd_layer_pixels', 'psd_layer_mask', 'psd_composite', 'psd_close', 'ai_info', 'ai_unload', 'ai_sam_ready', 'ai_select', 'ai_subject', 'ai_sky', 'ai_inpaint', 'ai_upscale', 'gen_start', 'gen_step', 'gen_finish', 'gen_cancel', 'ai_denoise'] as const;
+export const ENGINE_OPS = ['mask_blur', 'mask_grow', 'mask_shrink', 'mask_border', 'mask_smooth', 'mask_refine', 'wand', 'color_range', 'blur_rgba', 'heal', 'spot_heal', 'freq_sep', 'oklch', 'img_cache', 'img_has', 'magnetic_snap', 'magnetic_trace', 'quick_select', 'red_eye', 'ca_fill', 'filter', 'liquify_begin', 'liquify_stroke', 'liquify_global', 'liquify_undo', 'liquify_apply', 'liquify_end', 'transform', 'export_prep', 'merge_begin', 'merge_add', 'merge_add_pixels', 'merge_align', 'merge_run', 'merge_frame', 'merge_mask', 'merge_end', 'pano_prepare', 'pano_render', 'psd_begin', 'psd_layer', 'psd_group_begin', 'psd_group_end', 'psd_finish', 'psd_cancel', 'psd_open', 'psd_layer_pixels', 'psd_layer_mask', 'psd_composite', 'psd_close', 'ai_info', 'ai_unload', 'ai_sam_ready', 'ai_select', 'ai_subject', 'ai_sky', 'ai_inpaint', 'ai_upscale', 'gen_start', 'gen_step', 'gen_finish', 'gen_cancel', 'ai_denoise', 'ai_prob'] as const;
 export type EngineOp = (typeof ENGINE_OPS)[number];
 
 /** Voorinstelling voor het RAW-venster; `settings` bevat alleen wat de preset aanpast. */

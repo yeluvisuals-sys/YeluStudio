@@ -6,6 +6,7 @@
 
 mod codecs;
 mod exifcopy;
+mod local;
 mod geom;
 mod presets;
 
@@ -793,6 +794,15 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
         )),
         "ai_select" => Ok((json!({"ok": true}), ai::sam_select(cmd)?)),
         "ai_subject" => Ok((json!({"ok": true}), ai::subject(cmd)?)),
+        "ai_prob" => {
+            let (w, h) = dims(cmd)?;
+            let px = f16_to_pixels(&payload)?;
+            if px.len() != w * h {
+                return Err(anyhow!("ongeldige pixelgegevens"));
+            }
+            let (s, m) = ai::prob_map(cmd, &px, w, h)?;
+            Ok((json!({"ok": true, "w": s, "h": s}), m))
+        }
         "ai_sky" => Ok((json!({"ok": true}), ai::sky(cmd)?)),
         "ai_inpaint" => {
             let (w, h) = dims(cmd)?;

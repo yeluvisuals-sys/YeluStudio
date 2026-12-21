@@ -682,6 +682,34 @@ fn sky_from_top(prob: &mut [f32], s: usize) {
 }
 
 /// Selecteert de lucht. Antwoord zoals `quick_select`; leeg (breedte 0) als er geen lucht is.
+/// Kansenkaart (0..255, S × S) voor onderwerp of lucht op een klein beeld, voor lokale RAW-maskers.
+pub fn prob_map(cmd: &serde_json::Value, px: &[[f32; 4]], w: usize, h: usize) -> Result<(usize, Vec<u8>)> {
+    let dir = PathBuf::from(cmd["model"].as_str().ok_or_else(|| anyhow!("model ontbreekt"))?);
+    let px8: Vec<[u8; 4]> = px
+        .iter()
+        .map(|p| [0, 1, 2, 3].map(|i| (p[i].clamp(0.0, 1.0) * 255.0 + 0.5) as u8))
+        .collect();
+    let prob = if cmd["kind"].as_str() == Some("sky") {
+        const S: usize = 320;
+        let input = to_tensor(&px8, w, h, S, S, IMAGENET_MEAN, IMAGENET_STD);
+        let out = run(&dir.join("skyseg.onnx"), vec![("input.1", Input::F32(vec![1, 3, S as i64, S as i64], input))])?;
+        let first = out.keys().min_by_key(|k| k.parse::<u64>().unwrap_or(u64::MAX)).cloned().ok_or_else(|| anyhow!("onverwachte uitvoer van het luchtmodel"))?;
+        let mut p = out[&first].1.clone();
+        if p.len() != S * S {
+            return Err(anyhow!("onverwachte uitvoer van het luchtmodel"));
+        }
+        sky_from_top(&mut p, S);
+        (S, p)
+    } else {
+        const S: usize = 1024;
+        let input = to_tensor(&px8, w, h, S, S, IMAGENET_MEAN, IMAGENET_STD);
+        let out = run(&dir.join("model.onnx"), vec![("input_image", Input::F32(vec![1, 3, S as i64, S as i64], input))])?;
+        let (_, logits) = out.values().next().ok_or_else(|| anyhow!("onverwachte uitvoer van het onderwerpmodel"))?;
+        (S, logits.iter().map(|&v| sigmoid(v)).collect())
+    };
+    Ok((prob.0, prob.1.iter().map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8).collect()))
+}
+
 pub fn sky(cmd: &serde_json::Value) -> Result<Vec<u8>> {
     let key = cmd["key"].as_str().unwrap_or_default();
     let dir = PathBuf::from(

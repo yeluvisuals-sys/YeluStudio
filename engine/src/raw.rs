@@ -250,6 +250,8 @@ pub struct Settings {
     pub grade_balance: f32,
     /// Puntkleur: tot 8 gekozen kleuren met hun verschuiving.
     pub point_colors: Vec<PointColorSetting>,
+    /// Lokale aanpassingen (maskers met eigen schuifregelaars).
+    pub local: Vec<crate::local::Local>,
     /// Effecten.
     pub vignette_amount: f32,
     pub vignette_midpoint: f32,
@@ -347,6 +349,7 @@ impl Default for Settings {
             grade_blending: 50.0,
             grade_balance: 0.0,
             point_colors: Vec::new(),
+            local: Vec::new(),
             vignette_amount: 0.0,
             vignette_midpoint: 50.0,
             vignette_roundness: 0.0,
@@ -994,6 +997,10 @@ pub fn render(base: &RawBase, s: &Settings, space: Space, max_long: Option<usize
     point_colors(&mut out, &s.point_colors, space);
     if s.glow > 0.0 {
         glow(&mut out, w, h, s.glow, space);
+    }
+    if !s.local.is_empty() {
+        crate::local::apply(&mut out, w, h, &s.local);
+        tlog("lokaal");
     }
     if stop() {
         return Err(anyhow!("geannuleerd"));
