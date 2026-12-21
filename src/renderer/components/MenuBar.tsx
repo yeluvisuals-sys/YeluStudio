@@ -27,7 +27,7 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
   {
     nl: 'Bewerken',
     en: 'Edit',
-    items: [{ id: 'edit.undo' }, { id: 'edit.redo' }, { id: 'history.snapshot' }, 'sep', { id: 'edit.fillFg' }, { id: 'edit.fillBg' }, { id: 'edit.contentFill' }, { id: 'edit.genFill' }, { id: 'edit.removeObject' }, { id: 'edit.replaceSky' }, { id: 'edit.clear' }, 'sep', { id: 'edit.freeTransform' }, { id: 'edit.warp' }, { id: 'edit.puppet' }, { id: 'edit.caScale' }, { id: 'edit.flipH' }, { id: 'edit.flipV' }, { id: 'edit.rot90' }, { id: 'edit.rot-90' }, { id: 'edit.rot180' }, 'sep', { id: 'path.fill' }, { id: 'path.stroke' }, 'sep', { id: 'edit.shortcuts' }, { id: 'edit.prefs' }],
+    items: [{ id: 'edit.undo' }, { id: 'edit.redo' }, { id: 'history.snapshot' }, 'sep', { id: 'edit.fillFg' }, { id: 'edit.fillBg' }, { id: 'edit.contentFill' }, { id: 'edit.genFill' }, { id: 'edit.removeObject' }, { id: 'edit.removePeople' }, { id: 'edit.replaceSky' }, { id: 'edit.glare' }, { id: 'edit.clear' }, 'sep', { id: 'edit.freeTransform' }, { id: 'edit.warp' }, { id: 'edit.puppet' }, { id: 'edit.caScale' }, { id: 'edit.flipH' }, { id: 'edit.flipV' }, { id: 'edit.rot90' }, { id: 'edit.rot-90' }, { id: 'edit.rot180' }, 'sep', { id: 'path.fill' }, { id: 'path.stroke' }, 'sep', { id: 'edit.shortcuts' }, { id: 'edit.prefs' }],
   },
   {
     nl: 'Afbeelding',
@@ -63,7 +63,7 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
     en: 'Select',
     items: [
       { id: 'select.all' }, { id: 'select.deselect' }, { id: 'select.reselect' }, { id: 'select.invert' }, { id: 'select.save' }, 'sep',
-      { id: 'select.subject' }, { id: 'select.colorRange' }, { id: 'select.refine' }, 'sep',
+      { id: 'select.subject' }, { id: 'select.text' }, { id: 'select.colorRange' }, { id: 'select.refine' }, 'sep',
       { id: 'path.toSelection' }, { id: 'path.fromSelection' }, 'sep',
       { id: 'select.feather' }, { id: 'select.expand' }, { id: 'select.contract' }, { id: 'select.border' }, { id: 'select.smooth' }, 'sep',
       { id: 'layer.cutToLayer' },

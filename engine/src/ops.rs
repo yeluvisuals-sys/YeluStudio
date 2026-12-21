@@ -857,3 +857,47 @@ mod tests {
         assert!(rough(&low) < rough(&px) * 0.3);
     }
 }
+
+/// Schittering of weerspiegeling verminderen: het lage-frequentiedeel (glans, vlek, weerspiegeling)
+/// binnen het masker wordt vervangen door wat de omgeving doet vermoeden (membraan vanaf de rand);
+/// de fijne structuur (lak, glas, textuur) blijft staan.
+pub fn deglare(mask: &[f32], px: &[[f32; 4]], w: usize, h: usize, sigma: f32, amount: f32) -> Vec<[f32; 4]> {
+    let mut low = px.to_vec();
+    blur_rgba(&mut low, w, h, sigma);
+    let known: Vec<bool> = mask.iter().map(|&m| m < 0.02).collect();
+    if known.iter().all(|&k| k) || !known.iter().any(|&k| k) {
+        return px.to_vec();
+    }
+    let target = membrane(&known, &low, w, h);
+    px.iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let k = mask[i].clamp(0.0, 1.0) * amount;
+            [0, 1, 2].map(|c| p[c] + (target[i][c] - low[i][c]) * k).into_iter().chain([p[3]]).collect::<Vec<f32>>().try_into().unwrap()
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod deglare_tests {
+    #[test]
+    fn vlek_weg_structuur_blijft() {
+        let (w, h) = (80, 80);
+        // grijs met fijne strepen; in het midden een heldere vlek
+        let px: Vec<[f32; 4]> = (0..w * h)
+            .map(|i| {
+                let (x, y) = (i % w, i / w);
+                let s = if x % 2 == 0 { 0.05 } else { -0.05 };
+                let d2 = ((x as f32 - 40.0).powi(2) + (y as f32 - 40.0).powi(2)) / 100.0;
+                let v = 0.4 + s + 0.4 * (-d2).exp();
+                [v, v, v, 1.0]
+            })
+            .collect();
+        let mask: Vec<f32> = (0..w * h).map(|i| if ((i % w) as f32 - 40.0).hypot((i / w) as f32 - 40.0) < 20.0 { 1.0 } else { 0.0 }).collect();
+        let o = super::deglare(&mask, &px, w, h, 2.0, 1.0);
+        let c = 40 * w + 40;
+        assert!(o[c][0] < 0.55, "vlek nog te licht: {}", o[c][0]);
+        // de strepen blijven: buren verschillen nog
+        assert!((o[c][0] - o[c + 1][0]).abs() > 0.05);
+    }
+}

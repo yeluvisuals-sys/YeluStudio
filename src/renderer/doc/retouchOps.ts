@@ -179,6 +179,24 @@ export async function contentAwareFill(d: DocSession, onProgress?: (f: number) =
   commitTiles(d, l, scatterColor(d, res, R, touched(mask, R)), 'Inhoudbewust vullen');
 }
 
+/** Schittering of weerspiegeling in de selectie verminderen; de fijne structuur blijft. */
+export async function reduceGlare(d: DocSession, detail: number, amount: number, onProgress?: (f: number) => void, signal?: AbortSignal) {
+  const l = pixelLayer(d);
+  const st = d.history.current;
+  const sel = st.selection;
+  if (!sel) throw new Error('Selecteer eerst de schittering of weerspiegeling.');
+  const b = await selectionBounds(d, sel, signal);
+  if (!b) return;
+  const pad = Math.round(16 + detail * 4);
+  const R = cover(st, { x: b.x - pad, y: b.y - pad, w: b.w + 2 * pad, h: b.h + 2 * pad })!;
+  const mask = await gatherMask(d, sel.tiles, 0, R, signal);
+  const px = await gatherColor(d, l.tiles, R, signal);
+  onProgress?.(0.3);
+  const res = await engine(d, 'deglare', { w: R.w, h: R.h, sigma: detail, amount }, joinPayload(mask, px), signal);
+  abort(signal);
+  commitTiles(d, l, scatterColor(d, res, R, touched(mask, R)), 'Schittering verminderen');
+}
+
 export type PatchMode = 'source' | 'destination';
 
 /**

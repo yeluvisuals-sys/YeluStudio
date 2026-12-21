@@ -2,6 +2,7 @@
 import { LiquifyDialog } from './LiquifyDialog';
 import { CaScaleDialog, PuppetDialog } from './PuppetDialog';
 import { PrintDialog, ProofDialog } from './PrintDialogs';
+import { GlareDialog, TextSelectDialog } from './ExtraDialogs';
 import { GeometryDialog } from './GeometryDialog';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useUi, setUi, ui, activeDoc, toast, runTask } from '../app/store';
@@ -474,6 +475,8 @@ export function Dialogs() {
       {d === 'caScale' && <CaScaleDialog />}
       {d === 'proof' && <ProofDialog />}
       {d === 'print' && <PrintDialog />}
+      {d === 'glare' && <GlareDialog />}
+      {d === 'textSelect' && <TextSelectDialog />}
       <SelectionDialogs />
       <Confirm />
       <TaskOverlay />

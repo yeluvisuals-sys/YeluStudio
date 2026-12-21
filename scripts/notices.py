@@ -20,7 +20,8 @@ out = [
     "AI-modellen: worden niet met de installer meegeleverd. Ze worden pas na jouw toestemming gedownload",
     "van huggingface.co en lokaal gebruikt. Licenties: SAM 2.1 small (Meta, Apache-2.0, ONNX-versie",
     "onnx-community/sam2.1-hiera-small-ONNX), BiRefNet_lite (ZhengPeng7, MIT, onnx-community/BiRefNet_lite-ONNX),",
-    "LaMa (Samsung AI / advimman, Apache-2.0, ONNX-versie Carve/LaMa-ONNX). Commercieel gebruik is toegestaan.",
+    "LaMa (Samsung AI / advimman, Apache-2.0, ONNX-versie Carve/LaMa-ONNX), CLIPSeg rd64-refined (CIDAS, Apache-2.0,",
+    "ONNX-versie Xenova/clipseg-rd64-refined). Commercieel gebruik is toegestaan.",
     "",
 ]
 

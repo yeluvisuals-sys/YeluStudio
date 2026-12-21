@@ -66,6 +66,19 @@ export const MODELS: ModelDef[] = [
     files: [{ name: 'skyseg.onnx', url: `${HF}/JianyuanWang/skyseg/resolve/main/skyseg.onnx`, bytes: 175997079, sha256: 'ab9c34c64c3d821220a2886a4a06da4642ffa14d5b30e8d5339056a089aa1d39' }],
   },
   {
+    id: 'clipseg',
+    title: 'Selecteren met tekst',
+    en: 'Text-prompted segmentation (CLIPSeg)',
+    purpose: 'Selecteert wat je beschrijft ("auto", "persoon", "raam"); ook voor mensen verwijderen.',
+    licence: 'Apache-2.0',
+    licenceUrl: 'https://huggingface.co/CIDAS/clipseg-rd64-refined',
+    source: `${HF}/Xenova/clipseg-rd64-refined`,
+    files: [
+      { name: 'model_fp16.onnx', url: `${HF}/Xenova/clipseg-rd64-refined/resolve/main/onnx/model_fp16.onnx`, bytes: 273352075, sha256: 'd48cea46f0db7ef90f2ea6de5587ac38f779bc6920f6e8f24e5a0696fee803f9' },
+      { name: 'tokenizer.json', url: `${HF}/Xenova/clipseg-rd64-refined/resolve/main/tokenizer.json`, bytes: 2224080, sha256: '342739d4a4b111d4b1bda83a96f5c518e1b162cc597252ac89ded17681791d31' },
+    ],
+  },
+  {
     id: 'lama',
     title: 'Object verwijderen',
     en: 'LaMa inpainting',

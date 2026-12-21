@@ -24,7 +24,7 @@ import { activePixelLayer, applyFilter, convertToSmart, rasterize } from '../doc
 import { SMART_MSG } from '../../core/document';
 import { FILTER_BY_ID } from './filters';
 import { quickTransform, startTransform } from '../components/transformTool';
-import { aiDenoise, removeBackground, removeObject, replaceSky, selectSubject, upscaleImage } from './ai';
+import { aiDenoise, removeBackground, removeObject, removePeople, replaceSky, selectSubject, upscaleImage } from './ai';
 
 const api = () => window.yelu;
 
@@ -266,6 +266,10 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     if (paintCheck(d)) return removeObject(d);
   }),
   'select.subject': requireDoc((d) => selectSubject(d)),
+  'select.text': requireDoc(() => setUi({ dialog: 'textSelect' })),
+  'edit.removePeople': requireDoc((d) => {
+    if (paintCheck(d)) return removePeople(d);
+  }),
   'layer.removeBg': requireDoc((d) => removeBackground(d)),
   'edit.clear': requireDoc((d) => runTask('Wissen', () => d.clearLayer(), false)),
   'edit.shortcuts': () => setUi({ dialog: 'shortcuts' }),
@@ -464,6 +468,10 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     if (!l || l.kind !== 'pixel' || !Object.keys(l.tiles).length) return toast('Marionet verdraaien werkt op een pixellaag met inhoud. Kies eerst zo\'n laag.', 'warning');
     if (d.state.editMask) return toast('Marionet verdraaien werkt op de pixels, niet op een masker. Klik op de laagminiatuur.', 'warning');
     setUi({ dialog: 'puppet' });
+  }),
+  'edit.glare': requireDoc((d) => {
+    if (!d.state.selection) return toast('Selecteer eerst de schittering of weerspiegeling (bv. met de lasso, met een zachte rand).', 'warning');
+    if (paintCheck(d)) setUi({ dialog: 'glare' });
   }),
   'edit.caScale': requireDoc(() => setUi({ dialog: 'caScale' })),
   'filter.liquify': requireDoc((d) => {

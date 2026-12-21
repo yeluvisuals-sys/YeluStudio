@@ -5,6 +5,7 @@
 //! Pixels worden uitgewisseld als RGBA half float (f16), little-endian, niet-voorvermenigvuldigd.
 
 mod carve;
+mod cliptok;
 mod codecs;
 mod proof;
 mod exifcopy;
@@ -782,6 +783,17 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
                 pixels_to_f16(&retouch::content_fill(cmd, &mask, &px, w, h)),
             ))
         }
+        "deglare" => {
+            let (w, h) = dims(cmd)?;
+            let n = w * h;
+            if payload.len() != n * 10 {
+                return Err(anyhow!("ongeldige gegevens"));
+            }
+            let mask = f16_to_mono(&payload[..n * 2]);
+            let px = f16_to_pixels(&payload[n * 2..])?;
+            let out = ops::deglare(&mask, &px, w, h, num(cmd, "sigma", 8.0) as f32, num(cmd, "amount", 1.0) as f32);
+            Ok((json!({"ok": true}), pixels_to_f16(&out)))
+        }
         "img_cache" => {
             let (w, h) = dims(cmd)?;
             Ok((smart::cache(cmd, w, h, &payload)?, Vec::new()))
@@ -812,6 +824,7 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             Ok((json!({"ok": true, "w": s, "h": s}), m))
         }
         "ai_sky" => Ok((json!({"ok": true}), ai::sky(cmd)?)),
+        "ai_text" => Ok((json!({"ok": true}), ai::text_select(cmd)?)),
         "ai_inpaint" => {
             let (w, h) = dims(cmd)?;
             let n = w * h;

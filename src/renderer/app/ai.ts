@@ -10,7 +10,7 @@ import { invertMaskTiles } from '../gpu/brush';
 import type { DocSession } from '../doc/session';
 import { confirmDialog, runTask, setUi, toast, ui } from './store';
 import { prepareImage } from '../doc/smartSelect';
-import { combine, setSelection } from '../doc/selectionOps';
+import { combine, modifiedSelection, setSelection } from '../doc/selectionOps';
 import { scatterMask } from '../doc/region';
 import { aiRemoveObject } from '../doc/retouchOps';
 
@@ -71,7 +71,7 @@ function download(m: AiModelInfo) {
 }
 
 /** Stuurt een AI-opdracht die het beeld van het document nodig heeft; stuurt het beeld opnieuw als de beeldmotor het kwijt is. */
-async function withImage(d: DocSession, op: 'ai_select' | 'ai_subject' | 'ai_sky', params: Record<string, unknown>, progress?: (f: number) => void, signal?: AbortSignal): Promise<ArrayBuffer> {
+async function withImage(d: DocSession, op: 'ai_select' | 'ai_subject' | 'ai_sky' | 'ai_text', params: Record<string, unknown>, progress?: (f: number) => void, signal?: AbortSignal): Promise<ArrayBuffer> {
   let key = await prepareImage(d, progress, signal);
   try {
     return await d.api.engineOp(op, { ...params, key, tile: TILE }, new ArrayBuffer(0));
@@ -132,6 +132,61 @@ export async function objectClick(d: DocSession, p: [number, number], alt: boole
     const next = await combine(d, st.base, shape, st.mode);
     setSelection(d, next, 'Objectselectie');
     st.result = d.history.current.selection ?? null;
+  });
+}
+
+// ---- Selecteren met tekst (CLIPSeg) ----------------------------------------------------------
+
+// Het model kent alleen Engels: veelgebruikte Nederlandse woorden worden vertaald.
+const NL_EN: Record<string, string> = {
+  auto: 'car', wagen: 'car', autos: 'cars', "auto's": 'cars', persoon: 'person', mens: 'person', mensen: 'people', personen: 'people', man: 'man', vrouw: 'woman', kind: 'child', kinderen: 'children',
+  lucht: 'sky', hemel: 'sky', wolk: 'cloud', wolken: 'clouds', boom: 'tree', bomen: 'trees', gras: 'grass', gazon: 'lawn', struik: 'bush', bloem: 'flower', bloemen: 'flowers', plant: 'plant', planten: 'plants',
+  huis: 'house', gebouw: 'building', raam: 'window', ramen: 'windows', deur: 'door', dak: 'roof', muur: 'wall', vloer: 'floor', plafond: 'ceiling', trap: 'stairs', keuken: 'kitchen', zwembad: 'swimming pool',
+  tafel: 'table', stoel: 'chair', zetel: 'couch', bank: 'couch', bed: 'bed', lamp: 'lamp', spiegel: 'mirror', kast: 'cabinet', tv: 'television', televisie: 'television', schilderij: 'painting', tapijt: 'rug',
+  weg: 'road', straat: 'street', stoep: 'sidewalk', oprit: 'driveway', water: 'water', zee: 'sea', meer: 'lake', rivier: 'river', strand: 'beach', berg: 'mountain', bergen: 'mountains', zand: 'sand', sneeuw: 'snow', ijs: 'ice',
+  wiel: 'wheel', wielen: 'wheels', velg: 'rim', velgen: 'rims', band: 'tire', banden: 'tires', koplamp: 'headlight', koplampen: 'headlights', nummerplaat: 'license plate', kentekenplaat: 'license plate', kenteken: 'license plate', motorkap: 'hood', voorruit: 'windshield',
+  fiets: 'bicycle', motor: 'motorcycle', hond: 'dog', kat: 'cat', paard: 'horse', vogel: 'bird', gezicht: 'face', haar: 'hair', ogen: 'eyes', hand: 'hand', handen: 'hands', kleding: 'clothes', schaduw: 'shadow', schaduwen: 'shadows', weerspiegeling: 'reflection', reflectie: 'reflection',
+  rood: 'red', rode: 'red', blauw: 'blue', blauwe: 'blue', groen: 'green', groene: 'green', geel: 'yellow', gele: 'yellow', wit: 'white', witte: 'white', zwart: 'black', zwarte: 'black', grijs: 'gray', grijze: 'gray',
+  de: '', het: '', een: '', en: 'and', met: 'with', op: 'on', in: 'in', links: 'left', rechts: 'right', grote: 'big', kleine: 'small',
+};
+export const translatePrompt = (p: string) =>
+  p
+    .toLowerCase()
+    .split(/\s+/)
+    .map((w) => (w in NL_EN ? NL_EN[w] : w))
+    .filter(Boolean)
+    .join(' ');
+
+async function textShape(d: DocSession, prompt: string, threshold: number, progress: (f: number) => void, signal: AbortSignal): Promise<Selection | null> {
+  const dir = await ensureModel('clipseg');
+  if (!dir) return null;
+  const res = await withImage(d, 'ai_text', { model: dir, prompt: translatePrompt(prompt), threshold }, (f) => progress(f * 0.5), signal);
+  if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
+  return toShape(d, res);
+}
+
+/** Selecteren > Met tekst: selecteert wat je beschrijft. */
+export async function selectByText(d: DocSession, prompt: string, mode: SelectMode = 'replace', threshold = 0.4) {
+  if (!(await ensureModel('clipseg'))) return;
+  await runTask('Selecteren met tekst', async (progress, signal) => {
+    const shape = await textShape(d, prompt, threshold, progress, signal);
+    if (!shape) return toast(`Niets gevonden voor "${prompt}". Probeer een ander woord, of in het Engels.`, 'warning');
+    setSelection(d, await combine(d, d.history.current.selection ?? null, shape, mode), `Selecteren: ${prompt}`);
+  });
+}
+
+/** Bewerken > Mensen verwijderen: zoekt personen, maakt de selectie wat ruimer en vult ze weg. */
+export async function removePeople(d: DocSession) {
+  if (!(await ensureModel('clipseg'))) return;
+  const lama = await ensureModel('lama');
+  if (!lama) return;
+  await runTask('Mensen verwijderen', async (progress, signal) => {
+    const shape = await textShape(d, 'person', 0.35, (f) => progress(f * 0.5), signal);
+    if (!shape) return toast('Er zijn geen mensen gevonden in deze foto.', 'warning');
+    const st = d.history.current;
+    const grown = (await modifiedSelection(d, shape, 'expand', Math.max(4, Math.round(Math.max(st.width, st.height) / 250)), signal)) ?? shape;
+    setSelection(d, grown, 'Mensen selecteren');
+    await aiRemoveObject(d, lama, (f) => progress(0.5 + f * 0.5), signal);
   });
 }
 

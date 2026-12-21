@@ -748,6 +748,46 @@ pub fn sky(cmd: &serde_json::Value) -> Result<Vec<u8>> {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Selecteren met tekst: CLIPSeg (CIDAS/clipseg-rd64-refined, Apache-2.0), invoer 352×352
+
+pub fn text_select(cmd: &serde_json::Value) -> Result<Vec<u8>> {
+    let key = cmd["key"].as_str().unwrap_or_default();
+    let dir = PathBuf::from(cmd["model"].as_str().ok_or_else(|| anyhow!("model ontbreekt"))?);
+    let prompt = cmd["prompt"].as_str().unwrap_or("").trim().to_string();
+    if prompt.is_empty() {
+        return Err(anyhow!("typ wat je wilt selecteren"));
+    }
+    let tile = cmd["tile"].as_u64().unwrap_or(512).max(1) as usize;
+    let thr = cmd["threshold"].as_f64().unwrap_or(0.4) as f32;
+    const S: usize = 352;
+    let tok = crate::cliptok::ClipTok::load(&dir.join("tokenizer.json"))?;
+    let ids = tok.encode(&prompt);
+    let n = ids.len() as i64;
+    let input = crate::smart::with_image(key, |w, h, px| to_tensor(px, w, h, S, S, IMAGENET_MEAN, IMAGENET_STD))?;
+    let out = run(
+        &dir.join("model_fp16.onnx"),
+        vec![
+            ("input_ids", Input::I64(vec![1, n], ids)),
+            ("pixel_values", Input::F32(vec![1, 3, S as i64, S as i64], input)),
+            ("attention_mask", Input::I64(vec![1, n], vec![1; n as usize])),
+        ],
+    )?;
+    let (_, logits) = out.values().next().ok_or_else(|| anyhow!("onverwachte uitvoer van het tekstmodel"))?;
+    if logits.len() != S * S {
+        return Err(anyhow!("onverwachte uitvoer van het tekstmodel"));
+    }
+    // kans → zachte overgang rond de drempel
+    let prob: Vec<f32> = logits.iter().map(|&v| ((sigmoid(v) - thr) / 0.15 + 0.5).clamp(0.0, 1.0)).collect();
+    if prob.iter().filter(|&&v| v > 0.5).count() < S * S / 2000 {
+        return Ok(vec![0u8; 16]);
+    }
+    crate::smart::with_image(key, |w, h, px| {
+        let radius = ((w.max(h) as f32 / S as f32) * 0.75).round() as usize;
+        refine_to_region(&prob, S, S, w, h, px, tile, radius)
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
 // Object verwijderen: LaMa (Apache-2.0), vaste invoer van 512×512
 
 /// Vult het gemaskeerde deel van een gebied (`px`, rechte RGBA 0..1, `mask` 0..1) opnieuw in.
