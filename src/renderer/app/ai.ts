@@ -5,13 +5,14 @@ import type { SelectMode } from '../../core/selection';
 import type { Selection } from '../../core/document';
 import { TILE, find, insertLayer, newAdjustLayer, newGroup, type MaskTileRef } from '../../core/document';
 import { fromHalf, toHalf } from '../../core/half';
+import { convertColor } from '../../core/color';
 import { renderSmart } from '../doc/filterOps';
 import { invertMaskTiles } from '../gpu/brush';
 import type { DocSession } from '../doc/session';
 import { confirmDialog, runTask, setUi, toast, ui } from './store';
 import { prepareImage } from '../doc/smartSelect';
 import { combine, modifiedSelection, setSelection } from '../doc/selectionOps';
-import { scatterMask } from '../doc/region';
+import { gatherMask, scatterMask } from '../doc/region';
 import { aiRemoveObject } from '../doc/retouchOps';
 
 const api = () => window.yelu;
@@ -300,48 +301,157 @@ export async function replaceSky(d: DocSession) {
   const file = files?.[0];
   if (!file) return;
   await runTask('Lucht vervangen', async (progress, signal) => {
-    const res = await withImage(d, 'ai_sky', { model: dir }, (f) => progress(f * 0.3), signal);
-    if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
-    const [, sy, , sh] = new Uint32Array(res, 0, 4);
-    const shape = toShape(d, res);
-    if (!shape) return toast('Er is geen lucht gevonden in deze foto.', 'warning');
-    progress(0.4);
+    const found = await findSky(d, dir, progress, signal);
+    if (!found) return toast('Er is geen lucht gevonden in deze foto.', 'warning');
     const img = await api().decodeImage(file, d.state.space);
     if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
     progress(0.6);
-    const st0 = d.history.current;
-    const W = st0.width, H = st0.height;
-    // bron binnen het document houden (slim object), daarna schalen via de transformatie
-    const k = Math.max(1, Math.ceil(Math.max(img.info.width / W, img.info.height / H)));
-    const small = shrink(new Uint16Array(img.pixels), img.info.width, img.info.height, k);
-    const ox = Math.floor((W - small.w) / 2), oy = Math.floor((H - small.h) / 2);
-    const name = img.name.replace(/\.[^.]+$/, '');
-    let sky = d.smartLayer(`Lucht: ${name}`, new Uint8Array(small.px.buffer), small.w, small.h, ox, oy);
-    // de lucht bedekt de hele breedte en loopt 8 % voorbij de laagste lucht
-    const need = Math.min(H, (sy + sh) * 1.08);
-    let tw = W, th = (W * small.h) / small.w;
-    if (th < need) {
-      th = need;
-      tw = (th * small.w) / small.h;
-    }
-    const x0 = (W - tw) / 2;
-    const quad: [number, number][] = [[x0, 0], [x0 + tw, 0], [x0 + tw, th], [x0, th]];
-    const smart = { ...sky.smart!, transform: { quad } };
-    const tiles = await renderSmart(d, smart, (f) => progress(0.6 + f * 0.3), signal);
-    sky = { ...sky, smart, tiles, mask: { tiles: { ...shape.tiles }, fill: 0, enabled: true } };
-    // voorgrond: kleurbalans naar de horizonkleur, alleen buiten de lucht (masker omgekeerd)
-    const [r, g, b] = horizonColor(small.px, small.w, small.h);
-    const m = (r + g + b) / 3 || 1;
-    const shift = (v: number) => Math.max(-100, Math.min(100, Math.round(((v - m) / m) * 60)));
-    const bal = newAdjustLayer('Voorgrond in luchtkleur', { type: 'colorBalance', shadows: [0, 0, 0], midtones: [shift(r), shift(g), shift(b)], highlights: [0, 0, 0], preserveLum: true });
-    const fg = { ...bal, opacity: 0.5, mask: { tiles: await invertTiles(d, shape.tiles), fill: 1, enabled: true } };
-    const group = { ...newGroup('Lucht vervangen', [fg, sky]), expanded: true };
-    const st = d.history.current;
-    const f = find(st.layers, st.activeLayerId);
-    const parentId = f?.parent?.id ?? null, index = f ? f.index : 0;
-    d.commit({ ...st, layers: insertLayer(st.layers, parentId, index, group), activeLayerId: sky.id, editMask: false }, 'Lucht vervangen');
+    const layers = await skyLayers(d, found, { name: img.name.replace(/\.[^.]+$/, ''), px: new Uint16Array(img.pixels), w: img.info.width, h: img.info.height }, progress, signal);
+    insertGroup(d, newGroup('Lucht vervangen', [...layers]), layers[1].id, 'Lucht vervangen');
     progress(1);
     toast('Lucht vervangen. Verschuif of schaal de lucht met Ctrl+T; het masker en de voorgrondkleur kun je bijwerken.', 'info');
+  });
+}
+
+type SkyFound = { shape: Selection; sy: number; sh: number };
+
+async function findSky(d: DocSession, dir: string, progress: (f: number) => void, signal: AbortSignal): Promise<SkyFound | null> {
+  const res = await withImage(d, 'ai_sky', { model: dir }, (f) => progress(f * 0.3), signal);
+  if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
+  const [, sy, , sh] = new Uint32Array(res, 0, 4);
+  const shape = toShape(d, res);
+  progress(0.4);
+  return shape ? { shape, sy, sh } : null;
+}
+
+function insertGroup(d: DocSession, g: ReturnType<typeof newGroup>, activeId: string, label: string) {
+  const st = d.history.current;
+  const f = find(st.layers, st.activeLayerId);
+  const parentId = f?.parent?.id ?? null, index = f ? f.index : 0;
+  d.commit({ ...st, layers: insertLayer(st.layers, parentId, index, { ...g, expanded: true }), activeLayerId: activeId, editMask: false }, label);
+}
+
+/** De lucht als slim object met masker, plus een kleurbalans van de voorgrond naar de horizonkleur. */
+async function skyLayers(d: DocSession, found: SkyFound, img: { name: string; px: Uint16Array; w: number; h: number }, progress: (f: number) => void, signal: AbortSignal) {
+  const { shape, sy, sh } = found;
+  const st0 = d.history.current;
+  const W = st0.width, H = st0.height;
+  // bron binnen het document houden (slim object), daarna schalen via de transformatie
+  const k = Math.max(1, Math.ceil(Math.max(img.w / W, img.h / H)));
+  const small = shrink(img.px, img.w, img.h, k);
+  const ox = Math.floor((W - small.w) / 2), oy = Math.floor((H - small.h) / 2);
+  let sky = d.smartLayer(`Lucht: ${img.name}`, new Uint8Array(small.px.buffer), small.w, small.h, ox, oy);
+  // de lucht bedekt de hele breedte en loopt 8 % voorbij de laagste lucht
+  const need = Math.min(H, (sy + sh) * 1.08);
+  let tw = W, th = (W * small.h) / small.w;
+  if (th < need) {
+    th = need;
+    tw = (th * small.w) / small.h;
+  }
+  const x0 = (W - tw) / 2;
+  const quad: [number, number][] = [[x0, 0], [x0 + tw, 0], [x0 + tw, th], [x0, th]];
+  const smart = { ...sky.smart!, transform: { quad } };
+  const tiles = await renderSmart(d, smart, (f) => progress(0.6 + f * 0.3), signal);
+  sky = { ...sky, smart, tiles, mask: { tiles: { ...shape.tiles }, fill: 0, enabled: true } };
+  // voorgrond: kleurbalans naar de horizonkleur, alleen buiten de lucht (masker omgekeerd)
+  const [r, g, b] = horizonColor(small.px, small.w, small.h);
+  const m = (r + g + b) / 3 || 1;
+  const shift = (v: number) => Math.max(-100, Math.min(100, Math.round(((v - m) / m) * 60)));
+  const bal = newAdjustLayer('Voorgrond in luchtkleur', { type: 'colorBalance', shadows: [0, 0, 0], midtones: [shift(r), shift(g), shift(b)], highlights: [0, 0, 0], preserveLum: true });
+  const fg = { ...bal, opacity: 0.5, mask: { tiles: await invertTiles(d, shape.tiles), fill: 1, enabled: true } };
+  return [fg, sky] as [typeof fg, typeof sky];
+}
+
+// ---------- vastgoed: ramen ophalen en dag naar avond ----------
+
+/** Lichte delen binnen een vorm (raamzicht): masker = vorm × helderheid tussen lo en hi. */
+async function brightWithin(d: DocSession, shape: Selection, lo: number, hi: number, signal: AbortSignal): Promise<Selection | null> {
+  const st = d.history.current;
+  const W = st.width, H = st.height;
+  const R = { x: 0, y: 0, w: W, h: H };
+  const px = new Uint16Array(await d.compositePixels(undefined, signal));
+  const m = await gatherMask(d, shape.tiles, 0, R, signal);
+  const out = new Uint16Array(W * H);
+  for (let i = 0, o = 0; o < out.length; i += 4, o++) {
+    const s = fromHalf(m[o]);
+    if (s <= 0) continue;
+    const v = 0.2126 * fromHalf(px[i]) + 0.7152 * fromHalf(px[i + 1]) + 0.0722 * fromHalf(px[i + 2]);
+    const t = Math.min(1, Math.max(0, (v - lo) / (hi - lo)));
+    out[o] = toHalf(s * t * t * (3 - 2 * t));
+  }
+  return toShape(d, maskRes(out, W, H));
+}
+
+/** Zet een volledig masker om naar het antwoordformaat van de beeldmotor (vak + halve waarden). */
+function maskRes(m: Uint16Array, W: number, H: number): ArrayBuffer {
+  const buf = new ArrayBuffer(16 + m.byteLength);
+  new Uint32Array(buf, 0, 4).set([0, 0, W, H]);
+  new Uint16Array(buf, 16).set(m);
+  return buf;
+}
+
+/** Vastgoed > Ramen ophalen: maakt overbelichte ramen weer zichtbaar met een belichtingslaag. */
+export async function windowPull(d: DocSession) {
+  if (!(await ensureModel('clipseg'))) return;
+  await runTask('Ramen ophalen', async (progress, signal) => {
+    const win = await textShape(d, 'window', 0.35, (f) => progress(f * 0.6), signal);
+    if (!win) return toast('Er zijn geen ramen gevonden.', 'warning');
+    const bright = await brightWithin(d, win, 0.55, 0.95, signal);
+    if (!bright) return toast('De ramen zijn niet overbelicht; er is niets op te halen.', 'info');
+    progress(0.9);
+    const l = newAdjustLayer('Ramen ophalen', { type: 'exposure', exposure: -1.5, offset: 0, gamma: 1 });
+    const layer = { ...l, mask: { tiles: bright.tiles, fill: 0, enabled: true } };
+    const st = d.history.current;
+    const f = find(st.layers, st.activeLayerId);
+    d.commit({ ...st, layers: insertLayer(st.layers, f?.parent?.id ?? null, f ? f.index : 0, layer), activeLayerId: layer.id, editMask: false }, 'Ramen ophalen');
+    toast('Ramen opgehaald met een belichtingslaag. Pas de belichting aan in Eigenschappen, of schilder op het masker.', 'info');
+  });
+}
+
+/** Een avondlucht als verloop: diep blauw boven, paars, warm oranje aan de horizon (in sRGB). */
+function duskSky(space: Parameters<typeof convertColor>[2]): { px: Uint16Array; w: number; h: number } {
+  const w = 1024, h = 512;
+  const stops: [number, [number, number, number]][] = [[0, [0.05, 0.08, 0.25]], [0.35, [0.16, 0.18, 0.42]], [0.62, [0.45, 0.32, 0.52]], [0.82, [0.9, 0.5, 0.42]], [1, [1, 0.72, 0.4]]];
+  const px = new Uint16Array(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    const t = y / (h - 1);
+    let i = 0;
+    while (i < stops.length - 2 && t > stops[i + 1][0]) i++;
+    const [t0, a] = stops[i], [t1, b] = stops[i + 1];
+    const k = (t - t0) / (t1 - t0);
+    let c: [number, number, number] = [0, 1, 2].map((j) => a[j] + (b[j] - a[j]) * k) as [number, number, number];
+    if (space !== 'srgb') c = convertColor(c, 'srgb', space);
+    const row = [toHalf(c[0]), toHalf(c[1]), toHalf(c[2]), toHalf(1)];
+    for (let x = 0; x < w; x++) px.set(row, (y * w + x) * 4);
+  }
+  return { px, w, h };
+}
+
+/** Vastgoed > Dag naar avond: avondlucht, donkerdere en koelere voorgrond, warm licht in de ramen. */
+export async function dayToDusk(d: DocSession) {
+  const skyDir = await ensureModel('skyseg');
+  if (!skyDir) return;
+  const hasText = await ensureModel('clipseg');
+  await runTask('Dag naar avond', async (progress, signal) => {
+    const found = await findSky(d, skyDir, (f) => progress(f * 0.4), signal);
+    if (!found) return toast('Er is geen lucht gevonden; dag naar avond heeft een buitenfoto met lucht nodig.', 'warning');
+    const space = d.state.space;
+    const [fg, sky] = await skyLayers(d, found, { name: 'avond', ...duskSky(space) }, (f) => progress(0.4 + f * 0.3), signal);
+    const fgMask = await invertTiles(d, found.shape.tiles);
+    const dark = { ...newAdjustLayer('Avond: donkerder', { type: 'exposure', exposure: -1.3, offset: 0, gamma: 1 }), mask: { tiles: fgMask, fill: 1, enabled: true } };
+    const cool = { ...newAdjustLayer('Avond: koeler', { type: 'colorBalance', shadows: [-10, 0, 20], midtones: [-15, 0, 25], highlights: [0, 0, 0], preserveLum: true }), mask: { tiles: { ...fgMask }, fill: 1, enabled: true } };
+    const layers = [dark, cool, { ...fg, visible: false }, sky];
+    if (hasText) {
+      const win = await textShape(d, 'window', 0.35, (f) => progress(0.75 + f * 0.2), signal);
+      if (win) {
+        const glow = { ...newAdjustLayer('Avond: licht in de ramen', { type: 'exposure', exposure: 1.6, offset: 0, gamma: 1 }), mask: { tiles: win.tiles, fill: 0, enabled: true } };
+        const warm = { ...newAdjustLayer('Avond: warm raamlicht', { type: 'colorBalance', shadows: [0, 0, 0], midtones: [45, 10, -55], highlights: [20, 5, -30], preserveLum: true }), mask: { tiles: { ...win.tiles }, fill: 0, enabled: true } };
+        layers.unshift(warm, glow);
+      }
+    }
+    insertGroup(d, newGroup('Dag naar avond', layers), sky.id, 'Dag naar avond');
+    progress(1);
+    toast('Avondsfeer gemaakt als groep met aparte lagen: lucht, donkerder, koeler en raamlicht. Pas elke laag aan of zet ze uit.', 'info');
   });
 }
 

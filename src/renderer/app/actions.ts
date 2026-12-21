@@ -24,7 +24,7 @@ import { activePixelLayer, applyFilter, convertToSmart, rasterize } from '../doc
 import { SMART_MSG } from '../../core/document';
 import { FILTER_BY_ID } from './filters';
 import { quickTransform, startTransform } from '../components/transformTool';
-import { aiDenoise, removeBackground, removeObject, removePeople, replaceSky, selectSubject, upscaleImage } from './ai';
+import { aiDenoise, removeBackground, removeObject, dayToDusk, removePeople, replaceSky, windowPull, selectSubject, upscaleImage } from './ai';
 
 const api = () => window.yelu;
 
@@ -260,6 +260,8 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   }),
   'filter.aiDenoise': requireDoc((d) => aiDenoise(d)),
   'image.genExpand': requireDoc(() => setUi({ dialog: 'genExpand' })),
+  'image.windowPull': requireDoc((d) => windowPull(d)),
+  'image.dusk': requireDoc((d) => dayToDusk(d)),
   'image.upscale2': requireDoc((d) => upscaleImage(d, 2)),
   'image.upscale4': requireDoc((d) => upscaleImage(d, 4)),
   'edit.removeObject': requireDoc((d) => {
