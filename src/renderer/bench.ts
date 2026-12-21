@@ -1,3 +1,4 @@
+declare const __APP_VERSION__: string;
 // Prestatietest op de echte videokaart (YeluStudio.exe --bench <uitvoer.json> [foto]).
 // Opent een foto (of maakt een leeg document van 33 MP), maakt 10 lagen, schildert, zoomt en
 // meet hoe lang elk beeld duurt. Het resultaat gaat naar het hoofdproces, dat het wegschrijft.
@@ -51,7 +52,7 @@ async function frames<T>(work: () => Promise<T>): Promise<{ result: T; frameMs: 
 }
 
 export async function runBench(photo: string | null) {
-  const out: Record<string, unknown> = { version: '0.1.0', when: new Date().toISOString(), photo };
+  const out: Record<string, unknown> = { version: __APP_VERSION__, when: new Date().toISOString(), photo };
   try {
     await until(() => !!ui().gpu || !!ui().gpuError);
     if (ui().gpuError) throw new Error('videokaart: ' + ui().gpuError);
