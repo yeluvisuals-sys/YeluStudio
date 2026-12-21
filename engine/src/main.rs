@@ -155,6 +155,8 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             let max_long = cmd["maxLong"].as_u64().map(|v| v.max(64) as usize);
             let base = raw::load(Path::new(path))?;
             let (w, h, px, plan) = raw::render(&base, &settings, space, max_long, &|| false)?;
+            // na de eerste voorvertoning: het volledige beeld op de achtergrond verder ontwikkelen
+            base.start_background();
             Ok((json!({"ok": true, "w": w, "h": h, "geometry": plan.summary()}), pixels_to_f16(&px)))
         }
         "geom_load" => {

@@ -23,7 +23,7 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use crate::geom::{self, Geometry, LensInfo, Plan};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 
 /// Sensorwaarde waarboven een kanaal als overbelicht geldt (genormaliseerd).
 const CLIP: f32 = 0.99;
@@ -53,11 +53,16 @@ pub struct RawBase {
     pub info: RawInfo,
     w: usize,
     h: usize,
-    /// Lineair Rec.2020 (D65), scène-licht, witbalans zoals opgenomen.
-    px: Vec<[f32; 3]>,
+    /// Lineair Rec.2020 (D65), scène-licht, witbalans zoals opgenomen. Wordt op de achtergrond
+    /// berekend (volledig demozaïeken duurt het langst); tot dan is er alleen `quick`.
+    full: Mutex<Option<Result<Arc<Vec<[f32; 3]>>, String>>>,
+    full_ready: Condvar,
+    /// Het sensorbeeld dat nog volledig ontwikkeld moet worden (tot het op de achtergrond start).
+    pending: Mutex<Option<(craft_raw::RawImage, Conv)>>,
+    /// Snelle kopie op halve grootte (2×2 sensorblokken samengevoegd), voor de eerste voorvertoning.
+    quick: Mutex<Option<Proxy>>,
     color: ColorData,
     as_shot: Xy,
-    /// De laatst gemaakte verkleinde kopie (lange zijde, pixels, breedte, hoogte).
     /// Verkleinde kopieën per maat (voorvertoning en tussenversie tijdens slepen), hooguit drie.
     proxy: Mutex<Vec<Proxy>>,
     /// Wat de camera over de lens vastlegde.
@@ -68,18 +73,115 @@ pub struct RawBase {
 
 type Proxy = Arc<(usize, Vec<[f32; 3]>, usize, usize)>;
 
+/// Een bronbeeld: het volledige of de snelle halve kopie.
+enum Src {
+    Full(Arc<Vec<[f32; 3]>>, usize, usize),
+    Quick(Proxy),
+}
+
+impl Src {
+    fn parts(&self) -> (&[[f32; 3]], usize, usize) {
+        match self {
+            Src::Full(p, w, h) => (p, *w, *h),
+            Src::Quick(q) => (&q.1, q.2, q.3),
+        }
+    }
+}
+
 impl RawBase {
-    fn proxy(&self, max_long: usize) -> Proxy {
+    /// Het volledige basisbeeld; wacht tot het op de achtergrond klaar is.
+    fn full(&self, stop: &dyn Fn() -> bool) -> Result<Arc<Vec<[f32; 3]>>> {
+        // nog niet begonnen: nu meteen, met alle rekenkernen
+        if let Some(job) = self.pending.lock().ok().and_then(|mut p| p.take()) {
+            self.develop_full(job);
+        }
+        let mut g = self.full.lock().map_err(|_| anyhow!("RAW-basisbeeld niet beschikbaar"))?;
+        loop {
+            if let Some(r) = g.as_ref() {
+                return r.clone().map_err(|e| anyhow!(e));
+            }
+            if stop() {
+                return Err(anyhow!("geannuleerd"));
+            }
+            g = self.full_ready.wait_timeout(g, std::time::Duration::from_millis(100)).map_err(|_| anyhow!("RAW-basisbeeld niet beschikbaar"))?.0;
+        }
+    }
+
+    fn develop_full(&self, (raw, conv): (craft_raw::RawImage, Conv)) {
+        let t0 = std::time::Instant::now();
+        let r = raw
+            .develop_balanced_masked(Method::Ahd, conv.wb, CLIP)
+            .map_err(|e| anyhow!("RAW-bestand niet te ontwikkelen: {e}"))
+            .map(|(img, mask)| finish(img, mask, &conv));
+        drop(raw);
+        let r = match r {
+            Ok((px, w, h, _)) if (w, h) == (self.w, self.h) => Ok(Arc::new(px)),
+            Ok((_, w, h, _)) => Err(format!("RAW-beeld heeft een onverwachte maat ({w}×{h} in plaats van {}×{})", self.w, self.h)),
+            Err(e) => Err(e.to_string()),
+        };
+        timing("volledig", t0);
+        if let Ok(mut g) = self.full.lock() {
+            *g = Some(r);
+        }
+        self.full_ready.notify_all();
+        if let Ok(mut q) = self.quick.lock() {
+            *q = None;
+        }
+    }
+
+    /// Begint het volledige beeld op de achtergrond, met de helft van de rekenkernen zodat de
+    /// voorvertoning vlot blijft. Doet niets als het al loopt of klaar is.
+    pub fn start_background(self: &Arc<Self>) {
+        let Some(job) = self.pending.lock().ok().and_then(|mut p| p.take()) else { return };
+        let b = self.clone();
+        std::thread::spawn(move || {
+            let n = (rayon::current_num_threads() / 2).max(1);
+            match rayon::ThreadPoolBuilder::new().num_threads(n).build() {
+                Ok(pool) => pool.install(|| b.develop_full(job)),
+                Err(_) => b.develop_full(job),
+            }
+        });
+    }
+
+    /// Het volledige beeld als het al klaar is, anders niets.
+    fn full_now(&self) -> Option<Arc<Vec<[f32; 3]>>> {
+        self.full.lock().ok().and_then(|g| g.as_ref().and_then(|r| r.as_ref().ok().cloned()))
+    }
+
+    /// De bron voor een verkleinde kopie van hooguit `max_long`: het volledige beeld als dat klaar is,
+    /// anders de snelle halve kopie als die groot genoeg is.
+    fn small_source(&self, max_long: usize, stop: &dyn Fn() -> bool) -> Result<Src> {
+        if let Some(f) = self.full_now() {
+            return Ok(Src::Full(f, self.w, self.h));
+        }
+        if let Some(q) = self.quick.lock().ok().and_then(|q| q.clone())
+            && q.2.max(q.3) >= max_long
+        {
+            return Ok(Src::Quick(q));
+        }
+        Ok(Src::Full(self.full(stop)?, self.w, self.h))
+    }
+
+    fn proxy(&self, max_long: usize, stop: &dyn Fn() -> bool) -> Result<Proxy> {
         if let Ok(list) = self.proxy.lock()
             && let Some(p) = list.iter().find(|p| p.0 == max_long)
         {
-            return p.clone();
+            return Ok(p.clone());
         }
         // Een kleinere maat maken we uit een al bestaande grotere kopie: veel sneller dan uit 33 MP.
         let bigger = self.proxy.lock().ok().and_then(|l| l.iter().filter(|p| p.0 > max_long).min_by_key(|p| p.0).cloned());
         let (px, w, h) = match &bigger {
             Some(b) => downscale(&b.1, b.2, b.3, max_long),
-            None => downscale(&self.px, self.w, self.h, max_long),
+            None => match self.small_source(max_long, stop)? {
+                Src::Full(px, sw, sh) => downscale(&px, sw, sh, max_long),
+                // zelfde maat als uit het volledige beeld, zodat de voorvertoning niet verspringt
+                q @ Src::Quick(_) => {
+                    let k = self.w.max(self.h).div_ceil(max_long.max(1)).max(1);
+                    let (px, sw, sh) = q.parts();
+                    let (nw, nh) = ((self.w / k).max(1), (self.h / k).max(1));
+                    (resample_area(px, sw, sh, nw, nh), nw, nh)
+                }
+            },
         };
         let p = Arc::new((max_long, px, w, h));
         if let Ok(mut list) = self.proxy.lock() {
@@ -89,7 +191,7 @@ impl RawBase {
             }
             list.push(p.clone());
         }
-        p
+        Ok(p)
     }
 }
 
@@ -277,7 +379,7 @@ pub fn load(path: &Path) -> Result<Arc<RawBase>> {
         *c = None;
     }
     let bytes = std::fs::read(path).map_err(|e| anyhow!("kan {} niet lezen: {e}", path.display()))?;
-    let base = Arc::new(decode(&bytes)?);
+    let base = decode(&bytes)?;
     if let Ok(mut c) = CACHE.lock() {
         *c = Some((key, base.clone()));
     }
@@ -285,7 +387,40 @@ pub fn load(path: &Path) -> Result<Arc<RawBase>> {
 }
 
 
-fn decode(bytes: &[u8]) -> Result<RawBase> {
+/// Witbalans en kleurmatrix van de camera naar lineair Rec.2020.
+struct Conv {
+    wb: [f32; 3],
+    m: [[f32; 3]; 3],
+    orientation: Orientation,
+}
+
+/// Overbelichte kanalen herstellen, naar Rec.2020 omrekenen en rechtop zetten.
+fn finish(mut img: craft_develop::raster::Rgb32f, mask: Option<Vec<u8>>, c: &Conv) -> (Vec<[f32; 3]>, usize, usize, usize) {
+    let reconstructed = match mask {
+        Some(m) => highlight::reconstruct_masked(&mut img, c.wb, CLIP, [1.0; 3], &m),
+        None => highlight::reconstruct(&mut img, c.wb, CLIP),
+    };
+    let (w, h) = (img.width, img.height);
+    let mut px = img.data;
+    let (wb, m) = (c.wb, c.m);
+    px.par_iter_mut().for_each(|p| {
+        let v = [p[0] * wb[0], p[1] * wb[1], p[2] * wb[2]];
+        *p = mat(&m, v);
+    });
+    let (px, w, h) = orient(px, w, h, c.orientation);
+    (px, w, h, reconstructed)
+}
+
+fn timing(what: &str, t0: std::time::Instant) {
+    if std::env::var_os("YELU_TIMING").is_some() {
+        eprintln!("raw_open {what}: {} ms", t0.elapsed().as_millis());
+    }
+}
+
+/// Leest het bestand. Waar het kan komt eerst een snelle kopie op halve grootte; het volledig
+/// demozaïeken loopt dan op de achtergrond verder.
+fn decode(bytes: &[u8]) -> Result<Arc<RawBase>> {
+    let t0 = std::time::Instant::now();
     let mut raw = craft_raw::decode(bytes).map_err(|e| anyhow!("RAW-bestand niet leesbaar: {e}"))?;
     let make = raw.camera.make.clone().unwrap_or_default();
     let model = raw.camera.model.clone().unwrap_or_default();
@@ -297,49 +432,70 @@ fn decode(bytes: &[u8]) -> Result<RawBase> {
         raw.color.color_matrix = [Some(cam.color_matrix[0].0), Some(cam.color_matrix[1].0)];
         raw.color.forward_matrix = [Some(cam.forward_matrix[0].0), Some(cam.forward_matrix[1].0)];
     }
+    timing("inlezen", t0);
     let as_shot = scolor::as_shot_white_xy(&raw);
     let t = scolor::camera_transform(&raw, as_shot);
-    let (mut img, mask) = raw
-        .develop_balanced_masked(Method::Ahd, t.wb, CLIP)
-        .map_err(|e| anyhow!("RAW-bestand niet te ontwikkelen: {e}"))?;
-    let reconstructed = match mask {
-        Some(m) => highlight::reconstruct_masked(&mut img, t.wb, CLIP, [1.0; 3], &m),
-        None => highlight::reconstruct(&mut img, t.wb, CLIP),
-    };
     let gain = 2f64.powf(t.baseline_exposure);
-    let m = t.matrix.0.map(|r| r.map(|v| (v * gain) as f32));
-    let wb = t.wb;
-    let (w, h) = (img.width, img.height);
-    let mut px = img.data;
-    px.par_iter_mut().for_each(|p| {
-        let c = [p[0] * wb[0], p[1] * wb[1], p[2] * wb[2]];
-        *p = mat(&m, c);
-    });
-    let (px, w, h) = orient(px, w, h, raw.orientation);
+    let conv = Conv { wb: t.wb, m: t.matrix.0.map(|r| r.map(|v| (v * gain) as f32)), orientation: raw.orientation };
     let (temp, tint) = xy_to_temp_tint(as_shot);
     let lens = LensInfo { distortion: sony_distortion(&raw), focal35: focal35(bytes) };
-    Ok(RawBase {
-        info: RawInfo {
-            width: w,
-            height: h,
-            make,
-            model,
-            as_shot_temperature: temp.round(),
-            as_shot_tint: tint.round(),
-            generic_color: t.matrix_is_fallback,
-            reconstructed,
-            lens_profile: lens.distortion.is_some(),
-            focal35: lens.focal35,
-        },
+    // De snelle halve kopie, als de sensor zich laat samenvoegen en het volledige beeld groot is.
+    let (dw, dh) = raw.info().developed_size();
+    let quick = if dw.max(dh) >= 2400 && raw.opcodes.list3.is_empty() && raw.can_bin(2) {
+        raw.develop_binned_masked(2, CLIP).ok().flatten()
+    } else {
+        None
+    };
+    let swap = matches!(raw.orientation, Orientation::Transpose | Orientation::Rotate90 | Orientation::Transverse | Orientation::Rotate270);
+    let (full_w, full_h) = if swap { (dh, dw) } else { (dw, dh) };
+    let mut info = RawInfo {
+        width: full_w,
+        height: full_h,
+        make,
+        model,
+        as_shot_temperature: temp.round(),
+        as_shot_tint: tint.round(),
+        generic_color: t.matrix_is_fallback,
+        reconstructed: 0,
+        lens_profile: lens.distortion.is_some(),
+        focal35: lens.focal35,
+    };
+    let mk = |info: RawInfo, w: usize, h: usize, full: Option<Arc<Vec<[f32; 3]>>>, quick: Option<Proxy>, color: ColorData| RawBase {
+        info,
         w,
         h,
-        px,
-        color: raw.color.clone(),
+        full: Mutex::new(full.map(Ok)),
+        full_ready: Condvar::new(),
+        pending: Mutex::new(None),
+        quick: Mutex::new(quick),
+        color,
         as_shot,
         proxy: Mutex::new(Vec::new()),
-        lens,
+        lens: lens.clone(),
         detect: Mutex::new(None),
-    })
+    };
+    match quick {
+        Some((img, mask)) => {
+            let (px, qw, qh, rec) = finish(img, Some(mask), &conv);
+            timing("snelle kopie", t0);
+            info.reconstructed = rec * 4;
+            let q: Proxy = Arc::new((qw.max(qh), px, qw, qh));
+            let base = Arc::new(mk(info, full_w, full_h, None, Some(q), raw.color.clone()));
+            if let Ok(mut p) = base.pending.lock() {
+                *p = Some((raw, conv));
+            }
+            Ok(base)
+        }
+        None => {
+            let (img, mask) = raw.develop_balanced_masked(Method::Ahd, conv.wb, CLIP).map_err(|e| anyhow!("RAW-bestand niet te ontwikkelen: {e}"))?;
+            let (px, w, h, rec) = finish(img, mask, &conv);
+            timing("volledig", t0);
+            info.reconstructed = rec;
+            info.width = w;
+            info.height = h;
+            Ok(Arc::new(mk(info, w, h, Some(Arc::new(px)), None, raw.color.clone())))
+        }
+    }
 }
 
 /// De vervormingstabel van een Sony-bestand (16 punten, volledig 3:2-beeld), ook als de camera
@@ -367,8 +523,8 @@ fn geometry_plan(base: &RawBase, g: &Geometry) -> Plan {
             match slot.as_mut().and_then(|s| s.clone()) {
                 Some(d) => d,
                 None => {
-                    let (px, w, h) = downscale(&base.px, base.w, base.h, 1800);
-                    let d = Arc::new((1800, px, w, h));
+                    // de voorvertoningskopie als die er is (zelfde lijnen, veel sneller); vast bewaard
+                    let d = base.proxy(1800, &|| false).unwrap_or_else(|_| Arc::new((1800, Vec::new(), 0, 0)));
                     if let Some(s) = slot.as_mut() {
                         **s = Some(d.clone());
                     }
@@ -437,6 +593,27 @@ fn target(space: Space) -> ([[f32; 3]; 3], fn(f32) -> f32, f32) {
         Space::ProPhoto => (romm_encode, 1.8),
     };
     (to_f32(&m), enc, gamma)
+}
+
+/// Tabel voor de gammacodering: geïndexeerd op de wortel van de waarde, zodat ook de steile
+/// start bij zwart nauwkeurig blijft (fout ruim onder 1/65535). Alleen voor waarden in 0…1.
+struct EncLut(Vec<f32>);
+
+impl EncLut {
+    const N: usize = 4096;
+    fn new(enc: fn(f32) -> f32) -> EncLut {
+        EncLut((0..=Self::N).map(|i| {
+            let u = i as f64 / Self::N as f64;
+            enc((u * u) as f32)
+        }).collect())
+    }
+    #[inline]
+    fn get(&self, v: f32) -> f32 {
+        let u = v.clamp(0.0, 1.0).sqrt() * Self::N as f32;
+        let i = (u as usize).min(Self::N - 1);
+        let t = u - i as f32;
+        self.0[i] + (self.0[i + 1] - self.0[i]) * t
+    }
 }
 
 fn srgb_encode(v: f32) -> f32 {
@@ -617,6 +794,50 @@ fn into_gamut(c: [f32; 3], y: f32) -> [f32; 3] {
 }
 
 /// Een verkleinde kopie (gemiddelde van blokken) voor een snelle voorvertoning.
+/// Verkleint naar precies `nw` × `nh` door over het bedekte gebied te middelen (ook bij een
+/// gebroken factor, zoals 2,5).
+fn resample_area(px: &[[f32; 3]], w: usize, h: usize, nw: usize, nh: usize) -> Vec<[f32; 3]> {
+    // gewichten per uitvoerpositie: (eerste bronindex, gewichten)
+    let taps = |n: usize, nn: usize| -> Vec<(usize, Vec<f32>)> {
+        let r = n as f64 / nn as f64;
+        (0..nn)
+            .map(|i| {
+                let (a, b) = (i as f64 * r, ((i + 1) as f64 * r).min(n as f64));
+                let first = a.floor() as usize;
+                let last = (b.ceil() as usize).min(n).max(first + 1);
+                let ws: Vec<f32> = (first..last).map(|j| ((b.min(j as f64 + 1.0) - a.max(j as f64)).max(0.0) / (b - a)) as f32).collect();
+                (first, ws)
+            })
+            .collect()
+    };
+    let (tx, ty) = (taps(w, nw), taps(h, nh));
+    // eerst horizontaal (per bronrij), dan verticaal
+    let mut mid = vec![[0f32; 3]; nw * h];
+    mid.par_chunks_mut(nw).enumerate().for_each(|(y, row)| {
+        let src = &px[y * w..y * w + w];
+        for (o, (first, ws)) in row.iter_mut().zip(&tx) {
+            let mut s = [0f32; 3];
+            for (k, wt) in ws.iter().enumerate() {
+                let q = src[first + k];
+                s = [s[0] + q[0] * wt, s[1] + q[1] * wt, s[2] + q[2] * wt];
+            }
+            *o = s;
+        }
+    });
+    let mut out = vec![[0f32; 3]; nw * nh];
+    out.par_chunks_mut(nw).zip(ty.par_iter()).for_each(|(row, (first, ws))| {
+        for (k, wt) in ws.iter().enumerate() {
+            let src = &mid[(first + k) * nw..(first + k + 1) * nw];
+            for (o, q) in row.iter_mut().zip(src) {
+                for c in 0..3 {
+                    o[c] += q[c] * wt;
+                }
+            }
+        }
+    });
+    out
+}
+
 pub fn downscale<const C: usize>(px: &[[f32; C]], w: usize, h: usize, max_long: usize) -> (Vec<[f32; C]>, usize, usize) {
     let k = w.max(h).div_ceil(max_long.max(1)).max(1);
     if k == 1 {
@@ -646,18 +867,26 @@ pub fn downscale<const C: usize>(px: &[[f32; C]], w: usize, h: usize, max_long: 
 /// Geeft breedte, hoogte en RGBA-pixels (gecodeerd in de werkruimte, zoals de rest van de app).
 pub fn render(base: &RawBase, s: &Settings, space: Space, max_long: Option<usize>, stop: &dyn Fn() -> bool) -> Result<(usize, usize, Vec<[f32; 4]>, Plan)> {
     let proxy = match max_long {
-        Some(m) if base.w.max(base.h) > m => Some(base.proxy(m)),
+        Some(m) if base.w.max(base.h) > m => Some(base.proxy(m, stop)?),
         _ => None,
     };
+    let full = if proxy.is_none() { Some(base.full(stop)?) } else { None };
     let (src, w, h): (&[[f32; 3]], usize, usize) = match &proxy {
         Some(p) => (&p.1, p.2, p.3),
-        None => (&base.px, base.w, base.h),
+        None => (full.as_deref().map_or(&[][..], |v| &v[..]), base.w, base.h),
     };
     let pixel_scale = w as f32 / base.w as f32;
+    let tm0 = std::time::Instant::now();
+    let tlog = |what: &str| {
+        if std::env::var_os("YELU_TIMING").is_some() {
+            eprintln!("raw_render {what}: {} ms", tm0.elapsed().as_millis());
+        }
+    };
     // 0. Lens en perspectief, in lineair licht en vóór het verscherpen.
     let plan = geometry_plan(base, &s.geometry);
     let warped = if plan.is_identity() { None } else { Some(geom::apply(&plan, src, w, h, stop).ok_or_else(|| anyhow!("geannuleerd"))?) };
     let src: &[[f32; 3]] = warped.as_ref().map_or(src, |w| &w.0);
+    tlog("lens");
 
     // 1. Witbalans: het hele kleurmodel van de camera opnieuw uitrekenen voor het nieuwe wit.
     let wbm = if s.temperature > 0.0 {
@@ -673,6 +902,7 @@ pub fn render(base: &RawBase, s: &Settings, space: Space, max_long: Option<usize
     // 3. De basistoonkromme (scène → beeldscherm) die van lineaire sensordata een foto maakt.
     let tone = ToneMap::rolloff_hdr(0.0, 0.0, 0.0, 1.0);
     let (tm, enc, gamma) = target(space);
+    let lut = EncLut::new(enc);
     let yrow = {
         let m = REC2020.to_xyz();
         [m.0[1][0] as f32, m.0[1][1] as f32, m.0[1][2] as f32]
@@ -686,9 +916,10 @@ pub fn render(base: &RawBase, s: &Settings, space: Space, max_long: Option<usize
             let k = if y > 1e-9 { o / y } else { 0.0 };
             let lin = mat(&tm, [c[0] * k, c[1] * k, c[2] * k]);
             let g = into_gamut(lin, o);
-            [enc(g[0]), enc(g[1]), enc(g[2]), 1.0]
+            [lut.get(g[0]), lut.get(g[1]), lut.get(g[2]), 1.0]
         })
         .collect();
+    tlog("kleur");
     if stop() {
         return Err(anyhow!("geannuleerd"));
     }
@@ -758,6 +989,7 @@ pub fn render(base: &RawBase, s: &Settings, space: Space, max_long: Option<usize
     if !camera_raw::develop_until(&mut out, w, h, &p, &inputs, false, stop) {
         return Err(anyhow!("geannuleerd"));
     }
+    tlog("ontwikkelen");
     // 5. Puntkleur en gloed: eigen stappen na de ontwikkeling.
     point_colors(&mut out, &s.point_colors, space);
     if s.glow > 0.0 {
@@ -1048,6 +1280,23 @@ mod echte_bestanden {
             let name = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
             image::save_buffer(format!("{out}/{name}.jpg"), &bytes, w as u32, h as u32, image::ColorType::Rgb8).expect("jpeg");
             println!("{name}: {:?} inlezen {read:?}", base.info);
+        }
+    }
+}
+
+#[cfg(test)]
+mod enc_tests {
+    use super::*;
+    #[test]
+    fn gammatabel_is_nauwkeurig() {
+        for enc in [srgb_encode as fn(f32) -> f32, adobe_encode, romm_encode] {
+            let lut = EncLut::new(enc);
+            let mut worst = 0f32;
+            for i in 0..=200_000 {
+                let v = i as f32 / 200_000.0;
+                worst = worst.max((lut.get(v) - enc(v)).abs());
+            }
+            assert!(worst < 1.0 / 65535.0, "fout {worst}");
         }
     }
 }

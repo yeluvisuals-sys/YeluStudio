@@ -672,6 +672,24 @@ fn sample<const C: usize>(src: &[[f32; C]], w: usize, h: usize, x: f64, y: f64) 
     let wx = wts(tx);
     let wy = wts(ty);
     let mut o = [0f32; C];
+    let (x0, y0) = (xf as isize - 1, yf as isize - 1);
+    if x0 >= 0 && y0 >= 0 && (x0 as usize) + 3 < w && (y0 as usize) + 3 < h {
+        // geheel binnen het beeld: zonder randcontrole per tap
+        let (x0, y0) = (x0 as usize, y0 as usize);
+        for (j, wyj) in wy.iter().enumerate() {
+            let row = &src[(y0 + j) * w + x0..(y0 + j) * w + x0 + 4];
+            let mut acc = [0f32; C];
+            for (px, wxi) in row.iter().zip(wx.iter()) {
+                for c in 0..C {
+                    acc[c] += wxi * px[c];
+                }
+            }
+            for c in 0..C {
+                o[c] += wyj * acc[c];
+            }
+        }
+        return Some(o);
+    }
     for (j, wyj) in wy.iter().enumerate() {
         let yy = (yf as isize + j as isize - 1).clamp(0, h as isize - 1) as usize;
         let row = &src[yy * w..yy * w + w];
