@@ -38,7 +38,7 @@
   "build": {
     "appId": "be.yelu.studio",
     "productName": "YeluStudio",
-    "copyright": "© 2026 YeluStudio",
+    "copyright": "\u00a9 2026 YeluStudio",
     "directories": {
       "output": "release",
       "buildResources": "build"
@@ -58,6 +58,18 @@
       {
         "from": "build/THIRD-PARTY-NOTICES.txt",
         "to": "THIRD-PARTY-NOTICES.txt"
+      },
+      {
+        "from": "engine/ort-win/onnxruntime.dll",
+        "to": "engine/onnxruntime.dll"
+      },
+      {
+        "from": "engine/ort-win/DirectML.dll",
+        "to": "engine/DirectML.dll"
+      },
+      {
+        "from": "engine/ort-win/onnxruntime_providers_shared.dll",
+        "to": "engine/onnxruntime_providers_shared.dll"
       }
     ],
     "win": {

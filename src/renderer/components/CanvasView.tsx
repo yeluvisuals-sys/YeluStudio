@@ -15,6 +15,7 @@ import { runTask, BRUSH_KEY, isBrushTool } from '../app/store';
 import { PulledString } from '../../core/smoothing';
 import { PenController, isPenToolId } from './penTool';
 import { MagneticLasso, prepareImage, quickSelect } from '../doc/smartSelect';
+import { objectClick } from '../app/ai';
 import { contentAwareMove, patch, redEye, selectionBounds, type Rect } from '../doc/retouchOps';
 import type { Selection } from '../../core/document';
 import { activeTransform, cancelTransform, commitTransform, startTransform } from './transformTool';
@@ -598,6 +599,10 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       const mode: SelectMode = e.shiftKey && e.altKey ? 'intersect' : e.shiftKey ? 'add' : e.altKey ? 'subtract' : base;
       const dp = toDoc(p);
       st.modifiers = { shift: false, alt: false };
+      if (t === 'objsel') {
+        void objectClick(doc, [dp[0], dp[1]], e.altKey, e.shiftKey);
+        return;
+      }
       if (t === 'wand') {
         runTask('Toverstaf', (pr, signal) => magicWand(doc, dp[0], dp[1], ui().wand, mode, pr, signal));
         return;

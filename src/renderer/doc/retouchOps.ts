@@ -266,3 +266,25 @@ export async function contentAwareMove(d: DocSession, offset: [number, number], 
   commitTiles(d, l, scatterColor(d, px, R, changed), mode === 'move' ? 'Inhoudbewust verplaatsen' : 'Inhoudbewust uitbreiden', nextSel);
 }
 
+
+/**
+ * Object verwijderen met AI (LaMa, lokaal): vult de selectie opnieuw in met wat er logisch achter
+ * zit. Het model krijgt het gat plus een rand eromheen als context.
+ */
+export async function aiRemoveObject(d: DocSession, modelDir: string, onProgress?: (f: number) => void, signal?: AbortSignal) {
+  const l = pixelLayer(d);
+  const st = d.history.current;
+  const sel = st.selection;
+  if (!sel) throw new Error('Maak eerst een selectie rond wat weg moet.');
+  onProgress?.(0.05);
+  const b = await selectionBounds(d, sel, signal);
+  if (!b) return;
+  const pad = Math.max(48, Math.round(0.6 * Math.max(b.w, b.h)));
+  const R = cover(st, { x: b.x - pad, y: b.y - pad, w: b.w + 2 * pad, h: b.h + 2 * pad })!;
+  const mask = await gatherMask(d, sel.tiles, 0, R, signal);
+  const px = await gatherColor(d, l.tiles, R, signal);
+  onProgress?.(0.25);
+  const res = await engine(d, 'ai_inpaint', { w: R.w, h: R.h, model: modelDir }, joinPayload(mask, px), signal);
+  abort(signal);
+  commitTiles(d, l, scatterColor(d, res, R, touched(mask, R)), 'Object verwijderen (AI)');
+}

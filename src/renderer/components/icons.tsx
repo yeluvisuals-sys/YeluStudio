@@ -23,6 +23,7 @@ export const Icon = {
   gradient: P(<><rect x="3" y="4" width="14" height="12" rx="1" /><path d="M6 4v12M9 4v12" strokeOpacity={0.75} /><path d="M12 4v12" strokeOpacity={0.45} /><path d="M15 4v12" strokeOpacity={0.2} /></>),
   bucket: P(<><path d="M4.5 9.5l5-5 6 6-5 5a1.4 1.4 0 01-2 0l-4-4a1.4 1.4 0 010-2z" /><path d="M4.5 9.5h11" /><path d="M7.5 2.5l2 2" /><path d="M16.5 13s1.5 1.8 1.5 2.8a1.5 1.5 0 01-3 0c0-1 1.5-2.8 1.5-2.8z" /></>),
   magLasso: P(<><path d="M6.5 13.5C3.5 12.3 2.5 10 3.2 8 4.4 4.5 9.5 3 13.5 4.5c3.5 1.3 4 4.5 2 6.5-1.6 1.6-4.4 2.4-7 2.4" /><path d="M12 13.5v3.5M15 12.5v4.5M12 15h3" /></>),
+  objSel: P(<><rect x="3" y="5" width="11" height="10" rx="1" strokeDasharray="2 1.6" /><path d="M8.5 8.5l7.5 3-3.2 1.2L11.5 16z" /><path d="M15.5 2.5v3M14 4h3" strokeOpacity={0.7} /></>),
   quickSel: P(<><path d="M13.5 3.5l3 3-6 6-3.5 1 1-3.5z" /><path d="M3 13.5c0 1.8 1.2 3 3 3" strokeDasharray="1.8 1.5" /><path d="M3 10.5a4 4 0 014-4" strokeDasharray="1.8 1.5" /></>),
   move: P(<><path d="M10 2.5v15M2.5 10h15" /><path d="M8 4.5l2-2 2 2M8 15.5l2 2 2-2M4.5 8l-2 2 2 2M15.5 8l2 2-2 2" /></>),
   patch: P(<><path d="M4 6.5c1.5-2 4-2.5 6-1.5s3.5 3 2.5 5.5-4 3.5-6.5 2.5S2.5 8.5 4 6.5z" strokeDasharray="2 1.6" /><path d="M12.5 12.5l4.5 4.5M14 17h3v-3" /></>),

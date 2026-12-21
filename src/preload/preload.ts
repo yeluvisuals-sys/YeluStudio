@@ -17,6 +17,13 @@ const api: YeluApi = {
   convertPixels: invoke('convertPixels') as YeluApi['convertPixels'],
   engineOp: invoke('engineOp') as YeluApi['engineOp'],
   engineCall: invoke('engineCall') as YeluApi['engineCall'],
+  aiModels: invoke('aiModels') as YeluApi['aiModels'],
+  aiModelDownload: invoke('aiModelDownload') as YeluApi['aiModelDownload'],
+  aiModelCancel: invoke('aiModelCancel') as YeluApi['aiModelCancel'],
+  aiModelRemove: invoke('aiModelRemove') as YeluApi['aiModelRemove'],
+  onAiProgress: (cb) => {
+    ipcRenderer.on('ai-progress', (_e, p) => cb(p));
+  },
   sessionCreate: invoke('sessionCreate') as YeluApi['sessionCreate'],
   sessionWriteTiles: invoke('sessionWriteTiles') as YeluApi['sessionWriteTiles'],
   sessionReadTile: invoke('sessionReadTile') as YeluApi['sessionReadTile'],

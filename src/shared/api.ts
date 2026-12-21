@@ -356,7 +356,7 @@ export interface RawRender {
 }
 
 /** Bewerkingen die de beeldmotor op een gebied uitvoert (alleen deze zijn toegestaan). */
-export const ENGINE_OPS = ['mask_blur', 'mask_grow', 'mask_shrink', 'mask_border', 'mask_smooth', 'mask_refine', 'wand', 'color_range', 'blur_rgba', 'heal', 'spot_heal', 'freq_sep', 'oklch', 'img_cache', 'img_has', 'magnetic_snap', 'magnetic_trace', 'quick_select', 'red_eye', 'ca_fill', 'filter', 'liquify_begin', 'liquify_stroke', 'liquify_global', 'liquify_undo', 'liquify_apply', 'liquify_end', 'transform', 'export_prep', 'merge_begin', 'merge_add', 'merge_add_pixels', 'merge_align', 'merge_run', 'merge_frame', 'merge_mask', 'merge_end', 'pano_prepare', 'pano_render', 'psd_begin', 'psd_layer', 'psd_group_begin', 'psd_group_end', 'psd_finish', 'psd_cancel', 'psd_open', 'psd_layer_pixels', 'psd_layer_mask', 'psd_composite', 'psd_close'] as const;
+export const ENGINE_OPS = ['mask_blur', 'mask_grow', 'mask_shrink', 'mask_border', 'mask_smooth', 'mask_refine', 'wand', 'color_range', 'blur_rgba', 'heal', 'spot_heal', 'freq_sep', 'oklch', 'img_cache', 'img_has', 'magnetic_snap', 'magnetic_trace', 'quick_select', 'red_eye', 'ca_fill', 'filter', 'liquify_begin', 'liquify_stroke', 'liquify_global', 'liquify_undo', 'liquify_apply', 'liquify_end', 'transform', 'export_prep', 'merge_begin', 'merge_add', 'merge_add_pixels', 'merge_align', 'merge_run', 'merge_frame', 'merge_mask', 'merge_end', 'pano_prepare', 'pano_render', 'psd_begin', 'psd_layer', 'psd_group_begin', 'psd_group_end', 'psd_finish', 'psd_cancel', 'psd_open', 'psd_layer_pixels', 'psd_layer_mask', 'psd_composite', 'psd_close', 'ai_info', 'ai_unload', 'ai_sam_ready', 'ai_select', 'ai_subject', 'ai_inpaint'] as const;
 export type EngineOp = (typeof ENGINE_OPS)[number];
 
 /** Voorinstelling voor het RAW-venster; `settings` bevat alleen wat de preset aanpast. */
@@ -375,6 +375,20 @@ export interface RawPreset {
 export interface PresetImportResult {
   added: RawPreset[];
   errors: string[];
+}
+
+/** Een lokaal AI-model en of het al op deze computer staat. */
+export interface AiModelInfo {
+  id: string;
+  title: string;
+  en: string;
+  purpose: string;
+  licence: string;
+  licenceUrl: string;
+  source: string;
+  bytes: number;
+  installed: boolean;
+  dir: string;
 }
 
 export interface YeluApi {
@@ -414,6 +428,11 @@ export interface YeluApi {
   /** Rekenwerk op pixels of maskers in de beeldmotor; gegevens in en uit als half float. */
   engineOp(op: EngineOp, params: Record<string, unknown>, payload: ArrayBuffer): Promise<ArrayBuffer>;
   /** Zoals engineOp, maar geeft ook het JSON-antwoord van de beeldmotor terug. */
+  aiModels(): Promise<AiModelInfo[]>;
+  aiModelDownload(id: string): Promise<AiModelInfo>;
+  aiModelCancel(id: string): Promise<void>;
+  aiModelRemove(id: string): Promise<void>;
+  onAiProgress(cb: (p: { id: string; done: number; total: number }) => void): void;
   engineCall(op: EngineOp, params: Record<string, unknown>, payload: ArrayBuffer): Promise<{ head: Record<string, any>; payload: ArrayBuffer }>;
   // sessie-opslag (autosave, geschiedenis op schijf, projectbestanden)
   sessionCreate(sessionId: string, meta: { title: string; width: number; height: number }): Promise<void>;

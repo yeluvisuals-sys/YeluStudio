@@ -97,6 +97,7 @@ export type ToolId =
   | 'camove'
   | 'redeye'
   | 'quicksel'
+  | 'objsel'
   | 'text'
   | 'rectShape'
   | 'ellipseShape'

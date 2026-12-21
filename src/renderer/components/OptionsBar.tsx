@@ -33,6 +33,7 @@ function SelectOptions() {
     polylasso: 'Klik punt per punt. Dubbelklik of klik op het eerste punt om te sluiten. Backspace: laatste punt weg, Esc: stoppen.',
     maglasso: 'Klik om te beginnen en volg de rand: de lijn kleeft vanzelf aan randen. Klik om een punt vast te zetten. Dubbelklik, Enter of klik op het eerste punt om te sluiten. Backspace: laatste punt weg, Esc: stoppen.',
     quicksel: 'Schilder over wat je wilt selecteren: de selectie groeit tot aan de randen. Nog eens schilderen voegt toe, Alt trekt af. [ en ]: penseelgrootte.',
+    objsel: 'Klik op een auto, raam, persoon of meubel: de AI selecteert het (lokaal). Nog een klik verfijnt: klik op een stuk dat erbij moet, Alt+klik op een stuk dat er niet bij hoort. Shift+klik: nog een object erbij. De eerste klik op een foto duurt een paar seconden.',
     wand: 'Klik op een kleur. Shift+klik: toevoegen, Alt+klik: aftrekken.',
   };
   return (

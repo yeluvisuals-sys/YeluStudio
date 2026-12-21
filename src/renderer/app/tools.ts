@@ -41,6 +41,7 @@ export const TOOL_GROUPS: ToolGroup[] = [
     id: 'wand',
     action: 'tool.wand',
     tools: [
+      { id: 'objsel', nl: 'Objectselectie (AI)', en: 'Object Selection Tool (AI, local)', icon: 'objSel' },
       { id: 'quicksel', nl: 'Snelle selectie', en: 'Quick Selection Tool', icon: 'quickSel' },
       { id: 'wand', nl: 'Toverstaf', en: 'Magic Wand Tool', icon: 'wand' },
     ],
@@ -157,7 +158,7 @@ export const GROUP_OF = Object.fromEntries(TOOL_GROUPS.flatMap((g) => g.tools.ma
 
 export const SHAPE_TOOLS: Partial<Record<ToolId, import('../../core/document').ShapeKind>> = { rectShape: 'rect', ellipseShape: 'ellipse', lineShape: 'line', polyShape: 'polygon', customShape: 'custom' };
 
-export const SELECTION_TOOLS: ToolId[] = ['marquee', 'ellipse', 'circle', 'lasso', 'polylasso', 'maglasso', 'quicksel', 'wand'];
+export const SELECTION_TOOLS: ToolId[] = ['marquee', 'ellipse', 'circle', 'lasso', 'polylasso', 'maglasso', 'quicksel', 'objsel', 'wand'];
 
 /** Het gereedschap dat een groep nu toont. */
 export function currentOf(g: ToolGroup): ToolDef {

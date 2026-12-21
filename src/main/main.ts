@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import { Engine } from './engine';
 import { SessionStore } from './sessions';
 import { PresetStore, findSidecar } from './presets';
+import { listModels, downloadModel, cancelDownload, removeModel, modelInfo } from './models';
 import { DEFAULT_PREFS, ENGINE_OPS, RAW_DEFAULTS, RAW_EXT, isRawPath, type Prefs, type EncodeOptions, type RawSettings, type RawPreset, type SpaceId } from '../shared/api';
 
 if (process.env.YELU_SOFTWARE_GPU === '1') {
@@ -322,6 +323,21 @@ if (process.argv.includes('--self-test')) {
     return f;
   });
   handle('getPrefs', () => readPrefs());
+  handle('aiModels', () => listModels());
+  handle('aiModelDownload', async (id: string) => {
+    let last = 0;
+    return downloadModel(String(id), (done, total) => {
+      const now = Date.now();
+      if (now - last < 150 && done < total) return;
+      last = now;
+      win?.webContents.send('ai-progress', { id, done, total });
+    });
+  });
+  handle('aiModelCancel', (id: string) => cancelDownload(String(id)));
+  handle('aiModelRemove', async (id: string) => {
+    if (modelInfo(String(id)).installed) await engine.request({ op: 'ai_unload' });
+    removeModel(String(id));
+  });
   handle('setPrefs', (p: Partial<Prefs>) => {
     const next = { ...readPrefs(), ...p };
     writePrefs(next);
