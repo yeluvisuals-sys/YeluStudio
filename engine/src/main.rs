@@ -824,6 +824,10 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             Ok((json!({"ok": true, "w": s, "h": s}), m))
         }
         "ai_sky" => Ok((json!({"ok": true}), ai::sky(cmd)?)),
+        "ai_config" => {
+            ai::set_gpu(cmd["gpu"].as_bool().unwrap_or(false));
+            Ok((json!({"ok": true}), vec![]))
+        }
         "ai_text" => Ok((json!({"ok": true}), ai::text_select(cmd)?)),
         "ai_inpaint" => {
             let (w, h) = dims(cmd)?;

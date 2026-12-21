@@ -70,6 +70,10 @@
       {
         "from": "engine/ort-win/onnxruntime_providers_shared.dll",
         "to": "engine/onnxruntime_providers_shared.dll"
+      },
+      {
+        "from": "engine/ort-win/DirectML.dll",
+        "to": "engine/DirectML.dll"
       }
     ],
     "win": {

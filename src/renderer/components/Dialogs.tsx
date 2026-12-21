@@ -323,13 +323,15 @@ function PrefsDialog() {
   const [space, setSpace] = useState(prefs.defaultSpace);
   const [mem, setMem] = useState(prefs.historyMemoryMB);
   const [auto, setAuto] = useState(prefs.autosaveSeconds);
+  const [aiGpu, setAiGpu] = useState(!!prefs.aiGpu);
   return (
     <Modal title="Voorkeuren" en="Preferences" onClose={close}>
       <form
         className="form"
         onSubmit={async (e) => {
           e.preventDefault();
-          const p = await api().setPrefs({ defaultSpace: space, historyMemoryMB: Math.max(256, mem), autosaveSeconds: Math.max(2, auto) });
+          const p = await api().setPrefs({ defaultSpace: space, historyMemoryMB: Math.max(256, mem), autosaveSeconds: Math.max(2, auto), aiGpu });
+          void api().engineOp('ai_config', { gpu: !!p.aiGpu }, new ArrayBuffer(0)).catch(() => {});
           setUi({ prefs: p });
           for (const d of ui().docs) {
             d.historyBudgetMB = p.historyMemoryMB;
@@ -353,6 +355,10 @@ function PrefsDialog() {
           Automatisch bewaren na (seconden zonder wijziging)
           <input type="number" min={2} max={120} value={auto} onChange={(e) => setAuto(Number(e.target.value))} />
         </label>
+        <label className="check" title="AI on GPU (DirectML)">
+          <input type="checkbox" checked={aiGpu} onChange={(e) => setAiGpu(e.target.checked)} /> AI-functies op de videokaart (DirectML, proef)
+        </label>
+        <p className="hint">Kan selecteren, object verwijderen en ruis verminderen versnellen. Lukt het niet op je videokaart, dan rekent YeluStudio gewoon op de processor.</p>
         <footer>
           <button type="button" onClick={close}>Annuleren</button>
           <button type="submit" className="primary">Bewaren</button>

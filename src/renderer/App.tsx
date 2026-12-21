@@ -212,6 +212,7 @@ export function App() {
     (async () => {
       const prefs = await window.yelu.getPrefs();
       setUi({ prefs, keymap: effectiveKeymap(prefs.keymap) });
+      if (prefs.aiGpu) void window.yelu.engineOp('ai_config', { gpu: true }, new ArrayBuffer(0)).catch(() => {});
       try {
         const g = await Gpu.create();
         if (cancelled) return;

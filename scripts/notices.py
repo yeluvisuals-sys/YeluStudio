@@ -77,10 +77,10 @@ for n in npm:
     for name, t in license_texts(os.path.join(root, 'node_modules', n)):
         add(f"{n} (npm)", name, t)
 # ONNX Runtime (Microsoft, MIT): de bibliotheek waarmee de AI-modellen lokaal rekenen
-for f, owner in [('LICENSE-onnxruntime.txt', 'ONNX Runtime 1.22.0 (onnxruntime.dll)'), ('ThirdPartyNotices-onnxruntime.txt', 'ONNX Runtime 1.22.0: onderdelen van derden')]:
+for f, owner in [('LICENSE-onnxruntime.txt', 'ONNX Runtime 1.22.0 (onnxruntime.dll)'), ('ThirdPartyNotices-onnxruntime.txt', 'ONNX Runtime 1.22.0: onderdelen van derden'), ('LICENSE-DirectML.txt', 'DirectML (Microsoft, DirectML.dll)'), ('ThirdPartyNotices-DirectML.txt', 'DirectML: onderdelen van derden')]:
     fp = os.path.join(root, 'engine', 'ort-win', f)
     if not os.path.exists(fp):
-        raise SystemExit(f'{fp} ontbreekt: draai eerst python3 scripts/fetch-ort.py')
+        raise SystemExit(f'{fp} ontbreekt: draai eerst python3 scripts/fetch-ort-dml.py <map met de NuGet-pakketten>')
     add(owner, f, open(fp, encoding='utf-8', errors='replace').read().strip())
 # Meegeleverd AI-model voor opschalen: Real-ESRGAN (Xintao Wang, BSD-3-Clause), door YeluStudio naar ONNX omgezet
 fp = os.path.join(root, 'models', 'realesr-general', 'LICENSE.txt')

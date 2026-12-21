@@ -67,9 +67,7 @@ fn with_session<T>(model: &Path, f: impl FnOnce(&mut Session) -> Result<T>) -> R
             // Geen geheugenarena en geen vooraf geplande buffers: anders houdt ONNX Runtime na een
             // grote berekening (onderwerp op 1024×1024) gigabytes vast en groeit dat bij elke run.
             .with_memory_pattern(false)?
-            .with_execution_providers([ort::execution_providers::CPUExecutionProvider::default()
-                .with_arena_allocator(false)
-                .build()])?
+            .with_execution_providers(providers())?
             .commit_from_file(model)
             .map_err(|e| {
                 anyhow!(
@@ -80,6 +78,25 @@ fn with_session<T>(model: &Path, f: impl FnOnce(&mut Session) -> Result<T>) -> R
         map.insert(model.to_path_buf(), s);
     }
     f(map.get_mut(model).expect("net toegevoegd"))
+}
+
+static GPU: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// AI op de videokaart (DirectML) aan of uit; geladen modellen worden opnieuw geopend.
+pub fn set_gpu(on: bool) {
+    if GPU.swap(on, std::sync::atomic::Ordering::SeqCst) != on {
+        unload_all();
+    }
+}
+
+fn providers() -> Vec<ort::execution_providers::ExecutionProviderDispatch> {
+    let cpu = ort::execution_providers::CPUExecutionProvider::default().with_arena_allocator(false).build();
+    if GPU.load(std::sync::atomic::Ordering::SeqCst) {
+        // valt vanzelf terug op de processor als DirectML niet beschikbaar is
+        vec![ort::execution_providers::DirectMLExecutionProvider::default().build(), cpu]
+    } else {
+        vec![cpu]
+    }
 }
 
 /// Laat alle geladen modellen los (geheugen vrijmaken).
