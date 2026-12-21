@@ -588,6 +588,7 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
         "ai_sam_ready" => Ok((json!({"ok": true, "ready": ai::sam_ready(cmd["key"].as_str().unwrap_or_default())}), Vec::new())),
         "ai_select" => Ok((json!({"ok": true}), ai::sam_select(cmd)?)),
         "ai_subject" => Ok((json!({"ok": true}), ai::subject(cmd)?)),
+        "ai_sky" => Ok((json!({"ok": true}), ai::sky(cmd)?)),
         "ai_inpaint" => {
             let (w, h) = dims(cmd)?;
             let n = w * h;

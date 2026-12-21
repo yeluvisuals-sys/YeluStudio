@@ -474,6 +474,67 @@ pub fn subject(cmd: &serde_json::Value) -> Result<Vec<u8>> {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Lucht: U²-Net getraind op lucht (skyseg, MIT), vaste invoer van 320×320
+
+/// Houdt alleen lucht over die met de bovenrand verbonden is (een glanzende vloer of een raam
+/// onderaan het beeld is geen lucht). `prob` wordt in place aangepast.
+fn sky_from_top(prob: &mut [f32], s: usize) {
+    let mut keep = vec![false; s * s];
+    let mut stack: Vec<usize> = (0..s).filter(|&x| prob[x] > 0.3).collect();
+    for &i in &stack {
+        keep[i] = true;
+    }
+    while let Some(i) = stack.pop() {
+        let (x, y) = ((i % s) as i64, (i / s) as i64);
+        for dy in -1..=1i64 {
+            for dx in -1..=1i64 {
+                let (nx, ny) = (x + dx, y + dy);
+                if nx < 0 || ny < 0 || nx >= s as i64 || ny >= s as i64 {
+                    continue;
+                }
+                let j = ny as usize * s + nx as usize;
+                if !keep[j] && prob[j] > 0.3 {
+                    keep[j] = true;
+                    stack.push(j);
+                }
+            }
+        }
+    }
+    // zachte rand behouden: een pixel naast behouden lucht mag zijn waarde houden
+    let near = |i: usize| {
+        let (x, y) = (i % s, i / s);
+        (y.saturating_sub(1)..(y + 2).min(s)).any(|yy| (x.saturating_sub(1)..(x + 2).min(s)).any(|xx| keep[yy * s + xx]))
+    };
+    let out: Vec<f32> = (0..s * s).map(|i| if keep[i] || near(i) { prob[i] } else { 0.0 }).collect();
+    prob.copy_from_slice(&out);
+}
+
+/// Selecteert de lucht. Antwoord zoals `quick_select`; leeg (breedte 0) als er geen lucht is.
+pub fn sky(cmd: &serde_json::Value) -> Result<Vec<u8>> {
+    let key = cmd["key"].as_str().unwrap_or_default();
+    let dir = PathBuf::from(cmd["model"].as_str().ok_or_else(|| anyhow!("model ontbreekt"))?);
+    let tile = cmd["tile"].as_u64().unwrap_or(512).max(1) as usize;
+    const S: usize = 320;
+    let input = crate::smart::with_image(key, |w, h, px| to_tensor(px, w, h, S, S, IMAGENET_MEAN, IMAGENET_STD))?;
+    let out = run(&dir.join("skyseg.onnx"), vec![("input.1", Input::F32(vec![1, 3, S as i64, S as i64], input))])?;
+    // het model geeft 7 kaarten; de eerste (laagste naam) is de samengevoegde, beste kaart
+    let first = out.keys().min_by_key(|k| k.parse::<u64>().unwrap_or(u64::MAX)).cloned().ok_or_else(|| anyhow!("onverwachte uitvoer van het luchtmodel"))?;
+    let mut prob = out[&first].1.clone();
+    if prob.len() != S * S {
+        return Err(anyhow!("onverwachte uitvoer van het luchtmodel"));
+    }
+    sky_from_top(&mut prob, S);
+    // te weinig lucht (minder dan 0,5 % van het beeld): niets teruggeven
+    if prob.iter().filter(|&&v| v > 0.5).count() < S * S / 200 {
+        return Ok(vec![0u8; 16]);
+    }
+    crate::smart::with_image(key, |w, h, px| {
+        let radius = ((w.max(h) as f32 / S as f32) * 0.75).round() as usize;
+        refine_to_region(&prob, S, S, w, h, px, tile, radius)
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
 // Object verwijderen: LaMa (Apache-2.0), vaste invoer van 512×512
 
 /// Vult het gemaskeerde deel van een gebied (`px`, rechte RGBA 0..1, `mask` 0..1) opnieuw in.
@@ -556,6 +617,33 @@ mod tests {
     }
 
     /// Echte modellen op een echte foto: `YELU_ORT_DYLIB=… YELU_MODELS_DIR=… YELU_AI_FOTO=… cargo test --release ai_echt -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn ai_lucht() {
+        // YELU_AI_LUCHT = foto's gescheiden door ';', bv. een landschap en een binnenfoto
+        let models = PathBuf::from(std::env::var("YELU_MODELS_DIR").expect("YELU_MODELS_DIR"));
+        for (i, f) in std::env::var("YELU_AI_LUCHT").expect("YELU_AI_LUCHT").split(';').enumerate() {
+            let im = image::open(f).expect("foto").to_rgba8();
+            let (w, h) = (im.width() as usize, im.height() as usize);
+            let mut payload = Vec::with_capacity(w * h * 8);
+            for p in im.pixels() {
+                for c in 0..4 {
+                    payload.extend_from_slice(&half::f16::from_f32(p[c] as f32 / 255.0).to_le_bytes());
+                }
+            }
+            let key = format!("l{i}");
+            crate::smart::cache(&serde_json::json!({"key": key}), w, h, &payload).expect("cache");
+            let t = std::time::Instant::now();
+            let r = sky(&serde_json::json!({"key": key, "model": models.join("skyseg"), "tile": 512})).expect("lucht");
+            let hd: Vec<u32> = r[..16].chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+            println!("{f}: {:?} vak {:?}", t.elapsed(), hd);
+            if hd[2] > 0 {
+                let v: Vec<u8> = r[16..].chunks_exact(2).map(|c| (half::f16::from_le_bytes([c[0], c[1]]).to_f32() * 255.0) as u8).collect();
+                image::GrayImage::from_raw(hd[2], hd[3], v).expect("img").save(std::env::temp_dir().join(format!("ai_lucht{i}.png"))).expect("save");
+            }
+        }
+    }
+
     #[test]
     #[ignore]
     fn ai_echt() {
