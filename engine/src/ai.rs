@@ -49,6 +49,10 @@ fn with_session<T>(model: &Path, f: impl FnOnce(&mut Session) -> Result<T>) -> R
         let s = Session::builder()?
             .with_optimization_level(GraphOptimizationLevel::Level3)?
             .with_intra_threads(threads())?
+            // Geen geheugenarena en geen vooraf geplande buffers: anders houdt ONNX Runtime na een
+            // grote berekening (onderwerp op 1024×1024) gigabytes vast en groeit dat bij elke run.
+            .with_memory_pattern(false)?
+            .with_execution_providers([ort::execution_providers::CPUExecutionProvider::default().with_arena_allocator(false).build()])?
             .commit_from_file(model)
             .map_err(|e| anyhow!("AI-model kon niet geladen worden ({}): {e}", model.display()))?;
         map.insert(model.to_path_buf(), s);
@@ -440,15 +444,29 @@ pub fn sam_select(cmd: &serde_json::Value) -> Result<Vec<u8>> {
 // Onderwerp / achtergrond: BiRefNet (MIT)
 
 /// `cmd`: key, model (map), tile. Antwoord zoals `sam_select`.
+static SUBJECT: Mutex<Option<(String, PathBuf, Vec<f32>)>> = Mutex::new(None);
+
 pub fn subject(cmd: &serde_json::Value) -> Result<Vec<u8>> {
     let key = cmd["key"].as_str().unwrap_or_default();
     let dir = PathBuf::from(cmd["model"].as_str().ok_or_else(|| anyhow!("model ontbreekt"))?);
     let tile = cmd["tile"].as_u64().unwrap_or(512).max(1) as usize;
     const S: usize = 1024;
-    let input = crate::smart::with_image(key, |w, h, px| to_tensor(px, w, h, S, S, IMAGENET_MEAN, IMAGENET_STD))?;
-    let out = run(&dir.join("model.onnx"), vec![("input_image", Input::F32(vec![1, 3, S as i64, S as i64], input))])?;
-    let (_, logits) = out.values().next().ok_or_else(|| anyhow!("onverwachte uitvoer van het onderwerpmodel"))?;
-    let prob: Vec<f32> = logits.iter().map(|&v| sigmoid(v)).collect();
+    // Het onderwerpmodel is zwaar (~10 s, enkele GB tijdelijk geheugen): de uitkomst per beeld bewaren,
+    // zodat bv. eerst Onderwerp selecteren en daarna Achtergrond verwijderen maar één keer rekent.
+    let cached = SUBJECT.lock().ok().and_then(|g| g.as_ref().filter(|c| c.0 == key && c.1 == dir).map(|c| c.2.clone()));
+    let prob = match cached {
+        Some(p) => p,
+        None => {
+            let input = crate::smart::with_image(key, |w, h, px| to_tensor(px, w, h, S, S, IMAGENET_MEAN, IMAGENET_STD))?;
+            let out = run(&dir.join("model.onnx"), vec![("input_image", Input::F32(vec![1, 3, S as i64, S as i64], input))])?;
+            let (_, logits) = out.values().next().ok_or_else(|| anyhow!("onverwachte uitvoer van het onderwerpmodel"))?;
+            let prob: Vec<f32> = logits.iter().map(|&v| sigmoid(v)).collect();
+            if let Ok(mut g) = SUBJECT.lock() {
+                *g = Some((key.to_string(), dir.clone(), prob.clone()));
+            }
+            prob
+        }
+    };
     crate::smart::with_image(key, |w, h, px| {
         let radius = ((w.max(h) as f32 / S as f32) * 1.5).round() as usize;
         refine_to_region(&prob, S, S, w, h, px, tile, radius)
@@ -541,6 +559,10 @@ mod tests {
     #[test]
     #[ignore]
     fn ai_echt() {
+        let rss = || {
+            let st = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+            st.lines().filter(|l| l.starts_with("VmRSS") || l.starts_with("VmHWM")).collect::<Vec<_>>().join(" ")
+        };
         let models = PathBuf::from(std::env::var("YELU_MODELS_DIR").expect("YELU_MODELS_DIR"));
         let foto = std::env::var("YELU_AI_FOTO").expect("YELU_AI_FOTO");
         let im = image::open(&foto).expect("foto").to_rgba8();
@@ -568,10 +590,13 @@ mod tests {
         println!("klik (met voorbereiden): {:?} vak {:?}", t.elapsed(), save(&r, "ai_sam.png"));
         let t = std::time::Instant::now();
         let r = sam_select(&serde_json::json!({"key": "t", "model": sam, "points": [[w as f64 * 0.5, h as f64 * 0.75, 1], [w as f64 * 0.6, h as f64 * 0.45, 1]], "tile": 512})).expect("sam2");
-        println!("tweede klik: {:?} vak {:?}", t.elapsed(), head(&r));
+        println!("tweede klik: {:?} vak {:?} {}", t.elapsed(), head(&r), rss());
         let t = std::time::Instant::now();
         let r = subject(&serde_json::json!({"key": "t", "model": models.join("birefnet-lite").to_string_lossy(), "tile": 512})).expect("subject");
-        println!("onderwerp: {:?} vak {:?}", t.elapsed(), save(&r, "ai_subject.png"));
+        println!("onderwerp: {:?} vak {:?} {}", t.elapsed(), save(&r, "ai_subject.png"), rss());
+        let t = std::time::Instant::now();
+        let _ = subject(&serde_json::json!({"key": "t", "model": models.join("birefnet-lite").to_string_lossy(), "tile": 512})).expect("subject");
+        println!("onderwerp opnieuw: {:?} {}", t.elapsed(), rss());
         // object verwijderen: een vak van 600×600 midden in een gebied van 1200×1200
         let (x0, y0, s) = (w / 2 - 600, h / 2 - 600, 1200usize);
         let mut px = Vec::with_capacity(s * s);
@@ -587,7 +612,7 @@ mod tests {
         }
         let t = std::time::Instant::now();
         let out = inpaint(&models.join("lama").join("lama_fp32.onnx"), &px, &mask, s, s).expect("lama");
-        println!("object verwijderen 1200 px: {:?}", t.elapsed());
+        println!("object verwijderen 1200 px: {:?} {}", t.elapsed(), rss());
         let buf: Vec<u8> = out.iter().flat_map(|p| [0, 1, 2].map(|c| (p[c].clamp(0.0, 1.0) * 255.0) as u8)).collect();
         image::RgbImage::from_raw(s as u32, s as u32, buf).expect("rgb").save(std::env::temp_dir().join("ai_lama.png")).expect("save");
     }
