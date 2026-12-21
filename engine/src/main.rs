@@ -10,28 +10,30 @@ mod presets;
 
 /// De foto die nu in het venster Lens en perspectief open staat.
 static GEO: std::sync::Mutex<Option<std::sync::Arc<geom::GeoBase>>> = std::sync::Mutex::new(None);
+mod ai;
+mod clip;
 mod color;
-mod ops;
-mod raw;
-mod smart;
-mod retouch;
-mod xform;
-mod liquify;
-mod filter;
 mod denoise;
 mod export;
+mod filter;
+mod genfill;
+mod liquify;
 mod merge;
+mod ops;
 mod pano;
 mod psd;
-mod ai;
+mod raw;
+mod retouch;
+mod smart;
+mod xform;
 
 /// De reeks opnamen die nu samengevoegd wordt (HDR, stapelen, panorama).
 static MERGE: std::sync::Mutex<Option<merge::Set>> = std::sync::Mutex::new(None);
 static PSD_OUT: std::sync::Mutex<Option<psd::Writer>> = std::sync::Mutex::new(None);
 static PSD_IN: std::sync::Mutex<Option<psd::Reader>> = std::sync::Mutex::new(None);
 
-use anyhow::{anyhow, Result};
-use serde_json::{json, Value};
+use anyhow::{Result, anyhow};
+use serde_json::{Value, json};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::Path;
 
@@ -48,7 +50,8 @@ fn read_msg(r: &mut impl Read) -> io::Result<Option<(Value, Vec<u8>)>> {
     r.read_exact(&mut len8)?;
     let mut payload = vec![0u8; u64::from_le_bytes(len8) as usize];
     r.read_exact(&mut payload)?;
-    let v = serde_json::from_slice(&head).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    let v =
+        serde_json::from_slice(&head).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     Ok(Some((v, payload)))
 }
 
@@ -65,10 +68,15 @@ fn f16_to_pixels(b: &[u8]) -> Result<Vec<[f32; 4]>> {
     if b.len() % 8 != 0 {
         return Err(anyhow!("ongeldige pixelgegevens"));
     }
-    let halves: Vec<half::f16> = b.chunks_exact(2).map(|c| half::f16::from_le_bytes([c[0], c[1]])).collect();
+    let halves: Vec<half::f16> = b
+        .chunks_exact(2)
+        .map(|c| half::f16::from_le_bytes([c[0], c[1]]))
+        .collect();
     let mut f = vec![0f32; halves.len()];
     half::slice::HalfFloatSliceExt::convert_to_f32_slice(&halves[..], &mut f);
-    Ok(f.chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]).collect())
+    Ok(f.chunks_exact(4)
+        .map(|c| [c[0], c[1], c[2], c[3]])
+        .collect())
 }
 
 fn pixels_to_f16(px: &[[f32; 4]]) -> Vec<u8> {
@@ -76,7 +84,9 @@ fn pixels_to_f16(px: &[[f32; 4]]) -> Vec<u8> {
 }
 
 fn f16_to_mono(b: &[u8]) -> Vec<f32> {
-    b.chunks_exact(2).map(|c| half::f16::from_le_bytes([c[0], c[1]]).to_f32()).collect()
+    b.chunks_exact(2)
+        .map(|c| half::f16::from_le_bytes([c[0], c[1]]).to_f32())
+        .collect()
 }
 
 fn mono_to_f16(m: &[f32]) -> Vec<u8> {
@@ -88,8 +98,12 @@ fn mono_to_f16(m: &[f32]) -> Vec<u8> {
 }
 
 fn dims(cmd: &Value) -> Result<(usize, usize)> {
-    let w = cmd["w"].as_u64().ok_or_else(|| anyhow!("breedte ontbreekt"))? as usize;
-    let h = cmd["h"].as_u64().ok_or_else(|| anyhow!("hoogte ontbreekt"))? as usize;
+    let w = cmd["w"]
+        .as_u64()
+        .ok_or_else(|| anyhow!("breedte ontbreekt"))? as usize;
+    let h = cmd["h"]
+        .as_u64()
+        .ok_or_else(|| anyhow!("hoogte ontbreekt"))? as usize;
     if w == 0 || h == 0 || w * h > 400_000_000 {
         return Err(anyhow!("ongeldige afmetingen"));
     }
@@ -110,7 +124,16 @@ fn mask_op(op: &str, cmd: &Value, payload: &[u8]) -> Result<Vec<u8>> {
         let m = f16_to_mono(&payload[..w * h * 2]);
         let px = f16_to_pixels(&payload[w * h * 2..])?;
         let r = num(cmd, "radius", 4.0).max(1.0) as usize;
-        let out = ops::refine(&m, &px, w, h, r, num(cmd, "eps", 0.001) as f32, num(cmd, "contrast", 0.0) as f32, num(cmd, "shift", 0.0) as f32);
+        let out = ops::refine(
+            &m,
+            &px,
+            w,
+            h,
+            r,
+            num(cmd, "eps", 0.001) as f32,
+            num(cmd, "contrast", 0.0) as f32,
+            num(cmd, "shift", 0.0) as f32,
+        );
         return Ok(mono_to_f16(&out));
     }
     if payload.len() != w * h * 2 {
@@ -135,50 +158,88 @@ fn mask_op(op: &str, cmd: &Value, payload: &[u8]) -> Result<Vec<u8>> {
 fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
     let op = cmd["op"].as_str().unwrap_or("");
     match op {
-        "ping" => Ok((json!({"ok": true, "version": env!("CARGO_PKG_VERSION")}), vec![])),
+        "ping" => Ok((
+            json!({"ok": true, "version": env!("CARGO_PKG_VERSION")}),
+            vec![],
+        )),
         "decode" => {
-            let path = cmd["path"].as_str().ok_or_else(|| anyhow!("pad ontbreekt"))?;
+            let path = cmd["path"]
+                .as_str()
+                .ok_or_else(|| anyhow!("pad ontbreekt"))?;
             let target = cmd["target"].as_str().unwrap_or("auto");
             let fallback = color::Space::parse(cmd["fallback"].as_str().unwrap_or("srgb"))?;
             let (info, px) = codecs::decode_f16(Path::new(path), target, fallback)?;
             Ok((json!({"ok": true, "info": info}), px))
         }
         "raw_open" => {
-            let path = cmd["path"].as_str().ok_or_else(|| anyhow!("pad ontbreekt"))?;
+            let path = cmd["path"]
+                .as_str()
+                .ok_or_else(|| anyhow!("pad ontbreekt"))?;
             let base = raw::load(Path::new(path))?;
             Ok((json!({"ok": true, "info": base.info}), vec![]))
         }
         "raw_render" => {
-            let path = cmd["path"].as_str().ok_or_else(|| anyhow!("pad ontbreekt"))?;
+            let path = cmd["path"]
+                .as_str()
+                .ok_or_else(|| anyhow!("pad ontbreekt"))?;
             let space = color::Space::parse(cmd["space"].as_str().unwrap_or("srgb"))?;
-            let settings: raw::Settings = serde_json::from_value(cmd["settings"].clone()).unwrap_or_default();
+            let settings: raw::Settings =
+                serde_json::from_value(cmd["settings"].clone()).unwrap_or_default();
             let max_long = cmd["maxLong"].as_u64().map(|v| v.max(64) as usize);
             let base = raw::load(Path::new(path))?;
             let (w, h, px, plan) = raw::render(&base, &settings, space, max_long, &|| false)?;
             // na de eerste voorvertoning: het volledige beeld op de achtergrond verder ontwikkelen
             base.start_background();
-            Ok((json!({"ok": true, "w": w, "h": h, "geometry": plan.summary()}), pixels_to_f16(&px)))
+            Ok((
+                json!({"ok": true, "w": w, "h": h, "geometry": plan.summary()}),
+                pixels_to_f16(&px),
+            ))
         }
         "geom_load" => {
-            let w = cmd["w"].as_u64().ok_or_else(|| anyhow!("breedte ontbreekt"))? as usize;
-            let h = cmd["h"].as_u64().ok_or_else(|| anyhow!("hoogte ontbreekt"))? as usize;
+            let w = cmd["w"]
+                .as_u64()
+                .ok_or_else(|| anyhow!("breedte ontbreekt"))? as usize;
+            let h = cmd["h"]
+                .as_u64()
+                .ok_or_else(|| anyhow!("hoogte ontbreekt"))? as usize;
             let px = f16_to_pixels(&payload)?;
             if px.len() != w * h {
                 return Err(anyhow!("pixelgegevens passen niet bij {w} x {h}"));
             }
-            let focal35 = cmd["path"].as_str().and_then(|p| std::fs::read(p).ok()).and_then(|b| raw::focal35(&b));
-            let base = geom::GeoBase::new(px, w, h, geom::LensInfo { distortion: None, focal35 });
+            let focal35 = cmd["path"]
+                .as_str()
+                .and_then(|p| std::fs::read(p).ok())
+                .and_then(|b| raw::focal35(&b));
+            let base = geom::GeoBase::new(
+                px,
+                w,
+                h,
+                geom::LensInfo {
+                    distortion: None,
+                    focal35,
+                },
+            );
             if let Ok(mut slot) = GEO.lock() {
                 *slot = Some(std::sync::Arc::new(base));
             }
             Ok((json!({"ok": true, "focal35": focal35}), vec![]))
         }
         "geom_render" => {
-            let g: geom::Geometry = serde_json::from_value(cmd["geometry"].clone()).unwrap_or_default();
+            let g: geom::Geometry =
+                serde_json::from_value(cmd["geometry"].clone()).unwrap_or_default();
             let max_long = cmd["maxLong"].as_u64().map(|v| v.max(64) as usize);
-            let base = GEO.lock().ok().and_then(|s| s.clone()).ok_or_else(|| anyhow!("geen foto geladen om recht te zetten"))?;
-            let (w, h, px, plan) = base.render(&g, max_long, &|| false).ok_or_else(|| anyhow!("geannuleerd"))?;
-            Ok((json!({"ok": true, "w": w, "h": h, "geometry": plan.summary()}), pixels_to_f16(&px)))
+            let base = GEO
+                .lock()
+                .ok()
+                .and_then(|s| s.clone())
+                .ok_or_else(|| anyhow!("geen foto geladen om recht te zetten"))?;
+            let (w, h, px, plan) = base
+                .render(&g, max_long, &|| false)
+                .ok_or_else(|| anyhow!("geannuleerd"))?;
+            Ok((
+                json!({"ok": true, "w": w, "h": h, "geometry": plan.summary()}),
+                pixels_to_f16(&px),
+            ))
         }
         "merge_begin" => {
             let space = color::Space::parse(cmd["space"].as_str().unwrap_or("srgb"))?;
@@ -186,12 +247,18 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             Ok((json!({"ok": true}), vec![]))
         }
         "merge_add" => {
-            let path = cmd["path"].as_str().ok_or_else(|| anyhow!("pad ontbreekt"))?;
+            let path = cmd["path"]
+                .as_str()
+                .ok_or_else(|| anyhow!("pad ontbreekt"))?;
             let mut slot = MERGE.lock().map_err(|_| anyhow!("samenvoegen bezet"))?;
             let set = slot.as_mut().ok_or_else(|| anyhow!("geen reeks gestart"))?;
-            let name = Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let name = Path::new(path)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
             let (w, h, px) = if cmd["raw"].is_object() {
-                let settings: raw::Settings = serde_json::from_value(cmd["raw"].clone()).unwrap_or_default();
+                let settings: raw::Settings =
+                    serde_json::from_value(cmd["raw"].clone()).unwrap_or_default();
                 let base = raw::load(Path::new(path))?;
                 let (w, h, px, _) = raw::render(&base, &settings, set.space, None, &|| false)?;
                 (w, h, px)
@@ -205,7 +272,10 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
                 set.focal35 = bytes.as_deref().and_then(raw::focal35);
             }
             let i = set.add(name.clone(), w, h, &px, exif)?;
-            Ok((json!({"ok": true, "i": i, "w": w, "h": h, "name": name, "exposure": exif}), vec![]))
+            Ok((
+                json!({"ok": true, "i": i, "w": w, "h": h, "name": name, "exposure": exif}),
+                vec![],
+            ))
         }
         "merge_add_pixels" => {
             let (w, h) = dims(cmd)?;
@@ -215,7 +285,13 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             }
             let mut slot = MERGE.lock().map_err(|_| anyhow!("samenvoegen bezet"))?;
             let set = slot.as_mut().ok_or_else(|| anyhow!("geen reeks gestart"))?;
-            let i = set.add(cmd["name"].as_str().unwrap_or("laag").to_string(), w, h, &px, cmd["exposure"].as_f64())?;
+            let i = set.add(
+                cmd["name"].as_str().unwrap_or("laag").to_string(),
+                w,
+                h,
+                &px,
+                cmd["exposure"].as_f64(),
+            )?;
             Ok((json!({"ok": true, "i": i}), vec![]))
         }
         "merge_align" => {
@@ -223,7 +299,14 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             let set = slot.as_mut().ok_or_else(|| anyhow!("geen reeks gestart"))?;
             let mode = merge::AlignMode::parse(cmd["mode"].as_str().unwrap_or("auto"));
             let long = cmd["previewLong"].as_u64().unwrap_or(1400) as usize;
-            let mut r = merge::align(set, mode, long, cmd["crop"].as_bool().unwrap_or(true), cmd["reference"].as_u64().map(|v| v as usize), &|| false)?;
+            let mut r = merge::align(
+                set,
+                mode,
+                long,
+                cmd["crop"].as_bool().unwrap_or(true),
+                cmd["reference"].as_u64().map(|v| v as usize),
+                &|| false,
+            )?;
             if let Some(ex) = cmd["exposures"].as_array() {
                 // vaste belichtingen (tests, of handmatig opgegeven)
                 let v: Vec<f64> = ex.iter().filter_map(|e| e.as_f64()).collect();
@@ -237,7 +320,12 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             r["ph"] = json!(set.ph);
             r["exposures"] = json!(set.exposures);
             r["exposureSource"] = json!(set.exposure_source);
-            r["names"] = json!(set.frames.iter().map(|f| f.name.clone()).collect::<Vec<_>>());
+            r["names"] = json!(
+                set.frames
+                    .iter()
+                    .map(|f| f.name.clone())
+                    .collect::<Vec<_>>()
+            );
             Ok((r, vec![]))
         }
         "merge_run" => {
@@ -251,7 +339,11 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             let pv: Vec<&[merge::Px]> = set.prev.iter().map(|p| p.as_slice()).collect();
             let full: Vec<&[merge::Hx]> = set.frames.iter().map(|f| f.px.as_slice()).collect();
             let sel: Vec<usize> = match cmd["use"].as_array() {
-                Some(a) => a.iter().filter_map(|v| v.as_u64().map(|v| v as usize)).filter(|i| *i < set.frames.len()).collect(),
+                Some(a) => a
+                    .iter()
+                    .filter_map(|v| v.as_u64().map(|v| v as usize))
+                    .filter(|i| *i < set.frames.len())
+                    .collect(),
                 None => (0..set.frames.len()).collect(),
             };
             if sel.is_empty() {
@@ -260,10 +352,15 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             let pv: Vec<&[merge::Px]> = sel.iter().map(|&i| pv[i]).collect();
             let full: Vec<&[merge::Hx]> = sel.iter().map(|&i| full[i]).collect();
             let exps: Vec<f64> = sel.iter().map(|&i| set.exposures[i]).collect();
-            let (w, h) = if preview { (set.pw, set.ph) } else { (set.w, set.h) };
+            let (w, h) = if preview {
+                (set.pw, set.ph)
+            } else {
+                (set.w, set.h)
+            };
             let out = match mode {
                 "hdr" => {
-                    let p: merge::HdrParams = serde_json::from_value(cmd["params"].clone()).unwrap_or_default();
+                    let p: merge::HdrParams =
+                        serde_json::from_value(cmd["params"].clone()).unwrap_or_default();
                     // geestbasis telt in de gekozen opnamen
                     let mut p = p;
                     p.ghost_base = p.ghost_base.and_then(|b| sel.iter().position(|&i| i == b));
@@ -274,16 +371,30 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
                     }
                 }
                 "fusion" => {
-                    let p: merge::FusionParams = serde_json::from_value(cmd["params"].clone()).unwrap_or_default();
-                    if preview { merge::run_fusion(&pv, w, h, &p, &|| false)? } else { merge::run_fusion(&full, w, h, &p, &|| false)? }
+                    let p: merge::FusionParams =
+                        serde_json::from_value(cmd["params"].clone()).unwrap_or_default();
+                    if preview {
+                        merge::run_fusion(&pv, w, h, &p, &|| false)?
+                    } else {
+                        merge::run_fusion(&full, w, h, &p, &|| false)?
+                    }
                 }
                 "focus" => {
-                    let p: merge::FocusParams = serde_json::from_value(cmd["params"].clone()).unwrap_or_default();
-                    if preview { merge::run_focus(&pv, w, h, &p, &|| false)? } else { merge::run_focus(&full, w, h, &p, &|| false)? }
+                    let p: merge::FocusParams =
+                        serde_json::from_value(cmd["params"].clone()).unwrap_or_default();
+                    if preview {
+                        merge::run_focus(&pv, w, h, &p, &|| false)?
+                    } else {
+                        merge::run_focus(&full, w, h, &p, &|| false)?
+                    }
                 }
                 "stack" => {
                     let stat = merge::parse_stat(cmd["params"]["stat"].as_str().unwrap_or("mean"))?;
-                    if preview { merge::run_stack(&pv, w, h, stat, &|| false)? } else { merge::run_stack(&full, w, h, stat, &|| false)? }
+                    if preview {
+                        merge::run_stack(&pv, w, h, stat, &|| false)?
+                    } else {
+                        merge::run_stack(&full, w, h, stat, &|| false)?
+                    }
                 }
                 _ => return Err(anyhow!("onbekende samenvoegmodus {mode}")),
             };
@@ -293,34 +404,59 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             let slot = MERGE.lock().map_err(|_| anyhow!("samenvoegen bezet"))?;
             let set = slot.as_ref().ok_or_else(|| anyhow!("geen reeks gestart"))?;
             let i = cmd["i"].as_u64().unwrap_or(0) as usize;
-            let f = set.frames.get(i).ok_or_else(|| anyhow!("opname {i} bestaat niet"))?;
+            let f = set
+                .frames
+                .get(i)
+                .ok_or_else(|| anyhow!("opname {i} bestaat niet"))?;
             let px = merge::to_full(&f.px);
-            Ok((json!({"ok": true, "w": set.w, "h": set.h, "name": f.name, "exposure": set.exposures.get(i)}), pixels_to_f16(&px)))
+            Ok((
+                json!({"ok": true, "w": set.w, "h": set.h, "name": f.name, "exposure": set.exposures.get(i)}),
+                pixels_to_f16(&px),
+            ))
         }
         "merge_mask" => {
             let slot = MERGE.lock().map_err(|_| anyhow!("samenvoegen bezet"))?;
             let set = slot.as_ref().ok_or_else(|| anyhow!("geen reeks gestart"))?;
             let r = cmd["reference"].as_u64().unwrap_or(0) as usize;
-            let f = set.frames.get(r).ok_or_else(|| anyhow!("opname {r} bestaat niet"))?;
-            let m = merge::blend_mask(&f.px, set.w, set.h, cmd["darker"].as_bool().unwrap_or(true), num(cmd, "softness", 0.004) as f32);
+            let f = set
+                .frames
+                .get(r)
+                .ok_or_else(|| anyhow!("opname {r} bestaat niet"))?;
+            let m = merge::blend_mask(
+                &f.px,
+                set.w,
+                set.h,
+                cmd["darker"].as_bool().unwrap_or(true),
+                num(cmd, "softness", 0.004) as f32,
+            );
             Ok((json!({"ok": true, "w": set.w, "h": set.h}), mono_to_f16(&m)))
         }
         "pano_prepare" => {
             let mut slot = MERGE.lock().map_err(|_| anyhow!("samenvoegen bezet"))?;
             let set = slot.as_mut().ok_or_else(|| anyhow!("geen reeks gestart"))?;
             let focal = cmd["focal35"].as_f64().map(|f| f as f32).or(set.focal35);
-            let (plan, mut info) = pano::prepare(set, cmd["layout"].as_str().unwrap_or("auto"), focal)?;
+            let (plan, mut info) =
+                pano::prepare(set, cmd["layout"].as_str().unwrap_or("auto"), focal)?;
             set.pano = Some(plan);
             info["ok"] = json!(true);
-            info["names"] = json!(set.frames.iter().map(|f| f.name.clone()).collect::<Vec<_>>());
+            info["names"] = json!(
+                set.frames
+                    .iter()
+                    .map(|f| f.name.clone())
+                    .collect::<Vec<_>>()
+            );
             info["focal35"] = json!(focal);
             Ok((info, vec![]))
         }
         "pano_render" => {
             let slot = MERGE.lock().map_err(|_| anyhow!("samenvoegen bezet"))?;
             let set = slot.as_ref().ok_or_else(|| anyhow!("geen reeks gestart"))?;
-            let plan = set.pano.as_ref().ok_or_else(|| anyhow!("het panorama is nog niet voorbereid"))?;
-            let p: pano::RenderParams = serde_json::from_value(cmd["params"].clone()).unwrap_or_default();
+            let plan = set
+                .pano
+                .as_ref()
+                .ok_or_else(|| anyhow!("het panorama is nog niet voorbereid"))?;
+            let p: pano::RenderParams =
+                serde_json::from_value(cmd["params"].clone()).unwrap_or_default();
             let long = cmd["previewLong"].as_u64().map(|v| v.max(64) as usize);
             let (w, h, px, mut info) = pano::render(set, plan, &p, long, &|| false)?;
             info["ok"] = json!(true);
@@ -338,8 +474,14 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
         "psd_layer" => {
             let mut slot = PSD_OUT.lock().map_err(|_| anyhow!("PSD bezet"))?;
             let wr = slot.as_mut().ok_or_else(|| anyhow!("geen PSD gestart"))?;
-            let (x, y) = (cmd["x"].as_i64().unwrap_or(0), cmd["y"].as_i64().unwrap_or(0));
-            let (w, h) = (cmd["w"].as_u64().unwrap_or(0) as usize, cmd["h"].as_u64().unwrap_or(0) as usize);
+            let (x, y) = (
+                cmd["x"].as_i64().unwrap_or(0),
+                cmd["y"].as_i64().unwrap_or(0),
+            );
+            let (w, h) = (
+                cmd["w"].as_u64().unwrap_or(0) as usize,
+                cmd["h"].as_u64().unwrap_or(0) as usize,
+            );
             let n = w * h * 8;
             if payload.len() < n {
                 return Err(anyhow!("ongeldige laaggegevens"));
@@ -348,12 +490,22 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             let m = &cmd["mask"];
             let mask_px;
             let mask = if m.is_object() {
-                let (mw, mh) = (m["w"].as_u64().unwrap_or(0) as usize, m["h"].as_u64().unwrap_or(0) as usize);
+                let (mw, mh) = (
+                    m["w"].as_u64().unwrap_or(0) as usize,
+                    m["h"].as_u64().unwrap_or(0) as usize,
+                );
                 if payload.len() != n + mw * mh * 2 {
                     return Err(anyhow!("ongeldige maskergegevens"));
                 }
                 mask_px = f16_to_mono(&payload[n..]);
-                Some((m["x"].as_i64().unwrap_or(0), m["y"].as_i64().unwrap_or(0), mw, mh, &mask_px[..], num(m, "fill", 1.0) as f32))
+                Some((
+                    m["x"].as_i64().unwrap_or(0),
+                    m["y"].as_i64().unwrap_or(0),
+                    mw,
+                    mh,
+                    &mask_px[..],
+                    num(m, "fill", 1.0) as f32,
+                ))
             } else {
                 None
             };
@@ -362,21 +514,34 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
         }
         "psd_group_begin" => {
             let mut slot = PSD_OUT.lock().map_err(|_| anyhow!("PSD bezet"))?;
-            slot.as_mut().ok_or_else(|| anyhow!("geen PSD gestart"))?.begin_group(&cmd);
+            slot.as_mut()
+                .ok_or_else(|| anyhow!("geen PSD gestart"))?
+                .begin_group(&cmd);
             Ok((json!({"ok": true}), vec![]))
         }
         "psd_group_end" => {
             let mut slot = PSD_OUT.lock().map_err(|_| anyhow!("PSD bezet"))?;
-            slot.as_mut().ok_or_else(|| anyhow!("geen PSD gestart"))?.end_group()?;
+            slot.as_mut()
+                .ok_or_else(|| anyhow!("geen PSD gestart"))?
+                .end_group()?;
             Ok((json!({"ok": true}), vec![]))
         }
         "psd_finish" => {
-            let wr = PSD_OUT.lock().map_err(|_| anyhow!("PSD bezet"))?.take().ok_or_else(|| anyhow!("geen PSD gestart"))?;
-            let path = cmd["path"].as_str().ok_or_else(|| anyhow!("pad ontbreekt"))?;
+            let wr = PSD_OUT
+                .lock()
+                .map_err(|_| anyhow!("PSD bezet"))?
+                .take()
+                .ok_or_else(|| anyhow!("geen PSD gestart"))?;
+            let path = cmd["path"]
+                .as_str()
+                .ok_or_else(|| anyhow!("pad ontbreekt"))?;
             let layers = wr.layers;
             let comp = f16_to_pixels(&payload)?;
             let bytes = wr.finish(path, &comp)?;
-            Ok((json!({"ok": true, "bytes": bytes, "layers": layers}), vec![]))
+            Ok((
+                json!({"ok": true, "bytes": bytes, "layers": layers}),
+                vec![],
+            ))
         }
         "psd_cancel" => {
             if let Ok(mut s) = PSD_OUT.lock() {
@@ -385,9 +550,12 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             Ok((json!({"ok": true}), vec![]))
         }
         "psd_open" => {
-            let path = cmd["path"].as_str().ok_or_else(|| anyhow!("pad ontbreekt"))?;
+            let path = cmd["path"]
+                .as_str()
+                .ok_or_else(|| anyhow!("pad ontbreekt"))?;
             let fallback = color::Space::parse(cmd["fallback"].as_str().unwrap_or("srgb"))?;
-            let (rd, mut info) = psd::Reader::open(path, cmd["space"].as_str().unwrap_or("auto"), fallback)?;
+            let (rd, mut info) =
+                psd::Reader::open(path, cmd["space"].as_str().unwrap_or("auto"), fallback)?;
             *PSD_IN.lock().map_err(|_| anyhow!("PSD bezet"))? = Some(rd);
             info["ok"] = json!(true);
             Ok((info, vec![]))
@@ -396,13 +564,22 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             let mut slot = PSD_IN.lock().map_err(|_| anyhow!("PSD bezet"))?;
             let rd = slot.as_mut().ok_or_else(|| anyhow!("geen PSD geopend"))?;
             let (x, y, w, h, px) = rd.layer_pixels(cmd["index"].as_u64().unwrap_or(0) as usize)?;
-            Ok((json!({"ok": true, "x": x, "y": y, "w": w, "h": h}), pixels_to_f16(&px)))
+            Ok((
+                json!({"ok": true, "x": x, "y": y, "w": w, "h": h}),
+                pixels_to_f16(&px),
+            ))
         }
         "psd_layer_mask" => {
             let slot = PSD_IN.lock().map_err(|_| anyhow!("PSD bezet"))?;
             let rd = slot.as_ref().ok_or_else(|| anyhow!("geen PSD geopend"))?;
-            match rd.layer_mask(cmd["index"].as_u64().unwrap_or(0) as usize, cmd["tile"].as_u64().unwrap_or(512) as usize)? {
-                Some((x, y, w, h, m, fill)) => Ok((json!({"ok": true, "mask": true, "x": x, "y": y, "w": w, "h": h, "fill": fill}), mono_to_f16(&m))),
+            match rd.layer_mask(
+                cmd["index"].as_u64().unwrap_or(0) as usize,
+                cmd["tile"].as_u64().unwrap_or(512) as usize,
+            )? {
+                Some((x, y, w, h, m, fill)) => Ok((
+                    json!({"ok": true, "mask": true, "x": x, "y": y, "w": w, "h": h, "fill": fill}),
+                    mono_to_f16(&m),
+                )),
                 None => Ok((json!({"ok": true, "mask": false}), vec![])),
             }
         }
@@ -410,7 +587,10 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             let slot = PSD_IN.lock().map_err(|_| anyhow!("PSD bezet"))?;
             let rd = slot.as_ref().ok_or_else(|| anyhow!("geen PSD geopend"))?;
             let px = rd.composite()?;
-            Ok((json!({"ok": true, "w": rd.file.header.width, "h": rd.file.header.height}), pixels_to_f16(&px)))
+            Ok((
+                json!({"ok": true, "w": rd.file.header.width, "h": rd.file.header.height}),
+                pixels_to_f16(&px),
+            ))
         }
         "psd_close" => {
             if let Ok(mut s) = PSD_IN.lock() {
@@ -448,23 +628,34 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
         }
         "icc" => {
             let s = color::Space::parse(cmd["space"].as_str().unwrap_or(""))?;
-            Ok((json!({"ok": true, "description": s.description()}), color::icc_bytes(s)?))
+            Ok((
+                json!({"ok": true, "description": s.description()}),
+                color::icc_bytes(s)?,
+            ))
         }
-        "mask_blur" | "mask_grow" | "mask_shrink" | "mask_border" | "mask_smooth" | "mask_refine" => {
-            Ok((json!({"ok": true}), mask_op(op, cmd, &payload)?))
-        }
+        "mask_blur" | "mask_grow" | "mask_shrink" | "mask_border" | "mask_smooth"
+        | "mask_refine" => Ok((json!({"ok": true}), mask_op(op, cmd, &payload)?)),
         "preset_import" => {
             // Lightroom-voorinstelling(en) of XMP-sidecar lezen: .xmp, .lrtemplate of .zip.
-            let path = cmd["path"].as_str().ok_or_else(|| anyhow!("pad ontbreekt"))?;
+            let path = cmd["path"]
+                .as_str()
+                .ok_or_else(|| anyhow!("pad ontbreekt"))?;
             let list = presets::import_file(std::path::Path::new(path))?;
             Ok((json!({"ok": true, "presets": list}), Vec::new()))
         }
         "oklch" => {
             // Kleur van de voorvertoning (gecodeerd in `space`) als OkLCh, voor puntkleur.
             let space = color::Space::parse(cmd["space"].as_str().unwrap_or("srgb"))?;
-            let c = [num(cmd, "r", 0.0) as f32, num(cmd, "g", 0.0) as f32, num(cmd, "b", 0.0) as f32];
+            let c = [
+                num(cmd, "r", 0.0) as f32,
+                num(cmd, "g", 0.0) as f32,
+                num(cmd, "b", 0.0) as f32,
+            ];
             let l = raw::oklch(space, c);
-            Ok((json!({"ok": true}), l.iter().flat_map(|v| v.to_le_bytes()).collect()))
+            Ok((
+                json!({"ok": true}),
+                l.iter().flat_map(|v| v.to_le_bytes()).collect(),
+            ))
         }
         "wand" => {
             let (w, h) = dims(cmd)?;
@@ -474,7 +665,16 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             }
             let x = (num(cmd, "x", 0.0) as usize).min(w - 1);
             let y = (num(cmd, "y", 0.0) as usize).min(h - 1);
-            let m = ops::wand(&px, w, h, x, y, num(cmd, "tolerance", 0.1) as f32, cmd["contiguous"].as_bool().unwrap_or(true), cmd["antiAlias"].as_bool().unwrap_or(true));
+            let m = ops::wand(
+                &px,
+                w,
+                h,
+                x,
+                y,
+                num(cmd, "tolerance", 0.1) as f32,
+                cmd["contiguous"].as_bool().unwrap_or(true),
+                cmd["antiAlias"].as_bool().unwrap_or(true),
+            );
             Ok((json!({"ok": true}), mono_to_f16(&m)))
         }
         "red_eye" => {
@@ -555,7 +755,10 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             if px.len() != w * h {
                 return Err(anyhow!("ongeldige pixelgegevens"));
             }
-            Ok((json!({"ok": true}), pixels_to_f16(&liquify::apply(cmd, &px, w, h)?)))
+            Ok((
+                json!({"ok": true}),
+                pixels_to_f16(&liquify::apply(cmd, &px, w, h)?),
+            ))
         }
         "liquify_end" => {
             liquify::end();
@@ -569,7 +772,10 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             }
             let mask = f16_to_mono(&payload[..n * 2]);
             let px = f16_to_pixels(&payload[n * 2..])?;
-            Ok((json!({"ok": true}), pixels_to_f16(&retouch::content_fill(cmd, &mask, &px, w, h))))
+            Ok((
+                json!({"ok": true}),
+                pixels_to_f16(&retouch::content_fill(cmd, &mask, &px, w, h)),
+            ))
         }
         "img_cache" => {
             let (w, h) = dims(cmd)?;
@@ -580,7 +786,10 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             ai::unload_all();
             Ok((json!({"ok": true}), Vec::new()))
         }
-        "ai_sam_ready" => Ok((json!({"ok": true, "ready": ai::sam_ready(cmd["key"].as_str().unwrap_or_default())}), Vec::new())),
+        "ai_sam_ready" => Ok((
+            json!({"ok": true, "ready": ai::sam_ready(cmd["key"].as_str().unwrap_or_default())}),
+            Vec::new(),
+        )),
         "ai_select" => Ok((json!({"ok": true}), ai::sam_select(cmd)?)),
         "ai_subject" => Ok((json!({"ok": true}), ai::subject(cmd)?)),
         "ai_sky" => Ok((json!({"ok": true}), ai::sky(cmd)?)),
@@ -592,18 +801,85 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             }
             let mask = f16_to_mono(&payload[..n * 2]);
             let px = f16_to_pixels(&payload[n * 2..])?;
-            let model = std::path::PathBuf::from(cmd["model"].as_str().ok_or_else(|| anyhow!("model ontbreekt"))?);
-            Ok((json!({"ok": true}), pixels_to_f16(&ai::inpaint(&model.join("lama_fp32.onnx"), &px, &mask, w, h)?)))
+            let model = std::path::PathBuf::from(
+                cmd["model"]
+                    .as_str()
+                    .ok_or_else(|| anyhow!("model ontbreekt"))?,
+            );
+            Ok((
+                json!({"ok": true}),
+                pixels_to_f16(&ai::inpaint(
+                    &model.join("lama_fp32.onnx"),
+                    &px,
+                    &mask,
+                    w,
+                    h,
+                )?),
+            ))
+        }
+        "gen_start" => {
+            let (w, h) = dims(cmd)?;
+            let n = w * h;
+            if payload.len() != n * 10 {
+                return Err(anyhow!("ongeldige gegevens voor generatief vullen"));
+            }
+            let mask = f16_to_mono(&payload[..n * 2]);
+            let px = f16_to_pixels(&payload[n * 2..])?;
+            let dir = std::path::PathBuf::from(
+                cmd["model"]
+                    .as_str()
+                    .ok_or_else(|| anyhow!("model ontbreekt"))?,
+            );
+            let mut info = genfill::start(
+                &dir,
+                px,
+                mask,
+                w,
+                h,
+                cmd["prompt"].as_str().unwrap_or(""),
+                cmd["negative"].as_str().unwrap_or(""),
+                cmd["steps"].as_u64().unwrap_or(20) as usize,
+                num(cmd, "guidance", 7.5) as f32,
+                cmd["seed"].as_u64().unwrap_or(1),
+            )?;
+            info["ok"] = json!(true);
+            Ok((info, Vec::new()))
+        }
+        "gen_step" => Ok((json!({"ok": true, "done": genfill::step()?}), Vec::new())),
+        "gen_finish" => {
+            let up = cmd["upscaler"]
+                .as_str()
+                .map(|d| std::path::PathBuf::from(d).join("realesr-general-x4v3.onnx"));
+            let (o, w, h) = genfill::finish(up.as_deref())?;
+            Ok((json!({"ok": true, "w": w, "h": h}), pixels_to_f16(&o)))
+        }
+        "gen_cancel" => {
+            genfill::cancel();
+            Ok((json!({"ok": true}), Vec::new()))
         }
         "ai_upscale" => {
             let (w, h) = dims(cmd)?;
             let px = f16_to_pixels(&payload)?;
-            let model = std::path::PathBuf::from(cmd["model"].as_str().ok_or_else(|| anyhow!("model ontbreekt"))?);
-            let (o, ow, oh) = ai::upscale(&model.join("realesr-general-x4v3.onnx"), &px, w, h, num(cmd, "keep", 0.25) as f32)?;
+            let model = std::path::PathBuf::from(
+                cmd["model"]
+                    .as_str()
+                    .ok_or_else(|| anyhow!("model ontbreekt"))?,
+            );
+            let (o, ow, oh) = ai::upscale(
+                &model.join("realesr-general-x4v3.onnx"),
+                &px,
+                w,
+                h,
+                num(cmd, "keep", 0.25) as f32,
+            )?;
             // het model vergroot 4×; voor 2× middelen we blokken van 2×2 (scherper dan rechtstreeks 2×)
             let scale = cmd["scale"].as_u64().unwrap_or(4) as usize;
             let k = (ow / w / scale.max(1)).max(1);
-            let (o, ow, oh) = if k > 1 { raw::downscale(&o, ow, oh, ow.max(oh) / k) } else { (o, ow, oh) };
+            let (o, ow, oh) = if k > 1 {
+                raw::downscale(&o, ow, oh, ow.max(oh) / k)
+            } else {
+                (o, ow, oh)
+            };
             Ok((json!({"ok": true, "w": ow, "h": oh}), pixels_to_f16(&o)))
         }
         "img_has" => Ok((json!({"ok": true, "has": smart::has(cmd)}), Vec::new())),
@@ -625,7 +901,10 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             let mask = f16_to_mono(&payload[..n * 2]);
             let dest = f16_to_pixels(&payload[n * 2..n * 10])?;
             let src = f16_to_pixels(&payload[n * 10..])?;
-            Ok((json!({"ok": true}), pixels_to_f16(&ops::heal(&mask, &dest, &src, w, h))))
+            Ok((
+                json!({"ok": true}),
+                pixels_to_f16(&ops::heal(&mask, &dest, &src, w, h)),
+            ))
         }
         "spot_heal" => {
             let (w, h) = dims(cmd)?;
@@ -635,7 +914,10 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             }
             let mask = f16_to_mono(&payload[..n * 2]);
             let dest = f16_to_pixels(&payload[n * 2..])?;
-            Ok((json!({"ok": true}), pixels_to_f16(&ops::spot_heal(&mask, &dest, w, h))))
+            Ok((
+                json!({"ok": true}),
+                pixels_to_f16(&ops::spot_heal(&mask, &dest, w, h)),
+            ))
         }
         "blur_rgba" => {
             let (w, h) = dims(cmd)?;
@@ -671,7 +953,10 @@ fn main() -> Result<()> {
         let (mut head, out) = match std::panic::catch_unwind(|| handle(&cmd, payload)) {
             Ok(Ok(v)) => v,
             Ok(Err(e)) => (json!({"ok": false, "error": format!("{e:#}")}), vec![]),
-            Err(_) => (json!({"ok": false, "error": "interne fout in de beeldmotor"}), vec![]),
+            Err(_) => (
+                json!({"ok": false, "error": "interne fout in de beeldmotor"}),
+                vec![],
+            ),
         };
         head["id"] = id;
         write_msg(&mut w, &head, &out)?;

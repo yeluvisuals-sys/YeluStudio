@@ -16,8 +16,15 @@ fn runtime_path() -> PathBuf {
     if let Ok(p) = std::env::var("YELU_ORT_DYLIB") {
         return PathBuf::from(p);
     }
-    let name = if cfg!(windows) { "onnxruntime.dll" } else { "libonnxruntime.so" };
-    std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join(name))).unwrap_or_else(|| PathBuf::from(name))
+    let name = if cfg!(windows) {
+        "onnxruntime.dll"
+    } else {
+        "libonnxruntime.so"
+    };
+    std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|d| d.join(name)))
+        .unwrap_or_else(|| PathBuf::from(name))
 }
 
 /// Laadt ONNX Runtime één keer. Geeft de versie terug, of een begrijpelijke fout.
@@ -25,16 +32,24 @@ pub fn runtime() -> Result<String> {
     let r = RUNTIME.get_or_init(|| {
         let p = runtime_path();
         if !p.exists() {
-            return Err(format!("De AI-rekenmotor ontbreekt ({}). Installeer YeluStudio opnieuw.", p.display()));
+            return Err(format!(
+                "De AI-rekenmotor ontbreekt ({}). Installeer YeluStudio opnieuw.",
+                p.display()
+            ));
         }
-        ort::init_from(p.to_string_lossy().to_string()).with_name("yelustudio").commit().map_err(|e| format!("AI-rekenmotor kon niet starten: {e}"))?;
+        ort::init_from(p.to_string_lossy().to_string())
+            .with_name("yelustudio")
+            .commit()
+            .map_err(|e| format!("AI-rekenmotor kon niet starten: {e}"))?;
         Ok(ort::info().to_string())
     });
     r.clone().map_err(|e| anyhow!(e))
 }
 
 fn threads() -> usize {
-    std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4)
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
 }
 
 /// Opent (of hergebruikt) een model. Een model blijft geladen tot `unload`.
@@ -52,9 +67,16 @@ fn with_session<T>(model: &Path, f: impl FnOnce(&mut Session) -> Result<T>) -> R
             // Geen geheugenarena en geen vooraf geplande buffers: anders houdt ONNX Runtime na een
             // grote berekening (onderwerp op 1024×1024) gigabytes vast en groeit dat bij elke run.
             .with_memory_pattern(false)?
-            .with_execution_providers([ort::execution_providers::CPUExecutionProvider::default().with_arena_allocator(false).build()])?
+            .with_execution_providers([ort::execution_providers::CPUExecutionProvider::default()
+                .with_arena_allocator(false)
+                .build()])?
             .commit_from_file(model)
-            .map_err(|e| anyhow!("AI-model kon niet geladen worden ({}): {e}", model.display()))?;
+            .map_err(|e| {
+                anyhow!(
+                    "AI-model kon niet geladen worden ({}): {e}",
+                    model.display()
+                )
+            })?;
         map.insert(model.to_path_buf(), s);
     }
     f(map.get_mut(model).expect("net toegevoegd"))
@@ -73,17 +95,34 @@ pub fn unload_all() {
 pub enum Input {
     F32(Vec<i64>, Vec<f32>),
     I64(Vec<i64>, Vec<i64>),
+    I32(Vec<i64>, Vec<i32>),
+    F16(Vec<i64>, Vec<half::f16>),
 }
 
 /// Draait een model met benoemde invoer en geeft alle float-uitvoer terug (naam → vorm, waarden).
-pub fn run(model: &Path, inputs: Vec<(&str, Input)>) -> Result<HashMap<String, (Vec<i64>, Vec<f32>)>> {
+pub fn run(
+    model: &Path,
+    inputs: Vec<(&str, Input)>,
+) -> Result<HashMap<String, (Vec<i64>, Vec<f32>)>> {
     with_session(model, |s| {
         let mut vals: Vec<(String, ort::session::SessionInputValue<'_>)> = Vec::new();
         for (name, inp) in inputs {
             let v: ort::session::SessionInputValue<'_> = match inp {
-                Input::F32(shape, data) if data.is_empty() => Tensor::<f32>::new(&ort::memory::Allocator::default(), shape)?.into(),
-                Input::F32(shape, data) => Tensor::from_array((shape, data.into_boxed_slice()))?.into(),
-                Input::I64(shape, data) => Tensor::from_array((shape, data.into_boxed_slice()))?.into(),
+                Input::F32(shape, data) if data.is_empty() => {
+                    Tensor::<f32>::new(&ort::memory::Allocator::default(), shape)?.into()
+                }
+                Input::F32(shape, data) => {
+                    Tensor::from_array((shape, data.into_boxed_slice()))?.into()
+                }
+                Input::I64(shape, data) => {
+                    Tensor::from_array((shape, data.into_boxed_slice()))?.into()
+                }
+                Input::I32(shape, data) => {
+                    Tensor::from_array((shape, data.into_boxed_slice()))?.into()
+                }
+                Input::F16(shape, data) => {
+                    Tensor::from_array((shape, data.into_boxed_slice()))?.into()
+                }
             };
             vals.push((name.to_string(), v));
         }
@@ -91,7 +130,18 @@ pub fn run(model: &Path, inputs: Vec<(&str, Input)>) -> Result<HashMap<String, (
         let mut res = HashMap::new();
         for (name, v) in out.iter() {
             if let Ok((shape, data)) = v.try_extract_tensor::<f32>() {
-                res.insert(name.to_string(), (shape.iter().copied().collect(), data.to_vec()));
+                res.insert(
+                    name.to_string(),
+                    (shape.iter().copied().collect(), data.to_vec()),
+                );
+            } else if let Ok((shape, data)) = v.try_extract_tensor::<half::f16>() {
+                res.insert(
+                    name.to_string(),
+                    (
+                        shape.iter().copied().collect(),
+                        data.iter().map(|v| v.to_f32()).collect(),
+                    ),
+                );
             }
         }
         Ok(res)
@@ -101,8 +151,16 @@ pub fn run(model: &Path, inputs: Vec<(&str, Input)>) -> Result<HashMap<String, (
 /// Namen en vormen van de in- en uitvoer van een model (voor controle en tests).
 pub fn describe(model: &Path) -> Result<serde_json::Value> {
     with_session(model, |s| {
-        let ins: Vec<_> = s.inputs.iter().map(|i| serde_json::json!({"name": i.name, "type": format!("{:?}", i.input_type)})).collect();
-        let outs: Vec<_> = s.outputs.iter().map(|o| serde_json::json!({"name": o.name, "type": format!("{:?}", o.output_type)})).collect();
+        let ins: Vec<_> = s
+            .inputs
+            .iter()
+            .map(|i| serde_json::json!({"name": i.name, "type": format!("{:?}", i.input_type)}))
+            .collect();
+        let outs: Vec<_> = s
+            .outputs
+            .iter()
+            .map(|o| serde_json::json!({"name": o.name, "type": format!("{:?}", o.output_type)}))
+            .collect();
         Ok(serde_json::json!({"inputs": ins, "outputs": outs}))
     })
 }
@@ -116,7 +174,15 @@ fn sigmoid(x: f32) -> f32 {
 
 /// Verkleint (of vergroot) een 8-bit RGBA-beeld naar `dw`×`dh` door blokken te middelen
 /// (geen kartels bij sterk verkleinen) en normaliseert per kanaal: (v/255 − mean) / std.
-fn to_tensor(px: &[[u8; 4]], w: usize, h: usize, dw: usize, dh: usize, mean: [f32; 3], std: [f32; 3]) -> Vec<f32> {
+fn to_tensor(
+    px: &[[u8; 4]],
+    w: usize,
+    h: usize,
+    dw: usize,
+    dh: usize,
+    mean: [f32; 3],
+    std: [f32; 3],
+) -> Vec<f32> {
     use rayon::prelude::*;
     let plane = dw * dh;
     let mut out = vec![0f32; 3 * plane];
@@ -252,7 +318,12 @@ fn box_mean(v: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
 fn guided(g: &[f32], p: &[f32], w: usize, h: usize, r: usize, eps: f32) -> Vec<f32> {
     let gp: Vec<f32> = g.iter().zip(p).map(|(a, b)| a * b).collect();
     let gg: Vec<f32> = g.iter().map(|a| a * a).collect();
-    let (mg, mp, mgp, mgg) = (box_mean(g, w, h, r), box_mean(p, w, h, r), box_mean(&gp, w, h, r), box_mean(&gg, w, h, r));
+    let (mg, mp, mgp, mgg) = (
+        box_mean(g, w, h, r),
+        box_mean(p, w, h, r),
+        box_mean(&gp, w, h, r),
+        box_mean(&gg, w, h, r),
+    );
     let mut a = vec![0f32; w * h];
     let mut b = vec![0f32; w * h];
     for i in 0..w * h {
@@ -294,7 +365,12 @@ fn guided_fast(g: &[f32], p: &[f32], w: usize, h: usize, r: usize, eps: f32) -> 
     let rs = (r / s).max(1);
     let gp: Vec<f32> = gs.iter().zip(&ps).map(|(a, b)| a * b).collect();
     let gg: Vec<f32> = gs.iter().map(|a| a * a).collect();
-    let (mg, mp, mgp, mgg) = (box_mean(&gs, sw, sh, rs), box_mean(&ps, sw, sh, rs), box_mean(&gp, sw, sh, rs), box_mean(&gg, sw, sh, rs));
+    let (mg, mp, mgp, mgg) = (
+        box_mean(&gs, sw, sh, rs),
+        box_mean(&ps, sw, sh, rs),
+        box_mean(&gp, sw, sh, rs),
+        box_mean(&gg, sw, sh, rs),
+    );
     let mut a = vec![0f32; sw * sh];
     let mut b = vec![0f32; sw * sh];
     for i in 0..sw * sh {
@@ -308,13 +384,25 @@ fn guided_fast(g: &[f32], p: &[f32], w: usize, h: usize, r: usize, eps: f32) -> 
     let (fw, fh) = (sw * s, sh * s);
     let ua = upsample(&ma, sw, sh, fw, fh, [0, 0, w, h]);
     let ub = upsample(&mb, sw, sh, fw, fh, [0, 0, w, h]);
-    (0..w * h).into_par_iter().map(|i| ua[i] * g[i] + ub[i]).collect()
+    (0..w * h)
+        .into_par_iter()
+        .map(|i| ua[i] * g[i] + ub[i])
+        .collect()
 }
 
 /// Maakt van een grof waarschijnlijkheidsraster (sw×sh, over het hele beeld) een scherp masker op
 /// volle grootte, alleen in het gebied waar iets geselecteerd is. Antwoord zoals `quick_select`:
 /// 4 × u32 (x, y, breedte, hoogte, uitgelijnd op `tile`) en dan half-maskerwaarden.
-fn refine_to_region(prob: &[f32], sw: usize, sh: usize, w: usize, h: usize, px: &[[u8; 4]], tile: usize, radius: usize) -> Vec<u8> {
+fn refine_to_region(
+    prob: &[f32],
+    sw: usize,
+    sh: usize,
+    w: usize,
+    h: usize,
+    px: &[[u8; 4]],
+    tile: usize,
+    radius: usize,
+) -> Vec<u8> {
     // omvattend vak in het grove raster
     let (mut gx0, mut gy0, mut gx1, mut gy1) = (sw, sh, 0usize, 0usize);
     for y in 0..sh {
@@ -334,8 +422,14 @@ fn refine_to_region(prob: &[f32], sw: usize, sh: usize, w: usize, h: usize, px: 
     let m = 2 * radius + 4;
     let x0 = (to(gx0, sw, w).saturating_sub(m) / tile) * tile;
     let y0 = (to(gy0, sh, h).saturating_sub(m) / tile) * tile;
-    let x1 = (to(gx1, sw, w) + m).div_ceil(tile).saturating_mul(tile).min(w);
-    let y1 = (to(gy1, sh, h) + m).div_ceil(tile).saturating_mul(tile).min(h);
+    let x1 = (to(gx1, sw, w) + m)
+        .div_ceil(tile)
+        .saturating_mul(tile)
+        .min(w);
+    let y1 = (to(gy1, sh, h) + m)
+        .div_ceil(tile)
+        .saturating_mul(tile)
+        .min(h);
     let (rw, rh) = (x1 - x0, y1 - y0);
     let coarse = upsample(prob, sw, sh, w, h, [x0, y0, x1, y1]);
     use rayon::prelude::*;
@@ -352,7 +446,10 @@ fn refine_to_region(prob: &[f32], sw: usize, sh: usize, w: usize, h: usize, px: 
         out.extend_from_slice(&v.to_le_bytes());
     }
     // iets meer contrast zodat de rand scherp blijft maar zacht genoeg voor haar en bladeren
-    let bytes: Vec<[u8; 2]> = fine.par_iter().map(|&v| half::f16::from_f32(((v - 0.5) * 1.6 + 0.5).clamp(0.0, 1.0)).to_le_bytes()).collect();
+    let bytes: Vec<[u8; 2]> = fine
+        .par_iter()
+        .map(|&v| half::f16::from_f32(((v - 0.5) * 1.6 + 0.5).clamp(0.0, 1.0)).to_le_bytes())
+        .collect();
     out.extend(bytes.iter().flatten());
     out
 }
@@ -379,27 +476,47 @@ fn sam_embeddings(dir: &Path, key: &str) -> Result<Vec<(Vec<i64>, Vec<f32>)>> {
     {
         return Ok(c.emb.clone());
     }
-    let input = crate::smart::with_image(key, |w, h, px| to_tensor(px, w, h, 1024, 1024, IMAGENET_MEAN, IMAGENET_STD))?;
-    let out = run(&dir.join("vision_encoder.onnx"), vec![("pixel_values", Input::F32(vec![1, 3, 1024, 1024], input))])?;
+    let input = crate::smart::with_image(key, |w, h, px| {
+        to_tensor(px, w, h, 1024, 1024, IMAGENET_MEAN, IMAGENET_STD)
+    })?;
+    let out = run(
+        &dir.join("vision_encoder.onnx"),
+        vec![("pixel_values", Input::F32(vec![1, 3, 1024, 1024], input))],
+    )?;
     let mut emb = Vec::new();
     for i in 0..3 {
-        emb.push(out.get(&format!("image_embeddings.{i}")).cloned().ok_or_else(|| anyhow!("onverwachte uitvoer van het selectiemodel"))?);
+        emb.push(
+            out.get(&format!("image_embeddings.{i}"))
+                .cloned()
+                .ok_or_else(|| anyhow!("onverwachte uitvoer van het selectiemodel"))?,
+        );
     }
     if let Ok(mut g) = SAM.lock() {
-        *g = Some(SamCache { key: key.to_string(), model: dir.to_path_buf(), emb: emb.clone() });
+        *g = Some(SamCache {
+            key: key.to_string(),
+            model: dir.to_path_buf(),
+            emb: emb.clone(),
+        });
     }
     Ok(emb)
 }
 
 /// Is het beeld van dit document al voorbereid voor klikselectie?
 pub fn sam_ready(key: &str) -> bool {
-    SAM.lock().ok().and_then(|g| g.as_ref().map(|c| c.key == key)).unwrap_or(false)
+    SAM.lock()
+        .ok()
+        .and_then(|g| g.as_ref().map(|c| c.key == key))
+        .unwrap_or(false)
 }
 
 /// `cmd`: key, model (map), points [[x, y, 1|0], …] in documentpixels, box? [x0, y0, x1, y1], tile.
 pub fn sam_select(cmd: &serde_json::Value) -> Result<Vec<u8>> {
     let key = cmd["key"].as_str().unwrap_or_default();
-    let dir = PathBuf::from(cmd["model"].as_str().ok_or_else(|| anyhow!("model ontbreekt"))?);
+    let dir = PathBuf::from(
+        cmd["model"]
+            .as_str()
+            .ok_or_else(|| anyhow!("model ontbreekt"))?,
+    );
     let tile = cmd["tile"].as_u64().unwrap_or(512).max(1) as usize;
     let emb = sam_embeddings(&dir, key)?;
     let (w, h) = crate::smart::with_image(key, |w, h, _| (w, h))?;
@@ -407,11 +524,23 @@ pub fn sam_select(cmd: &serde_json::Value) -> Result<Vec<u8>> {
     let mut pts = Vec::new();
     let mut labels = Vec::new();
     for p in cmd["points"].as_array().into_iter().flatten() {
-        let (x, y, l) = (p[0].as_f64().unwrap_or(0.0) as f32, p[1].as_f64().unwrap_or(0.0) as f32, p[2].as_i64().unwrap_or(1));
+        let (x, y, l) = (
+            p[0].as_f64().unwrap_or(0.0) as f32,
+            p[1].as_f64().unwrap_or(0.0) as f32,
+            p[2].as_i64().unwrap_or(1),
+        );
         pts.extend_from_slice(&[x * kx, y * ky]);
         labels.push(if l > 0 { 1i64 } else { 0 });
     }
-    let boxes: Vec<f32> = cmd["box"].as_array().map(|b| b.iter().enumerate().map(|(i, v)| v.as_f64().unwrap_or(0.0) as f32 * if i % 2 == 0 { kx } else { ky }).collect()).unwrap_or_default();
+    let boxes: Vec<f32> = cmd["box"]
+        .as_array()
+        .map(|b| {
+            b.iter()
+                .enumerate()
+                .map(|(i, v)| v.as_f64().unwrap_or(0.0) as f32 * if i % 2 == 0 { kx } else { ky })
+                .collect()
+        })
+        .unwrap_or_default();
     if pts.is_empty() && boxes.len() != 4 {
         return Err(anyhow!("klik eerst op wat je wilt selecteren"));
     }
@@ -424,20 +553,41 @@ pub fn sam_select(cmd: &serde_json::Value) -> Result<Vec<u8>> {
     let mut inputs = vec![
         ("input_points", Input::F32(vec![1, 1, n, 2], pts)),
         ("input_labels", Input::I64(vec![1, 1, n], labels)),
-        ("input_boxes", Input::F32(vec![1, if boxes.len() == 4 { 1 } else { 0 }, 4], boxes)),
+        (
+            "input_boxes",
+            Input::F32(vec![1, if boxes.len() == 4 { 1 } else { 0 }, 4], boxes),
+        ),
     ];
-    let names = ["image_embeddings.0", "image_embeddings.1", "image_embeddings.2"];
+    let names = [
+        "image_embeddings.0",
+        "image_embeddings.1",
+        "image_embeddings.2",
+    ];
     for (i, (shape, data)) in emb.into_iter().enumerate() {
         inputs.push((names[i], Input::F32(shape, data)));
     }
     let out = run(&dir.join("prompt_encoder_mask_decoder.onnx"), inputs)?;
-    let (_, iou) = out.get("iou_scores").ok_or_else(|| anyhow!("onverwachte uitvoer"))?;
-    let (mshape, masks) = out.get("pred_masks").ok_or_else(|| anyhow!("onverwachte uitvoer"))?;
+    let (_, iou) = out
+        .get("iou_scores")
+        .ok_or_else(|| anyhow!("onverwachte uitvoer"))?;
+    let (mshape, masks) = out
+        .get("pred_masks")
+        .ok_or_else(|| anyhow!("onverwachte uitvoer"))?;
     let (mh, mw) = (mshape[3] as usize, mshape[4] as usize);
-    let best = iou.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).map(|(i, _)| i).unwrap_or(0);
-    let prob: Vec<f32> = masks[best * mh * mw..(best + 1) * mh * mw].iter().map(|&v| sigmoid(v)).collect();
+    let best = iou
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.total_cmp(b.1))
+        .map(|(i, _)| i)
+        .unwrap_or(0);
+    let prob: Vec<f32> = masks[best * mh * mw..(best + 1) * mh * mw]
+        .iter()
+        .map(|&v| sigmoid(v))
+        .collect();
     let radius = ((w.max(h) as f32 / mw as f32) * 0.75).round() as usize;
-    crate::smart::with_image(key, |w, h, px| refine_to_region(&prob, mw, mh, w, h, px, tile, radius))
+    crate::smart::with_image(key, |w, h, px| {
+        refine_to_region(&prob, mw, mh, w, h, px, tile, radius)
+    })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -448,18 +598,37 @@ static SUBJECT: Mutex<Option<(String, PathBuf, Vec<f32>)>> = Mutex::new(None);
 
 pub fn subject(cmd: &serde_json::Value) -> Result<Vec<u8>> {
     let key = cmd["key"].as_str().unwrap_or_default();
-    let dir = PathBuf::from(cmd["model"].as_str().ok_or_else(|| anyhow!("model ontbreekt"))?);
+    let dir = PathBuf::from(
+        cmd["model"]
+            .as_str()
+            .ok_or_else(|| anyhow!("model ontbreekt"))?,
+    );
     let tile = cmd["tile"].as_u64().unwrap_or(512).max(1) as usize;
     const S: usize = 1024;
     // Het onderwerpmodel is zwaar (~10 s, enkele GB tijdelijk geheugen): de uitkomst per beeld bewaren,
     // zodat bv. eerst Onderwerp selecteren en daarna Achtergrond verwijderen maar één keer rekent.
-    let cached = SUBJECT.lock().ok().and_then(|g| g.as_ref().filter(|c| c.0 == key && c.1 == dir).map(|c| c.2.clone()));
+    let cached = SUBJECT.lock().ok().and_then(|g| {
+        g.as_ref()
+            .filter(|c| c.0 == key && c.1 == dir)
+            .map(|c| c.2.clone())
+    });
     let prob = match cached {
         Some(p) => p,
         None => {
-            let input = crate::smart::with_image(key, |w, h, px| to_tensor(px, w, h, S, S, IMAGENET_MEAN, IMAGENET_STD))?;
-            let out = run(&dir.join("model.onnx"), vec![("input_image", Input::F32(vec![1, 3, S as i64, S as i64], input))])?;
-            let (_, logits) = out.values().next().ok_or_else(|| anyhow!("onverwachte uitvoer van het onderwerpmodel"))?;
+            let input = crate::smart::with_image(key, |w, h, px| {
+                to_tensor(px, w, h, S, S, IMAGENET_MEAN, IMAGENET_STD)
+            })?;
+            let out = run(
+                &dir.join("model.onnx"),
+                vec![(
+                    "input_image",
+                    Input::F32(vec![1, 3, S as i64, S as i64], input),
+                )],
+            )?;
+            let (_, logits) = out
+                .values()
+                .next()
+                .ok_or_else(|| anyhow!("onverwachte uitvoer van het onderwerpmodel"))?;
             let prob: Vec<f32> = logits.iter().map(|&v| sigmoid(v)).collect();
             if let Ok(mut g) = SUBJECT.lock() {
                 *g = Some((key.to_string(), dir.clone(), prob.clone()));
@@ -503,22 +672,38 @@ fn sky_from_top(prob: &mut [f32], s: usize) {
     // zachte rand behouden: een pixel naast behouden lucht mag zijn waarde houden
     let near = |i: usize| {
         let (x, y) = (i % s, i / s);
-        (y.saturating_sub(1)..(y + 2).min(s)).any(|yy| (x.saturating_sub(1)..(x + 2).min(s)).any(|xx| keep[yy * s + xx]))
+        (y.saturating_sub(1)..(y + 2).min(s))
+            .any(|yy| (x.saturating_sub(1)..(x + 2).min(s)).any(|xx| keep[yy * s + xx]))
     };
-    let out: Vec<f32> = (0..s * s).map(|i| if keep[i] || near(i) { prob[i] } else { 0.0 }).collect();
+    let out: Vec<f32> = (0..s * s)
+        .map(|i| if keep[i] || near(i) { prob[i] } else { 0.0 })
+        .collect();
     prob.copy_from_slice(&out);
 }
 
 /// Selecteert de lucht. Antwoord zoals `quick_select`; leeg (breedte 0) als er geen lucht is.
 pub fn sky(cmd: &serde_json::Value) -> Result<Vec<u8>> {
     let key = cmd["key"].as_str().unwrap_or_default();
-    let dir = PathBuf::from(cmd["model"].as_str().ok_or_else(|| anyhow!("model ontbreekt"))?);
+    let dir = PathBuf::from(
+        cmd["model"]
+            .as_str()
+            .ok_or_else(|| anyhow!("model ontbreekt"))?,
+    );
     let tile = cmd["tile"].as_u64().unwrap_or(512).max(1) as usize;
     const S: usize = 320;
-    let input = crate::smart::with_image(key, |w, h, px| to_tensor(px, w, h, S, S, IMAGENET_MEAN, IMAGENET_STD))?;
-    let out = run(&dir.join("skyseg.onnx"), vec![("input.1", Input::F32(vec![1, 3, S as i64, S as i64], input))])?;
+    let input = crate::smart::with_image(key, |w, h, px| {
+        to_tensor(px, w, h, S, S, IMAGENET_MEAN, IMAGENET_STD)
+    })?;
+    let out = run(
+        &dir.join("skyseg.onnx"),
+        vec![("input.1", Input::F32(vec![1, 3, S as i64, S as i64], input))],
+    )?;
     // het model geeft 7 kaarten; de eerste (laagste naam) is de samengevoegde, beste kaart
-    let first = out.keys().min_by_key(|k| k.parse::<u64>().unwrap_or(u64::MAX)).cloned().ok_or_else(|| anyhow!("onverwachte uitvoer van het luchtmodel"))?;
+    let first = out
+        .keys()
+        .min_by_key(|k| k.parse::<u64>().unwrap_or(u64::MAX))
+        .cloned()
+        .ok_or_else(|| anyhow!("onverwachte uitvoer van het luchtmodel"))?;
     let mut prob = out[&first].1.clone();
     if prob.len() != S * S {
         return Err(anyhow!("onverwachte uitvoer van het luchtmodel"));
@@ -538,10 +723,19 @@ pub fn sky(cmd: &serde_json::Value) -> Result<Vec<u8>> {
 // Object verwijderen: LaMa (Apache-2.0), vaste invoer van 512×512
 
 /// Vult het gemaskeerde deel van een gebied (`px`, rechte RGBA 0..1, `mask` 0..1) opnieuw in.
-pub fn inpaint(model: &Path, px: &[[f32; 4]], mask: &[f32], w: usize, h: usize) -> Result<Vec<[f32; 4]>> {
+pub fn inpaint(
+    model: &Path,
+    px: &[[f32; 4]],
+    mask: &[f32],
+    w: usize,
+    h: usize,
+) -> Result<Vec<[f32; 4]>> {
     const S: usize = 512;
     let f = (S as f32 / w.max(h) as f32).min(1.0);
-    let (sw, sh) = (((w as f32 * f).round() as usize).clamp(1, S), ((h as f32 * f).round() as usize).clamp(1, S));
+    let (sw, sh) = (
+        ((w as f32 * f).round() as usize).clamp(1, S),
+        ((h as f32 * f).round() as usize).clamp(1, S),
+    );
     // verkleinen (blokgemiddelde) en aanvullen tot 512×512 door de rand te herhalen
     let mut img = vec![0f32; 3 * S * S];
     let mut msk = vec![0f32; S * S];
@@ -573,11 +767,24 @@ pub fn inpaint(model: &Path, px: &[[f32; 4]], mask: &[f32], w: usize, h: usize) 
             for c in 0..3 {
                 img[c * S * S + y * S + x] = p[c].clamp(0.0, 1.0);
             }
-            msk[y * S + x] = if x < sw && y < sh && p[3] > 0.01 { 1.0 } else { 0.0 };
+            msk[y * S + x] = if x < sw && y < sh && p[3] > 0.01 {
+                1.0
+            } else {
+                0.0
+            };
         }
     }
-    let out = run(model, vec![("image", Input::F32(vec![1, 3, S as i64, S as i64], img)), ("mask", Input::F32(vec![1, 1, S as i64, S as i64], msk))])?;
-    let (_, res) = out.values().next().ok_or_else(|| anyhow!("onverwachte uitvoer van het retoucheermodel"))?;
+    let out = run(
+        model,
+        vec![
+            ("image", Input::F32(vec![1, 3, S as i64, S as i64], img)),
+            ("mask", Input::F32(vec![1, 1, S as i64, S as i64], msk)),
+        ],
+    )?;
+    let (_, res) = out
+        .values()
+        .next()
+        .ok_or_else(|| anyhow!("onverwachte uitvoer van het retoucheermodel"))?;
     // terug naar de echte grootte en alleen binnen het masker gebruiken
     let mut planes = Vec::new();
     for c in 0..3 {
@@ -593,7 +800,13 @@ pub fn inpaint(model: &Path, px: &[[f32; 4]], mask: &[f32], w: usize, h: usize) 
         .map(|i| {
             let m = mask[i].clamp(0.0, 1.0);
             let o = px[i];
-            [0, 1, 2].map(|c| o[c] * (1.0 - m) + planes[c][i] * m).into_iter().chain([o[3]]).collect::<Vec<_>>().try_into().unwrap_or(o)
+            [0, 1, 2]
+                .map(|c| o[c] * (1.0 - m) + planes[c][i] * m)
+                .into_iter()
+                .chain([o[3]])
+                .collect::<Vec<_>>()
+                .try_into()
+                .unwrap_or(o)
         })
         .collect())
 }
@@ -610,7 +823,11 @@ mod tests {
         let m = PathBuf::from(std::env::var("YELU_AI_TESTMODEL").expect("YELU_AI_TESTMODEL"));
         println!("runtime {}", runtime().expect("runtime"));
         println!("{}", describe(&m).expect("describe"));
-        let out = run(&m, vec![("x", Input::F32(vec![1, 4], vec![0.0, 1.0, 2.0, 3.0]))]).expect("run");
+        let out = run(
+            &m,
+            vec![("x", Input::F32(vec![1, 4], vec![0.0, 1.0, 2.0, 3.0]))],
+        )
+        .expect("run");
         let (shape, y) = &out["y"];
         assert_eq!(shape, &vec![1, 4]);
         assert_eq!(y, &vec![1.0, 3.0, 5.0, 7.0]);
@@ -622,24 +839,40 @@ mod tests {
     fn ai_lucht() {
         // YELU_AI_LUCHT = foto's gescheiden door ';', bv. een landschap en een binnenfoto
         let models = PathBuf::from(std::env::var("YELU_MODELS_DIR").expect("YELU_MODELS_DIR"));
-        for (i, f) in std::env::var("YELU_AI_LUCHT").expect("YELU_AI_LUCHT").split(';').enumerate() {
+        for (i, f) in std::env::var("YELU_AI_LUCHT")
+            .expect("YELU_AI_LUCHT")
+            .split(';')
+            .enumerate()
+        {
             let im = image::open(f).expect("foto").to_rgba8();
             let (w, h) = (im.width() as usize, im.height() as usize);
             let mut payload = Vec::with_capacity(w * h * 8);
             for p in im.pixels() {
                 for c in 0..4 {
-                    payload.extend_from_slice(&half::f16::from_f32(p[c] as f32 / 255.0).to_le_bytes());
+                    payload
+                        .extend_from_slice(&half::f16::from_f32(p[c] as f32 / 255.0).to_le_bytes());
                 }
             }
             let key = format!("l{i}");
             crate::smart::cache(&serde_json::json!({"key": key}), w, h, &payload).expect("cache");
             let t = std::time::Instant::now();
-            let r = sky(&serde_json::json!({"key": key, "model": models.join("skyseg"), "tile": 512})).expect("lucht");
-            let hd: Vec<u32> = r[..16].chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+            let r =
+                sky(&serde_json::json!({"key": key, "model": models.join("skyseg"), "tile": 512}))
+                    .expect("lucht");
+            let hd: Vec<u32> = r[..16]
+                .chunks_exact(4)
+                .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                .collect();
             println!("{f}: {:?} vak {:?}", t.elapsed(), hd);
             if hd[2] > 0 {
-                let v: Vec<u8> = r[16..].chunks_exact(2).map(|c| (half::f16::from_le_bytes([c[0], c[1]]).to_f32() * 255.0) as u8).collect();
-                image::GrayImage::from_raw(hd[2], hd[3], v).expect("img").save(std::env::temp_dir().join(format!("ai_lucht{i}.png"))).expect("save");
+                let v: Vec<u8> = r[16..]
+                    .chunks_exact(2)
+                    .map(|c| (half::f16::from_le_bytes([c[0], c[1]]).to_f32() * 255.0) as u8)
+                    .collect();
+                image::GrayImage::from_raw(hd[2], hd[3], v)
+                    .expect("img")
+                    .save(std::env::temp_dir().join(format!("ai_lucht{i}.png")))
+                    .expect("save");
             }
         }
     }
@@ -649,7 +882,10 @@ mod tests {
     fn ai_echt() {
         let rss = || {
             let st = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
-            st.lines().filter(|l| l.starts_with("VmRSS") || l.starts_with("VmHWM")).collect::<Vec<_>>().join(" ")
+            st.lines()
+                .filter(|l| l.starts_with("VmRSS") || l.starts_with("VmHWM"))
+                .collect::<Vec<_>>()
+                .join(" ")
         };
         let models = PathBuf::from(std::env::var("YELU_MODELS_DIR").expect("YELU_MODELS_DIR"));
         let foto = std::env::var("YELU_AI_FOTO").expect("YELU_AI_FOTO");
@@ -662,26 +898,51 @@ mod tests {
             }
         }
         crate::smart::cache(&serde_json::json!({"key": "t"}), w, h, &payload).expect("cache");
-        let head = |b: &[u8]| -> Vec<u32> { b[..16].chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect() };
+        let head = |b: &[u8]| -> Vec<u32> {
+            b[..16]
+                .chunks_exact(4)
+                .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                .collect()
+        };
         let save = |b: &[u8], name: &str| {
             let hd = head(b);
             let (rw, rh) = (hd[2], hd[3]);
-            let v: Vec<u8> = b[16..].chunks_exact(2).map(|c| (half::f16::from_le_bytes([c[0], c[1]]).to_f32() * 255.0) as u8).collect();
+            let v: Vec<u8> = b[16..]
+                .chunks_exact(2)
+                .map(|c| (half::f16::from_le_bytes([c[0], c[1]]).to_f32() * 255.0) as u8)
+                .collect();
             if rw > 0 {
-                image::GrayImage::from_raw(rw, rh, v).expect("img").save(std::env::temp_dir().join(name)).expect("save");
+                image::GrayImage::from_raw(rw, rh, v)
+                    .expect("img")
+                    .save(std::env::temp_dir().join(name))
+                    .expect("save");
             }
             hd
         };
         let sam = models.join("sam2-small").to_string_lossy().to_string();
         let t = std::time::Instant::now();
         let r = sam_select(&serde_json::json!({"key": "t", "model": sam, "points": [[w as f64 * 0.5, h as f64 * 0.75, 1]], "tile": 512})).expect("sam");
-        println!("klik (met voorbereiden): {:?} vak {:?}", t.elapsed(), save(&r, "ai_sam.png"));
+        println!(
+            "klik (met voorbereiden): {:?} vak {:?}",
+            t.elapsed(),
+            save(&r, "ai_sam.png")
+        );
         let t = std::time::Instant::now();
         let r = sam_select(&serde_json::json!({"key": "t", "model": sam, "points": [[w as f64 * 0.5, h as f64 * 0.75, 1], [w as f64 * 0.6, h as f64 * 0.45, 1]], "tile": 512})).expect("sam2");
-        println!("tweede klik: {:?} vak {:?} {}", t.elapsed(), head(&r), rss());
+        println!(
+            "tweede klik: {:?} vak {:?} {}",
+            t.elapsed(),
+            head(&r),
+            rss()
+        );
         let t = std::time::Instant::now();
         let r = subject(&serde_json::json!({"key": "t", "model": models.join("birefnet-lite").to_string_lossy(), "tile": 512})).expect("subject");
-        println!("onderwerp: {:?} vak {:?} {}", t.elapsed(), save(&r, "ai_subject.png"), rss());
+        println!(
+            "onderwerp: {:?} vak {:?} {}",
+            t.elapsed(),
+            save(&r, "ai_subject.png"),
+            rss()
+        );
         let t = std::time::Instant::now();
         let _ = subject(&serde_json::json!({"key": "t", "model": models.join("birefnet-lite").to_string_lossy(), "tile": 512})).expect("subject");
         println!("onderwerp opnieuw: {:?} {}", t.elapsed(), rss());
@@ -692,17 +953,35 @@ mod tests {
         for y in 0..s {
             for x in 0..s {
                 let p = im.get_pixel((x0 + x) as u32, (y0 + y) as u32);
-                px.push([p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0, 1.0]);
+                px.push([
+                    p[0] as f32 / 255.0,
+                    p[1] as f32 / 255.0,
+                    p[2] as f32 / 255.0,
+                    1.0,
+                ]);
                 if (300..900).contains(&x) && (300..900).contains(&y) {
                     mask[y * s + x] = 1.0;
                 }
             }
         }
         let t = std::time::Instant::now();
-        let out = inpaint(&models.join("lama").join("lama_fp32.onnx"), &px, &mask, s, s).expect("lama");
+        let out = inpaint(
+            &models.join("lama").join("lama_fp32.onnx"),
+            &px,
+            &mask,
+            s,
+            s,
+        )
+        .expect("lama");
         println!("object verwijderen 1200 px: {:?} {}", t.elapsed(), rss());
-        let buf: Vec<u8> = out.iter().flat_map(|p| [0, 1, 2].map(|c| (p[c].clamp(0.0, 1.0) * 255.0) as u8)).collect();
-        image::RgbImage::from_raw(s as u32, s as u32, buf).expect("rgb").save(std::env::temp_dir().join("ai_lama.png")).expect("save");
+        let buf: Vec<u8> = out
+            .iter()
+            .flat_map(|p| [0, 1, 2].map(|c| (p[c].clamp(0.0, 1.0) * 255.0) as u8))
+            .collect();
+        image::RgbImage::from_raw(s as u32, s as u32, buf)
+            .expect("rgb")
+            .save(std::env::temp_dir().join("ai_lama.png"))
+            .expect("save");
     }
 }
 
@@ -713,7 +992,13 @@ mod tests {
 /// de nieuwe maat; de dekking wordt bilineair meegeschaald.
 /// `keep` (0..1) mengt de oorspronkelijke textuur (zacht vergroot) terug in, zodat korrel en fijne
 /// structuur niet glad gepoetst worden.
-pub fn upscale(model: &Path, px: &[[f32; 4]], w: usize, h: usize, keep: f32) -> Result<(Vec<[f32; 4]>, usize, usize)> {
+pub fn upscale(
+    model: &Path,
+    px: &[[f32; 4]],
+    w: usize,
+    h: usize,
+    keep: f32,
+) -> Result<(Vec<[f32; 4]>, usize, usize)> {
     if px.len() != w * h || w == 0 || h == 0 {
         return Err(anyhow!("ongeldige tegel voor opschalen"));
     }
@@ -724,8 +1009,14 @@ pub fn upscale(model: &Path, px: &[[f32; 4]], w: usize, h: usize, keep: f32) -> 
             img[c * n + i] = p[c].clamp(0.0, 1.0);
         }
     }
-    let out = run(model, vec![("input", Input::F32(vec![1, 3, h as i64, w as i64], img))])?;
-    let (shape, res) = out.values().next().ok_or_else(|| anyhow!("onverwachte uitvoer van het opschaalmodel"))?;
+    let out = run(
+        model,
+        vec![("input", Input::F32(vec![1, 3, h as i64, w as i64], img))],
+    )?;
+    let (shape, res) = out
+        .values()
+        .next()
+        .ok_or_else(|| anyhow!("onverwachte uitvoer van het opschaalmodel"))?;
     if shape.len() != 4 || shape[1] != 3 {
         return Err(anyhow!("onverwachte vorm van het opschaalmodel: {shape:?}"));
     }
@@ -740,14 +1031,19 @@ pub fn upscale(model: &Path, px: &[[f32; 4]], w: usize, h: usize, keep: f32) -> 
         let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
         let (tx, ty) = (fx - x0 as f32, fy - y0 as f32);
         let a = |x: usize, y: usize, c: usize| px[y * w + x][c];
-        [0, 1, 2, 3].map(|c| (a(x0, y0, c) * (1.0 - tx) + a(x1, y0, c) * tx) * (1.0 - ty) + (a(x0, y1, c) * (1.0 - tx) + a(x1, y1, c) * tx) * ty)
+        [0, 1, 2, 3].map(|c| {
+            (a(x0, y0, c) * (1.0 - tx) + a(x1, y0, c) * tx) * (1.0 - ty)
+                + (a(x0, y1, c) * (1.0 - tx) + a(x1, y1, c) * tx) * ty
+        })
     };
     let keep = keep.clamp(0.0, 1.0);
     let o: Vec<[f32; 4]> = (0..on)
         .map(|i| {
             let (x, y) = (i % ow, i / ow);
             let s = soft(x, y);
-            let m = |c: usize, v: f32| (v.clamp(0.0, 1.0) * (1.0 - keep) + s[c].clamp(0.0, 1.0) * keep).clamp(0.0, 1.0);
+            let m = |c: usize, v: f32| {
+                (v.clamp(0.0, 1.0) * (1.0 - keep) + s[c].clamp(0.0, 1.0) * keep).clamp(0.0, 1.0)
+            };
             [m(0, res[i]), m(1, res[on + i]), m(2, res[2 * on + i]), s[3]]
         })
         .collect();
