@@ -4,6 +4,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { Engine } from './engine';
 import { SessionStore } from './sessions';
+import { Library } from './library';
 import { PresetStore, findSidecar } from './presets';
 import { listModels, downloadModel, cancelDownload, removeModel, modelInfo } from './models';
 import { DEFAULT_PREFS, ENGINE_OPS, RAW_DEFAULTS, RAW_EXT, isRawPath, type Prefs, type EncodeOptions, type RawSettings, type RawPreset, type SpaceId } from '../shared/api';
@@ -176,6 +177,12 @@ if (process.argv.includes('--self-test')) {
       .map((e) => path.join(folder, e.name))
       .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   });
+  const library = new Library(app.getPath('userData'), engine, IMAGE_EXT.filter((e) => e !== 'psd' && e !== 'psb').map((e) => e.toLowerCase()));
+  handle('libLoad', () => library.load());
+  handle('libSave', (d: any) => library.save(d));
+  handle('libScan', (folder: string) => library.scan(folder));
+  handle('libThumb', (p: string, size?: number) => library.thumb(p, size));
+  handle('showInFolder', (p: string) => shell.showItemInFolder(p));
   handle('pathExists', (p: string) => fs.existsSync(p));
   handle('makeDir', (p: string) => {
     fs.mkdirSync(p, { recursive: true });

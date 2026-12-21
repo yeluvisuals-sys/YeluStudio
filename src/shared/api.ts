@@ -436,6 +436,43 @@ export interface AiModelInfo {
   bundled?: boolean;
 }
 
+export interface LibraryItem {
+  rating: number;
+  flag: 'pick' | 'reject' | null;
+  label: 'red' | 'yellow' | 'green' | 'blue' | 'purple' | null;
+  keywords: string[];
+}
+export interface LibraryCollection {
+  id: string;
+  name: string;
+  paths: string[];
+}
+export interface LibraryData {
+  folders: string[];
+  items: Record<string, LibraryItem>;
+  collections: LibraryCollection[];
+}
+export interface LibraryInfo {
+  w: number;
+  h: number;
+  width?: number;
+  height?: number;
+  date?: string | null;
+  make?: string | null;
+  model?: string | null;
+  lens?: string | null;
+  iso?: number | null;
+  fNumber?: number | null;
+  exposure?: number | null;
+  focal?: number | null;
+  rating?: number | null;
+  keywords?: string[];
+}
+export interface LibraryThumb {
+  jpeg: Uint8Array;
+  info: LibraryInfo;
+}
+
 export interface YeluApi {
   platform: string;
   openImageDialog(): Promise<string[] | null>;
@@ -498,6 +535,11 @@ export interface YeluApi {
   onCloseRequest(cb: () => void): void;
   /** bestanden waarmee het programma gestart is (eenmalig) */
   takeLaunchFiles(): Promise<string[]>;
+  libLoad(): Promise<LibraryData>;
+  libSave(d: LibraryData): Promise<void>;
+  libScan(folder: string): Promise<{ path: string; size: number; mtime: number }[]>;
+  libThumb(path: string, size?: number): Promise<LibraryThumb>;
+  showInFolder(path: string): Promise<void>;
   onOpenFiles(cb: (files: string[]) => void): void;
   /** einde van de prestatietest (--bench) */
   benchDone(result: unknown): void;

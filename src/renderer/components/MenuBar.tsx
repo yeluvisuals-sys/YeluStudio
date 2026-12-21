@@ -1,6 +1,6 @@
 // Menubalk (eigen ontwerp, in de titelbalk van het venster).
 import { useEffect, useRef, useState } from 'react';
-import { useUi, activeDoc } from '../app/store';
+import { useUi, activeDoc, setUi } from '../app/store';
 import { run, openFiles } from '../app/actions';
 import { ACTION_BY_ID, prettyChord } from '../../core/keymap';
 import { Icon, Logo } from './icons';
@@ -22,7 +22,7 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
   {
     nl: 'Bestand',
     en: 'File',
-    items: [{ id: 'file.new' }, { id: 'file.open' }, { id: 'file.openProject' }, { recent: true }, 'sep', { id: 'file.place' }, 'sep', { id: 'file.save' }, { id: 'file.saveAs' }, { id: 'file.savePsd' }, { id: 'file.export' }, 'sep', { sub: 'Automatisch', en: 'Automate', items: [{ id: 'file.batch' }, 'sep', { id: 'file.mergeHdr' }, { id: 'file.panorama' }, { id: 'file.stack' }, { id: 'file.focusStack' }] }, 'sep', { id: 'file.close' }, { id: 'file.quit' }],
+    items: [{ id: 'file.new' }, { id: 'file.open' }, { id: 'file.openProject' }, { recent: true }, { id: 'view.library' }, 'sep', { id: 'file.place' }, 'sep', { id: 'file.save' }, { id: 'file.saveAs' }, { id: 'file.savePsd' }, { id: 'file.export' }, 'sep', { sub: 'Automatisch', en: 'Automate', items: [{ id: 'file.batch' }, 'sep', { id: 'file.mergeHdr' }, { id: 'file.panorama' }, { id: 'file.stack' }, { id: 'file.focusStack' }] }, 'sep', { id: 'file.close' }, { id: 'file.quit' }],
   },
   {
     nl: 'Bewerken',
@@ -73,6 +73,7 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
     nl: 'Weergave',
     en: 'View',
     items: [
+      { id: 'view.library' }, 'sep',
       { id: 'view.zoomIn' }, { id: 'view.zoomOut' }, { id: 'view.fit' }, { id: 'view.actual' }, { id: 'view.resetRotation' }, 'sep',
       { id: 'view.clipping', check: () => useUi.getState().clipWarn },
       { id: 'view.before', check: () => !!activeDoc()?.beforeView }, 'sep',
@@ -173,6 +174,18 @@ export function MenuBar() {
         </div>
       ))}
       <div className="menubar-drag" />
+      <ViewSwitch />
+    </div>
+  );
+}
+
+/** Wisselen tussen bibliotheek en bewerken, rechts in de menubalk. */
+function ViewSwitch() {
+  const view = useUi((s) => s.view);
+  return (
+    <div className="view-switch" role="tablist">
+      <button role="tab" className={view === 'library' ? 'on' : ''} title="Bibliotheek (Library) – Ctrl+Alt+L" onClick={() => setUi({ view: 'library' })}>Bibliotheek</button>
+      <button role="tab" className={view === 'edit' ? 'on' : ''} title="Bewerken (Develop) – Ctrl+Alt+L" onClick={() => setUi({ view: 'edit' })}>Bewerken</button>
     </div>
   );
 }

@@ -7,6 +7,7 @@
 mod codecs;
 mod exifcopy;
 mod local;
+mod thumb;
 mod geom;
 mod presets;
 
@@ -794,6 +795,11 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
         )),
         "ai_select" => Ok((json!({"ok": true}), ai::sam_select(cmd)?)),
         "ai_subject" => Ok((json!({"ok": true}), ai::subject(cmd)?)),
+        "thumb" => {
+            let path = cmd["path"].as_str().ok_or_else(|| anyhow!("pad ontbreekt"))?;
+            let size = cmd["size"].as_u64().unwrap_or(320).clamp(64, 2048) as u32;
+            thumb::thumb(path, size)
+        }
         "ai_prob" => {
             let (w, h) = dims(cmd)?;
             let px = f16_to_pixels(&payload)?;

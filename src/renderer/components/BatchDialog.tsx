@@ -1,7 +1,7 @@
 // Batch verwerken: veel foto's (ook ARW) openen, een actie afspelen en met een of meer
 // exportvoorinstellingen wegschrijven. Originelen en bestaande bestanden worden nooit overschreven.
 import { useEffect, useState } from 'react';
-import { setUi, toast, useUi } from '../app/store';
+import { setUi, toast, ui, useUi } from '../app/store';
 import { runBatch } from '../app/actions';
 import { BUILTIN_EXPORT_PRESETS } from '../app/exportPresets';
 import type { BatchOptions, BatchResult } from '../app/automation';
@@ -22,7 +22,7 @@ export function BatchDialog() {
       return {};
     }
   })();
-  const [files, setFiles] = useState<string[]>([]);
+  const [files, setFiles] = useState<string[]>(() => { const f = ui().batchFiles ?? []; if (f.length) setUi({ batchFiles: undefined }); return f; });
   const [rawMode, setRawMode] = useState<BatchOptions['raw']['mode']>(last.rawMode ?? 'sidecar');
   const [rawPreset, setRawPreset] = useState<string>(last.rawPreset ?? '');
   const [rawPresets, setRawPresets] = useState<RawPreset[]>([]);

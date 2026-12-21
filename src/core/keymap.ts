@@ -55,6 +55,7 @@ export const ACTIONS: ActionDef[] = [
   { id: 'raw.pasteSettings', nl: 'RAW-instellingen plakken', en: 'Paste Develop Settings', group: 'Laag', keys: ['Ctrl+Shift+V'] },
   { id: 'raw.pasteAll', nl: 'RAW-instellingen naar alle open foto\'s', en: 'Sync Settings', group: 'Laag', keys: [] },
   { id: 'raw.virtualCopy', nl: 'Virtuele kopie maken', en: 'Create Virtual Copy', group: 'Laag', keys: [] },
+  { id: 'view.library', nl: 'Bibliotheek / bewerken wisselen', en: 'Library / Develop', group: 'Weergave', keys: ['Ctrl+Alt+L'] },
   { id: 'history.snapshot', nl: 'Momentopname maken', en: 'New Snapshot', group: 'Bewerken', keys: [] },
   { id: 'layer.rawEdit', nl: 'RAW-instellingen bewerken…', en: 'Edit RAW Settings', group: 'Laag', keys: ['Ctrl+Shift+A'] },
   { id: 'adjust.curves', nl: 'Aanpassingslaag: Curven…', en: 'New Adjustment Layer: Curves', group: 'Laag', keys: ['Ctrl+M'] },

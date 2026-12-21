@@ -389,6 +389,7 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     d.setPaths(rest, null, 'Pad verwijderen');
   }),
   'path.hide': requireDoc((d) => d.setUiState({ activePathId: null })),
+  'view.library': () => setUi({ view: ui().view === 'library' ? 'edit' : 'library' }),
   'raw.copySettings': requireDoc(() => copyRawSettings()),
   'raw.pasteSettings': requireDoc(() => pasteRawSettings()),
   'raw.pasteAll': requireDoc(() => pasteRawSettingsAll()),

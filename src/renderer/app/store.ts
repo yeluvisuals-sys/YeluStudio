@@ -202,6 +202,10 @@ interface UiState {
   toasts: Toast[];
   task: Task | null;
   dialog: DialogId;
+  /** werkruimte: bewerken of bibliotheek */
+  view: 'edit' | 'library';
+  /** bestanden die het batchvenster meekrijgt (uit de bibliotheek) */
+  batchFiles?: string[];
   /** het filter in het venster Filter; met filterId: een bestaand slim filter aanpassen */
   /** venster Laagstijl: welke laag en welk effect eerst */
   styleDialog: { layerId?: string; focus?: import('../doc/layerStyles').FxKey } | null;
@@ -275,6 +279,7 @@ export const useUi = create<UiState>(() => ({
   recordAppendTo: null,
   mergeStart: null,
   rawJob: null,
+  view: 'edit',
   confirm: null,
   cursorDoc: null,
   recoverable: [],

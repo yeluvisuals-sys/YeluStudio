@@ -1,4 +1,5 @@
 // Hoofdvenster: menubalk, optiebalk, gereedschap links, canvas in het midden, panelen rechts.
+import { LibraryView } from './components/LibraryView';
 import { FILTERS } from './app/filters';
 import { useEffect, useRef, useState } from 'react';
 import { DockviewReact, themeDark, type DockviewReadyEvent, type IDockviewPanelProps, type DockviewApi } from 'dockview-react';
@@ -198,6 +199,7 @@ export function App() {
   const docs = useUi((s) => s.docs);
   const activeId = useUi((s) => s.activeId);
   const gpu = useUi((s) => s.gpu);
+  const view = useUi((s) => s.view);
   const doc = docs.find((d) => d.id === activeId) ?? null;
   const [dragOver, setDragOver] = useState(false);
 
@@ -252,6 +254,7 @@ export function App() {
       if (!chord) return;
       const id = chordIndex(s.keymap).get(chord);
       if (!id) return;
+      if (s.view === 'library' && !['view.library', 'file.open', 'edit.prefs', 'edit.shortcuts', 'file.quit'].includes(id)) return;
       e.preventDefault();
       if (e.repeat && !id.startsWith('brush.') && !id.startsWith('view.zoom') && !id.startsWith('edit.undo') && !id.startsWith('edit.redo')) return;
       run(id);
@@ -288,15 +291,21 @@ export function App() {
       onDrop={onDrop}
     >
       <MenuBar />
-      <OptionsBar />
-      <div className="workspace">
-        <Toolbar />
-        <div className="center">
-          <DocTabs />
-          {doc && gpu ? <CanvasView key={doc.id} doc={doc} /> : <div className="canvas-host empty"><Welcome /></div>}
-        </div>
-        <RightDock />
-      </div>
+      {view === 'library' ? (
+        <LibraryView />
+      ) : (
+        <>
+          <OptionsBar />
+          <div className="workspace">
+            <Toolbar />
+            <div className="center">
+              <DocTabs />
+              {doc && gpu ? <CanvasView key={doc.id} doc={doc} /> : <div className="canvas-host empty"><Welcome /></div>}
+            </div>
+            <RightDock />
+          </div>
+        </>
+      )}
       <StatusBar />
       <Dialogs />
       {dragOver && <div className="drop-hint">Loslaten om te openen</div>}
