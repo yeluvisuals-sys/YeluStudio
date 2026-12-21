@@ -234,6 +234,8 @@ export interface DisplayTarget {
   dpr: number;
   /** clippingwaarschuwing tonen */
   clip?: boolean;
+  /** kanaal als grijs tonen: 1 rood, 2 groen, 3 blauw */
+  chan?: number;
 }
 
 export class Compositor {
@@ -562,13 +564,13 @@ export class Compositor {
     }
   }
 
-  private displayUniforms(space: SpaceId, out: SpaceId, m: number[], checkerPx: number, f32: Float32Array, clip = false) {
+  private displayUniforms(space: SpaceId, out: SpaceId, m: number[], checkerPx: number, f32: Float32Array, clip = false, chan = 0) {
     f32.set([m[0], m[1], m[2], 0, m[3], m[4], m[5], 0], 0);
     const c = linearMatrix(space, out);
     f32.set([c[0], c[1], c[2], 0, c[3], c[4], c[5], 0, c[6], c[7], c[8], 0], 8);
     const ti = trcCode(SPACES[space].trc);
     const to = trcCode(SPACES[out].trc);
-    f32.set([ti[0], ti[1], clip ? 1 : 0, 0, to[0], to[1], 0, 0], 20);
+    f32.set([ti[0], ti[1], clip ? 1 : 0, chan, to[0], to[1], 0, 0], 20);
     f32.set([checkerPx, 0.8, 0.62, 0], 28);
   }
 
@@ -628,7 +630,7 @@ export class Compositor {
     const by = -(2 / height) * z * c;
     const cyv = 1 - (2 / height) * (height / 2 - z * (view.cx * s + view.cy * c));
     const vu = this.ring.alloc();
-    this.displayUniforms(state.space, 'displayp3', [ax, bx, cxv, ay, by, cyv], 8 * dpr, vu.f32, !!t.clip);
+    this.displayUniforms(state.space, 'displayp3', [ax, bx, cxv, ay, by, cyv], 8 * dpr, vu.f32, !!t.clip, t.chan ?? 0);
     const sampler = view.zoom * dpr >= 1.5 ? this.gpu.nearestSampler : this.gpu.linearSampler;
     const g0 = d.createBindGroup({
       layout: pipe.getBindGroupLayout(0),

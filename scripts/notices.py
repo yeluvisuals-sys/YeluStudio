@@ -14,6 +14,8 @@ out = [
     "Logo-letters naar TeX Gyre Heros (GUST Font License).",
     "Magnetische lasso en snelle selectie: photocraft-algo (MIT OR Apache-2.0); de naam en het merk",
     "ArtCraft/PhotoCraft worden niet gebruikt.",
+    "Drukproef-profiel: craft-coated-fogra39.icc uit craft-libs/crates/cms (MIT OR Apache-2.0), gegenereerd",
+    "uit de openbare FOGRA39-karakterisatiegegevens; geen profiel van Adobe of ECI.",
     "",
     "AI-modellen: worden niet met de installer meegeleverd. Ze worden pas na jouw toestemming gedownload",
     "van huggingface.co en lokaal gebruikt. Licenties: SAM 2.1 small (Meta, Apache-2.0, ONNX-versie",

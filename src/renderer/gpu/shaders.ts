@@ -215,6 +215,12 @@ fn encodeTrc(k: vec4f, x: f32) -> f32 {
   let lin = vec3f(decodeTrc(v.inTrc, c.r), decodeTrc(v.inTrc, c.g), decodeTrc(v.inTrc, c.b));
   let o = vec3f(dot(v.conv0.xyz, lin), dot(v.conv1.xyz, lin), dot(v.conv2.xyz, lin));
   var enc = clamp(vec3f(encodeTrc(v.outTrc, o.r), encodeTrc(v.outTrc, o.g), encodeTrc(v.outTrc, o.b)), vec3f(0.0), vec3f(1.0));
+  if (v.inTrc.w > 0.5) {
+    // één kanaal bekijken, als grijs (zoals de waarden in het document staan)
+    var g = c.r;
+    if (v.inTrc.w > 2.5) { g = c.b; } else if (v.inTrc.w > 1.5) { g = c.g; }
+    enc = vec3f(clamp(g, 0.0, 1.0));
+  }
   if (v.inTrc.z > 0.5 && c.a > 0.5) {
     // clippingwaarschuwing: uitgebeten hooglichten rood, dichtgelopen schaduwen blauw
     if (max(c.r, max(c.g, c.b)) >= 0.998) { enc = vec3f(1.0, 0.12, 0.12); }

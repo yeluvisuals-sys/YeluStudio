@@ -39,6 +39,16 @@ export interface EncodeOptions {
   keepGps?: boolean;
 }
 
+/** Afdrukken: maten in millimeter; x/y = linkerbovenhoek van de foto op het blad. */
+export interface PrintLayout {
+  pageW: number;
+  pageH: number;
+  x: number;
+  y: number;
+  imgW: number;
+  imgH: number;
+}
+
 export interface EncodeResult {
   path: string;
   bytes: number;
@@ -399,7 +409,7 @@ export interface RawRender {
 }
 
 /** Bewerkingen die de beeldmotor op een gebied uitvoert (alleen deze zijn toegestaan). */
-export const ENGINE_OPS = ['mask_blur', 'mask_grow', 'mask_shrink', 'mask_border', 'mask_smooth', 'mask_refine', 'wand', 'color_range', 'blur_rgba', 'heal', 'spot_heal', 'freq_sep', 'oklch', 'img_cache', 'img_has', 'magnetic_snap', 'magnetic_trace', 'quick_select', 'red_eye', 'ca_fill', 'filter', 'liquify_begin', 'liquify_stroke', 'liquify_global', 'liquify_undo', 'liquify_apply', 'liquify_end', 'transform', 'export_prep', 'merge_begin', 'merge_add', 'merge_add_pixels', 'merge_align', 'merge_run', 'merge_frame', 'merge_mask', 'merge_end', 'pano_prepare', 'pano_render', 'psd_begin', 'psd_layer', 'psd_group_begin', 'psd_group_end', 'psd_finish', 'psd_cancel', 'psd_open', 'psd_layer_pixels', 'psd_layer_mask', 'psd_composite', 'psd_close', 'ai_info', 'ai_unload', 'ai_sam_ready', 'ai_select', 'ai_subject', 'ai_sky', 'ai_inpaint', 'ai_upscale', 'gen_start', 'gen_step', 'gen_finish', 'gen_cancel', 'ai_denoise', 'ai_prob', 'ca_scale'] as const;
+export const ENGINE_OPS = ['mask_blur', 'mask_grow', 'mask_shrink', 'mask_border', 'mask_smooth', 'mask_refine', 'wand', 'color_range', 'blur_rgba', 'heal', 'spot_heal', 'freq_sep', 'oklch', 'img_cache', 'img_has', 'magnetic_snap', 'magnetic_trace', 'quick_select', 'red_eye', 'ca_fill', 'filter', 'liquify_begin', 'liquify_stroke', 'liquify_global', 'liquify_undo', 'liquify_apply', 'liquify_end', 'transform', 'export_prep', 'merge_begin', 'merge_add', 'merge_add_pixels', 'merge_align', 'merge_run', 'merge_frame', 'merge_mask', 'merge_end', 'pano_prepare', 'pano_render', 'psd_begin', 'psd_layer', 'psd_group_begin', 'psd_group_end', 'psd_finish', 'psd_cancel', 'psd_open', 'psd_layer_pixels', 'psd_layer_mask', 'psd_composite', 'psd_close', 'ai_info', 'ai_unload', 'ai_sam_ready', 'ai_select', 'ai_subject', 'ai_sky', 'ai_inpaint', 'ai_upscale', 'gen_start', 'gen_step', 'gen_finish', 'gen_cancel', 'ai_denoise', 'ai_prob', 'ca_scale', 'proof_lut', 'proof_profiles'] as const;
 export type EngineOp = (typeof ENGINE_OPS)[number];
 
 /** Voorinstelling voor het RAW-venster; `settings` bevat alleen wat de preset aanpast. */
@@ -487,6 +497,10 @@ export interface YeluApi {
   /** RAW-bestand inlezen (blijft in de beeldmotor klaarliggen voor snel ontwikkelen). */
   /** Kiest een .cube-bestand en geeft naam en tekst terug. */
   openCubeDialog(): Promise<{ name: string; text: string } | null>;
+  /** kiest een ICC-profiel; geeft het pad terug */
+  openIccDialog(): Promise<string | null>;
+  /** drukt de pixels af via het afdrukvenster van het systeem */
+  printImage(opts: Omit<EncodeOptions, 'path'>, pixels: ArrayBuffer, layout: PrintLayout): Promise<{ ok: boolean; error?: string }>;
   rawOpen(path: string): Promise<RawInfo>;
   /** RAW ontwikkelen; maxLong geeft een kleinere voorvertoning. */
   rawRender(path: string, settings: RawSettings, space: SpaceId, maxLong: number | null): Promise<RawRender>;

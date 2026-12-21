@@ -2,12 +2,14 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
+import os from 'node:os';
+import { pathToFileURL } from 'node:url';
 import { Engine } from './engine';
 import { SessionStore } from './sessions';
 import { Library } from './library';
 import { PresetStore, findSidecar } from './presets';
 import { listModels, downloadModel, cancelDownload, removeModel, modelInfo } from './models';
-import { DEFAULT_PREFS, ENGINE_OPS, RAW_DEFAULTS, RAW_EXT, isRawPath, type Prefs, type EncodeOptions, type RawSettings, type RawPreset, type SpaceId } from '../shared/api';
+import { DEFAULT_PREFS, ENGINE_OPS, RAW_DEFAULTS, RAW_EXT, isRawPath, type Prefs, type EncodeOptions, type PrintLayout, type RawSettings, type RawPreset, type SpaceId } from '../shared/api';
 
 if (process.env.YELU_SOFTWARE_GPU === '1') {
   // Alleen voor automatische tests zonder videokaart.
@@ -236,6 +238,34 @@ if (process.argv.includes('--self-test')) {
   handle('encodeImage', async (opts: EncodeOptions, pixels: ArrayBuffer) => {
     const { head } = await engine.request({ op: 'encode', options: opts }, Buffer.from(pixels));
     return head.info;
+  });
+  handle('printImage', async (opts: Omit<EncodeOptions, 'path'>, pixels: ArrayBuffer, layout: PrintLayout) => {
+    const base = path.join(os.tmpdir(), `yelu-afdruk-${Date.now()}`);
+    const file = `${base}.jpg`;
+    const htmlFile = `${base}.html`;
+    await engine.request({ op: 'encode', options: { ...opts, path: file } }, Buffer.from(pixels));
+    const mm = (v: number) => `${v.toFixed(2)}mm`;
+    const html = `<!doctype html><html><head><meta charset="utf-8"><style>@page{size:${mm(layout.pageW)} ${mm(layout.pageH)};margin:0}html,body{margin:0;padding:0}body{width:${mm(layout.pageW)};height:${mm(layout.pageH)};position:relative;overflow:hidden}img{position:absolute;left:${mm(layout.x)};top:${mm(layout.y)};width:${mm(layout.imgW)};height:${mm(layout.imgH)}}</style></head><body><img src="${pathToFileURL(file).href}"></body></html>`;
+    fs.writeFileSync(htmlFile, html);
+    const pw = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true } });
+    try {
+      await pw.loadFile(htmlFile);
+      return await new Promise<{ ok: boolean; error?: string }>((resolve) =>
+        pw.webContents.print({ silent: false, printBackground: true, margins: { marginType: 'none' }, pageSize: { width: Math.round(layout.pageW * 1000), height: Math.round(layout.pageH * 1000) } }, (ok, err) => resolve(ok ? { ok } : { ok, error: err })),
+      );
+    } finally {
+      pw.destroy();
+      fs.rm(file, () => {});
+      fs.rm(htmlFile, () => {});
+    }
+  });
+  handle('openIccDialog', async () => {
+    const r = await dialog.showOpenDialog(win!, {
+      title: 'Kleurprofiel voor de drukproef (.icc, .icm)',
+      properties: ['openFile'],
+      filters: [{ name: 'ICC-profiel', extensions: ['icc', 'icm'] }],
+    });
+    return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
   });
   handle('openCubeDialog', async () => {
     const r = await dialog.showOpenDialog(win!, {

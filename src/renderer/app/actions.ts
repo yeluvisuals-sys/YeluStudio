@@ -1,4 +1,5 @@
 // Alle acties van menu's, knoppen en sneltoetsen op één plek.
+import { saveSelectionAsChannel } from '../doc/channelOps';
 import { autoAlignLayers } from './merge';
 import { openPsd, savePsd } from './psd';
 import { BRUSH_KEY, activeDoc, confirmDialog, isBrushTool, panels, runTask, setUi, toast, ui, useUi } from './store';
@@ -314,6 +315,29 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     if (d.view.rotation !== 0) d.setView({ ...d.view, rotation: 0 });
   }),
   'view.rulers': () => setUi({ showRulers: !ui().showRulers }),
+  'view.proof': () => {
+    const p = ui().proof;
+    setUi({ proof: { ...p, on: !p.on } });
+    if (!p.on) toast(`Drukproef aan: ${p.name}. Ctrl+Y zet ze uit.`);
+  },
+  'view.gamut': () => {
+    const p = ui().proof;
+    const g = !(p.on && p.gamut);
+    setUi({ proof: { ...p, on: g || p.on, gamut: g } });
+    if (g) toast('Gamutwaarschuwing aan: grijs is niet drukbaar met dit profiel.');
+  },
+  'view.proofSetup': () => setUi({ dialog: 'proof' }),
+  'view.chan0': () => setUi({ viewChannel: 0 }),
+  'view.chan1': () => setUi({ viewChannel: 1 }),
+  'view.chan2': () => setUi({ viewChannel: 2 }),
+  'view.chan3': () => setUi({ viewChannel: 3 }),
+  'file.print': requireDoc(() => setUi({ dialog: 'print' })),
+  'select.save': requireDoc((d) => {
+    if (saveSelectionAsChannel(d)) {
+      panels.show('channels');
+      toast('Selectie bewaard in het kanalenpaneel. Ctrl-klik op het kanaal laadt ze weer.');
+    } else toast('Er is geen selectie om te bewaren.', 'warning');
+  }),
   'view.clipping': () => {
     setUi({ clipWarn: !ui().clipWarn });
     if (ui().clipWarn) toast('Clippingwaarschuwing aan: rood is uitgebeten wit, blauw is dichtgelopen zwart. Druk J om uit te zetten.');

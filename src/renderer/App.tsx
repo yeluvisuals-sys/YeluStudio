@@ -25,6 +25,7 @@ import { LayersPanel } from './panels/LayersPanel';
 import { PropertiesPanel } from './panels/PropertiesPanel';
 import { HistoryPanel } from './panels/HistoryPanel';
 import { PathsPanel } from './panels/PathsPanel';
+import { ChannelsPanel } from './panels/ChannelsPanel';
 import { HistogramPanel } from './panels/HistogramPanel';
 import { ActionsPanel } from './panels/ActionsPanel';
 
@@ -32,9 +33,10 @@ const PANELS: Record<string, React.FunctionComponent<IDockviewPanelProps>> = {
   layers: () => <LayersPanel />,
   properties: () => <PropertiesPanel />,
   paths: () => <PathsPanel />,
+  channels: () => <ChannelsPanel />,
   histogram: () => <HistogramPanel />,
 };
-const TITLES: Record<string, string> = { layers: 'Lagen', properties: 'Eigenschappen', paths: 'Paden', histogram: 'Histogram' };
+const TITLES: Record<string, string> = { layers: 'Lagen', properties: 'Eigenschappen', paths: 'Paden', channels: 'Kanalen', histogram: 'Histogram' };
 const LAYOUT_KEY = 'yelu.layout.v2';
 
 /** Panelen die als knop in de smalle strook naast de panelen zitten en uitklappen (zoals de pictogrammen in Photoshop). */
@@ -51,6 +53,7 @@ function defaultLayout(api: DockviewApi) {
   api.addPanel({ id: 'properties', component: 'properties', title: TITLES.properties, position: { referencePanel: 'histogram', direction: 'below' } });
   api.addPanel({ id: 'layers', component: 'layers', title: TITLES.layers, position: { referencePanel: 'properties', direction: 'below' } });
   api.addPanel({ id: 'paths', component: 'paths', title: TITLES.paths, position: { referencePanel: 'layers', direction: 'within' } });
+  api.addPanel({ id: 'channels', component: 'channels', title: TITLES.channels, position: { referencePanel: 'layers', direction: 'within' } });
   api.getPanel('layers')?.api.setActive();
   api.getPanel('properties')?.api.setActive();
   const total = api.height || 800;

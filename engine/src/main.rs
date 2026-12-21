@@ -6,6 +6,7 @@
 
 mod carve;
 mod codecs;
+mod proof;
 mod exifcopy;
 mod local;
 mod thumb;
@@ -963,6 +964,19 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             let mut out = pixels_to_f16(&low);
             out.extend(pixels_to_f16(&high));
             Ok((json!({"ok": true}), out))
+        }
+        "proof_lut" => {
+            let space = color::Space::parse(cmd["space"].as_str().unwrap_or("srgb"))?;
+            let bytes = proof::load(cmd["profile"].as_str())?;
+            let n = (cmd["size"].as_u64().unwrap_or(33) as usize).clamp(2, 65);
+            let l = proof::lut(space, &bytes, cmd["intent"].as_str() == Some("perceptual"), cmd["bpc"].as_bool().unwrap_or(true), cmd["gamut"].as_bool().unwrap_or(false), n)?;
+            let (desc, cs, _) = proof::info(&bytes)?;
+            let out: Vec<u8> = l.iter().flat_map(|c| c.iter().flat_map(|v| half::f16::from_f32(*v).to_le_bytes())).collect();
+            Ok((json!({"ok": true, "size": n, "name": desc, "colorSpace": cs}), out))
+        }
+        "proof_profiles" => {
+            let list: Vec<_> = proof::system_profiles().into_iter().map(|(path, name, cs)| json!({"path": path, "name": name, "colorSpace": cs})).collect();
+            Ok((json!({"ok": true, "profiles": list}), vec![]))
         }
         "ca_scale" => {
             let (w, h) = dims(cmd)?;

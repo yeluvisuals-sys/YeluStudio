@@ -182,6 +182,14 @@ export interface DocState {
   paths?: VectorPath[];
   /** het pad dat in beeld staat en bewerkt wordt */
   activePathId?: string | null;
+  /** bewaarde selecties (alfakanalen) */
+  channels?: AlphaChannel[];
+}
+
+export interface AlphaChannel {
+  id: string;
+  name: string;
+  tiles: Record<string, MaskTileRef>;
 }
 
 export interface Selection {
@@ -378,7 +386,7 @@ export function tileIdsOfLayer(l: Layer, out: Set<string>) {
 export function tileIds(s: DocState): Set<string> {
   const out = new Set<string>();
   for (const l of s.layers) tileIdsOfLayer(l, out);
-  for (const sel of [s.selection, s.lastSelection]) if (sel) for (const t of Object.values(sel.tiles)) if (typeof t === 'string') out.add(t);
+  for (const sel of [s.selection, s.lastSelection, ...(s.channels ?? [])]) if (sel) for (const t of Object.values(sel.tiles)) if (typeof t === 'string') out.add(t);
   return out;
 }
 

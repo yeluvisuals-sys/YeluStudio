@@ -22,7 +22,7 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
   {
     nl: 'Bestand',
     en: 'File',
-    items: [{ id: 'file.new' }, { id: 'file.open' }, { id: 'file.openProject' }, { recent: true }, { id: 'view.library' }, 'sep', { id: 'file.place' }, 'sep', { id: 'file.save' }, { id: 'file.saveAs' }, { id: 'file.savePsd' }, { id: 'file.export' }, 'sep', { sub: 'Automatisch', en: 'Automate', items: [{ id: 'file.batch' }, 'sep', { id: 'file.mergeHdr' }, { id: 'file.panorama' }, { id: 'file.stack' }, { id: 'file.focusStack' }] }, 'sep', { id: 'file.close' }, { id: 'file.quit' }],
+    items: [{ id: 'file.new' }, { id: 'file.open' }, { id: 'file.openProject' }, { recent: true }, { id: 'view.library' }, 'sep', { id: 'file.place' }, 'sep', { id: 'file.save' }, { id: 'file.saveAs' }, { id: 'file.savePsd' }, { id: 'file.export' }, { id: 'file.print' }, 'sep', { sub: 'Automatisch', en: 'Automate', items: [{ id: 'file.batch' }, 'sep', { id: 'file.mergeHdr' }, { id: 'file.panorama' }, { id: 'file.stack' }, { id: 'file.focusStack' }] }, 'sep', { id: 'file.close' }, { id: 'file.quit' }],
   },
   {
     nl: 'Bewerken',
@@ -62,7 +62,7 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
     nl: 'Selecteren',
     en: 'Select',
     items: [
-      { id: 'select.all' }, { id: 'select.deselect' }, { id: 'select.reselect' }, { id: 'select.invert' }, 'sep',
+      { id: 'select.all' }, { id: 'select.deselect' }, { id: 'select.reselect' }, { id: 'select.invert' }, { id: 'select.save' }, 'sep',
       { id: 'select.subject' }, { id: 'select.colorRange' }, { id: 'select.refine' }, 'sep',
       { id: 'path.toSelection' }, { id: 'path.fromSelection' }, 'sep',
       { id: 'select.feather' }, { id: 'select.expand' }, { id: 'select.contract' }, { id: 'select.border' }, { id: 'select.smooth' }, 'sep',
@@ -75,6 +75,10 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
     items: [
       { id: 'view.library' }, 'sep',
       { id: 'view.zoomIn' }, { id: 'view.zoomOut' }, { id: 'view.fit' }, { id: 'view.actual' }, { id: 'view.resetRotation' }, 'sep',
+      { id: 'view.proof', check: () => useUi.getState().proof.on },
+      { id: 'view.gamut', check: () => useUi.getState().proof.on && useUi.getState().proof.gamut },
+      { id: 'view.proofSetup' },
+      { sub: 'Kanaal', en: 'Channel', items: [0, 1, 2, 3].map((i) => ({ id: `view.chan${i}`, check: () => useUi.getState().viewChannel === i })) },
       { id: 'view.clipping', check: () => useUi.getState().clipWarn },
       { id: 'view.before', check: () => !!activeDoc()?.beforeView }, 'sep',
       { id: 'view.rulers', check: () => useUi.getState().showRulers },

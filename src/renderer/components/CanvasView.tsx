@@ -1,4 +1,5 @@
 // Het canvas: tekenen via de videokaart, linialen, hulplijnen en alle muisinteractie.
+import { viewState } from '../app/proof';
 import { useEffect, useRef } from 'react';
 import { useUi, ui, setUi, toast, activeDoc } from '../app/store';
 import { bgWorking, fgWorking } from '../app/actions';
@@ -63,6 +64,9 @@ export function CanvasView({ doc }: { doc: DocSession }) {
   const xform = useUi((s) => s.xform);
   const showRulers = useUi((s) => s.showRulers);
   const clipWarn = useUi((s) => s.clipWarn);
+  const proof = useUi((s) => s.proof);
+  const chan = useUi((s) => s.viewChannel);
+  const proofKey = useUi((s) => `${JSON.stringify(s.proof)}|${s.proofRev}|${s.viewChannel}`);
   const showGuides = useUi((s) => s.showGuides);
   const lockGuides = useUi((s) => s.lockGuides);
   const picking = useUi((s) => !!s.pickHandler);
@@ -96,7 +100,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
           st.offscreen?.destroy();
           st.offscreen = gpu.device.createTexture({ size: [Math.round(w * st.dpr), Math.round(h * st.dpr)], format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
         }
-        complete = doc.compositor.render(st.offscreen, doc.state, doc.program, { view: doc.view, width: w, height: h, dpr: st.dpr, clip: ui().clipWarn }, 'view', ants());
+        complete = doc.compositor.render(st.offscreen, viewState(doc), doc.program, { view: doc.view, width: w, height: h, dpr: st.dpr, clip: ui().clipWarn, chan: ui().viewChannel }, 'view', ants());
         const tex = st.offscreen;
         gpu.readTexture(tex, 4).then((buf) => {
           const c = gpuCanvas.current;
@@ -108,7 +112,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
           w.__yeluSettled = complete && !state.current.needs && !state.current.raf;
         });
       } else if (st.ctx) {
-        complete = doc.compositor.render(st.ctx.getCurrentTexture(), doc.state, doc.program, { view: doc.view, width: w, height: h, dpr: st.dpr, clip: ui().clipWarn }, 'view', ants());
+        complete = doc.compositor.render(st.ctx.getCurrentTexture(), viewState(doc), doc.program, { view: doc.view, width: w, height: h, dpr: st.dpr, clip: ui().clipWarn, chan: ui().viewChannel }, 'view', ants());
       }
     } catch (e) {
       console.error(e);
@@ -466,7 +470,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     };
   }, [doc]);
 
-  useEffect(request, [rev, doc, showRulers, showGuides, brushSize, tool, cloneSrc, clipWarn, xform]);
+  useEffect(request, [rev, doc, showRulers, showGuides, brushSize, tool, cloneSrc, clipWarn, xform, proofKey]);
 
   // ---------- invoer ----------
   const local = (e: { clientX: number; clientY: number }): [number, number] => {
@@ -1186,8 +1190,10 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       <canvas ref={gpuCanvas} className="gpu-canvas" />
       <canvas ref={overlay} className="overlay-canvas" />
       <TextBox doc={doc} size={state.current.size} />
-      {(doc.beforeView || clipWarn) && (
+      {(doc.beforeView || clipWarn || proof.on || chan > 0) && (
         <div className="view-badges">
+          {proof.on && <span title="Proof Colors">Drukproef: {proof.name}{proof.gamut ? ', gamutwaarschuwing' : ''} (Ctrl+Y = uit)</span>}
+          {chan > 0 && <span title="Channel">Kanaal: {['', 'rood', 'groen', 'blauw'][chan]} (Ctrl+2 = alle kanalen)</span>}
           {doc.beforeView && <span title="Before">Voor: zonder aanpassingslagen ({'\\'} = terug)</span>}
           {clipWarn && <span title="Clipping Warning">Clipping: <b className="clip-hi">rood</b> uitgebeten, <b className="clip-lo">blauw</b> dichtgelopen (J = uit)</span>}
         </div>

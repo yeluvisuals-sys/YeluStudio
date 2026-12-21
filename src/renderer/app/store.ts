@@ -132,7 +132,17 @@ export interface Task {
   cancel: (() => void) | null;
 }
 
-export type DialogId = null | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange' | 'freqSep' | 'makePath' | 'raw' | 'geometry' | 'liquify' | 'filter' | 'layerStyle' | 'batch' | 'recordAction' | 'merge' | 'panorama' | 'genFill' | 'genExpand' | 'puppet' | 'caScale';
+export interface ProofSettings {
+  on: boolean;
+  gamut: boolean;
+  /** pad naar een ICC-profiel; null = ingebouwd CMYK (FOGRA39-benadering) */
+  profile: string | null;
+  name: string;
+  intent: 'relative' | 'perceptual';
+  bpc: boolean;
+}
+
+export type DialogId = null | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange' | 'freqSep' | 'makePath' | 'raw' | 'geometry' | 'liquify' | 'filter' | 'layerStyle' | 'batch' | 'recordAction' | 'merge' | 'panorama' | 'genFill' | 'genExpand' | 'puppet' | 'caScale' | 'proof' | 'print';
 
 export interface ConfirmRequest {
   title: string;
@@ -195,6 +205,12 @@ interface UiState {
   showRulers: boolean;
   /** clippingwaarschuwing op het canvas */
   clipWarn: boolean;
+  /** drukproef op het canvas (soft proof) */
+  proof: ProofSettings;
+  /** kanaal bekijken: 0 = alles, 1 rood, 2 groen, 3 blauw */
+  viewChannel: number;
+  /** telt op als de drukprooftabel klaar is (opnieuw tekenen) */
+  proofRev: number;
   showGuides: boolean;
   lockGuides: boolean;
   prefs: Prefs;
@@ -266,6 +282,9 @@ export const useUi = create<UiState>(() => ({
   bg: '#ffffff',
   showRulers: true,
   clipWarn: false,
+  proof: { on: false, gamut: false, profile: null, name: 'Gestreken papier (FOGRA39)', intent: 'relative', bpc: true },
+  viewChannel: 0,
+  proofRev: 0,
   showGuides: true,
   lockGuides: false,
   prefs: DEFAULT_PREFS,
