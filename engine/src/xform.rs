@@ -47,7 +47,17 @@ pub fn transform(cmd: &Value, px: &[[f32; 4]], sx: i32, sy: i32, w: usize, h: us
     src.write_region(src_area, &flat);
     let src_rect = Rect::new(b[0].floor() as i32, b[1].floor() as i32, b[2].ceil() as i32, b[3].ceil() as i32).intersect(&src_area);
     let canvas = Rect::new(0, 0, doc_w, doc_h);
-    let out = if cmd["mesh"].is_array() {
+    let out = if cmd["pins"].is_array() {
+        let pins: Vec<[f64; 4]> = cmd["pins"].as_array().unwrap().iter().map(|v| {
+            let a = f64s(v);
+            [a.first().copied().unwrap_or(0.0), a.get(1).copied().unwrap_or(0.0), a.get(2).copied().unwrap_or(0.0), a.get(3).copied().unwrap_or(0.0)]
+        }).collect();
+        if pins.is_empty() {
+            return Err(anyhow!("zet minstens één speld"));
+        }
+        let f = move |x: f64, y: f64| mls_rigid(&pins, x, y);
+        warp_mesh_surface(&src, src_rect, &f, interp)
+    } else if cmd["mesh"].is_array() {
         let p = pts(&cmd["mesh"]);
         if p.len() != 16 {
             return Err(anyhow!("het raster heeft 16 punten nodig"));
@@ -81,8 +91,51 @@ pub fn transform(cmd: &Value, px: &[[f32; 4]], sx: i32, sy: i32, w: usize, h: us
     Ok(Out { rect: [x0, y0, x1 - x0, y1 - y0], px })
 }
 
+/// Marionet: starre "moving least squares" (Schaefer e.a. 2006). Elke speld is [px, py, qx, qy]:
+/// het bronpunt p gaat naar q, de rest vervormt zo star mogelijk mee.
+pub fn mls_rigid(pins: &[[f64; 4]], x: f64, y: f64) -> (f64, f64) {
+    let (mut sw, mut px, mut py, mut qx, mut qy) = (0.0, 0.0, 0.0, 0.0, 0.0);
+    let mut ws = Vec::with_capacity(pins.len());
+    for p in pins {
+        let d2 = (p[0] - x).powi(2) + (p[1] - y).powi(2);
+        if d2 < 1e-9 {
+            return (p[2], p[3]);
+        }
+        let w = 1.0 / d2;
+        ws.push(w);
+        sw += w;
+        px += w * p[0];
+        py += w * p[1];
+        qx += w * p[2];
+        qy += w * p[3];
+    }
+    let (px, py, qx, qy) = (px / sw, py / sw, qx / sw, qy / sw);
+    // draaiing r = Σ w q̂ · conj(p̂) (complexe getallen)
+    let (mut rr, mut ri) = (0.0, 0.0);
+    for (p, w) in pins.iter().zip(&ws) {
+        let (ax, ay) = (p[0] - px, p[1] - py);
+        let (bx, by) = (p[2] - qx, p[3] - qy);
+        rr += w * (bx * ax + by * ay);
+        ri += w * (by * ax - bx * ay);
+    }
+    let n = (rr * rr + ri * ri).sqrt();
+    let (c, s) = if n > 1e-12 { (rr / n, ri / n) } else { (1.0, 0.0) };
+    let (dx, dy) = (x - px, y - py);
+    (qx + c * dx - s * dy, qy + s * dx + c * dy)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn marionet_star() {
+        // twee spelden 90° gedraaid rond (0,0): een derde punt draait mee
+        let pins = [[10.0, 0.0, 0.0, 10.0], [-10.0, 0.0, 0.0, -10.0]];
+        let (x, y) = super::mls_rigid(&pins, 0.0, 5.0);
+        assert!((x + 5.0).abs() < 1e-6 && y.abs() < 1e-6, "{x} {y}");
+        let (x, y) = super::mls_rigid(&[[3.0, 4.0, 13.0, 4.0]], 50.0, 50.0);
+        assert!((x - 60.0).abs() < 1e-9 && (y - 50.0).abs() < 1e-9);
+    }
+
     use super::*;
     use serde_json::json;
 

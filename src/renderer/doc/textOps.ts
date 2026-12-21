@@ -200,7 +200,7 @@ export function textLayerAt(d: DocSession, x: number, y: number): PixelLayer | n
       if (l.kind === 'group') visit(l.children, visible && l.visible);
       else if (l.kind === 'pixel' && l.text && l.smart && visible && l.visible) {
         const t = l.smart.transform;
-        const pts: Pt[] = t ? ('quad' in t ? (t.quad as Pt[]) : (t.mesh as Pt[])) : [[l.smart.bounds.x, l.smart.bounds.y], [l.smart.bounds.x + l.smart.bounds.w, l.smart.bounds.y + l.smart.bounds.h]];
+        const pts: Pt[] = t ? ('quad' in t ? (t.quad as Pt[]) : ('mesh' in t ? (t.mesh as Pt[]) : t.pins.map((p) => [p[2], p[3]] as Pt))) : [[l.smart.bounds.x, l.smart.bounds.y], [l.smart.bounds.x + l.smart.bounds.w, l.smart.bounds.y + l.smart.bounds.h]];
         const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
         const m = Math.max(4, l.text.size * 0.15);
         if (x >= Math.min(...xs) - m && x <= Math.max(...xs) + m && y >= Math.min(...ys) - m && y <= Math.max(...ys) + m) hit = l;

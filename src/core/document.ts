@@ -53,7 +53,7 @@ export interface SmartObject {
   /** exacte begrenzing van de bron (documentpixels) */
   bounds: { x: number; y: number; w: number; h: number };
   /** vierhoek (projectief) of 4×4 Bézier-raster, in documentcoördinaten; null = onveranderd */
-  transform: { quad: [number, number][] } | { mesh: [number, number][] } | null;
+  transform: { quad: [number, number][] } | { mesh: [number, number][] } | { pins: number[][] } | null;
   filters: SmartFilter[];
 }
 

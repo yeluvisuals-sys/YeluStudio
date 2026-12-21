@@ -140,7 +140,7 @@ export async function previewBitmap(d: DocSession, src: FloatSource, maxSide = 1
   return { bitmap, scale };
 }
 
-export type TransformMap = { quad: Pt[] } | { mesh: Pt[] };
+export type TransformMap = { quad: Pt[] } | { mesh: Pt[] } | { pins: number[][] };
 
 async function runEngine(d: DocSession, src: Uint16Array, R: Region, bounds: Rect, map: TransformMap, interp: string): Promise<{ rect: Region; px: Uint16Array } | null> {
   const st = d.history.current;

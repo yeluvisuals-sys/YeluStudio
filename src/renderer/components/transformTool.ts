@@ -527,7 +527,7 @@ export async function startTransform(d: DocSession, warp = false, label = warp ?
   const prev = res.src.smart?.transform;
   if (prev) {
     if ('quad' in prev) c.quad = prev.quad.map((p) => [p[0], p[1]] as Pt);
-    else {
+    else if ('mesh' in prev) {
       c.mesh = prev.mesh.map((p) => [p[0], p[1]] as Pt);
       c.quad = [0, 3, 15, 12].map((k) => [prev.mesh[k][0], prev.mesh[k][1]] as Pt);
     }

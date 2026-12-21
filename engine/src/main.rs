@@ -4,6 +4,7 @@
 //!   u32 LE lengte + JSON-kop, daarna u64 LE lengte + binaire gegevens (mag 0 zijn).
 //! Pixels worden uitgewisseld als RGBA half float (f16), little-endian, niet-voorvermenigvuldigd.
 
+mod carve;
 mod codecs;
 mod exifcopy;
 mod local;
@@ -962,6 +963,22 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             let mut out = pixels_to_f16(&low);
             out.extend(pixels_to_f16(&high));
             Ok((json!({"ok": true}), out))
+        }
+        "ca_scale" => {
+            let (w, h) = dims(cmd)?;
+            let nw = cmd["newW"].as_u64().unwrap_or(0) as usize;
+            let nh = cmd["newH"].as_u64().unwrap_or(0) as usize;
+            if nw < 1 || nh < 1 || nw > w * 2 || nh > h * 2 {
+                return Err(anyhow!("ongeldige nieuwe maat"));
+            }
+            let n = w * h * 8;
+            if payload.len() < n {
+                return Err(anyhow!("ongeldige pixelgegevens"));
+            }
+            let px = f16_to_pixels(&payload[..n])?;
+            let mask: Option<Vec<f32>> = (payload.len() >= n + w * h * 2).then(|| payload[n..n + w * h * 2].chunks_exact(2).map(|c| half::f16::from_le_bytes([c[0], c[1]]).to_f32()).collect());
+            let out = carve::content_aware_scale(&px, mask.as_deref(), w, h, nw, nh);
+            Ok((json!({"ok": true}), pixels_to_f16(&out)))
         }
         _ => Err(anyhow!("onbekende opdracht: {op}")),
     }

@@ -435,6 +435,13 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     if (!l || l.kind !== 'pixel' || !l.smart) return toast('De actieve laag is geen slim object.', 'info');
     rasterize(d);
   }),
+  'edit.puppet': requireDoc((d) => {
+    const l = d.activeLayer;
+    if (!l || l.kind !== 'pixel' || !Object.keys(l.tiles).length) return toast('Marionet verdraaien werkt op een pixellaag met inhoud. Kies eerst zo\'n laag.', 'warning');
+    if (d.state.editMask) return toast('Marionet verdraaien werkt op de pixels, niet op een masker. Klik op de laagminiatuur.', 'warning');
+    setUi({ dialog: 'puppet' });
+  }),
+  'edit.caScale': requireDoc(() => setUi({ dialog: 'caScale' })),
   'filter.liquify': requireDoc((d) => {
     const l = d.activeLayer;
     if (!l || l.kind !== 'pixel' || !Object.keys(l.tiles).length) return toast('Uitvloeien werkt op een pixellaag met inhoud. Kies eerst zo\'n laag.', 'warning');

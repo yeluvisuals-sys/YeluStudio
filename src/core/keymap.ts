@@ -33,6 +33,8 @@ export const ACTIONS: ActionDef[] = [
   { id: 'edit.removeObject', nl: 'Object verwijderen (AI)', en: 'Remove Object (AI, local)', group: 'Bewerken', keys: ['Ctrl+Shift+Backspace'] },
   { id: 'edit.freeTransform', nl: 'Vrije transformatie', en: 'Free Transform', group: 'Bewerken', keys: ['Ctrl+T'] },
   { id: 'edit.warp', nl: 'Verdraaien', en: 'Warp', group: 'Bewerken', keys: [] },
+  { id: 'edit.puppet', nl: 'Marionet verdraaien…', en: 'Puppet Warp', group: 'Bewerken', keys: [] },
+  { id: 'edit.caScale', nl: 'Inhoudbewust schalen…', en: 'Content-Aware Scale', group: 'Bewerken', keys: ['Ctrl+Alt+Shift+C'] },
   { id: 'edit.flipH', nl: 'Horizontaal spiegelen', en: 'Flip Horizontal', group: 'Bewerken', keys: [] },
   { id: 'edit.flipV', nl: 'Verticaal spiegelen', en: 'Flip Vertical', group: 'Bewerken', keys: [] },
   { id: 'edit.rot90', nl: '90° rechtsom draaien', en: 'Rotate 90° Clockwise', group: 'Bewerken', keys: [] },
