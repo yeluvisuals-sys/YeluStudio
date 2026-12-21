@@ -22,7 +22,7 @@ import { activePixelLayer, applyFilter, convertToSmart, rasterize } from '../doc
 import { SMART_MSG } from '../../core/document';
 import { FILTER_BY_ID } from './filters';
 import { quickTransform, startTransform } from '../components/transformTool';
-import { removeBackground, removeObject, replaceSky, selectSubject, upscaleImage } from './ai';
+import { aiDenoise, removeBackground, removeObject, replaceSky, selectSubject, upscaleImage } from './ai';
 
 const api = () => window.yelu;
 
@@ -256,6 +256,7 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     if (!d.state.selection) return toast('Selecteer eerst waar iets nieuws moet komen (bv. met de lasso of Objectselectie).', 'warning');
     setUi({ dialog: 'genFill' });
   }),
+  'filter.aiDenoise': requireDoc((d) => aiDenoise(d)),
   'image.genExpand': requireDoc(() => setUi({ dialog: 'genExpand' })),
   'image.upscale2': requireDoc((d) => upscaleImage(d, 2)),
   'image.upscale4': requireDoc((d) => upscaleImage(d, 4)),

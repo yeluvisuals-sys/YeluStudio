@@ -93,6 +93,17 @@ export const MODELS: ModelDef[] = [
     ],
   },
   {
+    id: 'scunet',
+    title: 'Ruis verminderen',
+    en: 'SCUNet (real noise, PSNR)',
+    purpose: 'Haalt ruis weg uit foto’s met hoge ISO en houdt details scherp.',
+    licence: 'Apache-2.0',
+    licenceUrl: 'https://github.com/cszn/SCUNet/blob/main/LICENSE',
+    source: 'https://github.com/cszn/SCUNet (officiële gewichten, door YeluStudio naar ONNX omgezet)',
+    bundled: true,
+    files: [{ name: 'scunet_color_real_psnr.onnx', url: '', bytes: 74506420, sha256: '1efe5c488817172ec4a74451127ed61e231c8d9f6aa9bb908b3fe824377417df' }],
+  },
+  {
     id: 'realesr-general',
     title: 'Opschalen',
     en: 'Real-ESRGAN general x4v3',

@@ -68,6 +68,7 @@ export const ACTIONS: ActionDef[] = [
   { id: 'layer.style', nl: 'Laagstijl…', en: 'Layer Style…', group: 'Laag', keys: [] },
   { id: 'layer.clearStyle', nl: 'Laagstijl wissen', en: 'Clear Layer Style', group: 'Laag', keys: [] },
   { id: 'layer.rasterize', nl: 'Laag rasteren', en: 'Rasterize Layer', group: 'Laag', keys: [] },
+  { id: 'filter.aiDenoise', nl: 'Ruis verminderen (AI)…', en: 'Denoise (AI, local)', group: 'Filter', keys: [] },
   { id: 'filter.liquify', nl: 'Uitvloeien…', en: 'Liquify', group: 'Filter', keys: ['Ctrl+Shift+X'] },
   { id: 'layer.freqSep', nl: 'Frequentiescheiding…', en: 'Frequency Separation', group: 'Laag', keys: [] },
   { id: 'layer.autoAlign', nl: 'Lagen automatisch uitlijnen', en: 'Auto-Align Layers', group: 'Laag', keys: [] },

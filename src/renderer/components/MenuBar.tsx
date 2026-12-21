@@ -53,7 +53,7 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
     en: 'Filter',
     items: [
       { id: 'filter.last' }, 'sep',
-      { id: 'filter.liquify' }, 'sep',
+      { id: 'filter.liquify' }, { id: 'filter.aiDenoise' }, 'sep',
       ...FILTER_GROUPS.map((g) => ({ sub: g, en: g, items: FILTERS.filter((f) => f.group === g).map((f) => ({ id: `filter.open:${f.id}`, nl: `${f.nl}${f.params.length ? '…' : ''}`, en: f.en })) })),
     ],
   },

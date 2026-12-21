@@ -1049,3 +1049,50 @@ pub fn upscale(
         .collect();
     Ok((o, ow, oh))
 }
+
+// ---------------------------------------------------------------------------------------------
+// Ruisonderdrukking: SCUNet (Apache-2.0), vaste invoer van 256×256
+
+/// Ontruist een tegel (rechte RGBA 0..1, hoogstens 256×256). Kleiner wordt aangevuld door te
+/// spiegelen. `strength` 0..1 mengt met het origineel (1 = volledig het model). Alfa blijft.
+pub fn denoise(model: &Path, px: &[[f32; 4]], w: usize, h: usize, strength: f32) -> Result<Vec<[f32; 4]>> {
+    const S: usize = 256;
+    if px.len() != w * h || w == 0 || h == 0 || w > S || h > S {
+        return Err(anyhow!("ongeldige tegel voor ruisonderdrukking"));
+    }
+    let mirror = |i: usize, n: usize| -> usize {
+        if n == 1 {
+            return 0;
+        }
+        let p = 2 * (n - 1);
+        let m = i % p;
+        if m < n { m } else { p - m }
+    };
+    let mut img = vec![0f32; 3 * S * S];
+    for y in 0..S {
+        let sy = mirror(y, h);
+        for x in 0..S {
+            let p = px[sy * w + mirror(x, w)];
+            for c in 0..3 {
+                img[c * S * S + y * S + x] = p[c].clamp(0.0, 1.0);
+            }
+        }
+    }
+    let out = run(model, vec![("input", Input::F32(vec![1, 3, S as i64, S as i64], img))])?;
+    let (_, res) = out.get("output").ok_or_else(|| anyhow!("onverwachte uitvoer van het ruismodel"))?;
+    if res.len() != 3 * S * S {
+        return Err(anyhow!("onverwachte grootte van de uitvoer van het ruismodel"));
+    }
+    let k = strength.clamp(0.0, 1.0);
+    Ok((0..w * h)
+        .map(|i| {
+            let (x, y) = (i % w, i / w);
+            let o = px[i];
+            let mut p = o;
+            for c in 0..3 {
+                p[c] = o[c] + (res[c * S * S + y * S + x].clamp(0.0, 1.0) - o[c]) * k;
+            }
+            p
+        })
+        .collect())
+}

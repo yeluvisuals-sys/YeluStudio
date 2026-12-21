@@ -361,3 +361,58 @@ export async function upscaleImage(d: DocSession, scale: 2 | 4) {
     toast(`Opgeschaald naar ${OW} × ${OH} px in een nieuw document. Het origineel blijft ongewijzigd.`);
   }
 }
+
+// ---------- ruisonderdrukking (SCUNet, meegeleverd) ----------
+
+/**
+ * Filter > Ruis verminderen (AI): maakt een kopie van de actieve laag met minder ruis, erboven.
+ * Met de dekking van die laag regel je de sterkte; het origineel blijft ongewijzigd.
+ */
+export async function aiDenoise(d: DocSession) {
+  const l = d.activeLayer;
+  if (!l || l.kind !== 'pixel') return toast('Kies een pixellaag.', 'warning');
+  const { regionAround, gatherColor } = await import('../doc/region');
+  const st = d.history.current;
+  const R = regionAround(st, Object.keys(l.tiles), 0);
+  if (!R) return toast('Deze laag is leeg.', 'warning');
+  const T = 224;
+  const P = 16;
+  const nx = Math.ceil(R.w / T);
+  const ny = Math.ceil(R.h / T);
+  const minutes = Math.max(1, Math.round((nx * ny * 0.8) / 60));
+  const ok = await confirmDialog({
+    title: 'Ruis verminderen (AI)',
+    text: `De AI haalt ruis weg en houdt details en randen scherp. Voor deze laag (${Math.round((R.w * R.h) / 1e6)} MP) duurt dat ongeveer ${minutes} tot ${minutes * 2} minuten; je kunt altijd annuleren.\n\nHet resultaat komt op een nieuwe laag erboven. Met de dekking van die laag kies je hoe sterk het effect is.`,
+    buttons: [
+      { label: 'Annuleren', value: 'no' },
+      { label: 'Ruis verminderen', value: 'yes', primary: true },
+    ],
+  });
+  if (ok !== 'yes') return;
+  const dir = await ensureModel('scunet');
+  if (!dir) return;
+  await runTask('Ruis verminderen (AI)', async (progress, signal) => {
+    const src = await gatherColor(d, l.tiles, R, signal);
+    const res = new Uint16Array(src.length);
+    let done = 0;
+    for (let ty = 0; ty < ny; ty++)
+      for (let tx = 0; tx < nx; tx++) {
+        if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
+        const x0 = tx * T, y0 = ty * T;
+        const x1 = Math.min(R.w, x0 + T), y1 = Math.min(R.h, y0 + T);
+        const rx0 = Math.max(0, x0 - P), ry0 = Math.max(0, y0 - P);
+        const rx1 = Math.min(R.w, x1 + P), ry1 = Math.min(R.h, y1 + P);
+        const rw = rx1 - rx0, rh = ry1 - ry0;
+        const tile = new Uint16Array(rw * rh * 4);
+        for (let y = 0; y < rh; y++) tile.set(src.subarray(((ry0 + y) * R.w + rx0) * 4, ((ry0 + y) * R.w + rx1) * 4), y * rw * 4);
+        const out = new Uint16Array(await api().engineOp('ai_denoise', { w: rw, h: rh, model: dir }, tile.buffer));
+        for (let y = y0; y < y1; y++) res.set(out.subarray(((y - ry0) * rw + (x0 - rx0)) * 4, ((y - ry0) * rw + (x1 - rx0)) * 4), (y * R.w + x0) * 4);
+        progress(++done / (nx * ny));
+      }
+    const layer = d.pixelLayerFrom(`${l.name} – ruis verminderd (AI)`, new Uint8Array(res.buffer), R.w, R.h, R.x, R.y);
+    const cur = d.history.current;
+    const f = find(cur.layers, l.id);
+    d.commit({ ...cur, layers: insertLayer(cur.layers, f?.parent?.id ?? null, f ? f.index : 0, layer), activeLayerId: layer.id, editMask: false }, 'Ruis verminderen (AI)');
+    toast('Klaar: de laag met minder ruis staat erboven. Verlaag de dekking als het te glad oogt.', 'info');
+  });
+}

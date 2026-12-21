@@ -817,6 +817,13 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
                 )?),
             ))
         }
+        "ai_denoise" => {
+            let (w, h) = dims(cmd)?;
+            let px = f16_to_pixels(&payload)?;
+            let model = std::path::PathBuf::from(cmd["model"].as_str().ok_or_else(|| anyhow!("model ontbreekt"))?);
+            let o = ai::denoise(&model.join("scunet_color_real_psnr.onnx"), &px, w, h, num(cmd, "strength", 1.0) as f32)?;
+            Ok((json!({"ok": true}), pixels_to_f16(&o)))
+        }
         "gen_start" => {
             let (w, h) = dims(cmd)?;
             let n = w * h;
