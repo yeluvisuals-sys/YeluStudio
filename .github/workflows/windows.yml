@@ -35,6 +35,8 @@ jobs:
         run: npm run test:engine
       - name: Beeldmotor bouwen
         run: npm run build:engine
+      - name: AI-rekenmotor (ONNX Runtime) ophalen
+        run: python scripts/fetch-ort.py
       - name: Installatiebestand maken
         run: npm run dist:win
       - name: Installeren en opstarttest
