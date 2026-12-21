@@ -8,6 +8,7 @@ import { DocSession } from '../doc/session';
 import { convertColor, hexToRgb } from '../../core/color';
 import { nextZoom, zoomAt } from '../../core/viewport';
 import { newId, updateLayer, type PixelLayer, type Rgba } from '../../core/document';
+import { copyRawSettings, pasteRawSettings, pasteRawSettingsAll, virtualCopy } from './rawSync';
 import { isRawPath, type EncodeOptions, type ExportPreset, type SpaceId } from '../../shared/api';
 import { encodeOptionsFor, FORMAT_EXT, prepareExport } from './exportPresets';
 import { freePath, playAction, recordRun, recordStep, safeName, type BatchOptions, type BatchResult } from './automation';
@@ -388,6 +389,11 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     d.setPaths(rest, null, 'Pad verwijderen');
   }),
   'path.hide': requireDoc((d) => d.setUiState({ activePathId: null })),
+  'raw.copySettings': requireDoc(() => copyRawSettings()),
+  'raw.pasteSettings': requireDoc(() => pasteRawSettings()),
+  'raw.pasteAll': requireDoc(() => pasteRawSettingsAll()),
+  'raw.virtualCopy': requireDoc(() => virtualCopy()),
+  'history.snapshot': requireDoc((d) => toast(`${d.snapshot()} gemaakt (zie Geschiedenis).`, 'info')),
   'layer.rawEdit': requireDoc((d) => {
     const l = d.activeLayer;
     if (!l || l.kind !== 'pixel' || !l.raw) return toast('Kies eerst een RAW-laag (de achtergrond van een geopend RAW-bestand).', 'warning');

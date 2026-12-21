@@ -27,7 +27,7 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
   {
     nl: 'Bewerken',
     en: 'Edit',
-    items: [{ id: 'edit.undo' }, { id: 'edit.redo' }, 'sep', { id: 'edit.fillFg' }, { id: 'edit.fillBg' }, { id: 'edit.contentFill' }, { id: 'edit.genFill' }, { id: 'edit.removeObject' }, { id: 'edit.replaceSky' }, { id: 'edit.clear' }, 'sep', { id: 'edit.freeTransform' }, { id: 'edit.warp' }, { id: 'edit.flipH' }, { id: 'edit.flipV' }, { id: 'edit.rot90' }, { id: 'edit.rot-90' }, { id: 'edit.rot180' }, 'sep', { id: 'path.fill' }, { id: 'path.stroke' }, 'sep', { id: 'edit.shortcuts' }, { id: 'edit.prefs' }],
+    items: [{ id: 'edit.undo' }, { id: 'edit.redo' }, { id: 'history.snapshot' }, 'sep', { id: 'edit.fillFg' }, { id: 'edit.fillBg' }, { id: 'edit.contentFill' }, { id: 'edit.genFill' }, { id: 'edit.removeObject' }, { id: 'edit.replaceSky' }, { id: 'edit.clear' }, 'sep', { id: 'edit.freeTransform' }, { id: 'edit.warp' }, { id: 'edit.flipH' }, { id: 'edit.flipV' }, { id: 'edit.rot90' }, { id: 'edit.rot-90' }, { id: 'edit.rot180' }, 'sep', { id: 'path.fill' }, { id: 'path.stroke' }, 'sep', { id: 'edit.shortcuts' }, { id: 'edit.prefs' }],
   },
   {
     nl: 'Afbeelding',
@@ -43,7 +43,7 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
       { id: 'layer.group' }, { id: 'layer.ungroup' }, { id: 'layer.clip' }, 'sep',
       { id: 'layer.addMask' }, { id: 'layer.addMaskHide' }, { id: 'layer.toggleMask' }, { id: 'layer.invertMask' }, { id: 'layer.toggleMaskTarget' }, { id: 'layer.deleteMask' }, { id: 'layer.removeBg' }, 'sep',
       { id: 'adjust.curves' }, { id: 'adjust.levels' }, { id: 'adjust.exposure' }, { id: 'adjust.hsl' }, { id: 'adjust.colorBalance' }, { id: 'adjust.blackWhite' }, { id: 'adjust.lut' }, 'sep',
-      { id: 'layer.rawEdit' }, { id: 'layer.freqSep' }, { id: 'layer.autoAlign' }, 'sep',
+      { id: 'layer.rawEdit' }, { id: 'raw.copySettings' }, { id: 'raw.pasteSettings' }, { id: 'raw.pasteAll' }, { id: 'raw.virtualCopy' }, { id: 'layer.freqSep' }, { id: 'layer.autoAlign' }, 'sep',
       { id: 'layer.style' }, { id: 'layer.clearStyle' }, 'sep',
       { id: 'layer.toSmart' }, { id: 'layer.rasterize' }, 'sep',
       { id: 'layer.raise' }, { id: 'layer.lower' }, { id: 'layer.selectUp' }, { id: 'layer.selectDown' },

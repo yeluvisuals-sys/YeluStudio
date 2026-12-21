@@ -17,6 +17,8 @@ export interface HistoryListener {
 
 export class History {
   entries: HistoryEntry[] = [];
+  /** momentopnames: vastgehouden toestanden met een eigen naam (Snapshots) */
+  snapshots: HistoryEntry[] = [];
   index = -1;
   private refs = new Map<string, number>();
 
@@ -45,10 +47,28 @@ export class History {
     }
   }
 
+  /** Houdt de huidige toestand vast als momentopname. */
+  snapshot(name: string) {
+    const cur = this.entries[this.index];
+    const e: HistoryEntry = { label: name, state: cur.state, time: Date.now(), tiles: cur.tiles };
+    this.addRefs(e);
+    this.snapshots.push(e);
+  }
+  deleteSnapshot(i: number) {
+    const e = this.snapshots[i];
+    if (!e) return;
+    this.snapshots.splice(i, 1);
+    const released: string[] = [];
+    this.dropRefs(e, released);
+    if (released.length) this.listener.release(released);
+  }
+
   reset(state: DocState, label: string) {
     const released: string[] = [];
     for (const e of this.entries) this.dropRefs(e, released);
+    for (const e of this.snapshots) this.dropRefs(e, released);
     this.entries = [];
+    this.snapshots = [];
     this.refs.clear();
     this.index = -1;
     this.push(state, label);

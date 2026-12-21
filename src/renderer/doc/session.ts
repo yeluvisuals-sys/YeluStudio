@@ -333,6 +333,24 @@ export class DocSession {
     if (this.history.redo()) this.afterChange();
     this.mergeKey = null;
   }
+  /** Momentopname maken van de huidige toestand. */
+  snapshot(name?: string) {
+    const n = name?.trim() || `Momentopname ${this.history.snapshots.length + 1}`;
+    this.history.snapshot(n);
+    this.afterChange();
+    return n;
+  }
+  /** Teruggaan naar een momentopname; dat wordt een nieuwe stap, dus ook weer ongedaan te maken. */
+  restoreSnapshot(i: number) {
+    const s = this.history.snapshots[i];
+    if (!s || this.stroke) return;
+    this.commit(s.state, `Momentopname "${s.label}"`);
+  }
+  deleteSnapshot(i: number) {
+    this.history.deleteSnapshot(i);
+    this.afterChange();
+  }
+
   jump(i: number) {
     if (this.stroke) return;
     if (this.history.jumpTo(i)) this.afterChange();

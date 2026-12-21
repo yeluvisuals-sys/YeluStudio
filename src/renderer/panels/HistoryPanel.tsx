@@ -14,6 +14,15 @@ export function HistoryPanel() {
   const h = doc.history;
   return (
     <div className="history-panel">
+      <div className="hist-snaps">
+        {h.snapshots.map((sn, i) => (
+          <div key={i + ':' + sn.time} className="hist-row snap" title={`Momentopname (Snapshot) van ${new Date(sn.time).toLocaleTimeString('nl-BE')}: klik om terug te gaan`}>
+            <button className="hist-snap-go" onClick={() => doc.restoreSnapshot(i)}>{sn.label}</button>
+            <button className="hist-snap-del" title="Momentopname verwijderen (Delete Snapshot)" onClick={() => doc.deleteSnapshot(i)}>×</button>
+          </div>
+        ))}
+        <button className="hist-snap-new" title="Nieuwe momentopname (New Snapshot)" onClick={() => doc.snapshot()}>+ Momentopname</button>
+      </div>
       <div className="hist-list" ref={listRef}>
         {h.entries.map((e, i) => (
           <button

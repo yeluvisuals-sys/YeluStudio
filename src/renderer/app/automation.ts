@@ -141,13 +141,13 @@ export async function saveActions(list: RecordedAction[]) {
 
 // ---------- afspelen ----------
 
-function rawLayer(d: DocSession) {
+export function rawLayer(d: DocSession) {
   const a = d.activeLayer;
   if (a?.kind === 'pixel' && a.raw) return a;
   return flatList(d.state.layers).find((l) => l.kind === 'pixel' && l.raw) ?? null;
 }
 
-async function applyRawStep(d: DocSession, settings: RawSettings, signal?: AbortSignal) {
+export async function applyRawStep(d: DocSession, settings: RawSettings, signal?: AbortSignal) {
   const l = rawLayer(d);
   if (!l || l.kind !== 'pixel') throw new Error('geen RAW-laag in dit document');
   const src = await api().sessionSourcePath(d.id);
