@@ -5,6 +5,7 @@
 //! Pixels worden uitgewisseld als RGBA half float (f16), little-endian, niet-voorvermenigvuldigd.
 
 mod codecs;
+mod exifcopy;
 mod geom;
 mod presets;
 

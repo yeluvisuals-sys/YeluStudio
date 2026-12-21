@@ -237,11 +237,11 @@ export async function prepareExport(api: YeluApi, pixels: ArrayBuffer, W: number
   return { pixels: out, width: plan.outW, height: plan.outH };
 }
 
-export function encodeOptionsFor(p: ExportPreset, path: string, width: number, height: number, sourceSpace: SpaceId): EncodeOptions {
+export function encodeOptionsFor(p: ExportPreset, path: string, width: number, height: number, sourceSpace: SpaceId, exifFrom?: string | null): EncodeOptions {
   const depths: Record<EncodeOptions['format'], (8 | 16 | 32)[]> = { jpeg: [8], png: [8, 16], tiff: [8, 16, 32], webp: [8] };
   const ds = depths[p.format];
   const bitDepth = ds.includes(p.bitDepth) ? p.bitDepth : ds[ds.length - 1];
-  return { path, format: p.format, width, height, bitDepth, quality: p.quality, sourceSpace, targetSpace: p.targetSpace, embedIcc: p.embedIcc, lossless: false };
+  return { path, format: p.format, width, height, bitDepth, quality: p.quality, sourceSpace, targetSpace: p.targetSpace, embedIcc: p.embedIcc, lossless: false, exifFrom: p.keepExif === false || !exifFrom ? undefined : exifFrom, keepGps: !!p.keepGps };
 }
 
 export function newPresetId() {

@@ -173,6 +173,12 @@ export function ExportDialog() {
               <label className="check" title="Embed Color Profile">
                 <input type="checkbox" checked={p.embedIcc} onChange={(e) => set({ embedIcc: e.target.checked })} /> Kleurprofiel insluiten
               </label>
+              <label className="check" title="Keep EXIF Metadata (camera, lens, exposure, date)">
+                <input type="checkbox" checked={p.keepExif !== false} onChange={(e) => set({ keepExif: e.target.checked })} /> Cameragegevens (EXIF) meenemen
+              </label>
+              <label className="check" title="Keep GPS Location">
+                <input type="checkbox" checked={!!p.keepGps} disabled={p.keepExif === false} onChange={(e) => set({ keepGps: e.target.checked })} /> GPS-locatie meenemen
+              </label>
               <label title="File Name Suffix">
                 Achter de bestandsnaam
                 <input value={p.suffix} onChange={(e) => set({ suffix: e.target.value.replace(/[\\/:*?"<>|]/g, '') })} placeholder="bijvoorbeeld _web" />

@@ -170,6 +170,12 @@ pub struct EncodeOptions {
     pub embed_icc: bool,
     #[serde(default)]
     pub lossless: bool,
+    /// Bronbestand waarvan de EXIF-gegevens (camera, lens, belichting, datum) meegaan.
+    #[serde(default)]
+    pub exif_from: Option<String>,
+    /// GPS-locatie meenemen (standaard niet, voor privacy).
+    #[serde(default)]
+    pub keep_gps: bool,
     /// Achtergrond voor formaten zonder transparantie (JPEG), in de doelruimte.
     #[serde(default = "white")]
     pub matte: [f32; 3],
@@ -247,6 +253,7 @@ pub fn encode(opts: &EncodeOptions, mut pixels: Vec<[f32; 4]>) -> Result<EncodeI
     }
     let keep_alpha = !opaque && fmt != "jpeg";
 
+    let exif = opts.exif_from.as_deref().and_then(|p| crate::exifcopy::tiff_block(p, opts.keep_gps));
     let tmp = format!("{}.yelu-tmp", opts.path);
     {
         let file = File::create(&tmp).with_context(|| format!("kan niet schrijven naar {}", opts.path))?;
@@ -258,6 +265,11 @@ pub fn encode(opts: &EncodeOptions, mut pixels: Vec<[f32; 4]>) -> Result<EncodeI
                 }
                 let rgb = to_u8(&pixels, false);
                 let mut enc = jpeg_encoder::Encoder::new(&mut out, opts.quality.clamp(1, 100) as u8);
+                if let Some(x) = &exif {
+                    let mut seg = b"Exif\0\0".to_vec();
+                    seg.extend_from_slice(x);
+                    enc.add_app_segment(1, seg).map_err(|e| anyhow!("{e}"))?;
+                }
                 if opts.embed_icc {
                     enc.add_icc_profile(&icc).map_err(|e| anyhow!("{e}"))?;
                 }
@@ -275,13 +287,16 @@ pub fn encode(opts: &EncodeOptions, mut pixels: Vec<[f32; 4]>) -> Result<EncodeI
                     webp::Encoder::from_rgb(&data, w, h)
                 };
                 let mem = if opts.lossless { enc.encode_lossless() } else { enc.encode(opts.quality.clamp(1, 100) as f32) };
-                let bytes = if opts.embed_icc { webp_with_icc(&mem, &icc, w, h, keep_alpha)? } else { mem.to_vec() };
+                let bytes = if opts.embed_icc || exif.is_some() { webp_with_icc(&mem, if opts.embed_icc { &icc } else { &[] }, exif.as_deref(), w, h, keep_alpha)? } else { mem.to_vec() };
                 out.write_all(&bytes)?;
             }
             ("png", 8) => {
                 let mut enc = image::codecs::png::PngEncoder::new(&mut out);
                 if opts.embed_icc {
                     let _ = enc.set_icc_profile(icc.clone());
+                }
+                if let Some(x) = &exif {
+                    let _ = enc.set_exif_metadata(x.clone());
                 }
                 let data = to_u8(&pixels, keep_alpha);
                 let ct = if keep_alpha { image::ExtendedColorType::Rgba8 } else { image::ExtendedColorType::Rgb8 };
@@ -291,6 +306,9 @@ pub fn encode(opts: &EncodeOptions, mut pixels: Vec<[f32; 4]>) -> Result<EncodeI
                 let mut enc = image::codecs::png::PngEncoder::new(&mut out);
                 if opts.embed_icc {
                     let _ = enc.set_icc_profile(icc.clone());
+                }
+                if let Some(x) = &exif {
+                    let _ = enc.set_exif_metadata(x.clone());
                 }
                 let data = to_u16_bytes(&pixels, keep_alpha);
                 let ct = if keep_alpha { image::ExtendedColorType::Rgba16 } else { image::ExtendedColorType::Rgb16 };
@@ -366,7 +384,7 @@ fn to_u16_bytes(px: &[[f32; 4]], alpha: bool) -> Vec<u8> {
 }
 
 /// Zet een eenvoudig WebP-bestand om naar het uitgebreide formaat (VP8X) met een ICCP-blok.
-fn webp_with_icc(simple: &[u8], icc: &[u8], w: u32, h: u32, alpha: bool) -> Result<Vec<u8>> {
+fn webp_with_icc(simple: &[u8], icc: &[u8], exif: Option<&[u8]>, w: u32, h: u32, alpha: bool) -> Result<Vec<u8>> {
     if simple.len() < 12 || &simple[0..4] != b"RIFF" || &simple[8..12] != b"WEBP" {
         bail!("ongeldige WebP-uitvoer");
     }
@@ -376,7 +394,10 @@ fn webp_with_icc(simple: &[u8], icc: &[u8], w: u32, h: u32, alpha: bool) -> Resu
     }
     let mut chunks = Vec::new();
     // VP8X
-    let mut flags: u8 = 0x20; // ICC
+    let mut flags: u8 = if icc.is_empty() { 0 } else { 0x20 }; // ICC
+    if exif.is_some() {
+        flags |= 0x08;
+    }
     if alpha {
         flags |= 0x10;
     }
@@ -386,13 +407,23 @@ fn webp_with_icc(simple: &[u8], icc: &[u8], w: u32, h: u32, alpha: bool) -> Resu
     chunks.extend_from_slice(&(w - 1).to_le_bytes()[..3]);
     chunks.extend_from_slice(&(h - 1).to_le_bytes()[..3]);
     // ICCP
-    chunks.extend_from_slice(b"ICCP");
-    chunks.extend_from_slice(&(icc.len() as u32).to_le_bytes());
-    chunks.extend_from_slice(icc);
-    if icc.len() % 2 == 1 {
-        chunks.push(0);
+    if !icc.is_empty() {
+        chunks.extend_from_slice(b"ICCP");
+        chunks.extend_from_slice(&(icc.len() as u32).to_le_bytes());
+        chunks.extend_from_slice(icc);
+        if icc.len() % 2 == 1 {
+            chunks.push(0);
+        }
     }
     chunks.extend_from_slice(body);
+    if let Some(x) = exif {
+        chunks.extend_from_slice(b"EXIF");
+        chunks.extend_from_slice(&(x.len() as u32).to_le_bytes());
+        chunks.extend_from_slice(x);
+        if x.len() % 2 == 1 {
+            chunks.push(0);
+        }
+    }
     let mut out = Vec::with_capacity(chunks.len() + 12);
     out.extend_from_slice(b"RIFF");
     out.extend_from_slice(&((chunks.len() + 4) as u32).to_le_bytes());
@@ -424,6 +455,8 @@ mod tests {
             target_space: space.into(),
             embed_icc: true,
             lossless: false,
+            exif_from: None,
+            keep_gps: false,
             matte: [1.0; 3],
         }
     }

@@ -30,6 +30,7 @@ zip = { version = "9.8.2", default-features = false, features = ["deflate-flate2
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 # Lokale AI: ort (MIT OR Apache-2.0) laadt ONNX Runtime (MIT) als DLL bij het starten van de AI.
 ort = { version = "=2.0.0-rc.10", default-features = false, features = ["load-dynamic", "std", "half"] }
+kamadak-exif = "0.6"
 
 [profile.release]
 lto = "thin"

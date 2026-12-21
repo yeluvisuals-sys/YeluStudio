@@ -16,7 +16,8 @@ im = Image.new('RGB', (3000, 2000), (20, 20, 20))
 d = ImageDraw.Draw(im)
 d.rectangle([0, 0, 599, 1999], fill=(220, 0, 0))      # rode strook links: valt weg bij 4:5 bijsnijden
 d.rectangle([1400, 900, 1599, 1099], fill=(240, 240, 240))  # wit vak in het midden
-im.save(sys.argv[1])
+ex = Image.Exif(); ex[0x010F] = 'TestMaker'; ex[0x0110] = 'TestCam 1'; ex[0x0112] = 1; ex.get_ifd(0x8825)[1] = 'N'
+im.save(sys.argv[1], exif=ex)
 lg = Image.new('RGBA', (400, 200), (0, 0, 0, 0))
 ImageDraw.Draw(lg).rectangle([0, 0, 399, 199], fill=(0, 200, 0, 255))
 lg.save(sys.argv[2])
@@ -30,7 +31,8 @@ im = Image.open(sys.argv[1])
 icc = im.info.get('icc_profile')
 desc = ImageCms.getProfileDescription(ImageCms.ImageCmsProfile(io.BytesIO(icc))).strip() if icc else None
 bits = list(im.tag_v2.get(258, ())) if hasattr(im, 'tag_v2') else []
-print(json.dumps({'w': im.width, 'h': im.height, 'mode': im.mode, 'icc': desc, 'bits': bits}))
+ex = im.getexif()
+print(json.dumps({'w': im.width, 'h': im.height, 'mode': im.mode, 'icc': desc, 'bits': bits, 'model': ex.get(0x0110), 'gps': bool(ex.get_ifd(0x8825)), 'orient': ex.get(0x0112)}))
 `, f]).toString());
 const pix = (f, x, y) => JSON.parse(execFileSync('python3', ['-c', `import sys,json;from PIL import Image;im=Image.open(sys.argv[1]).convert('RGB');print(json.dumps(im.getpixel((int(sys.argv[2]),int(sys.argv[3])))))`, f, String(x), String(y)]).toString());
 /** gemiddelde helderheid van een vak */
@@ -80,6 +82,7 @@ try {
   const i1 = info(fWeb);
   ok(r1 && i1.w === 2048 && i1.h === 1365, `web: ${i1.w} × ${i1.h}`);
   ok(i1.icc && /sRGB/i.test(i1.icc), `web: sRGB-profiel ingesloten (${i1.icc})`);
+  ok(i1.model === 'TestCam 1' && !i1.gps && i1.orient == null, `web: EXIF meegenomen zonder GPS en oriëntatie (${i1.model}, gps ${i1.gps})`);
   const c1 = pix(fWeb, 1024, 682);
   ok(c1[0] > 200 && c1[1] > 200, `wit vak blijft in het midden (${c1})`);
 

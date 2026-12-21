@@ -34,6 +34,9 @@ export interface EncodeOptions {
   targetSpace: SpaceId;
   embedIcc: boolean;
   lossless?: boolean;
+  /** bronbestand waarvan de EXIF meegaat */
+  exifFrom?: string;
+  keepGps?: boolean;
 }
 
 export interface EncodeResult {
@@ -95,6 +98,10 @@ export interface ExportPreset {
   bitDepth: 8 | 16 | 32;
   targetSpace: SpaceId;
   embedIcc: boolean;
+  /** EXIF (camera, lens, belichting, datum) meenemen; standaard aan */
+  keepExif?: boolean;
+  /** GPS-locatie meenemen; standaard uit */
+  keepGps?: boolean;
   size: ExportSize;
   /** 0 = uit, 1 laag, 2 standaard, 3 hoog */
   sharpen: 0 | 1 | 2 | 3;

@@ -543,7 +543,7 @@ export async function exportWithPreset(d: DocSession, preset: ExportPreset, path
     const out = await prepareExport(api(), px, st.width, st.height, st.space, preset);
     p(0.85);
     if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
-    const res = await api().encodeImage(encodeOptionsFor(preset, path, out.width, out.height, st.space), out.pixels);
+    const res = await api().encodeImage(encodeOptionsFor(preset, path, out.width, out.height, st.space, d.sourcePath), out.pixels);
     p(1);
     return { ...res, w: out.width, h: out.height };
   });
@@ -668,7 +668,7 @@ export async function runBatch(o: BatchOptions): Promise<BatchResult> {
             }
             const path = await freePath(dir, safeName(baseName(file) + (pr.suffix ?? '')), FORMAT_EXT[pr.format], taken);
             const out = await prepareExport(api(), px, st.width, st.height, st.space, pr);
-            await api().encodeImage(encodeOptionsFor(pr, path, out.width, out.height, st.space), out.pixels);
+            await api().encodeImage(encodeOptionsFor(pr, path, out.width, out.height, st.space, file), out.pixels);
             res.written.push(path);
           }
         }
