@@ -66,12 +66,14 @@ export function GeometryControls({
         {lensProfile !== null && (
           <label className="adj-check" title="Enable Profile Corrections">
             <input type="checkbox" checked={g.lensProfile && lensProfile} disabled={!lensProfile} onChange={(e) => set({ lensProfile: e.target.checked })} />
-            {lensProfile ? 'Vervorming volgens het lensprofiel uit het bestand' : 'Geen lensprofiel in dit bestand'}
+            {lensProfile ? 'Vervorming en lichtafval volgens het lensprofiel uit het bestand' : 'Geen lensprofiel in dit bestand'}
           </label>
         )}
         <NumSlider label="Vervorming" en="Distortion: + corrigeert tonvorm" min={-100} max={100} value={g.distortion} def={0} onChange={(v) => set({ distortion: v })} />
         <NumSlider label="Vignettering" en="Vignetting: + maakt de hoeken lichter" min={-100} max={100} value={g.vignette} def={0} onChange={(v) => set({ vignette: v })} />
         {g.vignette !== 0 && <NumSlider label="Middelpunt" en="Midpoint" min={0} max={100} value={g.vignetteMid} def={50} onChange={(v) => set({ vignetteMid: v })} />}
+        <NumSlider label="Kleurrand rood/cyaan" en="Chromatic Aberration Red/Cyan" min={-100} max={100} value={g.caRed ?? 0} def={0} onChange={(v) => set({ caRed: v })} />
+        <NumSlider label="Kleurrand blauw/geel" en="Chromatic Aberration Blue/Yellow" min={-100} max={100} value={g.caBlue ?? 0} def={0} onChange={(v) => set({ caBlue: v })} />
       </section>
       <section>
         <h3 title="Upright">Rechtzetten</h3>

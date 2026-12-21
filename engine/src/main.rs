@@ -217,8 +217,8 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
                 w,
                 h,
                 geom::LensInfo {
-                    distortion: None,
                     focal35,
+                    ..Default::default()
                 },
             );
             if let Ok(mut slot) = GEO.lock() {

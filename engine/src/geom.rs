@@ -20,6 +20,9 @@ pub struct Geometry {
     pub vignette: f32,
     /// Waar de vignettering begint, 0..100.
     pub vignette_mid: f32,
+    /// Handmatige kleurafwijking rood/cyaan en blauw/geel, −100..100.
+    pub ca_red: f32,
+    pub ca_blue: f32,
     /// off | auto | vertical | full | guided
     pub upright: String,
     /// Hulplijnen (x1, y1, x2, y2) in genormaliseerde coördinaten van het lensgecorrigeerde beeld.
@@ -45,6 +48,8 @@ impl Default for Geometry {
             distortion: 0.0,
             vignette: 0.0,
             vignette_mid: 50.0,
+            ca_red: 0.0,
+            ca_blue: 0.0,
             upright: "off".into(),
             guides: Vec::new(),
             vertical: 0.0,
@@ -62,6 +67,10 @@ impl Default for Geometry {
 pub struct LensInfo {
     /// Vervormingstabel (16 punten van midden naar hoek), eenheid 1/16384.
     pub distortion: Option<[i16; 16]>,
+    /// Vignettering (Sony-schaduwtabel, 16 punten), eenheid 1/8192 in de exponent.
+    pub shading: Option<[i16; 16]>,
+    /// Laterale kleurafwijking: rood en blauw t.o.v. groen (16 punten), eenheid 2^-21.
+    pub ca: Option<[[i16; 16]; 2]>,
     /// Brandpuntsafstand omgerekend naar kleinbeeld (mm).
     pub focal35: Option<f32>,
 }
@@ -451,6 +460,10 @@ pub struct Plan {
     pub center: [f64; 2],
     pub aspect: f64,
     pub table: Option<[i16; 16]>,
+    pub shading: Option<[i16; 16]>,
+    pub ca: Option<[[i16; 16]; 2]>,
+    /// handmatige kleurafwijking: schaal van rood en blauw aan de rand
+    pub ca_manual: [f64; 2],
     pub k: f64,
     pub vignette: f64,
     pub vig_mid: f64,
@@ -471,6 +484,9 @@ impl Plan {
 
     pub fn is_identity(&self) -> bool {
         self.table.is_none()
+            && self.shading.is_none()
+            && self.ca.is_none()
+            && self.ca_manual == [0.0, 0.0]
             && self.k == 0.0
             && self.vignette == 0.0
             && (self.zoom - 1.0).abs() < 1e-9
@@ -486,6 +502,23 @@ impl Plan {
             let i = (at.floor() as usize).min(14);
             let (a, b) = (f64::from(t[i]), f64::from(t[i + 1]));
             s *= 1.0 + (a + (b - a) * (at - i as f64)) / 16384.0;
+        }
+        s
+    }
+
+    /// Correctie van de lichtafval aan de rand (≥ 1) op bronstraal r.
+    fn shading_gain(&self, r: f64) -> f32 {
+        let Some(t) = &self.shading else { return 1.0 };
+        let v = interp(t, r);
+        (1.0 / 2f64.powf(0.5 - 2f64.powf(v / 8192.0 - 1.0))).clamp(1.0, 4.0) as f32
+    }
+    /// Schaal van rood (0) en blauw (1) t.o.v. groen op bronstraal r.
+    fn ca_scale(&self, r: f64) -> [f64; 2] {
+        let mut s = [1.0 + self.ca_manual[0] * r * r, 1.0 + self.ca_manual[1] * r * r];
+        if let Some(t) = &self.ca {
+            for c in 0..2 {
+                s[c] *= 1.0 + interp(&t[c], r) / 4194304.0;
+            }
         }
         s
     }
@@ -513,6 +546,13 @@ impl Plan {
     }
 }
 
+fn interp(t: &[i16; 16], r: f64) -> f64 {
+    let at = r.clamp(0.0, 1.0) * 15.0;
+    let i = (at.floor() as usize).min(14);
+    let (a, b) = (f64::from(t[i]), f64::from(t[i + 1]));
+    a + (b - a) * (at - i as f64)
+}
+
 /// Maakt het plan. `detect` geeft lijnstukken in het lensgecorrigeerde beeld (alleen nodig bij
 /// automatisch rechtzetten).
 pub fn plan(g: &Geometry, lens: &LensInfo, w: usize, h: usize, detect: &dyn Fn(&Plan) -> Vec<Segment>) -> Plan {
@@ -523,6 +563,9 @@ pub fn plan(g: &Geometry, lens: &LensInfo, w: usize, h: usize, detect: &dyn Fn(&
         center: [0.0, 0.0],
         aspect: 1.0,
         table: if g.lens_profile { lens.distortion } else { None },
+        shading: if g.lens_profile { lens.shading } else { None },
+        ca: if g.lens_profile { lens.ca } else { None },
+        ca_manual: [f64::from(g.ca_red.clamp(-100.0, 100.0)) / 100.0 * 0.002, f64::from(g.ca_blue.clamp(-100.0, 100.0)) / 100.0 * 0.002],
         k: f64::from(g.distortion.clamp(-100.0, 100.0)) / 100.0 * 0.12,
         vignette: f64::from(g.vignette.clamp(-100.0, 100.0)) / 100.0,
         vig_mid: f64::from(g.vignette_mid.clamp(0.0, 100.0)) / 100.0,
@@ -727,6 +770,21 @@ pub fn apply<const C: usize>(plan: &Plan, src: &[[f32; C]], w: usize, h: usize, 
                 let Some(q) = plan.out_to_q(p) else { continue };
                 let s = plan.q_to_src(q);
                 let Some(mut v) = sample(src, w, h, s[0] * r + cx - 0.5, s[1] * r + cy - 0.5) else { continue };
+                if C >= 3 && (plan.ca.is_some() || plan.ca_manual != [0.0, 0.0]) {
+                    let rs = s[0].hypot(s[1]);
+                    let k = plan.ca_scale(rs);
+                    for (c, ch) in [(0usize, 0usize), (1, 2)] {
+                        if let Some(o) = sample(src, w, h, s[0] * k[c] * r + cx - 0.5, s[1] * k[c] * r + cy - 0.5) {
+                            v[ch] = o[ch];
+                        }
+                    }
+                }
+                if plan.shading.is_some() {
+                    let g = plan.shading_gain(s[0].hypot(s[1]));
+                    for c in v.iter_mut().take(3.min(C)) {
+                        *c *= g;
+                    }
+                }
                 if plan.vignette != 0.0 {
                     let rr = q[0].hypot(q[1]);
                     let t = ((rr - plan.vig_mid * 0.8) / (1.0 - plan.vig_mid * 0.8)).clamp(0.0, 1.0);
@@ -779,6 +837,19 @@ pub fn detection_image<const C: usize>(plan: &Plan, src: &[[f32; C]], w: usize, 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn lichtafval_uit_tabel() {
+        let t = [0, 160, 640, 1376, 2304, 3328, 4448, 5568, 6720, 7840, 8928, 9952, 10880, 11744, 12512, 13280];
+        let lens = LensInfo { shading: Some(t), ..Default::default() };
+        let p = plan(&Geometry::default(), &lens, 300, 200, &|_| Vec::new());
+        assert!((p.shading_gain(0.0) - 1.0).abs() < 1e-4);
+        let g = p.shading_gain(1.0);
+        assert!(g > 1.9 && g < 2.2, "hoek ongeveer één stop lichter: {g}");
+        let src = vec![[0.25f32, 0.25, 0.25]; 300 * 200];
+        let (out, _) = apply(&p, &src, 300, 200, &|| false).unwrap();
+        assert!(out[0][0] > out[100 * 300 + 150][0] * 1.5);
+    }
+
     use super::*;
 
     /// Tekent een "gebouw" met verticale lijnen die naar boven toe samenkomen (camera omhoog gekanteld).
@@ -815,7 +886,7 @@ mod tests {
     fn automatisch_rechtzetten_maakt_verticalen_recht() {
         let (w, h) = (600, 400);
         let img = keystone(w, h, 12.0);
-        let lens = LensInfo { distortion: None, focal35: Some(28.0) };
+        let lens = LensInfo { distortion: None, focal35: Some(28.0), ..Default::default() };
         let luma = |p: &[f32; 1]| p[0];
         let det = |pl: &Plan| {
             let (l, dw, dh) = detection_image(pl, &img, w, h, &luma);
@@ -836,7 +907,7 @@ mod tests {
 
     #[test]
     fn hulplijnen_zetten_recht() {
-        let lens = LensInfo { distortion: None, focal35: Some(24.0) };
+        let lens = LensInfo { distortion: None, focal35: Some(24.0), ..Default::default() };
         // twee lijnen die naar boven samenkomen
         let g = Geometry { upright: "guided".into(), guides: vec![[-0.4, 0.3, -0.35, -0.3], [0.4, 0.3, 0.35, -0.3]], ..Default::default() };
         let p = plan(&g, &lens, 300, 200, &|_| Vec::new());
@@ -852,7 +923,7 @@ mod tests {
     fn tonvorm_tabel_trekt_randen_naar_buiten() {
         // negatieve tabel = tonvormige lens: aan de rand ligt de bron dichter bij het midden
         let t = [0, -20, -40, -60, -80, -100, -120, -140, -160, -180, -200, -220, -240, -260, -280, -300];
-        let lens = LensInfo { distortion: Some(t), focal35: None };
+        let lens = LensInfo { distortion: Some(t), focal35: None, ..Default::default() };
         let p = plan(&Geometry { auto_crop: false, ..Default::default() }, &lens, 300, 200, &|_| Vec::new());
         let s = p.q_to_src([0.9, 0.0]);
         assert!(s[0] < 0.9);

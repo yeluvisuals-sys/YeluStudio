@@ -158,6 +158,9 @@ export interface GeometrySettings {
   distortion: number;
   vignette: number;
   vignetteMid: number;
+  /** handmatige kleurranden (laterale CA), −100..100 */
+  caRed?: number;
+  caBlue?: number;
   upright: 'off' | 'auto' | 'vertical' | 'full' | 'guided';
   /** hulplijnen (x1, y1, x2, y2), genormaliseerd: midden = 0, hoek op afstand 1 */
   guides: [number, number, number, number][];

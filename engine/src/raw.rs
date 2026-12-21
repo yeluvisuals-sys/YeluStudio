@@ -441,7 +441,7 @@ fn decode(bytes: &[u8]) -> Result<Arc<RawBase>> {
     let gain = 2f64.powf(t.baseline_exposure);
     let conv = Conv { wb: t.wb, m: t.matrix.0.map(|r| r.map(|v| (v * gain) as f32)), orientation: raw.orientation };
     let (temp, tint) = xy_to_temp_tint(as_shot);
-    let lens = LensInfo { distortion: sony_distortion(&raw), focal35: focal35(bytes) };
+    let lens = LensInfo { distortion: sony_distortion(&raw), shading: sony_shading(&raw), ca: None, focal35: focal35(bytes) };
     // De snelle halve kopie, als de sensor zich laat samenvoegen en het volledige beeld groot is.
     let (dw, dh) = raw.info().developed_size();
     let quick = if dw.max(dh) >= 2400 && raw.opcodes.list3.is_empty() && raw.can_bin(2) {
@@ -460,7 +460,7 @@ fn decode(bytes: &[u8]) -> Result<Arc<RawBase>> {
         as_shot_tint: tint.round(),
         generic_color: t.matrix_is_fallback,
         reconstructed: 0,
-        lens_profile: lens.distortion.is_some(),
+        lens_profile: lens.distortion.is_some() || lens.shading.is_some(),
         focal35: lens.focal35,
     };
     let mk = |info: RawInfo, w: usize, h: usize, full: Option<Arc<Vec<[f32; 3]>>>, quick: Option<Proxy>, color: ColorData| RawBase {
@@ -510,6 +510,16 @@ fn sony_distortion(raw: &craft_raw::RawImage) -> Option<[i16; 16]> {
     }
     let t = s.distortion.table.value?;
     (t.iter().any(|v| *v != 0) && t.iter().all(|v| (-4096..=4096).contains(v))).then_some(t)
+}
+
+/// Sony-vignetteringstabel (alleen bij een volledig 3:2-beeld, waarden binnen een redelijk bereik).
+fn sony_shading(raw: &craft_raw::RawImage) -> Option<[i16; 16]> {
+    let s = raw.lens_metadata.sony.as_ref()?;
+    if !s.geometry.native_3_2 || s.geometry.linear_ycbcr {
+        return None;
+    }
+    let t = s.shading.table.value?;
+    (t.iter().any(|v| *v != 0) && t.iter().all(|v| (0..=16384).contains(v))).then_some(t)
 }
 
 /// Kleinbeeld-brandpuntsafstand uit de EXIF-gegevens.
