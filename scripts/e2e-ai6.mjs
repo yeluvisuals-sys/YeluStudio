@@ -28,6 +28,8 @@ const click = async (x, y, mods = []) => {
   await win.mouse.click(q[0], q[1]);
   for (const m of mods) await win.keyboard.up(m);
 };
+// Sluiten vraagt om niet-bewaarde foto's te bewaren; in de test gewoon het proces stoppen.
+const close = async (app) => { await Promise.race([app.close(), new Promise((r) => setTimeout(r, 10000))]).catch(() => {}); try { app.process().kill(); } catch {} };
 const open = async () => {
   await ev((p) => window.__yelu.openFiles([p]).catch(() => {}), photo);
   await win.waitForFunction(() => window.__yelu.ui().docs.length === 1, null, { timeout: 120000 });
@@ -111,7 +113,7 @@ try {
   ok(!(await hasSel()), 'geen selectie meer na achtergrond verwijderen');
   await shot(win, 'ai6-05-achtergrond-weg');
   ok(errors.length === 0, `geen fouten in de console (${errors.slice(0, 3).join(' | ')})`);
-  await app.close();
+  await close(app);
 
   // ---------- toestemming: lege modellenmap ----------
   const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'yelu-geen-modellen-'));
@@ -135,7 +137,7 @@ try {
   ok(false, 'onverwachte fout: ' + (e?.stack ?? e));
   await shot(win, 'ai6-fout').catch(() => {});
 } finally {
-  await app.close().catch(() => {});
+  await close(app);
   console.log(failed() ? `${failed()} FOUT(EN)` : 'ALLES OK');
   process.exit(failed() ? 1 : 0);
 }
