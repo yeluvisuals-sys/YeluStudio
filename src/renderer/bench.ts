@@ -136,7 +136,7 @@ export async function runBench(photo: string | null) {
 
     // filter op de achtergrondlaag (gaussiaans vervagen 8 px), volledige foto
     phase = 'filter';
-    d.setUiState({ activeLayerId: ids[ids.length - 1] });
+    d.setUiState({ activeLayerId: ids[ids.length - 1], editMask: false });
     t0 = performance.now();
     await applyFilter(d, { filter: 'gaussianBlur', radius: 8 }, 'Gaussiaans vervagen');
     out.gaussianFullMs = Math.round(performance.now() - t0);
