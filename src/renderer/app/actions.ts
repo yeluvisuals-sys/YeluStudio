@@ -22,7 +22,7 @@ import { activePixelLayer, applyFilter, convertToSmart, rasterize } from '../doc
 import { SMART_MSG } from '../../core/document';
 import { FILTER_BY_ID } from './filters';
 import { quickTransform, startTransform } from '../components/transformTool';
-import { removeBackground, removeObject, selectSubject } from './ai';
+import { removeBackground, removeObject, replaceSky, selectSubject } from './ai';
 
 const api = () => window.yelu;
 
@@ -251,6 +251,7 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     if (!d.state.selection) return toast('Maak eerst een selectie rond wat weg moet.', 'warning');
     if (paintCheck(d)) return runTask('Inhoudbewust vullen', (pr, signal) => contentAwareFill(d, pr, signal));
   }),
+  'edit.replaceSky': requireDoc((d) => replaceSky(d)),
   'edit.removeObject': requireDoc((d) => {
     if (paintCheck(d)) return removeObject(d);
   }),

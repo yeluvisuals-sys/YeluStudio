@@ -4,6 +4,17 @@
 import { ui, setUi } from './app/store';
 import { newDocument, openFiles } from './app/actions';
 import type { DocSession } from './doc/session';
+import { defaultAdjustment } from '../core/adjust';
+import { applyFilter } from './doc/filterOps';
+
+// alle 'lange taken' (> 50 ms waarin de interface niet reageert) tijdens de hele meting
+const longTasks: { at: number; ms: number; phase: string }[] = [];
+let phase = 'opstarten';
+try {
+  new PerformanceObserver((l) => l.getEntries().forEach((e) => longTasks.push({ at: Math.round(e.startTime), ms: Math.round(e.duration), phase }))).observe({ type: 'longtask', buffered: true });
+} catch {
+  /* niet beschikbaar */
+}
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const until = async (fn: () => boolean, ms = 120000) => {
@@ -47,6 +58,9 @@ export async function runBench(photo: string | null) {
     out.gpu = ui().gpu!.adapterInfo;
     out.screen = { w: screen.width, h: screen.height, dpr: devicePixelRatio };
     out.memoryGB = (navigator as any).deviceMemory ?? null;
+    out.gpuReadyMs = Math.round(performance.now());
+    out.cores = navigator.hardwareConcurrency;
+    phase = 'openen';
 
     let t0 = performance.now();
     if (photo) await openFiles([photo]);
@@ -57,6 +71,7 @@ export async function runBench(photo: string | null) {
     out.doc = { w: d.state.width, h: d.state.height, space: d.state.space };
     await sleep(1500);
 
+    phase = 'lagen';
     for (let i = 0; i < 9; i++) d.addLayer();
     out.layers = d.state.layers.length;
     await sleep(500);
@@ -80,8 +95,10 @@ export async function runBench(photo: string | null) {
         await d.endStroke();
       }
     });
+    phase = 'na schilderen';
     out.paint = { pointMs: stats(dabMs), frameMs: paint.frameMs };
 
+    phase = 'zoomen';
     // zoomen en pannen
     const zoom = await frames(async () => {
       for (let i = 0; i < 60; i++) {
@@ -94,6 +111,38 @@ export async function runBench(photo: string | null) {
     });
     out.zoomPan = { frameMs: zoom.frameMs };
 
+    // andere laag kiezen (alleen de interface moet bijwerken)
+    phase = 'laag kiezen';
+    const ids = d.state.layers.map((l) => l.id);
+    const pick = await frames(async () => {
+      for (let i = 0; i < 30; i++) {
+        d.setUiState({ activeLayerId: ids[i % ids.length] });
+        await new Promise((r) => requestAnimationFrame(r));
+      }
+    });
+    out.layerSelect = { frameMs: pick.frameMs };
+
+    // aanpassingslaag (curven) live wijzigen, zoals met een schuifje
+    phase = 'curven';
+    const adj = d.addAdjustment(defaultAdjustment('curves'));
+    const curve = await frames(async () => {
+      for (let i = 0; i < 40; i++) {
+        const y = 0.5 + 0.2 * Math.sin(i / 5);
+        d.setAdjust(adj.id, { type: 'curves', curves: { rgb: [[0, 0], [0.5, y], [1, 1]], r: [[0, 0], [1, 1]], g: [[0, 0], [1, 1]], b: [[0, 0], [1, 1]] } });
+        await new Promise((r) => requestAnimationFrame(r));
+      }
+    });
+    out.curvesLive = { frameMs: curve.frameMs };
+
+    // filter op de achtergrondlaag (gaussiaans vervagen 8 px), volledige foto
+    phase = 'filter';
+    d.setUiState({ activeLayerId: ids[ids.length - 1] });
+    t0 = performance.now();
+    await applyFilter(d, { filter: 'gaussianBlur', radius: 8 }, 'Gaussiaans vervagen');
+    out.gaussianFullMs = Math.round(performance.now() - t0);
+    await sleep(500);
+
+    phase = 'ongedaan maken';
     // ongedaan maken / opnieuw
     t0 = performance.now();
     for (let i = 0; i < 3; i++) d.undo();
@@ -105,11 +154,14 @@ export async function runBench(photo: string | null) {
     const px = await d.compositePixels();
     out.compositeFullMs = Math.round(performance.now() - t0);
     out.compositeBytes = px.byteLength;
+    phase = 'klaar';
     out.ok = true;
   } catch (e: any) {
     out.ok = false;
     out.error = String(e?.stack ?? e);
   }
   await sleep(1000);
+  out.longTasks = { n: longTasks.length, totalMs: longTasks.reduce((a, b) => a + b.ms, 0), worst: [...longTasks].sort((a, b) => b.ms - a.ms).slice(0, 15) };
+  out.memory = (performance as any).memory ? { usedMB: Math.round((performance as any).memory.usedJSHeapSize / 1e6) } : null;
   window.yelu.benchDone(out);
 }

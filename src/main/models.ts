@@ -54,6 +54,16 @@ export const MODELS: ModelDef[] = [
     files: [{ name: 'model.onnx', url: `${HF}/onnx-community/BiRefNet_lite-ONNX/resolve/main/onnx/model.onnx`, bytes: 224005088, sha256: '5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333' }],
   },
   {
+    id: 'skyseg',
+    title: 'Lucht vervangen',
+    en: 'Sky segmentation (U-2-Net)',
+    purpose: 'Herkent de lucht, ook achter bomen en daklijnen, zodat je ze kunt vervangen.',
+    licence: 'MIT',
+    licenceUrl: 'https://github.com/xiongzhu666/Sky-Segmentation-and-Post-processing/blob/main/LICENSE',
+    source: `${HF}/JianyuanWang/skyseg`,
+    files: [{ name: 'skyseg.onnx', url: `${HF}/JianyuanWang/skyseg/resolve/main/skyseg.onnx`, bytes: 175997079, sha256: 'ab9c34c64c3d821220a2886a4a06da4642ffa14d5b30e8d5339056a089aa1d39' }],
+  },
+  {
     id: 'lama',
     title: 'Object verwijderen',
     en: 'LaMa inpainting',

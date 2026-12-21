@@ -28,6 +28,7 @@ export const ACTIONS: ActionDef[] = [
   { id: 'edit.fillFg', nl: 'Vullen met voorgrondkleur', en: 'Fill with Foreground', group: 'Bewerken', keys: ['Alt+Backspace'] },
   { id: 'edit.fillBg', nl: 'Vullen met achtergrondkleur', en: 'Fill with Background', group: 'Bewerken', keys: ['Ctrl+Backspace'] },
   { id: 'edit.contentFill', nl: 'Inhoudbewust vullen', en: 'Content-Aware Fill', group: 'Bewerken', keys: ['Shift+Backspace'] },
+  { id: 'edit.replaceSky', nl: 'Lucht vervangen (AI)…', en: 'Sky Replacement (AI, local)', group: 'Bewerken', keys: [] },
   { id: 'edit.removeObject', nl: 'Object verwijderen (AI)', en: 'Remove Object (AI, local)', group: 'Bewerken', keys: ['Ctrl+Shift+Backspace'] },
   { id: 'edit.freeTransform', nl: 'Vrije transformatie', en: 'Free Transform', group: 'Bewerken', keys: ['Ctrl+T'] },
   { id: 'edit.warp', nl: 'Verdraaien', en: 'Warp', group: 'Bewerken', keys: [] },

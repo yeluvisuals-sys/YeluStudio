@@ -793,6 +793,12 @@ export class DocSession {
     this.setLayerProps(l.id, { tiles: {} }, 'Laag wissen');
   }
 
+  /** Slim object uit pixels die helemaal binnen het document vallen (nog niet vastgelegd). */
+  smartLayer(name: string, px: Uint8Array, w: number, h: number, ox: number, oy: number): PixelLayer {
+    const l = this.importPixels(name, px, w, h, ox, oy);
+    return { ...l, smart: { tiles: l.tiles, bounds: { x: ox, y: oy, w, h }, transform: null, filters: [] } };
+  }
+
   /** Plaatst een geopende afbeelding als nieuwe laag, gecentreerd. */
   placeImage(img: OpenedImage) {
     const st = this.state;

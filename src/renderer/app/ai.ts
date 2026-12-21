@@ -3,7 +3,10 @@
 import type { AiModelInfo } from '../../shared/api';
 import type { SelectMode } from '../../core/selection';
 import type { Selection } from '../../core/document';
-import { TILE } from '../../core/document';
+import { TILE, find, insertLayer, newAdjustLayer, newGroup, type MaskTileRef } from '../../core/document';
+import { fromHalf, toHalf } from '../../core/half';
+import { renderSmart } from '../doc/filterOps';
+import { invertMaskTiles } from '../gpu/brush';
 import type { DocSession } from '../doc/session';
 import { confirmDialog, runTask, setUi, toast } from './store';
 import { prepareImage } from '../doc/smartSelect';
@@ -68,7 +71,7 @@ function download(m: AiModelInfo) {
 }
 
 /** Stuurt een AI-opdracht die het beeld van het document nodig heeft; stuurt het beeld opnieuw als de beeldmotor het kwijt is. */
-async function withImage(d: DocSession, op: 'ai_select' | 'ai_subject', params: Record<string, unknown>, progress?: (f: number) => void, signal?: AbortSignal): Promise<ArrayBuffer> {
+async function withImage(d: DocSession, op: 'ai_select' | 'ai_subject' | 'ai_sky', params: Record<string, unknown>, progress?: (f: number) => void, signal?: AbortSignal): Promise<ArrayBuffer> {
   let key = await prepareImage(d, progress, signal);
   try {
     return await d.api.engineOp(op, { ...params, key, tile: TILE }, new ArrayBuffer(0));
@@ -182,4 +185,107 @@ export const listModels = () => api().aiModels();
 export async function deleteModel(id: string) {
   await api().aiModelRemove(id);
   setUi({});
+}
+
+/** Keert maskertegels om (ontbrekende tegels = 0 worden met fill 1 opgevangen). */
+async function invertTiles(d: DocSession, tiles: Record<string, MaskTileRef>): Promise<Record<string, MaskTileRef>> {
+  const ids = Object.values(tiles).filter((t): t is string => typeof t === 'string');
+  const map = await invertMaskTiles(d.gpu, d.tiles, ids);
+  const out: Record<string, MaskTileRef> = {};
+  for (const [k, t] of Object.entries(tiles)) out[k] = typeof t === 'string' ? map.get(t)! : { solid: 1 - t.solid };
+  return out;
+}
+
+// ---- Lucht vervangen ------------------------------------------------------------------------
+
+/** Verkleint een RGBA-half-beeld met een geheel getal (blokgemiddelde). */
+function shrink(px: Uint16Array, w: number, h: number, k: number): { px: Uint16Array; w: number; h: number } {
+  if (k <= 1) return { px, w, h };
+  const W = Math.floor(w / k), H = Math.floor(h / k);
+  const lut = new Float32Array(65536);
+  for (let i = 0; i < 65536; i++) lut[i] = fromHalf(i);
+  const out = new Uint16Array(W * H * 4);
+  const acc = new Float32Array(4);
+  for (let y = 0; y < H; y++)
+    for (let x = 0; x < W; x++) {
+      acc.fill(0);
+      for (let yy = 0; yy < k; yy++) {
+        let o = ((y * k + yy) * w + x * k) * 4;
+        for (let xx = 0; xx < k; xx++, o += 4) for (let c = 0; c < 4; c++) acc[c] += lut[px[o + c]];
+      }
+      const n = k * k, q = (y * W + x) * 4;
+      for (let c = 0; c < 4; c++) out[q + c] = toHalf(acc[c] / n);
+    }
+  return { px: out, w: W, h: H };
+}
+
+/** Gemiddelde kleur van het onderste derde van de lucht (de horizon kleurt de voorgrond). */
+function horizonColor(px: Uint16Array, w: number, h: number): [number, number, number] {
+  const s = [0, 0, 0];
+  let n = 0;
+  const step = Math.max(1, Math.floor(Math.sqrt((w * h) / 40000)));
+  for (let y = Math.floor((h * 2) / 3); y < h; y += step)
+    for (let x = 0; x < w; x += step) {
+      const o = (y * w + x) * 4;
+      for (let c = 0; c < 3; c++) s[c] += fromHalf(px[o + c]);
+      n++;
+    }
+  return [s[0] / n, s[1] / n, s[2] / n];
+}
+
+/**
+ * Bewerken > Lucht vervangen: zoekt de lucht en zet er een gekozen luchtfoto in. Alles blijft
+ * aanpasbaar: een groep met de lucht als slim object (Ctrl+T om te verschuiven of te schalen) met
+ * een laagmasker, en een kleurbalanslaag die de voorgrond iets in de kleur van de nieuwe lucht zet.
+ */
+export async function replaceSky(d: DocSession) {
+  const dir = await ensureModel('skyseg');
+  if (!dir) return;
+  const files = await api().openImageDialog();
+  const file = files?.[0];
+  if (!file) return;
+  await runTask('Lucht vervangen', async (progress, signal) => {
+    const res = await withImage(d, 'ai_sky', { model: dir }, (f) => progress(f * 0.3), signal);
+    if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
+    const [, sy, , sh] = new Uint32Array(res, 0, 4);
+    const shape = toShape(d, res);
+    if (!shape) return toast('Er is geen lucht gevonden in deze foto.', 'warning');
+    progress(0.4);
+    const img = await api().decodeImage(file, d.state.space);
+    if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
+    progress(0.6);
+    const st0 = d.history.current;
+    const W = st0.width, H = st0.height;
+    // bron binnen het document houden (slim object), daarna schalen via de transformatie
+    const k = Math.max(1, Math.ceil(Math.max(img.info.width / W, img.info.height / H)));
+    const small = shrink(new Uint16Array(img.pixels), img.info.width, img.info.height, k);
+    const ox = Math.floor((W - small.w) / 2), oy = Math.floor((H - small.h) / 2);
+    const name = img.name.replace(/\.[^.]+$/, '');
+    let sky = d.smartLayer(`Lucht: ${name}`, new Uint8Array(small.px.buffer), small.w, small.h, ox, oy);
+    // de lucht bedekt de hele breedte en loopt 8 % voorbij de laagste lucht
+    const need = Math.min(H, (sy + sh) * 1.08);
+    let tw = W, th = (W * small.h) / small.w;
+    if (th < need) {
+      th = need;
+      tw = (th * small.w) / small.h;
+    }
+    const x0 = (W - tw) / 2;
+    const quad: [number, number][] = [[x0, 0], [x0 + tw, 0], [x0 + tw, th], [x0, th]];
+    const smart = { ...sky.smart!, transform: { quad } };
+    const tiles = await renderSmart(d, smart, (f) => progress(0.6 + f * 0.3), signal);
+    sky = { ...sky, smart, tiles, mask: { tiles: { ...shape.tiles }, fill: 0, enabled: true } };
+    // voorgrond: kleurbalans naar de horizonkleur, alleen buiten de lucht (masker omgekeerd)
+    const [r, g, b] = horizonColor(small.px, small.w, small.h);
+    const m = (r + g + b) / 3 || 1;
+    const shift = (v: number) => Math.max(-100, Math.min(100, Math.round(((v - m) / m) * 60)));
+    const bal = newAdjustLayer('Voorgrond in luchtkleur', { type: 'colorBalance', shadows: [0, 0, 0], midtones: [shift(r), shift(g), shift(b)], highlights: [0, 0, 0], preserveLum: true });
+    const fg = { ...bal, opacity: 0.5, mask: { tiles: await invertTiles(d, shape.tiles), fill: 1, enabled: true } };
+    const group = { ...newGroup('Lucht vervangen', [fg, sky]), expanded: true };
+    const st = d.history.current;
+    const f = find(st.layers, st.activeLayerId);
+    const parentId = f?.parent?.id ?? null, index = f ? f.index : 0;
+    d.commit({ ...st, layers: insertLayer(st.layers, parentId, index, group), activeLayerId: sky.id, editMask: false }, 'Lucht vervangen');
+    progress(1);
+    toast('Lucht vervangen. Verschuif of schaal de lucht met Ctrl+T; het masker en de voorgrondkleur kun je bijwerken.', 'info');
+  });
 }
