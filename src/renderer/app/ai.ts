@@ -8,7 +8,7 @@ import { fromHalf, toHalf } from '../../core/half';
 import { renderSmart } from '../doc/filterOps';
 import { invertMaskTiles } from '../gpu/brush';
 import type { DocSession } from '../doc/session';
-import { confirmDialog, runTask, setUi, toast } from './store';
+import { confirmDialog, runTask, setUi, toast, ui } from './store';
 import { prepareImage } from '../doc/smartSelect';
 import { combine, setSelection } from '../doc/selectionOps';
 import { scatterMask } from '../doc/region';
@@ -288,4 +288,76 @@ export async function replaceSky(d: DocSession) {
     progress(1);
     toast('Lucht vervangen. Verschuif of schaal de lucht met Ctrl+T; het masker en de voorgrondkleur kun je bijwerken.', 'info');
   });
+}
+
+// ---------- opschalen (Real-ESRGAN, meegeleverd) ----------
+
+/** Hoogstens zoveel pixels in het resultaat (werkgeheugen en videokaart). */
+export const UPSCALE_MAX_PX = 150e6;
+
+/**
+ * Maakt een nieuw document met de (samengevoegde) afbeelding 2× of 4× zo groot. Het model werkt per
+ * tegel van 256 px met een rand erbij, zodat er geen naden ontstaan en annuleren steeds kan.
+ */
+export async function upscaleImage(d: DocSession, scale: 2 | 4) {
+  const st = d.history.current;
+  const W = st.width;
+  const H = st.height;
+  const OW = W * scale;
+  const OH = H * scale;
+  if (OW * OH > UPSCALE_MAX_PX) {
+    toast(`Te groot om ${scale}× op te schalen: het resultaat zou ${Math.round((OW * OH) / 1e6)} MP worden (hoogstens ${UPSCALE_MAX_PX / 1e6} MP). Snijd eerst bij of kies 2×.`, 'error');
+    return;
+  }
+  const dir = await ensureModel('realesr-general');
+  if (!dir) return;
+  const gpu = ui().gpu;
+  if (!gpu) throw new Error('geen videokaart');
+  const out = await runTask(`Opschalen ${scale}× (AI)`, async (progress, signal) => {
+    const src = new Uint16Array(await d.compositePixels((f) => progress(f * 0.08), signal));
+    const res = new Uint16Array(OW * OH * 4);
+    const T = 256;
+    const P = 12;
+    const nx = Math.ceil(W / T);
+    const ny = Math.ceil(H / T);
+    let done = 0;
+    for (let ty = 0; ty < ny; ty++)
+      for (let tx = 0; tx < nx; tx++) {
+        if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
+        const x0 = tx * T;
+        const y0 = ty * T;
+        const x1 = Math.min(W, x0 + T);
+        const y1 = Math.min(H, y0 + T);
+        const rx0 = Math.max(0, x0 - P);
+        const ry0 = Math.max(0, y0 - P);
+        const rx1 = Math.min(W, x1 + P);
+        const ry1 = Math.min(H, y1 + P);
+        const rw = rx1 - rx0;
+        const rh = ry1 - ry0;
+        const tile = new Uint16Array(rw * rh * 4);
+        for (let y = 0; y < rh; y++) tile.set(src.subarray(((ry0 + y) * W + rx0) * 4, ((ry0 + y) * W + rx1) * 4), y * rw * 4);
+        const up = new Uint16Array(await api().engineOp('ai_upscale', { w: rw, h: rh, model: dir, scale }, tile.buffer));
+        const uw = rw * scale;
+        if (up.length !== uw * rh * scale * 4) throw new Error('onverwacht antwoord van het opschaalmodel');
+        // alleen het eigen stuk (zonder de rand) overnemen
+        const cx = (x0 - rx0) * scale;
+        const cw = (x1 - x0) * scale;
+        for (let y = (y0 - ry0) * scale; y < (y1 - ry0) * scale; y++) {
+          const oy = ry0 * scale + y;
+          res.set(up.subarray((y * uw + cx) * 4, (y * uw + cx + cw) * 4), (oy * OW + x0 * scale) * 4);
+        }
+        done++;
+        progress(0.08 + 0.9 * (done / (nx * ny)));
+      }
+    return res;
+  });
+  if (!out) return;
+  const { DocSession: DS } = await import('../doc/session');
+  const { addDoc } = await import('./actions');
+  const title = `${st.title.replace(/\.[^.]+$/, '')} ${scale}×`;
+  const nd = await runTask('Nieuw document maken', () => DS.fromLayers(gpu, api(), { title, width: OW, height: OH, space: st.space }, [{ name: `Opgeschaald ${scale}×`, pixels: out.buffer as ArrayBuffer }], `Opschalen ${scale}×`), false);
+  if (nd) {
+    addDoc(nd);
+    toast(`Opgeschaald naar ${OW} × ${OH} px in een nieuw document. Het origineel blijft ongewijzigd.`);
+  }
 }

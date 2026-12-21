@@ -56,6 +56,10 @@
         "to": "engine/yelu-engine.exe"
       },
       {
+        "from": "models",
+        "to": "models"
+      },
+      {
         "from": "build/THIRD-PARTY-NOTICES.txt",
         "to": "THIRD-PARTY-NOTICES.txt"
       },

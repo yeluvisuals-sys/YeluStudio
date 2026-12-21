@@ -58,6 +58,8 @@ export const ACTIONS: ActionDef[] = [
   { id: 'adjust.colorBalance', nl: 'Aanpassingslaag: Kleurbalans…', en: 'New Adjustment Layer: Color Balance', group: 'Laag', keys: ['Ctrl+B'] },
   { id: 'adjust.blackWhite', nl: 'Aanpassingslaag: Zwart-wit…', en: 'New Adjustment Layer: Black & White', group: 'Laag', keys: ['Ctrl+Alt+Shift+B'] },
   { id: 'adjust.lut', nl: 'Aanpassingslaag: Kleur opzoeken (3D-LUT)…', en: 'New Adjustment Layer: Color Lookup', group: 'Laag', keys: [] },
+  { id: 'image.upscale2', nl: 'Opschalen 2× (AI)', en: 'Super Resolution 2× (AI, local)', group: 'Afbeelding', keys: [] },
+  { id: 'image.upscale4', nl: 'Opschalen 4× (AI)', en: 'Super Resolution 4× (AI, local)', group: 'Afbeelding', keys: [] },
   { id: 'image.geometry', nl: 'Lens en perspectief…', en: 'Lens Correction / Perspective', group: 'Afbeelding', keys: ['Ctrl+Shift+R'] },
   { id: 'filter.last', nl: 'Laatste filter herhalen', en: 'Last Filter', group: 'Filter', keys: ['Ctrl+Alt+F'] },
   { id: 'layer.toSmart', nl: 'Omzetten naar slim object', en: 'Convert to Smart Object', group: 'Laag', keys: [] },

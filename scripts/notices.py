@@ -79,6 +79,11 @@ for f, owner in [('LICENSE-onnxruntime.txt', 'ONNX Runtime 1.22.0 (onnxruntime.d
     if not os.path.exists(fp):
         raise SystemExit(f'{fp} ontbreekt: draai eerst python3 scripts/fetch-ort.py')
     add(owner, f, open(fp, encoding='utf-8', errors='replace').read().strip())
+# Meegeleverd AI-model voor opschalen: Real-ESRGAN (Xintao Wang, BSD-3-Clause), door YeluStudio naar ONNX omgezet
+fp = os.path.join(root, 'models', 'realesr-general', 'LICENSE.txt')
+if not os.path.exists(fp):
+    raise SystemExit(f'{fp} ontbreekt')
+add('Real-ESRGAN realesr-general-x4v3 (meegeleverd model, models/realesr-general)', 'LICENSE', open(fp, encoding='utf-8').read().strip())
 for t, (name, owners) in groups.items():
     out += ["", f"---- {name}: " + ', '.join(owners) + " ----", t]
 path = os.path.join(root, 'build', 'THIRD-PARTY-NOTICES.txt')

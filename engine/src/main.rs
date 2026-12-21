@@ -595,6 +595,17 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             let model = std::path::PathBuf::from(cmd["model"].as_str().ok_or_else(|| anyhow!("model ontbreekt"))?);
             Ok((json!({"ok": true}), pixels_to_f16(&ai::inpaint(&model.join("lama_fp32.onnx"), &px, &mask, w, h)?)))
         }
+        "ai_upscale" => {
+            let (w, h) = dims(cmd)?;
+            let px = f16_to_pixels(&payload)?;
+            let model = std::path::PathBuf::from(cmd["model"].as_str().ok_or_else(|| anyhow!("model ontbreekt"))?);
+            let (o, ow, oh) = ai::upscale(&model.join("realesr-general-x4v3.onnx"), &px, w, h, num(cmd, "keep", 0.25) as f32)?;
+            // het model vergroot 4×; voor 2× middelen we blokken van 2×2 (scherper dan rechtstreeks 2×)
+            let scale = cmd["scale"].as_u64().unwrap_or(4) as usize;
+            let k = (ow / w / scale.max(1)).max(1);
+            let (o, ow, oh) = if k > 1 { raw::downscale(&o, ow, oh, ow.max(oh) / k) } else { (o, ow, oh) };
+            Ok((json!({"ok": true, "w": ow, "h": oh}), pixels_to_f16(&o)))
+        }
         "img_has" => Ok((json!({"ok": true, "has": smart::has(cmd)}), Vec::new())),
         "magnetic_snap" => Ok((json!({"ok": true}), smart::snap(cmd)?)),
         "magnetic_trace" => Ok((json!({"ok": true}), smart::trace(cmd)?)),

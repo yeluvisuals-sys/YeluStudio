@@ -705,3 +705,51 @@ mod tests {
         image::RgbImage::from_raw(s as u32, s as u32, buf).expect("rgb").save(std::env::temp_dir().join("ai_lama.png")).expect("save");
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// Opschalen: Real-ESRGAN (BSD-3-Clause), eigen ONNX-export met vrije invoermaat
+
+/// Schaalt een tegel (rechte RGBA 0..1, gecodeerde waarden) op met het model. Geeft de pixels en
+/// de nieuwe maat; de dekking wordt bilineair meegeschaald.
+/// `keep` (0..1) mengt de oorspronkelijke textuur (zacht vergroot) terug in, zodat korrel en fijne
+/// structuur niet glad gepoetst worden.
+pub fn upscale(model: &Path, px: &[[f32; 4]], w: usize, h: usize, keep: f32) -> Result<(Vec<[f32; 4]>, usize, usize)> {
+    if px.len() != w * h || w == 0 || h == 0 {
+        return Err(anyhow!("ongeldige tegel voor opschalen"));
+    }
+    let n = w * h;
+    let mut img = vec![0f32; 3 * n];
+    for (i, p) in px.iter().enumerate() {
+        for c in 0..3 {
+            img[c * n + i] = p[c].clamp(0.0, 1.0);
+        }
+    }
+    let out = run(model, vec![("input", Input::F32(vec![1, 3, h as i64, w as i64], img))])?;
+    let (shape, res) = out.values().next().ok_or_else(|| anyhow!("onverwachte uitvoer van het opschaalmodel"))?;
+    if shape.len() != 4 || shape[1] != 3 {
+        return Err(anyhow!("onverwachte vorm van het opschaalmodel: {shape:?}"));
+    }
+    let (oh, ow) = (shape[2] as usize, shape[3] as usize);
+    let on = ow * oh;
+    let (sx, sy) = (w as f32 / ow as f32, h as f32 / oh as f32);
+    // bilineair uit de bron (dekking, en de terug te mengen textuur)
+    let soft = |x: usize, y: usize| -> [f32; 4] {
+        let fx = ((x as f32 + 0.5) * sx - 0.5).clamp(0.0, (w - 1) as f32);
+        let fy = ((y as f32 + 0.5) * sy - 0.5).clamp(0.0, (h - 1) as f32);
+        let (x0, y0) = (fx as usize, fy as usize);
+        let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
+        let (tx, ty) = (fx - x0 as f32, fy - y0 as f32);
+        let a = |x: usize, y: usize, c: usize| px[y * w + x][c];
+        [0, 1, 2, 3].map(|c| (a(x0, y0, c) * (1.0 - tx) + a(x1, y0, c) * tx) * (1.0 - ty) + (a(x0, y1, c) * (1.0 - tx) + a(x1, y1, c) * tx) * ty)
+    };
+    let keep = keep.clamp(0.0, 1.0);
+    let o: Vec<[f32; 4]> = (0..on)
+        .map(|i| {
+            let (x, y) = (i % ow, i / ow);
+            let s = soft(x, y);
+            let m = |c: usize, v: f32| (v.clamp(0.0, 1.0) * (1.0 - keep) + s[c].clamp(0.0, 1.0) * keep).clamp(0.0, 1.0);
+            [m(0, res[i]), m(1, res[on + i]), m(2, res[2 * on + i]), s[3]]
+        })
+        .collect();
+    Ok((o, ow, oh))
+}

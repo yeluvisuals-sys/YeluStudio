@@ -22,6 +22,8 @@ interface ModelDef {
   licenceUrl: string;
   source: string;
   files: ModelFile[];
+  /** Wordt met YeluStudio meegeleverd (klein): geen download nodig. */
+  bundled?: boolean;
 }
 
 const HF = 'https://huggingface.co';
@@ -73,7 +75,24 @@ export const MODELS: ModelDef[] = [
     source: `${HF}/Carve/LaMa-ONNX`,
     files: [{ name: 'lama_fp32.onnx', url: `${HF}/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx`, bytes: 208044816, sha256: '1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6' }],
   },
+  {
+    id: 'realesr-general',
+    title: 'Opschalen',
+    en: 'Real-ESRGAN general x4v3',
+    purpose: 'Vergroot een foto 2× of 4× met scherpe, natuurlijke details.',
+    licence: 'BSD-3-Clause',
+    licenceUrl: 'https://github.com/xinntao/Real-ESRGAN/blob/master/LICENSE',
+    source: 'https://github.com/xinntao/Real-ESRGAN (officiële gewichten, door YeluStudio naar ONNX omgezet)',
+    bundled: true,
+    files: [{ name: 'realesr-general-x4v3.onnx', url: '', bytes: 4866394, sha256: 'bb888d00f50aadb93f988b7b96197dfa5767793f260a7dea2254f08b5100cb33' }],
+  },
 ];
+
+/** Map van de meegeleverde modellen (in de installatie, of in de projectmap tijdens het ontwikkelen). */
+function bundledDir(id: string): string {
+  const cands = [path.join(process.resourcesPath ?? '', 'models', id), path.join(app.getAppPath(), 'models', id)];
+  return cands.find((d) => fs.existsSync(d)) ?? cands[cands.length - 1];
+}
 
 export function modelsDir(): string {
   return process.env.YELU_MODELS_DIR || path.join(app.getPath('userData'), 'models');
@@ -97,7 +116,7 @@ function fileOk(dir: string, f: ModelFile): boolean {
 
 export function modelInfo(id: string): AiModelInfo {
   const m = find(id);
-  const dir = path.join(modelsDir(), m.id);
+  const dir = m.bundled ? bundledDir(m.id) : path.join(modelsDir(), m.id);
   const installed = m.files.every((f) => fileOk(dir, f));
   return {
     id: m.id,
@@ -110,6 +129,7 @@ export function modelInfo(id: string): AiModelInfo {
     bytes: m.files.reduce((s, f) => s + f.bytes, 0),
     installed,
     dir,
+    bundled: !!m.bundled,
   };
 }
 
@@ -120,6 +140,7 @@ const running = new Map<string, AbortController>();
 /** Downloadt alle bestanden van een model. `progress` krijgt gedownloade en totale bytes. */
 export async function downloadModel(id: string, progress: (done: number, total: number) => void): Promise<AiModelInfo> {
   const m = find(id);
+  if (m.bundled) return modelInfo(id);
   if (running.has(id)) throw new Error('Dit model wordt al gedownload.');
   const ctrl = new AbortController();
   running.set(id, ctrl);
@@ -179,5 +200,6 @@ export function cancelDownload(id: string) {
 
 export function removeModel(id: string) {
   const m = find(id);
+  if (m.bundled) throw new Error('Dit model hoort bij YeluStudio en kan niet apart verwijderd worden.');
   fs.rmSync(path.join(modelsDir(), m.id), { recursive: true, force: true });
 }
