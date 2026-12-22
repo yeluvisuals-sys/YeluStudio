@@ -2,7 +2,9 @@
 """Haalt de meegeleverde lettertypes op uit github.com/google/fonts, ongewijzigd en met hun licentie.
 Ongewijzigd is belangrijk: bij veel lettertypes mag een aangepaste versie de naam niet houden.
 Schrijft src/renderer/public/fonts/<map>/ en src/renderer/doc/fontList.json.
-Gebruik: python3 scripts/fetch-fonts.py [--ref <commit>]"""
+TeX Gyre staat niet in Google Fonts: dat komt uit het Debian-pakket fonts-texgyre (apt-get download,
+dpkg-deb -x <pakket> <map>), ook ongewijzigd.
+Gebruik: python3 scripts/fetch-fonts.py <map met uitgepakt fonts-texgyre> [--ref <commit>]"""
 import json, os, re, shutil, sys, urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
@@ -10,6 +12,7 @@ root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ref = sys.argv[sys.argv.index('--ref') + 1] if '--ref' in sys.argv else 'main'
 GROUPS = {
     'Schreefloos': '''
+        arimo intertight geist instrumentsans schibstedgrotesk hankengrotesk albertsans librefranklin ibmplexsans sourcesans3 rethinksans suse specialgothic tiktoksans sofiasans almarai bricolagegrotesque nunitosans gabarito wixmadefortext bevietnampro zalandosans zalandosansexpanded mozillatext mozillaheadline stacksanstext stacksansheadline
         abel actor afacad aldrich archivo armata assistant atkinsonhyperlegible average averagesans barlow
         basic belleza blinker cabin carme carroisgothic catamaran comfortaa convergence darkergrotesque
         didactgothic dmsans dosis durusans exo2 familjengrotesk federo figtree funneldisplay funnelsans gafata
@@ -22,6 +25,7 @@ GROUPS = {
         telex tenorsans titilliumweb urbanist varela varelaround viga wixmadefordisplay worksans
     ''',
     'Smal en stoer': '''
+        specialgothiccondensedone specialgothicexpandedone
         anton antonio archivoblack archivonarrow bahiana bahianita barlowcondensed bebasneue
         bigshouldersdisplay cabincondensed changa changaone economica electrolize fjallaone francoisone
         gemunulibre goldman homenaje kdamthmorpro leaguegothic leckerlione mohave newscycle oswald oxanium
@@ -77,6 +81,7 @@ GROUPS = {
 # grotere bestanden (vaak door andere schriften) blijven weg, behalve deze veelgebruikte
 MAX_KB = 250
 KEEP = set('''
+    arimo intertight geist instrumentsans schibstedgrotesk hankengrotesk albertsans librefranklin ibmplexsans sourcesans3 rethinksans suse specialgothic tiktoksans sofiasans almarai bricolagegrotesque nunitosans gabarito wixmadefortext bevietnampro zalandosans zalandosansexpanded mozillatext mozillaheadline stacksanstext stacksansheadline specialgothiccondensedone specialgothicexpandedone
     inter roboto opensans montserrat poppins lato raleway worksans dmsans manrope outfit plusjakartasans
     figtree urbanist sora spacegrotesk lexend jost questrial syne oswald bebasneue anton archivonarrow
     barlowcondensed leaguegothic fjallaone teko saira rajdhani playfairdisplay ptserif lora ebgaramond
@@ -88,6 +93,24 @@ KEEP = set('''
     archivo overpass jura robotocondensed bitter zillaslab crimsontext vollkorn alegreya sourcecodepro
     firacode inconsolata amaticsc kalam montserratalternates unbounded librecaslontext philosopher
 '''.split())
+
+GYRE = [('TeX Gyre Heros', 'Heros', 'texgyreheros', 'Schreefloos'), ('TeX Gyre Heros Cn', 'Heros', 'texgyreheroscn', 'Smal en stoer'), ('TeX Gyre Adventor', 'Adventor', 'texgyreadventor', 'Schreefloos')]
+
+def gyre(job):
+    name, doc, file, group = job
+    base = os.path.join(sys.argv[1], 'usr', 'share', 'texmf')
+    docs = os.path.join(base, 'doc', 'fonts', 'tex-gyre')
+    dst = os.path.join(out, file)
+    os.makedirs(dst)
+    faces = []
+    for part, style, weight in (('regular', 'normal', '400'), ('italic', 'italic', '400'), ('bold', 'normal', '700'), ('bolditalic', 'italic', '700')):
+        shutil.copyfile(os.path.join(base, 'fonts', 'opentype', 'public', 'tex-gyre', f'{file}-{part}.otf'), os.path.join(dst, f'{file}-{part}.otf'))
+        faces.append({'file': f'{file}/{file}-{part}.otf', 'style': style, 'weight': weight})
+    for f in (f'README-TeX-Gyre-{doc}.txt', f'MANIFEST-TeX-Gyre-{doc}.txt'):
+        shutil.copyfile(os.path.join(docs, f), os.path.join(dst, f))
+    note = 'TeX Gyre, copyright B. Jackowski en J. M. Nowacki (GUST e-foundry). Hier staan alleen de ongewijzigde OpenType-bestanden;\nhet volledige werk staat op http://www.gust.org.pl/projects/e-foundry/tex-gyre/\n\n'
+    open(os.path.join(dst, 'LICENSE.txt'), 'w', encoding='utf-8').write(note + open(os.path.join(docs, 'GUST-FONT-LICENSE.txt'), encoding='utf-8', errors='replace').read())
+    return {'name': name, 'group': group, 'license': 'GUST-Font-License', 'licenseFile': f'{file}/LICENSE.txt', 'faces': faces}
 
 def get(path):
     u = f'https://raw.githubusercontent.com/google/fonts/{ref}/' + urllib.parse.quote(path)
@@ -137,6 +160,7 @@ shutil.rmtree(out, ignore_errors=True)
 jobs = [(g, s) for s, g in {s: g for g, ss in reversed(GROUPS.items()) for s in ss.split()}.items()]
 with ThreadPoolExecutor(16) as ex:
     done = list(ex.map(fetch, jobs))
+done += map(gyre, GYRE)
 for f in done:
     if isinstance(f, str):
         print(f)

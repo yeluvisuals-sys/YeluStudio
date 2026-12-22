@@ -2,7 +2,7 @@
 // computer is geïnstalleerd, kan je gewoon intypen.
 import { memo, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { FONT_GROUPS } from '../doc/fonts';
+import { FONT_GROUPS, similarFonts } from '../doc/fonts';
 
 /** Eén regel; memo, want bij honderden regels mag de muis bewegen niet alles opnieuw opbouwen. */
 const Row = memo(function Row({ font, i, at, on, hover, pick }: { font: string; i: number; at: boolean; on: boolean; hover: (i: number) => void; pick: (f: string) => void }) {
@@ -26,6 +26,11 @@ export function FontPicker({ value, onPick }: { value: string; onPick: (font: st
   const q = query.trim().toLowerCase();
   // zoeken gaat altijd door alle stijlen
   const groups = FONT_GROUPS.filter((g) => q || !style || g.group === style).map((g) => ({ ...g, fonts: g.fonts.filter((f) => f.toLowerCase().includes(q)) })).filter((g) => g.fonts.length);
+  const like = similarFonts(q);
+  if (like) {
+    const shown = new Set(groups.flatMap((g) => g.fonts));
+    groups.push({ group: `Lijkt op ${like.name}`, fonts: like.fonts.filter((f) => !shown.has(f)) });
+  }
   if (q && !FONT_GROUPS.some((g) => g.fonts.some((f) => f.toLowerCase() === q))) groups.push({ group: 'Zelf geïnstalleerd op deze computer', fonts: [query.trim()] });
   const flat = groups.flatMap((g) => g.fonts);
 

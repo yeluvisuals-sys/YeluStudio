@@ -12,7 +12,7 @@ out = [
     "Gegevens: de spectrale camerakromming in craft-develop is afgeleid van rawtoaces-data",
     "(Academy Software Foundation, Apache-2.0; CIE 1931 kleurafstemmingsfuncties CC-BY-4.0).",
     "Logo-letters naar TeX Gyre Heros (GUST Font License).",
-    "Meegeleverde lettertypes: uit Google Fonts, ongewijzigd (SIL Open Font License of Apache-2.0, teksten hieronder).",
+    "Meegeleverde lettertypes: uit Google Fonts en TeX Gyre, ongewijzigd (SIL Open Font License, Apache-2.0 of GUST Font License, teksten hieronder).",
     "Magnetische lasso en snelle selectie: photocraft-algo (MIT OR Apache-2.0); de naam en het merk",
     "ArtCraft/PhotoCraft worden niet gebruikt.",
     "Drukproef-profiel: craft-coated-fogra39.icc uit craft-libs/crates/cms (MIT OR Apache-2.0), gegenereerd",

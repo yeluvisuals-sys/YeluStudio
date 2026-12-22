@@ -9,6 +9,21 @@ export const FONT_GROUPS: { group: string; fonts: string[] }[] = [
   ...[...new Set(list.map((f) => f.group))].map((group) => ({ group, fonts: list.filter((f) => f.group === group).map((f) => f.name) })),
 ];
 
+/** Lettertypes die op een bekend (vaak betaald) lettertype lijken, voor wie op die naam zoekt. */
+const SIMILAR: Record<string, string[]> = {
+  Helvetica: ['TeX Gyre Heros', 'TeX Gyre Heros Cn', 'Arimo', 'Inter', 'Inter Tight', 'Geist', 'Instrument Sans', 'Schibsted Grotesk', 'Hanken Grotesk', 'Host Grotesk', 'Libre Franklin', 'Roboto', 'Special Gothic', 'Rethink Sans'],
+  Montserrat: ['Outfit', 'Figtree', 'Urbanist', 'Poppins', 'Plus Jakarta Sans', 'Red Hat Display', 'Albert Sans', 'Gabarito', 'Raleway', 'Metrophobic', 'TeX Gyre Adventor'],
+  Archivo: ['Libre Franklin', 'Special Gothic', 'Special Gothic Condensed One', 'Special Gothic Expanded One', 'Zalando Sans', 'Zalando Sans Expanded', 'Schibsted Grotesk', 'Hanken Grotesk', 'Bricolage Grotesque', 'Familjen Grotesk', 'Work Sans'],
+};
+
+/** Alternatieven bij een zoekterm: "helv" en "helvetica neue" geven allebei die van Helvetica. */
+export function similarFonts(query: string): { name: string; fonts: string[] } | null {
+  const q = query.trim().toLowerCase();
+  if (q.length < 3) return null;
+  const name = Object.keys(SIMILAR).find((k) => k.toLowerCase().startsWith(q) || q.startsWith(k.toLowerCase()));
+  return name ? { name, fonts: SIMILAR[name] } : null;
+}
+
 /** Meldt de meegeleverde lettertypes aan. Een bestand wordt pas gelezen als het nodig is. */
 export function registerFonts() {
   for (const f of list) {

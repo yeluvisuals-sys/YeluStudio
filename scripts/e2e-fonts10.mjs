@@ -38,6 +38,11 @@ await suite('fonts10', async ({ win, ev, change, open }) => {
   await win.waitForTimeout(500);
   await shot(win, 'fonts10-01b-stijl');
   ok((await win.locator('.font-group').allTextContents()).join() === 'Handschrift', 'stijlknop toont alleen die stijl');
+  await win.keyboard.type('helvetica');
+  await win.waitForTimeout(400);
+  await shot(win, 'fonts10-01c-helvetica');
+  ok((await win.locator('.font-row[title="TeX Gyre Heros"]').count()) === 1, 'zoeken op Helvetica toont vrije alternatieven');
+  await win.locator('.font-pop input').fill('');
   await win.keyboard.type('monoton');
   await win.keyboard.press('Enter');
   await win.waitForSelector('.text-box:focus');
