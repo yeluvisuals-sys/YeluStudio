@@ -1,5 +1,5 @@
 // Hoofdproces van YeluStudio: venster, bestandsdialogen, beeldmotor en sessie-opslag.
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, nativeTheme, shell } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, nativeTheme, screen, shell } from 'electron';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import fs from 'node:fs';
@@ -86,6 +86,14 @@ function toArrayBuffer(b: Buffer): ArrayBuffer {
   return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
 }
 
+/** Het tweede venster komt op een ander scherm als er een is, anders naast het midden. */
+function secondBounds(): Electron.BrowserWindowConstructorOptions {
+  const here = screen.getDisplayMatching(win!.getBounds()), other = screen.getAllDisplays().find((d) => d.id !== here.id);
+  const a = (other ?? here).workArea, k = other ? 1 : 0.7;
+  const w = Math.round(a.width * k), h = Math.round(a.height * k);
+  return { x: a.x + a.width - w, y: a.y + Math.round((a.height - h) / 2), width: w, height: h, minWidth: 480, minHeight: 320, backgroundColor: '#1b1b1b', autoHideMenuBar: true, title: 'YeluStudio, tweede venster', webPreferences: { sandbox: false, contextIsolation: true, nodeIntegration: false, spellcheck: false } };
+}
+
 function createWindow() {
   nativeTheme.themeSource = 'dark';
   win = new BrowserWindow({
@@ -107,7 +115,8 @@ function createWindow() {
     },
   });
   win.once('ready-to-show', () => win?.show());
-  win.webContents.setWindowOpenHandler(({ url }) => {
+  win.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    if (url === 'about:blank' && frameName === 'yelu-tweede') return { action: 'allow', overrideBrowserWindowOptions: secondBounds() };
     if (url.startsWith('https://')) shell.openExternal(url);
     return { action: 'deny' };
   });

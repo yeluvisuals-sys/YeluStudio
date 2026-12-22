@@ -1,9 +1,13 @@
+import { cm, measure } from '../../core/measure';
+import { largest } from '../../core/crop';
+import { cropDocument } from '../doc/cropOps';
+import { NOTE_COLORS } from '../doc/marks';
 import { sourceEntry } from '../doc/historyBrush';
 import { Icon } from './icons';
 import { ACTION_BY_ID } from '../../core/keymap';
 import { useRef, useState } from 'react';
 // Optiebalk boven het canvas: instellingen van het gekozen gereedschap.
-import { useUi, setUi, ui, activeDoc, BRUSH_KEY, isBrushTool, type GradientStop } from '../app/store';
+import { useUi, setUi, ui, activeDoc, panels, BRUSH_KEY, isBrushTool, type GradientStop } from '../app/store';
 import { run } from '../app/actions';
 import { definePattern } from '../app/library';
 import { PatternGrid } from '../panels/AdjustEditors';
@@ -855,10 +859,52 @@ export function OptionsBar() {
       </div>
     );
   }
+  if (tool === 'measure') return <MeasureOptions />;
+  if (tool === 'note') return <NoteOptions />;
   return (
     <div className="options-bar">
       <span className="opt-title">Pipet</span>
-      <span className="opt-note">Klik om de voorgrondkleur uit de foto te nemen (alle zichtbare lagen samen).</span>
+      <span className="opt-note">Klik om de voorgrondkleur uit de foto te nemen (alle zichtbare lagen samen). Shift+klik zet een vast meetpunt.</span>
+      <button title="Color Samplers and Info" onClick={() => panels.show('info')}>Info openen</button>
+      {!!doc?.state.samplers?.length && <button title="Clear Color Samplers" onClick={() => doc.commit({ ...doc.history.current, samplers: [] }, 'Meetpunten wissen')}>Meetpunten wissen</button>}
+    </div>
+  );
+}
+
+function MeasureOptions() {
+  const doc = activeDoc();
+  const m = useUi((s) => s.measure);
+  const n = (v: number) => v.toFixed(1).replace('.', ',');
+  const r = m && doc && m.docId === doc.id ? measure(m.a, m.b) : null;
+  const level = async () => {
+    const d = activeDoc()!, { width: W, height: H } = d.state, angle = r!.level;
+    await runTask('Rechtzetten', (p, signal) => cropDocument(d, { angle, ...largest(W, H, angle) }, 'Rechtzetten met de meetlat', p, signal));
+    setUi({ measure: null });
+  };
+  return (
+    <div className="options-bar">
+      <span className="opt-title">Meetlat</span>
+      {!r && <span className="opt-note">Sleep een lijn om te meten. Met Shift gaat ze per 45°, de uiteinden kun je verslepen.</span>}
+      {r && (
+        <>
+          <span className="opt-note" title="Length">Lengte <b>{n(r.length)} px</b> ({n(cm(r.length, doc!.state.ppi ?? 300))} cm)</span>
+          <span className="opt-note" title="Angle">Hoek <b>{n(r.angle)}°</b></span>
+          <span className="opt-note" title="Width and Height">B <b>{n(Math.abs(r.w))}</b> H <b>{n(Math.abs(r.h))}</b></span>
+          <button disabled={Math.abs(r.level) < 0.01} title="Draait de foto tot deze lijn waterpas of loodrecht staat en snijdt de lege hoeken weg (Straighten)" onClick={() => void level()}>Rechtzetten langs deze lijn</button>
+          <button title="Clear" onClick={() => setUi({ measure: null })}>Wissen</button>
+        </>
+      )}
+    </div>
+  );
+}
+
+function NoteOptions() {
+  const color = useUi((s) => s.noteColor);
+  return (
+    <div className="options-bar">
+      <span className="opt-title">Notitie</span>
+      {NOTE_COLORS.map((c) => <button key={c} className={`note-color ${c === color ? 'on' : ''}`} style={{ background: c }} title="Kleur van nieuwe notities (Color)" onClick={() => setUi({ noteColor: c })} />)}
+      <span className="opt-note">Klik op de foto om iets te noteren. Notities worden mee bewaard in je project, maar komen nooit in een export.</span>
     </div>
   );
 }

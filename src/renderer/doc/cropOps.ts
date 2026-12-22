@@ -278,6 +278,9 @@ export async function stepDocument(d: DocSession, c: CropStep, label: string, on
     guides: angle ? { h: [], v: [] } : { h: st.guides.h.map((y) => f([0, y])[1]).filter((y) => y >= 0 && y <= c.h), v: st.guides.v.map((x) => f([x, 0])[0]).filter((x) => x >= 0 && x <= c.w) },
     ...(channels ? { channels } : {}),
     ...(st.comps && c.scale ? { comps: st.comps.map((x) => scaleComp(x, Math.sqrt((c.w * c.h) / (c.W * c.H)))) } : {}),
+    // meetpunten en notities die buiten de nieuwe foto vallen, verdwijnen (een notitie blijft dan aan de rand)
+    ...(st.samplers ? { samplers: st.samplers.map((q) => f([q.x, q.y])).filter(([x, y]) => x >= 0 && y >= 0 && x < c.w && y < c.h).map(([x, y]) => ({ x, y })) } : {}),
+    ...(st.notes ? { notes: st.notes.map((q) => { const [x, y] = f([q.x, q.y]); return { ...q, x: Math.max(0, Math.min(c.w - 1, x)), y: Math.max(0, Math.min(c.h - 1, y)) }; }) } : {}),
     ...(st.paths ? { paths: st.paths.map((p) => ({ ...p, subpaths: p.subpaths.map((sp) => mapSubPath(sp, f)) })) } : {}),
   };
   d.commit(next, label);

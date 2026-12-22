@@ -2320,3 +2320,44 @@ fieldset.plain:disabled { opacity: 0.45; }
 .gallery-stack { border: 1px solid var(--line); max-height: 84px; overflow-y: auto; }
 .gallery-stack > div { display: flex; gap: 6px; align-items: center; padding: 2px 6px; }
 .gallery-stack > div.on { background: rgba(80, 140, 255, 0.25); }
+
+/* ---------- navigator, info, stalen, notities, werkruimtes ---------- */
+.canvas-host.tool-measure { cursor: crosshair; }
+.canvas-host.tool-note { cursor: copy; }
+.navigator { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; height: 100%; overflow: hidden; }
+.nav-box { display: flex; justify-content: center; align-items: center; flex: 1; min-height: 0; overflow: hidden; }
+.nav-img { position: relative; cursor: pointer; touch-action: none; border: 1px solid var(--line); overflow: hidden; }
+.nav-img canvas { display: block; width: 100%; height: 100%; }
+.nav-img svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.nav-img polygon { fill: none; stroke: #ff5252; stroke-width: 1.5px; }
+.nav-zoom { display: flex; align-items: center; gap: 6px; }
+.nav-zoom input { flex: 1; min-width: 0; }
+.nav-zoom button:not(.icon-btn) { padding: 2px 7px; }
+.nav-zoom .num { min-width: 46px; text-align: right; color: var(--text-dim); }
+.info-panel, .swatches-panel { padding: 8px 10px; height: 100%; overflow-y: auto; }
+.info-panel h3, .swatches-panel h3 { margin: 10px 0 5px; font-size: 12px; color: var(--text-dim); font-weight: 600; }
+.info-head, .info-line { display: flex; align-items: center; gap: 7px; }
+.info-head { margin-bottom: 7px; min-height: 20px; }
+.info-chip { width: 18px; height: 18px; border: 1px solid var(--line); border-radius: 3px; }
+.info-grid { display: grid; grid-template-columns: 0.8fr 0.95fr 0.8fr 1fr; gap: 8px; font-variant-numeric: tabular-nums; font-size: 11.5px; }
+.info-grid > div > div { display: flex; justify-content: space-between; line-height: 1.5; }
+.info-grid span, .info-line .dim, .info-line.dim { color: var(--text-dim); }
+.info-grid b { font-weight: 500; }
+.info-sampler { border-top: 1px solid var(--line); padding: 5px 0; }
+.swatch-row { display: flex; flex-wrap: wrap; gap: 4px; }
+.swatch-chip { width: 22px; height: 22px; padding: 0; border: 1px solid rgba(0, 0, 0, 0.55); border-radius: 3px; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12); }
+.swatch-chip:hover, .swatch-chip.on { box-shadow: 0 0 0 2px var(--accent); }
+.swatch-chip.big { width: 26px; height: 26px; flex-shrink: 0; display: block; }
+.swatch-now, .swatch-edit { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.swatch-now button { flex: 1; display: flex; align-items: center; justify-content: center; gap: 5px; }
+.swatch-edit { margin-top: 6px; }
+.swatch-edit input { flex: 1; min-width: 0; }
+.note-pin { position: absolute; left: 0; top: 0; z-index: 6; background: none; border: 0; padding: 0; line-height: 0; cursor: pointer; filter: drop-shadow(0 0 1px #000) drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6)); touch-action: none; }
+.note-pin.on { filter: drop-shadow(0 0 2px #fff); }
+.note-box { position: absolute; z-index: 7; background: var(--bg-2); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.5); overflow: hidden; }
+.note-box header { display: flex; align-items: center; gap: 5px; padding: 5px 7px; }
+.note-box textarea { display: block; width: 100%; height: 128px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: var(--bg-1); color: var(--text); padding: 7px 8px; resize: none; font: inherit; user-select: text; }
+.note-color { width: 16px; height: 16px; padding: 0; border-radius: 50%; border: 1px solid rgba(0, 0, 0, 0.5); }
+.note-color.on { box-shadow: 0 0 0 2px var(--accent); }
+.workspace-list { max-height: 150px; overflow-y: auto; border: 1px solid var(--line); border-radius: 4px; }
+.workspace-list > div { display: flex; justify-content: space-between; align-items: center; padding: 2px 6px; }

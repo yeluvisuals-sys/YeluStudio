@@ -47,6 +47,10 @@ pub fn wants(path: &Path) -> bool {
     let Ok(n) = std::fs::File::open(path).and_then(|mut f| f.read(&mut head)) else { return false };
     let b = &head[..n];
     if b.starts_with(&[0xFF, 0xD8]) {
+        // een drukprofiel van een paar megabyte staat vóór de beeldgegevens: dan verder lezen
+        let mut all = Vec::new();
+        let long = n == head.len() && std::fs::File::open(path).and_then(|f| f.take(32 << 20).read_to_end(&mut all)).is_ok();
+        let b = if long { &all[..] } else { b };
         return ic::jpeg_info(b).is_some_and(|i| i.layout.is_cmyk() || i.layout.is_gray());
     }
     if b.starts_with(b"II*\0") || b.starts_with(b"MM\0*") || b.starts_with(b"II+\0") || b.starts_with(b"MM\0+") {
@@ -656,6 +660,24 @@ mod tests {
         rond("tiff", "gray", 16, 0.005);
         rond("png", "gray", 16, 0.005);
         rond("tiff", "lab", 16, 0.01);
+    }
+
+    /// Een drukke foto op gewone kwaliteit, niet alleen vlakken op 100.
+    #[test]
+    fn cmyk_jpeg_van_een_foto() {
+        let (w, h) = (200usize, 120usize);
+        let px: Vec<[f32; 4]> = (0..w * h).map(|i| { let (x, y) = (i % w, i / w); let v = if x < 100 { 0.15 } else { 0.6 }; let t = ((x * 7 + y * 13) % 11) as f32 / 110.0; [v + t, v, v - t * 0.5, 1.0] }).collect();
+        for q in [60, 85, 95, 100] {
+            let p = dir().join(format!("foto{q}.jpg"));
+            let o = json!({"path": p.to_str().unwrap(), "format": "jpeg", "colorMode": "cmyk", "width": w, "height": h, "bitDepth": 8, "quality": q, "sourceSpace": "adobergb", "targetSpace": "srgb", "ppi": 300, "first": true});
+            encode(&o, px.clone()).unwrap();
+            assert!(wants(&p));
+            let r = decode(&p, "adobergb", Space::AdobeRgb, Pick::default()).unwrap();
+            for x in [50usize, 150] {
+                let gem = |a: &[[f32; 4]]| (0..11).map(|k| a[60 * w + x + k][1]).sum::<f32>() / 11.0;
+                assert!((gem(&r.px) - gem(&px)).abs() < 0.05, "kwaliteit {q}: {} werd {}", gem(&px), gem(&r.px));
+            }
+        }
     }
 
     #[test]

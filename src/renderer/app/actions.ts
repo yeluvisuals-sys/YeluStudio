@@ -38,6 +38,8 @@ import { applySpec } from './displace';
 import { openSmartContent, saveSmartContent } from '../doc/smartContent';
 import { commitTextEdit } from '../components/textTool';
 import { setMode } from './inks';
+import { toggleSecond } from './secondView';
+import { currentWorkspace } from './workspaces';
 import { askPages } from './pages';
 import { inkCurves } from '../../core/adjust';
 import { combineShapes, layerToPath, pathToShape, textToShape, toPathShape } from '../doc/shapeOps';
@@ -270,7 +272,7 @@ function requireDoc(fn: (d: DocSession) => unknown) {
   };
 }
 
-function viewSize(): [number, number] {
+export function viewSize(): [number, number] {
   const el = document.querySelector('.canvas-host') as HTMLElement | null;
   return el ? [el.clientWidth, el.clientHeight] : [1000, 700];
 }
@@ -480,6 +482,10 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   'layer.lock': requireDoc((d) => d.toggleLock('all')),
   'view.snap': () => setUi({ snap: !ui().snap }),
   'view.grid': () => setUi({ showGrid: !ui().showGrid }),
+  'view.notes': () => setUi({ showNotes: !ui().showNotes }),
+  'window.second': () => toggleSecond(),
+  'window.saveWorkspace': () => setUi({ dialog: 'workspace' }),
+  'window.resetWorkspace': () => panels.workspace(currentWorkspace()),
   'view.gridSize': () => setUi({ dialog: 'grid' }),
   'tool.history': () => groupKey('histbrush'),
   'select.save': requireDoc((d) => {
@@ -786,6 +792,8 @@ export async function runAsync(id: string) {
 
 export function run(id: string) {
   if (id.startsWith('filter.open:')) return openFilter(id.slice('filter.open:'.length));
+  if (id.startsWith('panel:')) return panels.toggle(id.slice(6));
+  if (id.startsWith('workspace:')) return panels.workspace(id.slice(10));
   const fn = ACTIONS_IMPL[id];
   if (!fn) return;
   try {

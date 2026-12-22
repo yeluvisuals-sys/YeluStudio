@@ -44,8 +44,12 @@ from PIL import Image
 import pillow_heif
 pillow_heif.register_heif_opener()
 o=[]
-for f in sys.argv[1:4]:
+for f in sys.argv[1:3]:
     i=Image.open(f); o.append(f"{i.mode}{'+icc' if i.info.get('icc_profile') else ''}")
+import struct
+b=open(sys.argv[3],'rb').read(); at=struct.unpack('<I',b[4:8])[0]; n=struct.unpack('<H',b[at:at+2])[0]
+tags={struct.unpack('<H',b[at+2+k*12:at+4+k*12])[0]:struct.unpack('<H',b[at+10+k*12:at+12+k*12])[0] for k in range(n)}
+o.append({8:'LAB',9:'ICCLAB'}.get(tags[262],str(tags[262])))  # Pillow kent geen Lab van 16 bit
 im=Image.open(sys.argv[4]).convert('RGB').resize((400,266)); im.save(sys.argv[5]+'/v.heic',quality=90); im.save(sys.argv[5]+'/v.bmp'); im.save(sys.argv[5]+'/v.tga')
 fr=[Image.new('RGB',(60,40),c) for c in ('red','green','blue')]
 fr[0].save(sys.argv[5]+'/anim.gif',save_all=True,append_images=fr[1:],duration=100,loop=0)
@@ -134,11 +138,19 @@ print(' '.join(o))`, path.join(tmp, 'c.tif'), path.join(tmp, 'c.jpg'), path.join
   const lb = await px(800, 500);
   ok(lb[0] > base[0] && lb[1] > base[1] && lb[2] > base[2], `L omhoog maakt alles lichter (${lb.slice(0, 3).map((v) => v.toFixed(3))})`);
   await ev(() => void window.__yelu.run('file.export'));
-  await win.getByText('Kleurmodus', { exact: true }).first().waitFor();
   await win.locator('.export-preset').selectOption('b-print-pdf');
+  await win.locator('.export-dialog label', { hasText: 'Kleurmodus' }).first().waitFor();
   await shot(win, 'soorten6-export');
   const box = await win.locator('.export-dialog footer').boundingBox();
   ok(box.y + box.height <= 816, 'exportvenster past op 1536 × 816');
   await win.keyboard.press('Escape');
   await run('image.modeRgb');
+  // ---- drukproef: te zien op het canvas, niet in de pixels ----
+  const see = () => ev(async () => Array.from(await window.__yelu.viewPixel(800, 500)));
+  await waitIdle(win);
+  const v0 = await see(), p0 = await px(800, 500);
+  await ev(() => void window.__yelu.run('view.proof')); await win.waitForTimeout(1500); await waitIdle(win);
+  const v1 = await see(), p1 = await px(800, 500);
+  ok(!near(v0, v1, 0.002) && near(p0, p1, 0.0005), `drukproef zichtbaar (${v0.slice(0, 3).map((v) => v.toFixed(3))} → ${v1.slice(0, 3).map((v) => v.toFixed(3))})`);
+  await ev(() => void window.__yelu.run('view.proof'));
 });

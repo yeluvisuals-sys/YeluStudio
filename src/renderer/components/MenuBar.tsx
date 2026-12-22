@@ -1,13 +1,15 @@
 // Menubalk (eigen ontwerp, in de titelbalk van het venster).
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { useUi, activeDoc, setUi } from '../app/store';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { BUILTINS, PANEL_NAMES, currentWorkspace, ownWorkspaces } from '../app/workspaces';
+import { secondOpen } from '../app/secondView';
+import { useUi, activeDoc, panels, setUi } from '../app/store';
 import { run, openFiles } from '../app/actions';
 import { ACTION_BY_ID, prettyChord } from '../../core/keymap';
 import { Icon, Logo } from './icons';
 import { FILTERS, FILTER_GROUPS } from '../app/filters';
 import { ADJUST_INFO, ADJUST_MENU, FILL_TYPES, type AdjustType } from '../../core/adjust';
 
-type Item = { id: string; nl?: string; en?: string; check?: () => boolean } | 'sep' | { recent: true } | { sub: string; en: string; items: Item[] };
+type Item = { id: string; nl?: string; en?: string; check?: () => boolean } | 'sep' | { recent: true } | { dyn: () => Item[] } | { sub: string; en: string; items: Item[] };
 
 const EXTRA: Record<string, { nl: string; en: string }> = {
   'layer.addMaskHide': { nl: 'Laagmasker toevoegen (alles verbergen)', en: 'Add Layer Mask: Hide All' },
@@ -100,6 +102,24 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
       { id: 'view.snap', check: () => useUi.getState().snap },
       { id: 'view.grid', check: () => useUi.getState().showGrid },
       { id: 'view.gridSize' },
+      { id: 'view.notes', check: () => useUi.getState().showNotes },
+    ],
+  },
+  {
+    nl: 'Venster',
+    en: 'Window',
+    items: [
+      {
+        sub: 'Werkruimte',
+        en: 'Workspace',
+        items: [
+          ...BUILTINS.map((b): Item => ({ id: `workspace:${b.id}`, nl: b.nl, en: b.en, check: () => currentWorkspace() === b.id })),
+          { dyn: () => { const own = ownWorkspaces(); return own.length ? ['sep', ...own.map((w): Item => ({ id: `workspace:${w.id}`, nl: w.name, en: 'Workspace', check: () => currentWorkspace() === w.id }))] : []; } },
+          'sep', { id: 'window.resetWorkspace' }, { id: 'window.saveWorkspace' },
+        ],
+      },
+      { id: 'window.second', check: secondOpen }, 'sep',
+      ...PANEL_NAMES.map((p): Item => ({ id: `panel:${p.id}`, nl: p.nl, en: p.en, check: () => panels.isOpen(p.id) })),
     ],
   },
   { nl: 'Help', en: 'Help', items: [{ id: 'help.about' }] },
@@ -194,6 +214,7 @@ export function MenuBar() {
             <MenuList className="menu-pop">
               {m.items.map(function item(it: Item, j: number): React.ReactElement {
                 if (it === 'sep') return <div key={j} className="menu-sep" />;
+                if ('dyn' in it) return <Fragment key={j}>{it.dyn().map(item)}</Fragment>;
                 if ('sub' in it) {
                   return (
                     <SubMenu key={j} nl={it.sub} en={it.en}>{it.items.map(item)}</SubMenu>

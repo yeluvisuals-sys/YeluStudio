@@ -331,8 +331,20 @@ export interface DocState {
   channels?: AlphaChannel[];
   /** laagcomposities: bewaarde versies van zichtbaarheid, plaats en uiterlijk */
   comps?: import('./comps').LayerComp[];
+  /** vaste kleurmeetpunten (hoogstens vier) */
+  samplers?: { x: number; y: number }[];
+  /** notities op de foto; komen niet in een export */
+  notes?: DocNote[];
   /** tekenstijlen en alineastijlen */
   textStyles?: TextPreset[];
+}
+
+export interface DocNote {
+  id: string;
+  x: number;
+  y: number;
+  text: string;
+  color: string;
 }
 
 export interface AlphaChannel {

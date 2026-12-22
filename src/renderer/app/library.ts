@@ -8,6 +8,7 @@ import type { DocSession } from '../doc/session';
 import { selectionBounds } from '../doc/retouchOps';
 import type { StylePreset } from '../doc/stylePresets';
 import type { BrushPreset } from '../../core/brushPresets';
+import { cleanSwatches, type Swatch } from '../../core/swatches';
 import { setUi, toast, ui } from './store';
 
 export interface AdjustPreset {
@@ -17,8 +18,8 @@ export interface AdjustPreset {
 }
 
 export async function loadLibraries() {
-  const [adjustPresets, patterns, styles, brushes] = await Promise.all([window.yelu.getLibrary('adjustPresets'), window.yelu.getLibrary('patterns'), window.yelu.getLibrary('styles'), window.yelu.getLibrary('brushes')]);
-  setUi({ adjustPresets: (adjustPresets as AdjustPreset[]).filter((p) => p?.id && p.adjust?.type), patterns: (patterns as PatternRef[]).filter((p) => p?.id && p.data), styles: (styles as StylePreset[]).filter((p) => p?.id && p.style), brushes: (brushes as BrushPreset[]).filter((p) => p?.id && p.size > 0) });
+  const [adjustPresets, patterns, styles, brushes, swatches] = await Promise.all([window.yelu.getLibrary('adjustPresets'), window.yelu.getLibrary('patterns'), window.yelu.getLibrary('styles'), window.yelu.getLibrary('brushes'), window.yelu.getLibrary('swatches')]);
+  setUi({ adjustPresets: (adjustPresets as AdjustPreset[]).filter((p) => p?.id && p.adjust?.type), patterns: (patterns as PatternRef[]).filter((p) => p?.id && p.data), styles: (styles as StylePreset[]).filter((p) => p?.id && p.style), brushes: (brushes as BrushPreset[]).filter((p) => p?.id && p.size > 0), swatches: cleanSwatches(swatches) });
 }
 
 export async function saveAdjustPresets(list: AdjustPreset[]) {
@@ -29,6 +30,11 @@ export async function saveAdjustPresets(list: AdjustPreset[]) {
 export async function saveStyles(list: StylePreset[]) {
   await window.yelu.setLibrary('styles', list);
   setUi({ styles: list });
+}
+
+export async function saveSwatches(list: Swatch[]) {
+  await window.yelu.setLibrary('swatches', list);
+  setUi({ swatches: list });
 }
 
 export async function savePatterns(list: PatternRef[]) {
