@@ -28,8 +28,11 @@ import { commitTextEdit, beginTextEdit, newTextAt, newTextBox, newTextOnPath } f
 import { textLayerAt } from '../doc/textOps';
 import { recordWand } from '../app/automation';
 import { TextBox } from './TextBox';
+import type { GroupLayer } from '../../core/document';
+import { boardsOf } from '../doc/artboards';
 
 const RULER = 20;
+const LABEL_FONT = '11px system-ui, sans-serif';
 
 /** Eindpunt van een verloop; met Shift in stappen van 45°. */
 function gradientEnd(a: Pt, b: Pt, snap: boolean): Pt {
@@ -201,6 +204,15 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     return { ...style, fill: style.fill === null ? null : fillFromFg ? ui().fg : style.fill, kind, a: p0, b: p1 };
   };
 
+  /** Plaats (x, y, breedte) van het naamplaatje boven een tekengebied, in schermpunten. */
+  const boardLabel = (b: GroupLayer): [number, number, number] => {
+    const [w, h] = state.current.size;
+    const [x, y] = docToScreen(doc.view, w, h, b.artboard!.x, b.artboard!.y);
+    const g = overlay.current!.getContext('2d')!;
+    g.font = LABEL_FONT;
+    return [x, y - 20, g.measureText(b.name).width + 10];
+  };
+
   const drawOverlay = () => {
     const st = state.current;
     const c = overlay.current;
@@ -224,6 +236,23 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     corners.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
     g.closePath();
     g.stroke();
+    // tekengebieden: kader en naam
+    for (const b of boardsOf(s.layers)) {
+      if (!b.visible) continue;
+      const { x, y, w: bw, h: bh } = b.artboard!, on = s.activeLayerId === b.id;
+      const q = [[x, y], [x + bw, y], [x + bw, y + bh], [x, y + bh]].map(([a, c]) => docToScreen(v, w, h, a, c));
+      g.strokeStyle = on ? '#8aa4c8' : 'rgba(150,150,150,0.8)';
+      g.beginPath();
+      q.forEach(([a, c], i) => (i ? g.lineTo(a, c) : g.moveTo(a, c)));
+      g.closePath();
+      g.stroke();
+      const [lx, ly, lw] = boardLabel(b);
+      g.font = LABEL_FONT;
+      g.fillStyle = 'rgba(30,30,30,0.75)';
+      g.fillRect(lx, ly, lw, 17);
+      g.fillStyle = on ? '#cfe0f7' : '#d0d0d0';
+      g.fillText(b.name, lx + 5, ly + 12.5);
+    }
     // raster: om de zoveel lijnen als ze te dicht op elkaar komen
     if (ui().showGrid) {
       let step = ui().gridSize;
@@ -611,6 +640,12 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       return;
     }
     if (t === 'move') {
+      // klik op de naam van een tekengebied kiest het; slepen verplaatst het dan met alles erin
+      const board = boardsOf(doc.state.layers).find((b) => {
+        const [x, y, lw] = boardLabel(b);
+        return b.visible && p[0] >= x && p[0] <= x + lw && p[1] >= y && p[1] <= y + 17;
+      });
+      if (board && doc.state.activeLayerId !== board.id) doc.setUiState({ activeLayerId: board.id, selectedIds: undefined, editMask: false });
       const c = await startTransform(doc, false, 'Verplaatsen');
       if (!c) return;
       st.snapTo = snapTargets(doc, c.src.many ?? [c.src.layerId]);

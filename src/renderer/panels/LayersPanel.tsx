@@ -5,6 +5,7 @@ import { useRef, useEffect, useState, type DragEvent } from 'react';
 import { setUi, useActiveDoc, useUi } from '../app/store';
 import { hasEffects } from '../doc/layerStyles';
 import { run } from '../app/actions';
+import { linkState } from '../doc/linkOps';
 import { VMASK, type DocSession } from '../doc/session';
 import { flatten } from '../../core/path';
 import { BLEND_GROUPS } from '../../core/blend';
@@ -102,8 +103,17 @@ function Row({ doc, layer, depth, parentId, index, flat }: { doc: DocSession; la
   const st = doc.state;
   const active = st.activeLayerId === layer.id;
   const picked = !active && !!st.selectedIds?.includes(layer.id);
+  const linked = layer.kind === 'pixel' ? layer.smart?.linked : undefined;
+  useUi((s) => (linked ? s.links : null));
+  const link = linked ? linkState(doc, linked) : null;
   const [editing, setEditing] = useState(false);
   const [drop, setDrop] = useState<'before' | 'after' | 'into' | null>(null);
+
+  // de gekozen laag blijft in beeld, ook als ze elders gekozen of net gemaakt is
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (active) row.current?.scrollIntoView({ block: 'nearest' });
+  }, [active]);
 
   // een aanpassingslaag heeft geen pixels: schilderen gaat altijd naar haar masker
   const select = (mask: boolean) => {
@@ -132,6 +142,7 @@ function Row({ doc, layer, depth, parentId, index, flat }: { doc: DocSession; la
   return (
     <>
       <div
+        ref={row}
         className={`layer-row ${active ? 'active' : ''} ${picked ? 'picked' : ''} ${drop ? 'drop-' + drop : ''} ${layer.visible ? '' : 'hidden-layer'}`}
         style={{ paddingLeft: 4 + depth * 16 }}
         draggable={!editing && !flat}
@@ -186,7 +197,7 @@ function Row({ doc, layer, depth, parentId, index, flat }: { doc: DocSession; la
             }}
           >
             {layer.expanded ? <Icon.chevronDown size={14} /> : <Icon.chevronRight size={14} />}
-            {layer.expanded ? <Icon.folderOpen size={16} /> : <Icon.folder size={16} />}
+            {layer.artboard ? <Icon.artboard size={16} /> : layer.expanded ? <Icon.folderOpen size={16} /> : <Icon.folder size={16} />}
           </button>
         ) : layer.kind === 'adjust' ? (
           <span
@@ -290,8 +301,8 @@ function Row({ doc, layer, depth, parentId, index, flat }: { doc: DocSession; la
           <span className="badge smart" title="Vormlaag (Shape Layer): kies een vormgereedschap (U) om kleur en lijn aan te passen">◆</span>
         )}
         {layer.kind === 'pixel' && layer.smart && !((layer.text || layer.shape) && !layer.smart.filters.length) && (
-          <span className="badge smart" onDoubleClick={() => { doc.setUiState({ activeLayerId: layer.id, editMask: false }); run('layer.editContents'); }} title={`Dubbelklik om de inhoud te bewerken. Slim object (Smart Object)${layer.smart.filters.length ? ` met ${layer.smart.filters.length} slim${layer.smart.filters.length === 1 ? '' : 'me'} filter${layer.smart.filters.length === 1 ? '' : 's'}` : ''}`}>
-            Slim{layer.smart.filters.length ? ` · ${layer.smart.filters.length} fx` : ''}
+          <span className={`badge smart ${link && link !== 'ok' ? 'warn' : ''}`} onDoubleClick={() => { doc.setUiState({ activeLayerId: layer.id, editMask: false }); run('layer.editContents'); }} title={`Dubbelklik om de inhoud te bewerken. Slim object (Smart Object)${layer.smart.filters.length ? ` met ${layer.smart.filters.length} slim${layer.smart.filters.length === 1 ? '' : 'me'} filter${layer.smart.filters.length === 1 ? '' : 's'}` : ''}`}>
+            {link ? LINK_NL[link] : 'Slim'}{layer.smart.filters.length ? ` · ${layer.smart.filters.length} fx` : ''}
           </span>
         )}
       </div>
@@ -299,6 +310,8 @@ function Row({ doc, layer, depth, parentId, index, flat }: { doc: DocSession; la
     </>
   );
 }
+
+const LINK_NL = { ok: 'Gekoppeld', changed: 'Gewijzigd', missing: 'Ontbreekt' };
 
 const LOCKS: { id: keyof Locks; nl: string; en: string; icon: keyof typeof Icon }[] = [
   { id: 'alpha', nl: 'Transparante pixels', en: 'Lock Transparent Pixels', icon: 'lockAlpha' },
@@ -314,7 +327,9 @@ const KINDS: { id: string; nl: string; test: (l: Layer) => boolean }[] = [
   { id: 'text', nl: 'Tekst', test: (l) => l.kind === 'pixel' && !!l.text },
   { id: 'shape', nl: 'Vormen', test: (l) => l.kind === 'pixel' && !!l.shape },
   { id: 'smart', nl: 'Slimme objecten', test: (l) => l.kind === 'pixel' && !!l.smart && !l.text && !l.shape },
-  { id: 'group', nl: 'Groepen', test: (l) => l.kind === 'group' },
+  { id: 'linked', nl: 'Gekoppelde objecten', test: (l) => l.kind === 'pixel' && !!l.smart?.linked },
+  { id: 'group', nl: 'Groepen', test: (l) => l.kind === 'group' && !l.artboard },
+  { id: 'board', nl: 'Tekengebieden', test: (l) => l.kind === 'group' && !!l.artboard },
   { id: 'mask', nl: 'Met masker', test: (l) => !!l.mask || !!l.vectorMask },
   { id: 'blendIf', nl: 'Met beperkt bereik (Blend If)', test: (l) => !!l.blendIf },
   { id: 'style', nl: 'Met laagstijl', test: (l) => l.kind === 'pixel' && hasEffects(l.style) },

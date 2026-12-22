@@ -94,6 +94,8 @@ export const Icon = {
   link: P(<><path d="M8.5 11.5l3-3" /><path d="M7 9.5l-1.5 1.5a2.5 2.5 0 003.5 3.5L10.5 13" /><path d="M13 10.5l1.5-1.5A2.5 2.5 0 0011 5.5L9.5 7" /></>),
   swap: P(<><path d="M5 8h9l-3-3" /><path d="M15 12H6l3 3" /></>),
   chevronRight: P(<path d="M8 5l5 5-5 5" />),
+  comps: P(<><rect x="3" y="3.5" width="10" height="8" rx="1" /><path d="M6 14h10a1 1 0 0 0 1-1V6.5" /><path d="M5.5 9.5l2-2.5 1.6 1.8L10 8l1 1.5" /></>),
+  artboard: P(<><rect x="5" y="5" width="10" height="10" /><path d="M5 2.5v1.2M15 2.5v1.2M5 16.3v1.2M15 16.3v1.2M2.5 5h1.2M2.5 15h1.2M16.3 5h1.2M16.3 15h1.2" /></>),
   chevronLeft: P(<path d="M12 5l-5 5 5 5" />),
   refresh: P(<><path d="M16 10a6 6 0 1 1-1.8-4.3" /><path d="M16.5 3v3.5H13" /></>),
   exportFile: P(<><path d="M10 12.5V3.5M6.8 6.5L10 3.3l3.2 3.2" /><path d="M4 11v5h12v-5" /></>),

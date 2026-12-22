@@ -163,12 +163,12 @@ if (process.argv.includes('--self-test')) {
 } else app.whenReady().then(() => {
   sessions = new SessionStore(path.join(app.getPath('userData'), 'sessions'));
 
-  handle('openImageDialog', async () => {
+  handle('openImageDialog', async (link?: boolean) => {
     const r = await dialog.showOpenDialog(win!, {
-      title: 'Afbeelding openen',
-      properties: ['openFile', 'multiSelections'],
+      title: link ? 'Bestand om te koppelen' : 'Afbeelding openen',
+      properties: link ? ['openFile'] : ['openFile', 'multiSelections'],
       filters: [
-        { name: 'Afbeeldingen en RAW', extensions: IMAGE_EXT },
+        { name: link ? 'Afbeeldingen, RAW en projecten' : 'Afbeeldingen en RAW', extensions: link ? [...IMAGE_EXT, 'yelu'] : IMAGE_EXT },
         { name: 'Camera-RAW', extensions: RAW_EXT },
         { name: 'Alle bestanden', extensions: ['*'] },
       ],

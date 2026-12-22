@@ -236,7 +236,7 @@ interface UiState {
   /** eigen bewaarde laagstijlen */
   styles: import('../doc/stylePresets').StylePreset[];
   /** toestand van gekoppelde bestanden, per document en pad; null = niet gevonden */
-  links: Record<string, import('../../shared/api').FileStat | null>;
+  links: Record<string, (import('../../shared/api').FileStat & { path: string }) | null>;
   /** wat apart geëxporteerd wordt: laagcomposities of tekengebieden */
   exportMany: 'comps' | 'boards';
   /** werkruimte: bewerken of bibliotheek */

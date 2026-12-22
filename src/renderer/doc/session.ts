@@ -782,8 +782,10 @@ export class DocSession {
 
   // ---------- laagbewerkingen ----------
 
-  activeContext() {
+  /** Waar een nieuwe laag komt: boven de actieve laag, of in het gekozen tekengebied (`beside`: er altijd naast). */
+  activeContext(beside = false) {
     const f = find(this.state.layers, this.state.activeLayerId);
+    if (!beside && f?.layer.kind === 'group' && f.layer.artboard) return { parentId: f.layer.id as string | null, index: 0 };
     return { parentId: f?.parent?.id ?? null, index: f ? f.index : 0 };
   }
 
@@ -830,7 +832,7 @@ export class DocSession {
       return;
     }
     const c = this.cloneLayer(l);
-    const { parentId, index } = this.activeContext();
+    const { parentId, index } = this.activeContext(true);
     const st = this.state;
     this.commit({ ...st, layers: insertLayer(st.layers, parentId, index, c), activeLayerId: c.id }, 'Laag dupliceren');
   }
@@ -896,7 +898,7 @@ export class DocSession {
   /** Kopieën van lagen boven de actieve laag plakken (één stap). */
   pasteCopies(ids: string[]) {
     let st = this.state;
-    const { parentId, index } = this.activeContext();
+    const { parentId, index } = this.activeContext(ids.some((id) => find(this.state.layers, id)?.layer.kind === 'group'));
     const copies = ids.map((id) => this.cloneLayer(find(st.layers, id)!.layer));
     copies.forEach((c, i) => (st = { ...st, layers: insertLayer(st.layers, parentId, index + i, c) }));
     this.commit({ ...st, activeLayerId: copies[0].id, selectedIds: copies.length > 1 ? copies.slice(1).map((c) => c.id) : undefined, editMask: false }, copies.length > 1 ? `${copies.length} lagen plakken` : 'Plakken');

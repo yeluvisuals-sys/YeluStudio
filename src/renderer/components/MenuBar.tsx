@@ -25,7 +25,7 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
   {
     nl: 'Bestand',
     en: 'File',
-    items: [{ id: 'file.new' }, { id: 'file.open' }, { id: 'file.openProject' }, { recent: true }, { id: 'view.library' }, { id: 'file.tether' }, 'sep', { id: 'file.place' }, 'sep', { id: 'file.save' }, { id: 'file.saveAs' }, { id: 'file.savePsd' }, { id: 'file.export' }, { id: 'file.print' }, 'sep', { sub: 'Automatisch', en: 'Automate', items: [{ id: 'file.batch' }, 'sep', { id: 'file.mergeHdr' }, { id: 'file.panorama' }, { id: 'file.stack' }, { id: 'file.focusStack' }, 'sep', { id: 'file.script' }] }, 'sep', { id: 'file.close' }, { id: 'file.quit' }],
+    items: [{ id: 'file.new' }, { id: 'file.open' }, { id: 'file.openProject' }, { recent: true }, { id: 'view.library' }, { id: 'file.tether' }, 'sep', { id: 'file.place' }, { id: 'file.placeLinked' }, 'sep', { id: 'file.save' }, { id: 'file.saveAs' }, { id: 'file.savePsd' }, { id: 'file.export' }, { id: 'file.print' }, 'sep', { sub: 'Automatisch', en: 'Automate', items: [{ id: 'file.batch' }, { id: 'file.exportBoards' }, { id: 'file.exportComps' }, 'sep', { id: 'file.mergeHdr' }, { id: 'file.panorama' }, { id: 'file.stack' }, { id: 'file.focusStack' }, 'sep', { id: 'file.script' }] }, 'sep', { id: 'file.close' }, { id: 'file.quit' }],
   },
   {
     nl: 'Bewerken',
@@ -35,7 +35,7 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
   {
     nl: 'Afbeelding',
     en: 'Image',
-    items: [{ id: 'image.convert' }, 'sep', { id: 'image.autoTone' }, { id: 'image.autoContrast' }, { id: 'image.autoColor' }, { id: 'adjust.matchColor', nl: 'Kleur afstemmen op andere foto…', en: 'Match Color' }, 'sep', { id: 'image.size' }, { id: 'image.canvas' }, 'sep', { id: 'image.crop' }, { id: 'image.straighten' }, { id: 'image.geometry' }, 'sep', { id: 'image.genExpand' }, { id: 'image.upscale2' }, { id: 'image.upscale4' }, 'sep', { id: 'image.social' }, { sub: 'Portret', en: 'Portrait', items: [{ id: 'image.portrait' }, { id: 'layer.freqSep' }] }, { sub: 'Vastgoed', en: 'Real Estate', items: [{ id: 'image.windowPull' }, { id: 'image.dusk' }] }],
+    items: [{ id: 'image.convert' }, 'sep', { id: 'image.autoTone' }, { id: 'image.autoContrast' }, { id: 'image.autoColor' }, { id: 'adjust.matchColor', nl: 'Kleur afstemmen op andere foto…', en: 'Match Color' }, 'sep', { id: 'image.size' }, { id: 'image.canvas' }, 'sep', { id: 'image.applyImage' }, { id: 'image.calculations' }, 'sep', { id: 'image.crop' }, { id: 'image.straighten' }, { id: 'image.geometry' }, 'sep', { id: 'image.genExpand' }, { id: 'image.upscale2' }, { id: 'image.upscale4' }, 'sep', { id: 'image.social' }, { sub: 'Portret', en: 'Portrait', items: [{ id: 'image.portrait' }, { id: 'layer.freqSep' }] }, { sub: 'Vastgoed', en: 'Real Estate', items: [{ id: 'image.windowPull' }, { id: 'image.dusk' }] }],
   },
   {
     nl: 'Laag',
@@ -43,14 +43,15 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
     items: [
       { id: 'layer.new' }, { id: 'layer.duplicate' }, { id: 'layer.delete' }, 'sep',
       { id: 'layer.mergeDown' }, { id: 'layer.mergeVisible' }, { id: 'layer.stampVisible' }, { id: 'layer.flatten' }, 'sep',
-      { id: 'layer.group' }, { id: 'layer.ungroup' }, { id: 'layer.clip' }, 'sep',
+      { id: 'layer.group' }, { id: 'layer.ungroup' }, { id: 'layer.clip' },
+      { sub: 'Tekengebied', en: 'Artboard', items: [{ id: 'layer.newArtboard' }, { id: 'layer.artboardFromLayers' }, { id: 'layer.releaseArtboard' }] }, { id: 'view.comps' }, 'sep',
       { id: 'layer.addMask' }, { id: 'layer.addMaskHide' }, { id: 'layer.toggleMask' }, { id: 'layer.invertMask' }, { id: 'layer.toggleMaskTarget' }, { id: 'layer.deleteMask' }, { id: 'layer.removeBg' }, 'sep',
       { sub: 'Vectormasker', en: 'Vector Mask', items: [{ id: 'layer.addVectorMask' }, { id: 'layer.rasterizeVectorMask' }, { id: 'layer.deleteVectorMask' }] }, 'sep',
       { sub: 'Nieuwe aanpassingslaag', en: 'New Adjustment Layer', items: ADJUST_MENU.map((t) => (t === '-' ? ('sep' as const) : adjustItem(t))) },
       { sub: 'Nieuwe vullaag', en: 'New Fill Layer', items: FILL_TYPES.map(adjustItem) }, 'sep',
       { id: 'layer.rawEdit' }, { id: 'raw.copySettings' }, { id: 'raw.pasteSettings' }, { id: 'raw.pasteAll' }, { id: 'raw.virtualCopy' }, { id: 'layer.freqSep' }, { id: 'layer.autoAlign' }, 'sep',
       { id: 'layer.style' }, { id: 'layer.blendOptions' }, { id: 'layer.copyStyle' }, { id: 'layer.pasteStyle' }, { id: 'layer.clearStyle' }, 'sep',
-      { id: 'layer.toSmart' }, { id: 'layer.editContents' }, { id: 'layer.rasterize' }, 'sep',
+      { id: 'layer.toSmart' }, { id: 'layer.editContents' }, { id: 'layer.updateLinks' }, { id: 'layer.rasterize' }, 'sep',
       { id: 'layer.lock' },
       { sub: 'Uitlijnen', en: 'Align', items: ['left', 'centerH', 'right', 'top', 'centerV', 'bottom'].map((k) => ({ id: `align.${k}` })) },
       { sub: 'Verdelen', en: 'Distribute', items: ['h', 'v', 'gapsH', 'gapsV'].map((k) => ({ id: `distribute.${k}` })) }, 'sep',

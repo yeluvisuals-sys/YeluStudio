@@ -549,7 +549,8 @@ export interface LibraryThumb {
 
 export interface YeluApi {
   platform: string;
-  openImageDialog(): Promise<string[] | null>;
+  /** `link`: ook YeluStudio-projecten, en één bestand tegelijk */
+  openImageDialog(link?: boolean): Promise<string[] | null>;
   openFolderDialog(title?: string): Promise<string | null>;
   /** afbeeldingen en RAW-bestanden in een map (niet in submappen), op naam gesorteerd */
   listImages(folder: string): Promise<string[]>;

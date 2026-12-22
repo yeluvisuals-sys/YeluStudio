@@ -31,6 +31,8 @@ import { PathsPanel } from './panels/PathsPanel';
 import { ChannelsPanel } from './panels/ChannelsPanel';
 import { HistogramPanel } from './panels/HistogramPanel';
 import { ActionsPanel } from './panels/ActionsPanel';
+import { CompsPanel } from './panels/CompsPanel';
+import { checkLinks } from './doc/linkOps';
 
 const PANELS: Record<string, React.FunctionComponent<IDockviewPanelProps>> = {
   layers: () => <LayersPanel />,
@@ -45,6 +47,7 @@ const LAYOUT_KEY = 'yelu.layout.v2';
 /** Panelen die als knop in de smalle strook naast de panelen zitten en uitklappen (zoals de pictogrammen in Photoshop). */
 const FLYOUTS = [
   { id: 'history', nl: 'Geschiedenis', en: 'History', icon: Icon.history, body: () => <HistoryPanel /> },
+  { id: 'comps', nl: 'Composities', en: 'Layer Comps', icon: Icon.comps, body: () => <CompsPanel /> },
   { id: 'actions', nl: 'Acties', en: 'Actions', icon: Icon.actions, body: () => <ActionsPanel /> },
 ] as const;
 type FlyoutId = (typeof FLYOUTS)[number]['id'];
@@ -60,8 +63,10 @@ function defaultLayout(api: DockviewApi) {
   api.getPanel('layers')?.api.setActive();
   api.getPanel('properties')?.api.setActive();
   const total = api.height || 800;
-  api.getPanel('histogram')?.group.api.setSize({ height: 150 });
-  api.getPanel('layers')?.group.api.setSize({ height: Math.round((total - 150) * 0.5) });
+  // op een laag scherm krijgt het lagenpaneel meer plaats
+  const low = total < 800, top = low ? 110 : 150;
+  api.getPanel('histogram')?.group.api.setSize({ height: top });
+  api.getPanel('layers')?.group.api.setSize({ height: Math.round((total - top) * (low ? 0.6 : 0.5)) });
 }
 
 function FlyoutStrip({ open, setOpen }: { open: FlyoutId | null; setOpen: (id: FlyoutId | null) => void }) {
@@ -208,6 +213,13 @@ export function App() {
   const view = useUi((s) => s.view);
   const doc = docs.find((d) => d.id === activeId) ?? null;
   const [dragOver, setDragOver] = useState(false);
+
+  // gekoppelde bestanden kunnen intussen in een ander programma gewijzigd zijn
+  useEffect(() => {
+    const look = () => void checkLinks().catch((e) => console.warn('koppelingen', e));
+    window.addEventListener('focus', look);
+    return () => window.removeEventListener('focus', look);
+  }, []);
 
   // opstarten: videokaart, voorkeuren, herstel na crash
   useEffect(() => {

@@ -7,7 +7,8 @@ import { fromHalf, toHalf } from '../../core/half';
 import { convertColor } from '../../core/color';
 import { MaskOps } from '../gpu/maskops';
 import { UNBOUNDED, gatherColor, gatherMask, regionAround, scatterColor, scatterMask, type Region } from './region';
-import type { Rect } from './retouchOps';
+import { cover, type Rect } from './retouchOps';
+import { union } from '../../core/snap';
 import { assertMovable, editLayers, inverseTable, mapBoard, mapFilterMasks, mapSmart, mapVector, moveLayers } from './layerOps';
 import { opaqueBounds } from './clipOps';
 import { corners, quadToQuad, translation, type Pt } from '../../core/homography';
@@ -64,9 +65,15 @@ async function warpMask(d: DocSession, tiles: Record<string, MaskTileRef>, fill:
 async function beginMany(d: DocSession, ids: string[], signal?: AbortSignal): Promise<FloatSource> {
   const st = d.history.current;
   assertMovable(d, ids);
-  const R = { x: 0, y: 0, w: st.width, h: st.height };
-  const px = new Uint16Array(await d.layersPixels(ids, undefined, signal));
-  const bounds = opaqueBounds(px, R);
+  // tekengebieden: hun kader telt, ook als ze leeg zijn; alleen dat stuk van een (groot) canvas wordt gelezen
+  const frames = ids.map((id) => find(st.layers, id)?.layer).map((l) => (l?.kind === 'group' ? l.artboard : undefined));
+  const all = frames.every((f) => f) ? union(frames as Rect[]) : null;
+  const x0 = Math.max(0, all?.x ?? 0), y0 = Math.max(0, all?.y ?? 0);
+  const seen = all && { x: x0, y: y0, w: Math.min(st.width, all.x + all.w) - x0, h: Math.min(st.height, all.y + all.h) - y0 };
+  const area = seen && seen.w > 0 && seen.h > 0 ? seen : null;
+  const R = (area && cover(st, area)) ?? { x: 0, y: 0, w: st.width, h: st.height };
+  const px = new Uint16Array(await d.layersPixels(ids, undefined, signal, R));
+  const bounds = area ?? opaqueBounds(px, R);
   if (!bounds) throw new Error('Deze lagen zijn leeg of verborgen.');
   let previewLayers = st.layers;
   for (const id of ids) previewLayers = mapLayer(previewLayers, id, (x) => ({ ...x, visible: false }) as Layer);

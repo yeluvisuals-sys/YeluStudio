@@ -3,7 +3,8 @@
 import { useState } from 'react';
 import type { DocSession } from '../doc/session';
 import type { PixelLayer, SmartFilter } from '../../core/document';
-import { runTask, setUi, toast } from '../app/store';
+import { runTask, setUi, toast, useUi } from '../app/store';
+import { embedLinked, linkState, updateLinked } from '../doc/linkOps';
 import { chooseTool } from '../app/tools';
 import { BLEND_GROUPS, type BlendMode } from '../../core/blend';
 import { invertTiles } from '../app/ai';
@@ -18,6 +19,34 @@ import { allTileKeys, updateLayer, type SmartObject } from '../../core/document'
 /** Zoekt bij een opgeslagen filter de bijpassende schuifjes terug (zelfde filter en instellingen). */
 function specOf(f: SmartFilter) {
   return FILTERS.find((s) => s.id === f.spec) ?? FILTERS.find((s) => s.id === f.params.filter);
+}
+
+const LINK_STATE = { ok: 'Bij', changed: 'Gewijzigd sinds de laatste keer', missing: 'Niet gevonden' };
+
+/** Het bestand waaraan een slim object gekoppeld is. */
+function LinkedProps({ doc, layer }: { doc: DocSession; layer: PixelLayer }) {
+  useUi((s) => s.links);
+  const linked = layer.smart!.linked!;
+  const state = linkState(doc, linked);
+  const relink = async () => {
+    const path = (await window.yelu.openImageDialog(true))?.[0];
+    if (path) await runTask('Opnieuw koppelen', (p, s) => updateLinked(doc, [layer.id], path, p, s));
+  };
+  return (
+    <div className="linked-props">
+      <dl>
+        <dt title="Linked File">Bestand</dt>
+        <dd className="path" title={linked.path}>{linked.path.split(/[\\/]/).pop()}</dd>
+        <dt title="Status">Toestand</dt>
+        <dd className={state === 'ok' ? '' : 'warn'}>{LINK_STATE[state]}</dd>
+      </dl>
+      <div className="btn-row">
+        <button disabled={state !== 'changed'} title="Update Modified Content" onClick={() => runTask('Gekoppelde inhoud bijwerken', (p, s) => updateLinked(doc, [layer.id], undefined, p, s))}>Bijwerken</button>
+        <button title="Relink to File" onClick={() => void relink()}>Opnieuw koppelen…</button>
+        <button title="Embed Linked: het bestand is daarna niet meer nodig" onClick={() => embedLinked(doc, layer)}>Insluiten</button>
+      </div>
+    </div>
+  );
 }
 
 export function SmartProps({ doc, layer }: { doc: DocSession; layer: PixelLayer }) {
@@ -62,6 +91,7 @@ export function SmartProps({ doc, layer }: { doc: DocSession; layer: PixelLayer 
     <section>
       <h3 title="Smart Object">Slim object</h3>
       <p className="hint">De oorspronkelijke pixels blijven bewaard. Transformeren (Ctrl+T) en filters kosten hier geen kwaliteit en blijven aan te passen.</p>
+      {smart.linked && <LinkedProps doc={doc} layer={layer} />}
       <h4 title="Smart Filters">Slimme filters</h4>
       {smart.filters.length === 0 ? (
         <p className="hint">Nog geen. Kies een filter in het menu Filter.</p>
@@ -116,7 +146,7 @@ export function SmartProps({ doc, layer }: { doc: DocSession; layer: PixelLayer 
       )}
       <div className="btn-row">
         {!layer.text && !layer.shape && (
-          <button onClick={() => run('layer.editContents')} title="Open de oorspronkelijke pixels als apart document (Edit Contents)">Inhoud bewerken</button>
+          <button onClick={() => run('layer.editContents')} title="Open de oorspronkelijke pixels als apart document (Edit Contents)">{smart.linked ? 'Bestand openen' : 'Inhoud bewerken'}</button>
         )}
         <button disabled={!smart.transform} onClick={resetTransform} title="Reset Transform">Transformatie herstellen</button>
         <button onClick={() => run('layer.rasterize')} title="Rasterize Layer">Rasteren</button>

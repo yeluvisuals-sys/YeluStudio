@@ -5,6 +5,8 @@ import { CaScaleDialog, PuppetDialog } from './PuppetDialog';
 import { PrintDialog, ProofDialog } from './PrintDialogs';
 import { SOCIAL_FORMATS } from '../app/social';
 import { SocialDialog } from './SocialDialog';
+import { ApplyImageDialog, CalculationsDialog } from './ApplyImageDialog';
+import { ArtboardDialog, ExportManyDialog } from './ArtboardDialogs';
 import { GalleryDialog } from './GalleryDialog';
 import { TetherDialog } from './TetherDialog';
 import { PromptDialog } from './PromptDialog';
@@ -512,6 +514,10 @@ export function Dialogs() {
       {d === 'portrait' && <PortraitDialog />}
       {d === 'lensBlur' && <LensBlurDialog />}
       {d === 'social' && <SocialDialog />}
+      {d === 'applyImage' && <ApplyImageDialog />}
+      {d === 'calculations' && <CalculationsDialog />}
+      {d === 'artboard' && <ArtboardDialog />}
+      {d === 'exportMany' && <ExportManyDialog />}
       {d === 'gallery' && <GalleryDialog />}
       {d === 'tether' && <TetherDialog />}
       {d === 'sky' && <SkyDialog />}

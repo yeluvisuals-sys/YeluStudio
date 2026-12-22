@@ -3,14 +3,55 @@ import { flatten } from '../../core/path';
 import { NumSlider } from './NumSlider';
 import { VMASK } from '../doc/session';
 import { chooseTool } from '../app/tools';
-import { useActiveDoc, setUi } from '../app/store';
+import { useActiveDoc, setUi, runTask } from '../app/store';
+import { setArtboard } from '../doc/artboards';
 import type { DocSession } from '../doc/session';
-import type { Layer, VectorMask } from '../../core/document';
+import type { Artboard, Layer, VectorMask } from '../../core/document';
 import { run, spaceName } from '../app/actions';
 import { BLEND_BY_ID } from '../../core/blend';
 import { isFill } from '../../core/adjust';
 import { AdjustProps } from './AdjustProps';
 import { SmartProps } from './SmartProps';
+
+function ArtboardProps({ doc, id, board }: { doc: DocSession; id: string; board: Artboard }) {
+  const set = (p: Partial<Artboard>) => runTask('Tekengebied aanpassen', (pr, s) => setArtboard(doc, id, p, pr, s));
+  const field = (k: 'x' | 'y' | 'w' | 'h', nl: string, en: string) => (
+    <>
+      <dt title={en}>{nl}</dt>
+      <dd>
+        <input
+          key={board[k]} type="number" aria-label={nl} defaultValue={board[k]} min={k === 'w' || k === 'h' ? 1 : undefined}
+          onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+          onBlur={(e) => {
+            const v = Math.round(Number(e.target.value));
+            if (!Number.isFinite(v) || ((k === 'w' || k === 'h') && v < 1)) e.target.value = String(board[k]);
+            else if (v !== board[k]) void set({ [k]: v });
+          }}
+        /> px
+      </dd>
+    </>
+  );
+  return (
+    <section>
+      <h3 title="Artboard">Tekengebied</h3>
+      <dl>
+        {field('x', 'Links', 'X')}
+        {field('y', 'Boven', 'Y')}
+        {field('w', 'Breedte', 'Width')}
+        {field('h', 'Hoogte', 'Height')}
+        <dt title="Artboard Background Color">Achtergrond</dt>
+        <dd>
+          <label className="check"><input type="checkbox" checked={board.color === null} onChange={(e) => set({ color: e.target.checked ? null : '#ffffff' })} />Doorzichtig</label>
+          {board.color !== null && <input key={board.color} type="color" aria-label="Achtergrondkleur" defaultValue={board.color} onBlur={(e) => e.target.value !== board.color && void set({ color: e.target.value })} />}
+        </dd>
+      </dl>
+      <div className="btn-row">
+        <button title="Artboards to Files" onClick={() => run('file.exportBoards')}>Exporteren…</button>
+        <button title="Ungroup Artboard" onClick={() => run('layer.releaseArtboard')}>Opheffen</button>
+      </div>
+    </section>
+  );
+}
 
 export function PropertiesPanel() {
   const doc = useActiveDoc();
@@ -76,6 +117,7 @@ export function PropertiesPanel() {
           </dl>
         </section>
       )}
+      {l?.kind === 'group' && l.artboard && <ArtboardProps key={l.id} doc={doc} id={l.id} board={l.artboard} />}
       {l?.kind === 'pixel' && l.smart && <SmartProps doc={doc} layer={l} />}
       {l && (
         <section>

@@ -144,7 +144,7 @@ function tileRegion(d: DocSession, keys: string[]): Region | null {
 /** Slaat het document op als PSD (16 bit, met het profiel van de werkruimte). */
 export async function savePsd(d: DocSession, path: string, progress: (f: number) => void, signal?: AbortSignal): Promise<PsdSaveReport> {
   const st = d.state;
-  let adjust = 0, fills = 0, styles = 0, groupMasks = 0, vectors = 0, ranges = 0;
+  let adjust = 0, fills = 0, styles = 0, groupMasks = 0, boards = 0, vectors = 0, ranges = 0;
   const all: Layer[] = [];
   const walk = (ls: Layer[]) => ls.forEach((l) => (all.push(l), l.kind === 'group' && walk(l.children)));
   walk(st.layers);
@@ -182,6 +182,7 @@ export async function savePsd(d: DocSession, path: string, progress: (f: number)
         if (l.blendIf) ranges++;
         if (l.kind === 'group') {
           if (l.mask || l.vectorMask) groupMasks++;
+          if (l.artboard) boards++;
           await api().engineCall('psd_group_begin', { ...common, expanded: l.expanded }, new ArrayBuffer(0));
           step();
           await send(l.children);
@@ -222,6 +223,7 @@ export async function savePsd(d: DocSession, path: string, progress: (f: number)
     if (styles) notes.push(`laagstijlen op ${styles} laag${styles > 1 ? 'en' : ''}`);
     if (vectors) notes.push(`${vectors} vectormasker${vectors > 1 ? 's' : ''} (als gewoon masker)`);
     if (ranges) notes.push(`overvloeien op helderheid op ${ranges} laag${ranges > 1 ? 'en' : ''}`);
+    if (boards) notes.push(`kader en achtergrond van ${boards} tekengebied${boards > 1 ? 'en' : ''}`);
     if (groupMasks) notes.push(`maskers op ${groupMasks} groep${groupMasks > 1 ? 'en' : ''}`);
     return { bytes: r.head.bytes, layers: r.head.layers, notes };
   } catch (e) {

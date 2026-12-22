@@ -1,6 +1,8 @@
 // Alle acties van menu's, knoppen en sneltoetsen op één plek.
 import { saveSelectionAsChannel } from '../doc/channelOps';
 import { autoAlignLayers } from './merge';
+import { checkLinks, linkKey, linkState, linkedLayers, placeLinked, updateLinked } from '../doc/linkOps';
+import { artboardFromLayers, boardsOf, releaseArtboard } from '../doc/artboards';
 import { copy, cut, paste, pasteNew } from './clipboard';
 import { openPsd, savePsd } from './psd';
 import { BRUSH_KEY, activeDoc, confirmDialog, isBrushTool, panels, runTask, setUi, toast, ui, useUi } from './store';
@@ -46,6 +48,7 @@ export function addDoc(d: DocSession) {
   d.onError = (m) => toast(m, 'error');
   d.subscribe(() => setUi({ rev: ui().rev + 1 }));
   setUi({ docs: [...ui().docs, d], activeId: d.id, rev: ui().rev + 1 });
+  void checkLinks().catch((e) => console.warn('koppelingen', e));
 }
 
 export function fgWorking(): [number, number, number] {
@@ -110,6 +113,21 @@ export async function openFiles(paths?: string[]) {
   if (list?.length) await openPaths(list);
 }
 
+async function placeLinkedFile() {
+  const d = activeDoc();
+  const path = d && (await api().openImageDialog(true))?.[0];
+  if (path) await runTask('Gekoppelde afbeelding plaatsen', (p, s) => placeLinked(d, path, p, s));
+}
+
+/** Andere open documenten waarin dit bestand gekoppeld is, meteen bijwerken. */
+async function refreshLinksTo(path: string) {
+  await checkLinks();
+  for (const d of ui().docs) {
+    const ids = linkedLayers(d).filter((l) => l.smart.linked.path === path && linkState(d, l.smart.linked) === 'changed').map((l) => l.id);
+    if (ids.length && (await runTask('Gekoppelde inhoud bijwerken', (p, s) => updateLinked(d, ids, undefined, p, s).then(() => true)))) toast(`Bijgewerkt in "${d.title}".`);
+  }
+}
+
 async function placeImage() {
   const d = activeDoc();
   if (!d) return;
@@ -154,7 +172,10 @@ export async function saveDoc(asNew = false): Promise<boolean> {
     await d.saveProject(target, p);
     return true;
   }, false);
-  if (r) toast(`Opgeslagen: ${target.split(/[\\/]/).pop()}`);
+  if (r) {
+    toast(`Opgeslagen: ${target.split(/[\\/]/).pop()}`);
+    await refreshLinksTo(target);
+  }
   return !!r;
 }
 
@@ -265,6 +286,32 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     if (p) await openPaths([p]);
   },
   'file.place': requireDoc(() => placeImage()),
+  'file.placeLinked': requireDoc(() => placeLinkedFile()),
+  'file.exportBoards': requireDoc((d) => (boardsOf(d.state.layers).length ? setUi({ dialog: 'exportMany', exportMany: 'boards' }) : toast('Dit document heeft geen tekengebieden. Maak er een via Laag > Tekengebied.', 'info'))),
+  'file.exportComps': requireDoc((d) => (d.state.comps?.length ? setUi({ dialog: 'exportMany', exportMany: 'comps' }) : (panels.show('comps'), toast('Dit document heeft nog geen composities. Bewaar er een met + in het paneel.', 'info')))),
+  'view.comps': () => panels.show('comps'),
+  'image.applyImage': requireDoc((d) => {
+    const l = d.activeLayer;
+    if (!l) return toast('Kies eerst een laag.', 'warning');
+    if (!(d.state.editMask && l.mask)) {
+      if (l.kind !== 'pixel') return toast('Kies een pixellaag, of klik op een laagmasker.', 'info');
+      const why = d.canPaint();
+      if (why) return toast(why, 'info');
+    }
+    setUi({ dialog: 'applyImage' });
+  }),
+  'image.calculations': requireDoc(() => setUi({ dialog: 'calculations' })),
+  'layer.newArtboard': requireDoc(() => setUi({ dialog: 'artboard' })),
+  'layer.artboardFromLayers': requireDoc((d) => runTask('Tekengebied van lagen', () => artboardFromLayers(d))),
+  'layer.releaseArtboard': requireDoc((d) => (d.activeLayer?.kind === 'group' && d.activeLayer.artboard ? releaseArtboard(d, d.activeLayer.id) : toast('Kies eerst een tekengebied in het lagenpaneel.', 'info'))),
+  'layer.updateLinks': requireDoc(async (d) => {
+    const all = linkedLayers(d);
+    if (!all.length) return toast('Dit document heeft geen gekoppelde objecten.', 'info');
+    await checkLinks();
+    const ids = all.filter((l) => linkState(d, l.smart.linked) === 'changed').map((l) => l.id);
+    if (!ids.length) return toast(all.some((l) => linkState(d, l.smart.linked) === 'missing') ? 'Er ontbreken bestanden. Koppel die lagen opnieuw bij Eigenschappen.' : 'Alle gekoppelde inhoud is al bij.', 'info');
+    await runTask('Gekoppelde inhoud bijwerken', (p, s) => updateLinked(d, ids, undefined, p, s));
+  }),
   'file.save': () => saveDoc(),
   'file.saveAs': () => saveDoc(true),
   'file.savePsd': () => saveAsPsd(),
@@ -530,6 +577,10 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     const l = d.activeLayer;
     if (!l || l.kind !== 'pixel' || !l.smart) return toast('Kies eerst een slim object.', 'info');
     if (l.text || l.shape) return toast('Tekst en vormen pas je aan met hun eigen gereedschap (T of U).', 'info');
+    if (l.smart.linked) {
+      if (linkState(d, l.smart.linked) === 'missing') return toast('Het gekoppelde bestand is niet gevonden. Koppel het opnieuw bij Eigenschappen.', 'warning');
+      return openFiles([ui().links[linkKey(d, l.smart.linked.path)]?.path ?? l.smart.linked.path]);
+    }
     const open = ui().docs.find((x) => x.contentOf?.docId === d.id && x.contentOf.layerId === l.id);
     if (open) return setUi({ activeId: open.id });
     const c = await runTask('Inhoud openen', (_p, signal) => openSmartContent(d, l, signal));
@@ -563,6 +614,7 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   }),
   'layer.addVectorMask': requireDoc((d) => {
     if (!d.activeLayer) return toast('Kies eerst een laag.', 'warning');
+    if (d.activeLayer.kind === 'group' && d.activeLayer.artboard) return toast('Een tekengebied heeft al een eigen kader. Zet het vectormasker op een laag erin.', 'info');
     if (d.activeLayer.vectorMask) return toast('Deze laag heeft al een vectormasker.', 'info');
     d.addVectorMask();
     if (!d.activePath?.subpaths.length) toast('Teken met de pen (P) een gesloten vorm rond wat zichtbaar moet blijven.', 'info', 6000);

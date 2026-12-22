@@ -33,7 +33,7 @@ async function locate(d: DocSession, path: string): Promise<(FileStat & { path: 
 
 /** Kijkt voor alle open documenten of gekoppelde bestanden gewijzigd of verdwenen zijn. */
 export async function checkLinks() {
-  const links: Record<string, FileStat | null> = {};
+  const links: Record<string, (FileStat & { path: string }) | null> = {};
   for (const d of ui().docs) for (const path of new Set(linkedLayers(d).map((l) => l.smart.linked.path))) links[linkKey(d, path)] = await locate(d, path);
   if (JSON.stringify(links) !== JSON.stringify(ui().links)) setUi({ links });
 }
