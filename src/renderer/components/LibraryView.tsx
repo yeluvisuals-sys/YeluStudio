@@ -2,7 +2,9 @@
 // filteren en openen of exporteren. Alleen de bibliotheek verandert; originelen worden nooit aangepast.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { LibraryData, LibraryInfo, LibraryItem } from '../../shared/api';
-import { setUi, toast } from '../app/store';
+import { runTask, setUi, toast } from '../app/store';
+import { analyzeCull, ISSUE_NL, proposal, type CullResult } from '../app/cull';
+import type { CullInfo } from '../../shared/api';
 import { openFiles } from '../app/actions';
 
 const api = () => window.yelu;
@@ -36,6 +38,8 @@ export function LibraryView() {
   const [size, setSize] = useState(170);
   const [, bump] = useState(0);
   const [renaming, setRenaming] = useState<string | null>(null);
+  const [cull, setCull] = useState<Map<string, CullResult> | null>(null);
+  const [cullFilter, setCullFilter] = useState<'all' | 'issues' | 'best'>('all');
   const saveT = useRef<number>(0);
   const grid = useRef<HTMLDivElement>(null);
 
@@ -91,6 +95,10 @@ export function LibraryView() {
       if (flag === 'reject' && it.flag !== 'reject') return false;
       if (flag === 'unflagged' && it.flag) return false;
       if (label !== 'all' && it.label !== label) return false;
+      if (cull && cullFilter !== 'all') {
+        const c = cull.get(p);
+        if (!c || (cullFilter === 'issues' ? !c.issues.length : !c.best)) return false;
+      }
       if (q) {
         const inf = thumbs.get(p)?.info;
         const hay = [base(p), ...it.keywords, inf?.model, inf?.lens, ...(inf?.keywords ?? [])].join(' ').toLowerCase();
@@ -101,7 +109,7 @@ export function LibraryView() {
     const date = (p: string) => thumbs.get(p)?.info.date ?? '';
     out.sort((a, b) => sort === 'name' ? base(a.path).localeCompare(base(b.path), undefined, { numeric: true }) : sort === 'rating' ? item(b.path).rating - item(a.path).rating : date(a.path).localeCompare(date(b.path)) || a.path.localeCompare(b.path));
     return out.map((f) => f.path);
-  }, [files, data, minRating, flag, label, text, sort, thumbs.size]);
+  }, [files, data, minRating, flag, label, text, sort, thumbs.size, cull, cullFilter]);
 
   const targets = () => (sel.length ? sel : focus ? [focus] : []);
   const setItems = (p: Partial<LibraryItem>, list = targets()) => update((d) => ({ ...d, items: { ...d.items, ...Object.fromEntries(list.map((k) => [k, { ...(d.items[k] ?? blank()), ...p }])) } }));
@@ -162,6 +170,41 @@ export function LibraryView() {
     toast(`Verzameling met ${targets().length} foto's gemaakt. Typ een naam en druk op Enter.`, 'info');
   };
   const addToCollection = (id: string) => update((d) => ({ ...d, collections: d.collections.map((c) => (c.id === id ? { ...c, paths: [...new Set([...c.paths, ...targets()])] } : c)) }));
+  // selectiehulp: alle getoonde foto's meten (voorvertoning), dan reeksen en problemen
+  const runCull = async () => {
+    const list = [...shown].sort((a, b) => (thumbs.get(a)?.info.date ?? '').localeCompare(thumbs.get(b)?.info.date ?? '') || a.localeCompare(b, undefined, { numeric: true }));
+    if (!list.length) return;
+    const got = await runTask(`Selectiehulp: ${list.length} foto's meten`, async (progress, signal) => {
+      const out: { path: string; info: CullInfo }[] = [];
+      let i = 0;
+      const worker = async () => {
+        while (i < list.length) {
+          if (signal.aborted) throw new DOMException('geannuleerd', 'AbortError');
+          const p = list[i++];
+          try { out.push({ path: p, info: await api().libCull(p) }); } catch { /* onleesbaar bestand: overslaan */ }
+          progress(out.length / list.length);
+        }
+      };
+      await Promise.all([worker(), worker()]);
+      const order = new Map(list.map((p, k) => [p, k]));
+      return out.sort((a, b) => order.get(a.path)! - order.get(b.path)!);
+    });
+    if (!got) return;
+    const res = analyzeCull(got);
+    setCull(res);
+    const groups = new Set([...res.values()].filter((r) => r.size > 1).map((r) => r.group)).size;
+    const bad = [...res.values()].filter((r) => r.issues.length).length;
+    toast(`${got.length} foto's gemeten: ${groups} reeksen van bijna-gelijke foto's, ${bad} met een probleem. Kijk na en klik op "Voorstel toepassen".`, 'info');
+  };
+  const applyCull = () => {
+    if (!cull) return;
+    const { pick, reject } = proposal(cull);
+    const free = (l: string[]) => l.filter((p) => !item(p).flag);
+    const pk = free(pick), rj = free(reject);
+    setItems({ flag: 'pick' }, pk);
+    setItems({ flag: 'reject' }, rj);
+    toast(`${pk.length} foto's gekozen en ${rj.length} afgewezen. Foto's die al een vlag hadden bleven ongewijzigd; bestanden worden nooit gewist.`, 'info');
+  };
   const fi = focus ? thumbs.get(focus)?.info : undefined;
   const fit = focus ? item(focus) : null;
   const isSrc = (s: Source) => JSON.stringify(s) === JSON.stringify(source);
@@ -206,16 +249,30 @@ export function LibraryView() {
           <label title="Sort">Sorteren <select value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}><option value="date">Opnamedatum</option><option value="name">Bestandsnaam</option><option value="rating">Sterren</option></select></label>
           <input type="range" min={100} max={320} value={size} onChange={(e) => setSize(+e.target.value)} title="Thumbnail size" />
           <span className="lib-count">{shown.length} foto's{sel.length > 1 ? ` · ${sel.length} gekozen` : ''}</span>
+          <button onClick={() => void runCull()} disabled={!shown.length} title="Culling Assistant: sharpness, exposure and near-duplicates">Selectiehulp</button>
+          {cull && (
+            <>
+              <label title="Culling filter">Toon <select className="cull-filter" value={cullFilter} onChange={(e) => setCullFilter(e.target.value as typeof cullFilter)}><option value="all">Alle</option><option value="issues">Met probleem</option><option value="best">Beste per reeks</option></select></label>
+              <button className="cull-apply" onClick={applyCull} title="Apply suggestion: pick best, reject problems">Voorstel toepassen</button>
+            </>
+          )}
           <button className="primary" disabled={!targets().length} onClick={() => open()} title="Open in Editor (Enter)">Openen</button>
           <button disabled={!targets().length} onClick={() => setUi({ view: 'edit', batchFiles: targets(), dialog: 'batch' })} title="Export / Batch">Exporteren…</button>
         </div>
         <div className="lib-grid" ref={grid} style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${size}px, 1fr))` }}>
           {!data.folders.length && <p className="hint">Voeg een map met foto's toe om te beginnen. De foto's blijven waar ze staan.</p>}
           {shown.map((p, i) => {
-            const t = thumbs.get(p), it = item(p), lb = LABELS.find((l) => l.id === it.label);
+            const t = thumbs.get(p), it = item(p), lb = LABELS.find((l) => l.id === it.label), cr = cull?.get(p);
             return (
               <div key={p} data-i={i} className={'lib-cell' + (sel.includes(p) ? ' sel' : '') + (focus === p ? ' focus' : '') + (it.flag === 'reject' ? ' rejected' : '')} style={{ height: size }} onClick={(e) => click(p, e)} onDoubleClick={() => open([p])} title={base(p)}>
                 {t?.url ? <img src={t.url} alt="" draggable={false} /> : <div className="lib-wait" />}
+                {cr && (
+                  <div className="cull-badges">
+                    {cr.size > 1 && <span className="cull-group" style={{ background: `hsl(${(cr.group * 67) % 360} 45% 35%)` }} title="Reeks van bijna-gelijke foto's (Similar group)">Reeks {cr.pos}/{cr.size}</span>}
+                    {cr.best && <span className="cull-best" title="Beste (Best)">Beste</span>}
+                    {cr.issues.map((x) => <span key={x} className="cull-issue" title={ISSUE_NL[x]}>{ISSUE_NL[x].split(' ')[0]}</span>)}
+                  </div>
+                )}
                 <div className="lib-meta" style={lb ? { borderBottomColor: lb.color } : undefined}>
                   <span className="lib-stars">{'★'.repeat(it.rating)}</span>
                   {it.flag === 'pick' && <span className="lib-flag pick" title="Gekozen (Pick)">⚑</span>}
@@ -255,6 +312,7 @@ export function LibraryView() {
                 {fi.exposure && <><dt>Sluitertijd</dt><dd>{fi.exposure >= 1 ? `${fi.exposure} s` : `1/${Math.round(1 / fi.exposure)} s`}</dd></>}
                 {fi.iso && <><dt>ISO</dt><dd>{fi.iso}</dd></>}
                 {fi.width && <><dt>Formaat</dt><dd>{fi.width} × {fi.height}</dd></>}
+                {cull?.get(focus) && <><dt>Selectiehulp</dt><dd>{[cull.get(focus)!.best ? 'beste' : '', ...cull.get(focus)!.issues.map((x) => ISSUE_NL[x].toLowerCase())].filter(Boolean).join(', ') || 'geen problemen'}</dd></>}
               </dl>
             )}
             <button onClick={() => void api().showInFolder(focus)} title="Show in Explorer">Toon in map</button>

@@ -11,6 +11,7 @@ mod proof;
 mod exifcopy;
 mod local;
 mod thumb;
+mod cull;
 mod geom;
 mod presets;
 
@@ -827,6 +828,10 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
         )),
         "ai_select" => Ok((json!({"ok": true}), ai::sam_select(cmd)?)),
         "ai_subject" => Ok((json!({"ok": true}), ai::subject(cmd)?)),
+        "cull" => {
+            let path = cmd["path"].as_str().ok_or_else(|| anyhow!("pad ontbreekt"))?;
+            Ok((cull::analyze(path)?, Vec::new()))
+        }
         "thumb" => {
             let path = cmd["path"].as_str().ok_or_else(|| anyhow!("pad ontbreekt"))?;
             let size = cmd["size"].as_u64().unwrap_or(320).clamp(64, 2048) as u32;

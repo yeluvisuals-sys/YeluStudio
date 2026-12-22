@@ -19,8 +19,8 @@ fn orient(img: DynamicImage, o: Option<Orientation>) -> DynamicImage {
     }
 }
 
-/// Miniatuur (JPEG, lange zijde `size`) en opnamegegevens.
-pub fn thumb(path: &str, size: u32) -> Result<(Value, Vec<u8>)> {
+/// Voorvertoning (gedraaid) die minstens `size` px dekt, plus de metadata.
+pub fn preview(path: &str, size: u32) -> Result<(DynamicImage, craft_metadata::Metadata)> {
     let bytes = std::fs::read(path).map_err(|e| anyhow!("kan {path} niet lezen: {e}"))?;
     let m = craft_metadata::extract(&bytes);
     let ext = Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
@@ -33,6 +33,12 @@ pub fn thumb(path: &str, size: u32) -> Result<(Value, Vec<u8>)> {
     };
     // RAW-voorvertoningen zijn niet gedraaid; gewone JPEG's ook niet (de oriëntatie staat in de EXIF)
     let img = orient(img, m.orientation);
+    Ok((img, m))
+}
+
+/// Miniatuur (JPEG, lange zijde `size`) en opnamegegevens.
+pub fn thumb(path: &str, size: u32) -> Result<(Value, Vec<u8>)> {
+    let (img, m) = preview(path, size)?;
     let t = img.thumbnail(size, size).to_rgb8();
     let mut out = Vec::new();
     jpeg_encoder::Encoder::new(&mut out, 82)

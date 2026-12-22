@@ -184,6 +184,7 @@ if (process.argv.includes('--self-test')) {
   handle('libSave', (d: any) => library.save(d));
   handle('libScan', (folder: string) => library.scan(folder));
   handle('libThumb', (p: string, size?: number) => library.thumb(p, size));
+  handle('libCull', (p: string) => library.cull(p));
   handle('showInFolder', (p: string) => shell.showItemInFolder(p));
   handle('pathExists', (p: string) => fs.existsSync(p));
   handle('makeDir', (p: string) => {

@@ -487,6 +487,18 @@ export interface LibraryInfo {
   rating?: number | null;
   keywords?: string[];
 }
+/** Meting voor de selectiehulp (culling), op de voorvertoning. */
+export interface CullInfo {
+  /** scherpte, ongeveer 0..100 (onder 8 duidelijk onscherp) */
+  sharp: number;
+  /** 64-bit verschil-hash in hex, voor bijna-dubbele foto's */
+  hash: string;
+  mean: number;
+  /** aandeel uitgebrande / dichtgelopen pixels */
+  hi: number;
+  lo: number;
+  date: string | null;
+}
 export interface LibraryThumb {
   jpeg: Uint8Array;
   info: LibraryInfo;
@@ -566,6 +578,7 @@ export interface YeluApi {
   libSave(d: LibraryData): Promise<void>;
   libScan(folder: string): Promise<{ path: string; size: number; mtime: number }[]>;
   libThumb(path: string, size?: number): Promise<LibraryThumb>;
+  libCull(path: string): Promise<CullInfo>;
   showInFolder(path: string): Promise<void>;
   onOpenFiles(cb: (files: string[]) => void): void;
   /** einde van de prestatietest (--bench) */

@@ -1899,6 +1899,10 @@ button.link { all: unset; cursor: pointer; color: var(--accent, #4a90e2); font-s
 .lib-cell.rejected img { opacity: 0.35; }
 .lib-wait { width: 60%; height: 50%; background: #333; border-radius: 3px; }
 .lib-meta { position: absolute; left: 0; right: 0; bottom: 0; height: 22px; display: flex; align-items: center; gap: 6px; padding: 0 6px; font-size: 11px; background: rgba(0, 0, 0, 0.35); border-bottom: 3px solid transparent; }
+.cull-badges { position: absolute; left: 4px; top: 4px; right: 4px; display: flex; flex-wrap: wrap; gap: 3px; pointer-events: none; }
+.cull-badges span { font-size: 10px; line-height: 15px; padding: 0 5px; border-radius: 3px; color: #eee; background: rgba(0, 0, 0, 0.6); }
+.cull-badges .cull-best { background: #3d7a46; }
+.cull-badges .cull-issue { background: #8a3a3a; }
 .lib-stars { color: #e8c547; letter-spacing: -1px; }
 .lib-name { margin-left: auto; opacity: 0.65; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lib-flag.pick { color: #fff; }

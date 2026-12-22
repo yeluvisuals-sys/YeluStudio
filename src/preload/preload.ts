@@ -14,6 +14,7 @@ const api: YeluApi = {
   libSave: invoke('libSave') as YeluApi['libSave'],
   libScan: invoke('libScan') as YeluApi['libScan'],
   libThumb: invoke('libThumb') as YeluApi['libThumb'],
+  libCull: invoke('libCull') as YeluApi['libCull'],
   showInFolder: invoke('showInFolder') as YeluApi['showInFolder'],
   makeDir: invoke('makeDir') as YeluApi['makeDir'],
   decodeImage: invoke('decodeImage') as YeluApi['decodeImage'],
