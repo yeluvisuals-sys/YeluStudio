@@ -1,6 +1,7 @@
 // Dialoogvensters, meldingen en de voortgangsbalk met annuleerknop.
 import { SeriesDialog } from './SeriesDialog';
 import { SheetDialog } from './SheetDialog';
+import { DistractionsDialog, LampsDialog, MatchDialog, VariantsDialog } from './SceneDialogs';
 import { WorkspaceDialog } from './WorkspaceDialog';
 import { version } from '../../../package.json';
 import { LiquifyDialog } from './LiquifyDialog';
@@ -511,6 +512,10 @@ export function Dialogs() {
       {d === 'grid' && <GridDialog />}
       {d === 'series' && <SeriesDialog />}
       {d === 'sheet' && <SheetDialog />}
+      {d === 'match' && <MatchDialog />}
+      {d === 'lamps' && <LampsDialog />}
+      {d === 'distractions' && <DistractionsDialog />}
+      {d === 'variants' && <VariantsDialog />}
       {d === 'workspace' && <WorkspaceDialog />}
       {d === 'crop' && <CropDialog />}
       {d === 'geometry' && <GeometryDialog />}

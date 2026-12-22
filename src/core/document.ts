@@ -274,6 +274,8 @@ export interface GroupLayer extends LayerBase {
   expanded: boolean;
   /** tekengebied: de inhoud valt binnen dit kader, op een eigen achtergrond */
   artboard?: Artboard;
+  /** varianten van generatief vullen: er is er telkens één zichtbaar */
+  variants?: boolean;
 }
 
 export interface Artboard {

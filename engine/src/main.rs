@@ -11,6 +11,7 @@ mod proof;
 mod exifcopy;
 mod local;
 mod thumb;
+mod wires;
 mod cull;
 mod tags;
 mod geom;
@@ -957,6 +958,7 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
         "ai_text" => Ok((json!({"ok": true}), ai::text_select(cmd)?)),
         "ai_faces" => Ok((json!({"ok": true}), face::faces_json(cmd)?)),
         "ai_face_mask" => Ok((json!({"ok": true}), face::mask(cmd)?)),
+        "ai_wires" => Ok((wires::wires(cmd)?, Vec::new())),
         "ai_depth" => Ok((json!({"ok": true}), depth::depth_map(cmd)?)),
         "depth_blur" => {
             let (w, h) = dims(cmd)?;

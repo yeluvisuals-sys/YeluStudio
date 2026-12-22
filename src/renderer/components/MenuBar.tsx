@@ -32,7 +32,7 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
   {
     nl: 'Bewerken',
     en: 'Edit',
-    items: [{ id: 'edit.undo' }, { id: 'edit.redo' }, { id: 'history.snapshot' }, 'sep', { id: 'edit.cut' }, { id: 'edit.copy' }, { id: 'edit.copyMerged' }, { id: 'edit.paste' }, { id: 'edit.pastePlace' }, { id: 'edit.pasteInto' }, { id: 'edit.pasteNew' }, 'sep', { id: 'edit.prompt' }, 'sep', { id: 'edit.fillFg' }, { id: 'edit.fillBg' }, { id: 'edit.contentFill' }, { id: 'edit.genFill' }, { id: 'edit.removeObject' }, { id: 'edit.removePeople' }, { id: 'edit.replaceSky' }, { id: 'edit.glare' }, { id: 'edit.clear' }, { id: 'edit.defineBrush' }, { id: 'edit.definePattern' }, 'sep', { id: 'edit.freeTransform' }, { sub: 'Transformeren', en: 'Transform', items: [{ id: 'edit.warp' }, { id: 'edit.perspectiveWarp' }, { id: 'edit.puppet' }, { id: 'edit.caScale' }, 'sep', { id: 'edit.flipH' }, { id: 'edit.flipV' }, { id: 'edit.rot90' }, { id: 'edit.rot-90' }, { id: 'edit.rot180' }] }, 'sep', { id: 'path.fill' }, { id: 'path.stroke' }, 'sep', { id: 'edit.shortcuts' }, { id: 'edit.prefs' }],
+    items: [{ id: 'edit.undo' }, { id: 'edit.redo' }, { id: 'history.snapshot' }, 'sep', { id: 'edit.cut' }, { id: 'edit.copy' }, { id: 'edit.copyMerged' }, { id: 'edit.paste' }, { id: 'edit.pastePlace' }, { id: 'edit.pasteInto' }, { id: 'edit.pasteNew' }, 'sep', { id: 'edit.prompt' }, 'sep', { id: 'edit.fillFg' }, { id: 'edit.fillBg' }, { id: 'edit.clear' }, { sub: 'Weghalen en opvullen', en: 'Remove and Fill', items: [{ id: 'edit.removeObject' }, { id: 'edit.removeWithShadow' }, { id: 'edit.distractions' }, { id: 'edit.removePeople' }, { id: 'edit.glare' }, 'sep', { id: 'edit.contentFill' }, { id: 'edit.genFill' }, { id: 'edit.genVariants' }] }, { id: 'edit.replaceSky' }, { id: 'edit.defineBrush' }, { id: 'edit.definePattern' }, 'sep', { id: 'edit.freeTransform' }, { sub: 'Transformeren', en: 'Transform', items: [{ id: 'edit.warp' }, { id: 'edit.perspectiveWarp' }, { id: 'edit.puppet' }, { id: 'edit.caScale' }, 'sep', { id: 'edit.flipH' }, { id: 'edit.flipV' }, { id: 'edit.rot90' }, { id: 'edit.rot-90' }, { id: 'edit.rot180' }] }, 'sep', { id: 'path.fill' }, { id: 'path.stroke' }, 'sep', { id: 'edit.shortcuts' }, { id: 'edit.prefs' }],
   },
   {
     nl: 'Afbeelding',
@@ -47,7 +47,7 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
       { id: 'layer.mergeDown' }, { id: 'layer.mergeVisible' }, { id: 'layer.stampVisible' }, { id: 'layer.flatten' }, 'sep',
       { id: 'layer.group' }, { id: 'layer.ungroup' }, { id: 'layer.clip' },
       { sub: 'Tekengebied', en: 'Artboard', items: [{ id: 'layer.newArtboard' }, { id: 'layer.artboardFromLayers' }, { id: 'layer.releaseArtboard' }] }, { id: 'view.comps' }, 'sep',
-      { id: 'layer.addMask' }, { id: 'layer.addMaskHide' }, { id: 'layer.toggleMask' }, { id: 'layer.invertMask' }, { id: 'layer.toggleMaskTarget' }, { id: 'layer.deleteMask' }, { id: 'layer.removeBg' }, { id: 'layer.decontaminate' }, 'sep',
+      { id: 'layer.addMask' }, { id: 'layer.addMaskHide' }, { id: 'layer.toggleMask' }, { id: 'layer.invertMask' }, { id: 'layer.toggleMaskTarget' }, { id: 'layer.deleteMask' }, { id: 'layer.removeBg' }, { id: 'layer.decontaminate' }, { id: 'layer.match' }, 'sep',
       { sub: 'Vectormasker', en: 'Vector Mask', items: [{ id: 'layer.addVectorMask' }, { id: 'layer.rasterizeVectorMask' }, { id: 'layer.deleteVectorMask' }] }, 'sep',
       { sub: 'Nieuwe aanpassingslaag', en: 'New Adjustment Layer', items: ADJUST_MENU.map((t) => (t === '-' ? ('sep' as const) : adjustItem(t))) },
       { sub: 'Nieuwe vullaag', en: 'New Fill Layer', items: FILL_TYPES.map(adjustItem) }, 'sep',
@@ -67,7 +67,7 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
     en: 'Filter',
     items: [
       { id: 'filter.last' }, 'sep',
-      { id: 'filter.liquify' }, { id: 'filter.lensBlur' }, { id: 'filter.reflection' }, { id: 'filter.aiDenoise' }, 'sep',
+      { id: 'filter.liquify' }, { id: 'filter.lensBlur' }, { id: 'filter.lamps' }, { id: 'filter.reflection' }, { id: 'filter.aiDenoise' }, 'sep',
       ...FILTER_GROUPS.map((g) => ({ sub: g, en: g, items: FILTERS.filter((f) => f.group === g).map((f) => ({ id: `filter.open:${f.id}`, nl: `${f.nl}${f.params.length ? '…' : ''}`, en: f.en })) })),
     ],
   },
@@ -77,7 +77,7 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
     items: [
       { id: 'select.all' }, { id: 'select.deselect' }, { id: 'select.reselect' }, { id: 'select.invert' }, { id: 'select.save' }, 'sep',
       { id: 'select.transform' }, { id: 'select.quickMask', check: () => !!activeDoc()?.state.quickMask }, 'sep',
-      { id: 'select.subject' }, { id: 'select.text' }, { id: 'select.colorRange' }, { id: 'select.refine' }, 'sep',
+      { id: 'select.subject' }, { id: 'select.text' }, { id: 'select.colorRange' }, { id: 'select.refine' }, { id: 'select.addShadow' }, 'sep',
       { id: 'path.toSelection' }, { id: 'path.fromSelection' }, 'sep',
       { id: 'select.feather' }, { id: 'select.expand' }, { id: 'select.contract' }, { id: 'select.border' }, { id: 'select.smooth' }, 'sep',
       { id: 'layer.cutToLayer' },

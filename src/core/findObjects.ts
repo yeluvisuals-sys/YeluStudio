@@ -8,7 +8,7 @@ export interface Blob { box: [number, number, number, number]; point: [number, n
  * Losse vlekken in een masker (halve floats, w × h, met linkerbovenhoek x, y in de foto), grootste eerst.
  * Er wordt op een verkleind raster gewerkt; coördinaten komen terug in fotopixels.
  */
-export function blobs(mask: Uint16Array, w: number, h: number, x = 0, y = 0, max = 6): Blob[] {
+export function blobs(mask: Uint16Array, w: number, h: number, x = 0, y = 0, max = 6, least = 0.08): Blob[] {
   const k = Math.max(1, Math.ceil(Math.max(w, h) / 256));
   const W = Math.ceil(w / k), H = Math.ceil(h / k);
   const on = new Uint8Array(W * H);
@@ -43,7 +43,7 @@ export function blobs(mask: Uint16Array, w: number, h: number, x = 0, y = 0, max
   }
   out.sort((a, b) => b.area - a.area);
   // spikkels naast het echte voorwerp tellen niet mee
-  return out.filter((b) => b.area >= out[0].area * 0.08).slice(0, max);
+  return out.filter((b) => b.area >= out[0].area * least).slice(0, max);
 }
 
 /** Welke vlekken bedoelt de opdracht: "de wagen" is de grootste, "de linkse wagen" de meest linkse, "de wagens" allemaal. */

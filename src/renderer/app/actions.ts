@@ -48,7 +48,8 @@ import { startPerspective } from '../components/perspectiveTool';
 import { activeTransform, quickTransform, startTransform } from '../components/transformTool';
 import type { LayerStyle } from '../../core/document';
 import type { BlendIf } from '../../core/blendIf';
-import { aiDenoise, removeBackground, removeObject, dayToDusk, removePeople, windowPull, selectSubject, upscaleImage } from './ai';
+import { variantGroup } from './genfill';
+import { addShadowToSelection, aiDenoise, removeBackground, removeObject, dayToDusk, removePeople, windowPull, selectSubject, upscaleImage } from './ai';
 
 const api = () => window.yelu;
 
@@ -368,6 +369,19 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     if (!d.state.selection) return toast('Maak eerst een selectie rond wat weg moet.', 'warning');
     if (paintCheck(d)) return runTask('Inhoudbewust vullen', (pr, signal) => contentAwareFill(d, pr, signal));
   }),
+  'edit.removeWithShadow': requireDoc((d) => {
+    if (paintCheck(d)) return removeObject(d, true);
+  }),
+  'edit.distractions': requireDoc(() => setUi({ dialog: 'distractions' })),
+  'edit.genVariants': requireDoc((d) => {
+    if (!variantGroup(d)) return toast('Kies een groep met varianten. Die krijg je als je bij Generatief vullen meer dan één variant vraagt.', 'warning');
+    setUi({ dialog: 'variants' });
+  }),
+  'layer.match': requireDoc(() => setUi({ dialog: 'match' })),
+  'filter.lamps': requireDoc((d) => {
+    if (paintCheck(d)) setUi({ dialog: 'lamps' });
+  }),
+  'select.addShadow': requireDoc((d) => addShadowToSelection(d)),
   'edit.replaceSky': requireDoc(() => setUi({ dialog: 'sky' })),
   'edit.genFill': requireDoc((d) => {
     if (!d.state.selection) return toast('Selecteer eerst waar iets nieuws moet komen (bv. met de lasso of Objectselectie).', 'warning');

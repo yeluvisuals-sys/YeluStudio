@@ -374,6 +374,7 @@ export function App() {
   layerOps: () => import('./doc/layerOps'),
   shapeOps: () => import('./doc/shapeOps'),
   filterOps: () => import('./doc/filterOps'),
+  sceneOps: () => import('./doc/sceneOps'),
   transform: () => activeTransform(),
   runScript: (name: string, code: string) => import('./app/scripts').then((m) => m.runScript(name, code)),
   rawDefaults: () => structuredClone(RAW_DEFAULTS),
