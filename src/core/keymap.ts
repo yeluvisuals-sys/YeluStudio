@@ -108,6 +108,17 @@ export const ACTIONS: ActionDef[] = [
   { id: 'filter.liquify', nl: 'Uitvloeien…', en: 'Liquify', group: 'Filter', keys: ['Ctrl+Shift+X'] },
   { id: 'layer.freqSep', nl: 'Frequentiescheiding…', en: 'Frequency Separation', group: 'Laag', keys: [] },
   { id: 'layer.autoAlign', nl: 'Lagen automatisch uitlijnen', en: 'Auto-Align Layers', group: 'Laag', keys: [] },
+  { id: 'align.left', nl: 'Links uitlijnen', en: 'Align Left Edges', group: 'Laag', keys: [] },
+  { id: 'align.centerH', nl: 'Horizontaal centreren', en: 'Align Horizontal Centers', group: 'Laag', keys: [] },
+  { id: 'align.right', nl: 'Rechts uitlijnen', en: 'Align Right Edges', group: 'Laag', keys: [] },
+  { id: 'align.top', nl: 'Boven uitlijnen', en: 'Align Top Edges', group: 'Laag', keys: [] },
+  { id: 'align.centerV', nl: 'Verticaal centreren', en: 'Align Vertical Centers', group: 'Laag', keys: [] },
+  { id: 'align.bottom', nl: 'Onder uitlijnen', en: 'Align Bottom Edges', group: 'Laag', keys: [] },
+  { id: 'distribute.h', nl: 'Middens horizontaal verdelen', en: 'Distribute Horizontal Centers', group: 'Laag', keys: [] },
+  { id: 'distribute.v', nl: 'Middens verticaal verdelen', en: 'Distribute Vertical Centers', group: 'Laag', keys: [] },
+  { id: 'distribute.gapsH', nl: 'Gelijke tussenruimte horizontaal', en: 'Distribute Horizontal Spacing', group: 'Laag', keys: [] },
+  { id: 'distribute.gapsV', nl: 'Gelijke tussenruimte verticaal', en: 'Distribute Vertical Spacing', group: 'Laag', keys: [] },
+  { id: 'layer.lock', nl: 'Laag vergrendelen/ontgrendelen', en: 'Lock/Unlock Layer', group: 'Laag', keys: ['Ctrl+/'] },
   { id: 'layer.raise', nl: 'Laag omhoog', en: 'Bring Forward', group: 'Laag', keys: ['Ctrl+]'] },
   { id: 'layer.lower', nl: 'Laag omlaag', en: 'Send Backward', group: 'Laag', keys: ['Ctrl+['] },
   { id: 'layer.selectUp', nl: 'Laag erboven selecteren', en: 'Select Layer Above', group: 'Laag', keys: ['Alt+]'] },
@@ -123,6 +134,8 @@ export const ACTIONS: ActionDef[] = [
   { id: 'path.new', nl: 'Nieuw pad', en: 'New Path', group: 'Paden', keys: [] },
   { id: 'path.delete', nl: 'Pad verwijderen', en: 'Delete Path', group: 'Paden', keys: [] },
   { id: 'path.hide', nl: 'Pad verbergen', en: 'Hide Path', group: 'Paden', keys: [] },
+  { id: 'select.transform', nl: 'Selectie transformeren', en: 'Transform Selection', group: 'Selecteren', keys: [] },
+  { id: 'select.quickMask', nl: 'Snelmasker aan/uit', en: 'Quick Mask Mode', group: 'Selecteren', keys: ['Q'] },
   { id: 'select.save', nl: 'Selectie bewaren als kanaal', en: 'Save Selection', group: 'Selecteren', keys: [] },
   { id: 'select.text', nl: 'Met tekst (AI)…', en: 'Select by Text Prompt (AI, local)', group: 'Selecteren', keys: ['Ctrl+Alt+Shift+S'] },
   { id: 'select.subject', nl: 'Onderwerp (AI)', en: 'Subject (AI, local)', group: 'Selecteren', keys: [] },
@@ -150,6 +163,9 @@ export const ACTIONS: ActionDef[] = [
   { id: 'view.rulers', nl: 'Linialen tonen/verbergen', en: 'Show/Hide Rulers', group: 'Weergave', keys: ['Ctrl+R'] },
   { id: 'view.guides', nl: 'Hulplijnen tonen/verbergen', en: 'Show/Hide Guides', group: 'Weergave', keys: ['Ctrl+;'] },
   { id: 'view.lockGuides', nl: 'Hulplijnen vergrendelen', en: 'Lock Guides', group: 'Weergave', keys: ['Ctrl+Alt+;'] },
+  { id: 'view.snap', nl: 'Magnetisch uitlijnen', en: 'Snap', group: 'Weergave', keys: ['Ctrl+Shift+;'] },
+  { id: 'view.grid', nl: 'Raster tonen/verbergen', en: 'Show/Hide Grid', group: 'Weergave', keys: ['Ctrl+\''] },
+  { id: 'view.gridSize', nl: 'Rasterafstand…', en: 'Grid Settings', group: 'Weergave', keys: [] },
   { id: 'view.clearGuides', nl: 'Hulplijnen wissen', en: 'Clear Guides', group: 'Weergave', keys: [] },
   { id: 'tool.marquee', nl: 'Selectiekader (rechthoek/ovaal/rond)', en: 'Marquee Tool', group: 'Gereedschap', keys: ['M'] },
   { id: 'tool.lasso', nl: 'Lasso (vrij/veelhoek)', en: 'Lasso Tool', group: 'Gereedschap', keys: ['L'] },
@@ -159,6 +175,7 @@ export const ACTIONS: ActionDef[] = [
   { id: 'tool.stamp', nl: 'Kloonstempel', en: 'Clone Stamp Tool', group: 'Gereedschap', keys: ['S'] },
   { id: 'tool.blur', nl: 'Vervagen/verscherpen/natte vinger', en: 'Blur / Sharpen / Smudge Tool', group: 'Gereedschap', keys: ['Y'] },
   { id: 'tool.tone', nl: 'Tegenhouden/doordrukken/spons', en: 'Dodge / Burn / Sponge Tool', group: 'Gereedschap', keys: ['O'] },
+  { id: 'tool.history', nl: 'Historiepenseel', en: 'History Brush Tool', group: 'Gereedschap', keys: ['Shift+Y'] },
   { id: 'tool.gradient', nl: 'Verloop/emmer', en: 'Gradient / Paint Bucket Tool', group: 'Gereedschap', keys: ['G'] },
   { id: 'tool.move', nl: 'Verplaatsen', en: 'Move Tool', group: 'Gereedschap', keys: ['V'] },
   { id: 'tool.pen', nl: 'Pennen', en: 'Pen Tools', group: 'Gereedschap', keys: ['P'] },
@@ -188,6 +205,8 @@ export function eventToChord(e: { key: string; code?: string; ctrlKey: boolean; 
   else if (e.code === 'BracketRight') key = ']';
   else if (e.code === 'Backslash') key = '\\';
   else if (e.code === 'Semicolon') key = ';';
+  else if (e.code === 'Quote') key = "'";
+  else if (e.code === 'Slash') key = '/';
   else if (e.code === 'Equal') key = '=';
   else if (e.code === 'Minus') key = '-';
   else if (e.code === 'NumpadAdd') key = '+';

@@ -68,6 +68,7 @@ export const TOOL_GROUPS: ToolGroup[] = [
     ],
   },
   { id: 'stamp', action: 'tool.stamp', tools: [{ id: 'clone', nl: 'Kloonstempel', en: 'Clone Stamp Tool', icon: 'stamp' }] },
+  { id: 'histbrush', action: 'tool.history', tools: [{ id: 'histbrush', nl: 'Historiepenseel', en: 'History Brush Tool', icon: 'histBrush' }] },
   {
     id: 'eraser',
     action: 'tool.eraser',

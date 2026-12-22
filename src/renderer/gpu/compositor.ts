@@ -580,7 +580,7 @@ export class Compositor {
    */
   private antsScratch: GPUTexture | null = null;
 
-  render(target: GPUTexture, state: DocState, p: Program, t: DisplayTarget, cacheTag: string, ants?: { selection: Selection; phase: number }): boolean {
+  render(target: GPUTexture, state: DocState, p: Program, t: DisplayTarget, cacheTag: string, ants?: { selection: Selection; phase: number; offset?: [number, number]; quick?: boolean }): boolean {
     const outFormat = target.format;
     const { view, width, height, dpr } = t;
     const lod = lodForZoom(view.zoom * dpr);
@@ -668,11 +668,13 @@ export class Compositor {
       }
       const level = Math.min(lod, 9);
       const tiles: { rect: number[]; tex: GPUTexture | null; solid: number; level: number }[] = [];
-      for (const k of keys) {
-        const r = ants.selection.tiles[k];
+      const [ox, oy] = ants.offset ?? [0, 0];
+      // een verschoven selectie kan uit tegels komen die zelf buiten beeld liggen
+      for (const k of ox || oy ? Object.keys(ants.selection.tiles) : keys) {
+        const r = ants.selection.tiles[k] ?? (ants.quick ? { solid: 0 } : undefined);
         if (r === undefined) continue;
         const [tx, ty] = parseKey(k);
-        const rect = [tx * DOC_TILE, ty * DOC_TILE, Math.min(DOC_TILE, state.width - tx * DOC_TILE), Math.min(DOC_TILE, state.height - ty * DOC_TILE)];
+        const rect = [tx * DOC_TILE + ox, ty * DOC_TILE + oy, Math.min(DOC_TILE, state.width - tx * DOC_TILE), Math.min(DOC_TILE, state.height - ty * DOC_TILE)];
         if (typeof r === 'string') {
           const tex = this.tiles.get(r);
           if (!tex) {
@@ -682,7 +684,7 @@ export class Compositor {
           tiles.push({ rect, tex, solid: 0, level });
         } else tiles.push({ rect, tex: null, solid: r.solid, level });
       }
-      MaskOps.for(this.gpu).drawAnts(enc, target, this.antsScratch, [ax, bx, cxv, ay, by, cyv], tiles, ants.phase, 4 * dpr);
+      MaskOps.for(this.gpu).drawAnts(enc, target, this.antsScratch, [ax, bx, cxv, ay, by, cyv], tiles, ants.phase, 4 * dpr, ants.quick);
     }
     this.submit(enc);
     this.trimCache(keep);

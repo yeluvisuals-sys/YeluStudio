@@ -1,6 +1,6 @@
 // Gereedschapsbalk links: gereedschappen en voor-/achtergrondkleur.
 import { useState, useEffect } from 'react';
-import { useUi, setUi } from '../app/store';
+import { useUi, setUi, useActiveDoc } from '../app/store';
 import { TOOL_GROUPS, currentOf, chooseTool, type ToolGroup } from '../app/tools';
 import { run } from '../app/actions';
 import { Icon } from './icons';
@@ -77,6 +77,7 @@ export function Toolbar() {
   const fg = useUi((s) => s.fg);
   const bg = useUi((s) => s.bg);
   const keymap = useUi((s) => s.keymap);
+  const quick = !!useActiveDoc()?.state.quickMask;
   return (
     <div className="toolbar" role="toolbar" aria-label="Gereedschap">
       {TOOL_GROUPS.map((g) => (
@@ -97,6 +98,9 @@ export function Toolbar() {
           <span className="reset-icon" />
         </button>
       </div>
+      <button className={`tool-btn ${quick ? 'active' : ''}`} aria-pressed={quick} title={tip('select.quickMask', keymap)} onClick={() => run('select.quickMask')}>
+        <Icon.quickMask />
+      </button>
     </div>
   );
 }

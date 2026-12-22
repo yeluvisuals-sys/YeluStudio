@@ -1,4 +1,5 @@
 // Dialoogvensters, meldingen en de voortgangsbalk met annuleerknop.
+import { version } from '../../../package.json';
 import { LiquifyDialog } from './LiquifyDialog';
 import { CaScaleDialog, PuppetDialog } from './PuppetDialog';
 import { PrintDialog, ProofDialog } from './PrintDialogs';
@@ -19,7 +20,7 @@ import { DocSession } from '../doc/session';
 import { ACTIONS, ACTION_BY_ID, conflicts, effectiveKeymap, eventToChord, prettyChord } from '../../core/keymap';
 import type { SpaceId } from '../../shared/api';
 import { Icon, Logo } from './icons';
-import { CanvasSizeDialog, ImageSizeDialog } from './SizeDialogs';
+import { CanvasSizeDialog, GridDialog, ImageSizeDialog } from './SizeDialogs';
 import { SelectionDialogs } from './SelectionDialogs';
 import { RawDialog } from './RawDialog';
 import { ExportDialog } from './ExportDialog';
@@ -393,7 +394,7 @@ function AboutDialog() {
   return (
     <Modal title="Over YeluStudio" en="About" onClose={close}>
       <div className="form about">
-        <div className="about-head"><Logo size={56} /><p><b>YeluStudio</b> 0.6.0-test1 · fase 6 (lokale AI: selecteren met een klik, achtergrond en objecten verwijderen), in ontwikkeling</p></div>
+        <div className="about-head"><Logo size={56} /><p><b>YeluStudio</b> {version} · in ontwikkeling</p></div>
         <p>Gebouwd met open-source onderdelen:</p>
         <ul>
           <li>Electron, React, zustand, dockview (MIT)</li>
@@ -497,6 +498,7 @@ export function Dialogs() {
       {d === 'raw' && <RawDialog />}
       {d === 'imageSize' && <ImageSizeDialog />}
       {d === 'canvasSize' && <CanvasSizeDialog />}
+      {d === 'grid' && <GridDialog />}
       {d === 'crop' && <CropDialog />}
       {d === 'geometry' && <GeometryDialog />}
       {d === 'liquify' && <LiquifyDialog />}

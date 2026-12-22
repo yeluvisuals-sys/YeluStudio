@@ -232,3 +232,26 @@ export function CanvasSizeDialog() {
     </Floating>
   );
 }
+
+/** Afstand tussen de rasterlijnen. */
+export function GridDialog() {
+  const [size, setSize] = useState(ui().gridSize);
+  const close = () => setUi({ dialog: null });
+  const ok = Number.isFinite(size) && size >= 2;
+  return (
+    <Floating title="Raster" en="Grid" onClose={close}>
+      <form className="form" onSubmit={(e) => { e.preventDefault(); if (ok) setUi({ gridSize: Math.round(size), showGrid: true, dialog: null }); }}>
+        <label title="Gridline Every">
+          Een lijn om de zoveel pixels
+          <input type="number" min={2} autoFocus value={size} onChange={(e) => setSize(Number(e.target.value))} />
+        </label>
+        <p className="hint">Elke vijfde lijn is duidelijker. Zolang magnetisch uitlijnen aan staat, klikken lagen en selecties op het raster vast.</p>
+        {!ok && <p className="error">Vul minstens 2 pixels in.</p>}
+        <footer>
+          <button type="button" onClick={close}>Annuleren</button>
+          <button className="primary" disabled={!ok}>Raster tonen</button>
+        </footer>
+      </form>
+    </Floating>
+  );
+}

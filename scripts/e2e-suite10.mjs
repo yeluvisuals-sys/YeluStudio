@@ -9,7 +9,7 @@ export async function suite(name, body) {
   const { app, win, errors } = await launch();
   const ev = (fn, arg) => win.evaluate(fn, arg);
   /** Voert fn uit en wacht tot er een nieuwe stap in de geschiedenis staat. */
-  const change = async (fn, timeout = 60000) => {
+  const change = async (fn, timeout = 15000) => {
     await ev(() => { window.__h0 = window.__yelu.activeDoc().history.current; });
     await fn();
     await win.waitForFunction(() => window.__yelu.activeDoc().history.current !== window.__h0, null, { timeout });

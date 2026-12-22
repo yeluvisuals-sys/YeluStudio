@@ -46,6 +46,7 @@ export const BRUSH_KEY = {
   blur: 'fxBrush',
   sharpen: 'fxBrush',
   smudge: 'fxBrush',
+  histbrush: 'histBrush',
 } as const;
 export type BrushTool = keyof typeof BRUSH_KEY;
 export const isBrushTool = (t: string): t is BrushTool => t in BRUSH_KEY;
@@ -113,7 +114,7 @@ export type ToolId =
   | 'polyShape'
   | 'customShape'
   | 'vtext'
-  | 'marquee' | 'ellipse' | 'lasso' | 'polylasso' | 'wand' | 'gradient' | 'bucket' | 'clone' | 'heal' | 'spot' | 'dodge' | 'burn' | 'brush' | 'eraser' | 'pen' | 'direct' | 'eyedropper' | 'hand' | 'zoom' | 'rotate';
+  | 'marquee' | 'ellipse' | 'lasso' | 'polylasso' | 'wand' | 'gradient' | 'bucket' | 'clone' | 'heal' | 'spot' | 'histbrush' | 'dodge' | 'burn' | 'brush' | 'eraser' | 'pen' | 'direct' | 'eyedropper' | 'hand' | 'zoom' | 'rotate';
 
 export interface SelectSettings {
   mode: SelectMode;
@@ -142,7 +143,7 @@ export interface ProofSettings {
   bpc: boolean;
 }
 
-export type DialogId = null | 'imageSize' | 'canvasSize' | 'social' | 'gallery' | 'tether' | 'portrait' | 'lensBlur' | 'sky' | 'reflection' | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange' | 'freqSep' | 'makePath' | 'raw' | 'crop' | 'geometry' | 'liquify' | 'filter' | 'layerStyle' | 'batch' | 'recordAction' | 'merge' | 'panorama' | 'genFill' | 'genExpand' | 'puppet' | 'caScale' | 'proof' | 'print' | 'glare' | 'textSelect' | 'prompt';
+export type DialogId = null | 'imageSize' | 'canvasSize' | 'grid' | 'social' | 'gallery' | 'tether' | 'portrait' | 'lensBlur' | 'sky' | 'reflection' | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange' | 'freqSep' | 'makePath' | 'raw' | 'crop' | 'geometry' | 'liquify' | 'filter' | 'layerStyle' | 'batch' | 'recordAction' | 'merge' | 'panorama' | 'genFill' | 'genExpand' | 'puppet' | 'caScale' | 'proof' | 'print' | 'glare' | 'textSelect' | 'prompt';
 
 export interface ConfirmRequest {
   title: string;
@@ -168,6 +169,7 @@ interface UiState {
   bgEraser: BrushSettings;
   sponge: SpongeSettings;
   fxBrush: BrushSettings;
+  histBrush: BrushSettings;
   /** sterkte van vervagen/verscherpen/natte vinger, 0..1 */
   fxStrength: number;
   replace: ReplaceSettings;
@@ -203,6 +205,17 @@ interface UiState {
   fg: string; // sRGB hex
   bg: string;
   showRulers: boolean;
+  /** magnetisch uitlijnen */
+  snap: boolean;
+  showGrid: boolean;
+  /** afstand tussen de rasterlijnen in documentpixels */
+  gridSize: number;
+  /** uitlijnen op de gekozen lagen of op het document */
+  alignToDoc: boolean;
+  /** zoeken en filteren in het lagenpaneel */
+  layerFilter: { text: string; kind: string };
+  /** bron van het historiepenseel (null = de eerste stap) */
+  historySource: { docId: string; time: number; label: string } | null;
   /** clippingwaarschuwing op het canvas */
   clipWarn: boolean;
   /** drukproef op het canvas (soft proof) */
@@ -256,6 +269,7 @@ export const useUi = create<UiState>(() => ({
   replaceBrush: { size: 60, hardness: 0.7, opacity: 1, flow: 1, spacing: 0.1, smoothing: 0 },
   bgEraser: { size: 80, hardness: 0.7, opacity: 1, flow: 1, spacing: 0.1, smoothing: 0 },
   sponge: { mode: 'desaturate', strength: 0.5 },
+  histBrush: { size: 120, hardness: 0.4, opacity: 1, flow: 1, spacing: 0.1, smoothing: 0 },
   fxBrush: { size: 80, hardness: 0.4, opacity: 1, flow: 1, spacing: 0.1, smoothing: 0 },
   fxStrength: 0.5,
   replace: { tolerance: 40, mode: 0 },
@@ -283,6 +297,12 @@ export const useUi = create<UiState>(() => ({
   fg: '#000000',
   bg: '#ffffff',
   showRulers: true,
+  snap: true,
+  showGrid: false,
+  gridSize: 100,
+  alignToDoc: false,
+  layerFilter: { text: '', kind: '' },
+  historySource: null,
   clipWarn: false,
   proof: { on: false, gamut: false, profile: null, name: 'Gestreken papier (FOGRA39)', intent: 'relative', bpc: true },
   viewChannel: 0,

@@ -30,6 +30,19 @@ interface LayerBase {
   blend: BlendMode | 'passThrough';
   clipped: boolean;
   mask: Mask | null;
+  locks?: Locks;
+}
+
+/** Vergrendelingen van een laag; op een groep gelden ze ook voor alles erin. */
+export interface Locks {
+  /** transparante pixels blijven transparant */
+  alpha?: boolean;
+  /** de pixels kunnen niet gewijzigd worden */
+  pixels?: boolean;
+  /** de laag kan niet verplaatst of getransformeerd worden */
+  position?: boolean;
+  /** alles vast, ook dekking, stijl en verwijderen */
+  all?: boolean;
 }
 
 /** Slim filter: een filter (instellingen in het formaat van de beeldmotor) dat altijd aan te passen blijft. */
@@ -193,6 +206,8 @@ export interface DocState {
   guides: Guides;
   /** de actieve selectie (null of ontbrekend = niets geselecteerd, dus alles bewerkbaar) */
   selection?: Selection | null;
+  /** snelmasker: de selectie wordt als rood masker geschilderd (1 = geselecteerd); ontbreekt = uit */
+  quickMask?: Selection | null;
   /** de laatst opgeheven selectie, voor "Opnieuw selecteren" */
   lastSelection?: Selection | null;
   /** vectorpaden (pentool); ontbreekt in oudere projecten */
@@ -403,8 +418,47 @@ export function tileIdsOfLayer(l: Layer, out: Set<string>) {
 export function tileIds(s: DocState): Set<string> {
   const out = new Set<string>();
   for (const l of s.layers) tileIdsOfLayer(l, out);
-  for (const sel of [s.selection, s.lastSelection, ...(s.channels ?? [])]) if (sel) for (const t of Object.values(sel.tiles)) if (typeof t === 'string') out.add(t);
+  for (const sel of [s.selection, s.lastSelection, s.quickMask, ...(s.channels ?? [])]) if (sel) for (const t of Object.values(sel.tiles)) if (typeof t === 'string') out.add(t);
   return out;
+}
+
+/** De vergrendelingen die voor een laag gelden, met die van de groepen erboven. */
+export function locksOf(layers: Layer[], id: string | null): Locks {
+  const out: Locks = {};
+  const visit = (ls: Layer[]): boolean =>
+    ls.some((l) => {
+      if (l.id !== id && !(l.kind === 'group' && visit(l.children))) return false;
+      for (const k of ['alpha', 'pixels', 'position', 'all'] as const) if (l.locks?.[k]) out[k] = true;
+      return true;
+    });
+  visit(layers);
+  return out;
+}
+
+const FREE_KEYS = new Set(['name', 'visible', 'locks', 'expanded', 'children']);
+
+/** Waarom deze wijziging niet mag door een vergrendelde laag, of null als ze mag. */
+export function lockViolation(prev: DocState, next: DocState, moved = false): string | null {
+  if (prev.layers === next.layers || prev.width !== next.width || prev.height !== next.height) return null;
+  const after = new Map(flatList(next.layers).map((l) => [l.id, l]));
+  let why: string | null = null;
+  const visit = (ls: Layer[], up: Locks) => {
+    for (const l of ls) {
+      if (why) return;
+      const all = !!(up.all || l.locks?.all), pixels = !!(up.pixels || l.locks?.pixels);
+      const n = after.get(l.id);
+      if (n !== l) {
+        if (all && !n) why = `"${l.name}" is helemaal vergrendeld en kan niet verwijderd worden.`;
+        else if (all && n) {
+          const keys = new Set([...Object.keys(l), ...Object.keys(n)]);
+          for (const k of keys) if (!FREE_KEYS.has(k) && (l as any)[k] !== (n as any)[k]) why = `"${l.name}" is helemaal vergrendeld. Klik op het slotje in het lagenpaneel om verder te werken.`;
+        } else if (pixels && !moved && n && l.kind === 'pixel' && n.kind === 'pixel' && !l.text && !l.shape && l.tiles !== n.tiles) why = `De pixels van "${l.name}" zijn vergrendeld. Klik op het slotje in het lagenpaneel om verder te werken.`;
+      }
+      if (l.kind === 'group') visit(l.children, { all, pixels });
+    }
+  };
+  visit(prev.layers, {});
+  return why;
 }
 
 /** Een laag knipt op de eerstvolgende niet-geknipte laag eronder (in dezelfde lijst). */

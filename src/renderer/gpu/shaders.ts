@@ -269,7 +269,7 @@ struct O { @builtin(position) pos: vec4f, @location(0) local: vec2f, @location(1
 
 // Streekbuffer toepassen op een tegel: verven, gummen of maskerwaarde zetten.
 export const APPLY_WGSL = /* wgsl */ `
-struct A { color: vec4f, mode: u32, hasOrig: u32, opacity: f32, hasSel: u32, solid: vec4f, selSolid: f32, exposure: f32, range: f32, tol: f32, sample: vec4f, protect: vec4f };
+struct A { color: vec4f, mode: u32, hasOrig: u32, opacity: f32, hasSel: u32, solid: vec4f, selSolid: f32, exposure: f32, range: f32, tol: f32, sample: vec4f, protect: vec4f, lockAlpha: f32, _a: f32, _b: f32, _c: f32 };
 fn lumOf(c: vec3f) -> f32 { return dot(c, vec3f(0.3, 0.59, 0.11)); }
 fn clipColor(c: vec3f) -> vec3f {
   let l = lumOf(c); let n = min(c.r, min(c.g, c.b)); let x = max(c.r, max(c.g, c.b));
@@ -302,7 +302,9 @@ fn likeness(c: vec3f, smp: vec3f, tol: f32) -> f32 {
   var sv = a.selSolid;
   if (a.hasSel == 1u) { sv = textureLoad(sel, p, 0).r; }
   let k = clamp(textureLoad(stroke, p, 0).r, 0.0, 1.0) * a.opacity * clamp(sv, 0.0, 1.0);
+  let lockA = a.lockAlpha > 0.5;
   if (a.mode == 0u) { // verven
+    if (lockA) { return vec4f(mix(o.rgb, a.color.rgb, k), o.a); }
     let ao = k + o.a * (1.0 - k);
     if (ao <= 0.0) { return vec4f(0.0); }
     return vec4f((a.color.rgb * k + o.rgb * o.a * (1.0 - k)) / ao, ao);
@@ -316,6 +318,7 @@ fn likeness(c: vec3f, smp: vec3f, tol: f32) -> f32 {
   if (a.mode == 4u) { // klonen: bronpixel "normaal" erover
     let s = textureLoad(src, p, 0);
     let ks = k * s.a;
+    if (lockA) { return vec4f(mix(o.rgb, s.rgb, ks), o.a); }
     let ao = ks + o.a * (1.0 - ks);
     if (ao <= 0.0) { return vec4f(0.0); }
     return vec4f((s.rgb * ks + o.rgb * o.a * (1.0 - ks)) / ao, ao);

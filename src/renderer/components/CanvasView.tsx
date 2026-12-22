@@ -7,13 +7,16 @@ import type { DocSession } from '../doc/session';
 import { docToScreen, screenToDoc, zoomAt, clampZoom } from '../../core/viewport';
 import { convertColor, hexToRgb, rgbToHex } from '../../core/color';
 import { ellipsePoly, rectPoly, type Pt, type SelectMode } from '../../core/selection';
-import { selectShape, deselect, magicWand, bucketFill, magicErase, applyGradient } from '../doc/selectionOps';
+import { selectShape, deselect, moveSelection, magicWand, bucketFill, magicErase, applyGradient } from '../doc/selectionOps';
 import { compile } from '../gpu/compositor';
 import { SELECTION_TOOLS, SHAPE_TOOLS, TOOL_BY_ID } from '../app/tools';
 import { addShapeLayer, dragShape, shapePath, SHAPE_NAMES } from '../doc/shapeOps';
 import type { ShapeInfo } from '../../core/document';
 import { runTask, BRUSH_KEY, isBrushTool } from '../app/store';
-import { shiftLayers } from '../doc/layerOps';
+import { moveLayers } from '../doc/layerOps';
+import { snapTargets } from './snapping';
+import { snapPoint, type SnapTargets } from '../../core/snap';
+import { historySource } from '../doc/historyBrush';
 import { PulledString } from '../../core/smoothing';
 import { PenController, isPenToolId } from './penTool';
 import { MagneticLasso, prepareImage, quickSelect } from '../doc/smartSelect';
@@ -36,10 +39,15 @@ function gradientEnd(a: Pt, b: Pt, snap: boolean): Pt {
   const ang = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
   return [a[0] + Math.cos(ang) * len, a[1] + Math.sin(ang) * len];
 }
+const QUICK_MSG = 'In het snelmasker werken penseel, potlood, gum, verloop en emmer. Druk op Q om het af te sluiten.';
 const TEST_READBACK = new URLSearchParams(location.search).has('readback');
 
 interface Drag {
-  kind: 'pan' | 'rotate' | 'zoom' | 'paint' | 'guide' | 'marquee' | 'lasso' | 'gradient' | 'pen' | 'quick' | 'patch' | 'xform' | 'shape' | 'multimove' | 'textbox';
+  kind: 'pan' | 'rotate' | 'zoom' | 'paint' | 'guide' | 'marquee' | 'lasso' | 'gradient' | 'pen' | 'quick' | 'patch' | 'xform' | 'shape' | 'textbox' | 'selmove';
+  /** loopt nog: is er in de bestaande selectie geklikt? */
+  probe?: Promise<void> | null;
+  startShift?: boolean;
+  startAlt?: boolean;
   bounds?: Rect;
   moveTool?: boolean;
   patchTool?: boolean;
@@ -58,7 +66,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const gpuCanvas = useRef<HTMLCanvasElement>(null);
   const overlay = useRef<HTMLCanvasElement>(null);
-  const state = useRef({ needs: true, raf: 0, ctx: null as GPUCanvasContext | null, offscreen: null as GPUTexture | null, size: [1, 1] as [number, number], dpr: 1, mouse: null as [number, number] | null, space: false, drag: null as Drag | null, lastPaint: null as [number, number] | null, guideHover: null as { axis: 'h' | 'v'; index: number } | null, poly: null as { points: Pt[]; mode: SelectMode } | null, antsPhase: 0, modifiers: { shift: false, alt: false }, cloneOffset: null as [number, number] | null, string: null as PulledString | null, rawPaint: null as [number, number] | null, down: false, pending: null as [number, number][] | null, mag: null as MagneticLasso | null, patchShape: null as { sel: Selection | null | undefined; poly: Pt[] } | null });
+  const state = useRef({ needs: true, raf: 0, ctx: null as GPUCanvasContext | null, offscreen: null as GPUTexture | null, size: [1, 1] as [number, number], dpr: 1, mouse: null as [number, number] | null, space: false, drag: null as Drag | null, lastPaint: null as [number, number] | null, guideHover: null as { axis: 'h' | 'v'; index: number } | null, poly: null as { points: Pt[]; mode: SelectMode } | null, antsPhase: 0, modifiers: { shift: false, alt: false }, cloneOffset: null as [number, number] | null, string: null as PulledString | null, rawPaint: null as [number, number] | null, down: false, upAt: null as [number, number] | null, pending: null as [number, number][] | null, mag: null as MagneticLasso | null, patchShape: null as { sel: Selection | null | undefined; poly: Pt[] } | null, snapTo: null as SnapTargets | null, snapLine: { x: null, y: null } as { x: number | null; y: number | null }, nudge: null as { dx: number; dy: number; busy: boolean } | null });
   const gpu = useUi((s) => s.gpu)!;
   const rev = useUi((s) => s.rev);
   const tool = useUi((s) => s.tool);
@@ -70,6 +78,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
   const proofKey = useUi((s) => `${JSON.stringify(s.proof)}|${s.proofRev}|${s.viewChannel}`);
   const showGuides = useUi((s) => s.showGuides);
   const lockGuides = useUi((s) => s.lockGuides);
+  const grid = useUi((s) => (s.showGrid ? s.gridSize : 0));
   const picking = useUi((s) => !!s.pickHandler);
   const brushSize = useUi((s) => (isBrushTool(s.tool) ? s[BRUSH_KEY[s.tool]].size : s.tool === 'quicksel' ? s.quickSel.size : s.brush.size));
   const cloneSrc = useUi((s) => s.cloneSrc);
@@ -123,15 +132,37 @@ export function CanvasView({ doc }: { doc: DocSession }) {
   };
 
   const ants = () => {
-    const sel = doc.state.selection;
-    return sel ? { selection: sel, phase: state.current.antsPhase } : undefined;
+    const { selection: sel, quickMask } = doc.state;
+    const st = state.current;
+    if (quickMask) return { selection: quickMask, phase: 0, quick: true };
+    if (!sel || activeTransform()?.src.selectionOnly) return undefined;
+    const offset = st.drag?.kind === 'selmove' && st.mouse ? selOffset(st.drag, st.mouse) : undefined;
+    return { selection: sel, phase: st.antsPhase, offset };
+  };
+
+  /** Hoever de versleepte selectie opgeschoven is; Shift = recht horizontaal of verticaal. */
+  const selOffset = (d: Drag, m: [number, number]): [number, number] => {
+    const p = toDoc(m), a = d.docStart!;
+    const o: [number, number] = [Math.round(p[0] - a[0]), Math.round(p[1] - a[1])];
+    if (state.current.modifiers.shift) o[Math.abs(o[0]) > Math.abs(o[1]) ? 1 : 0] = 0;
+    return o;
+  };
+
+  /** Een punt dat magnetisch vastklikt (Ctrl ingedrukt = even niet). */
+  const magnet = (p: Pt, ctrl = false): Pt => {
+    const st = state.current;
+    st.snapLine = { x: null, y: null };
+    if (!st.snapTo || ctrl) return p;
+    const s = snapPoint(p, st.snapTo, 7 / doc.view.zoom);
+    st.snapLine = { x: s.x, y: s.y };
+    return [p[0] + s.dx, p[1] + s.dy];
   };
 
   /** Selectievorm die nu getekend wordt (documentcoördinaten), of null. */
   const pendingShape = (): Pt[] | null => {
     const st = state.current;
     const d = st.drag;
-    if (d?.kind === 'marquee' && d.docStart && st.mouse && d.moved) return marqueePoly(d.docStart, toDoc(st.mouse), ui().tool === 'ellipse' || ui().tool === 'circle');
+    if (d?.kind === 'marquee' && d.docStart && st.mouse && d.moved) return marqueePoly(d.docStart, magnet(toDoc(st.mouse)), ui().tool === 'ellipse' || ui().tool === 'circle');
     if (d?.kind === 'textbox' && d.docStart && st.mouse) return marqueePoly(d.docStart, toDoc(st.mouse), false);
     if (d?.kind === 'lasso' && d.points) return d.points;
     if (st.poly) return st.mouse ? [...st.poly.points, toDoc(st.mouse)] : st.poly.points;
@@ -193,6 +224,24 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     corners.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
     g.closePath();
     g.stroke();
+    // raster: om de zoveel lijnen als ze te dicht op elkaar komen
+    if (ui().showGrid) {
+      let step = ui().gridSize;
+      while (step * v.zoom < 6) step *= 5;
+      g.lineWidth = 1;
+      const rule = (n: number, end: (i: number) => [Pt, Pt]) => {
+        for (let i = 1; i * step < n; i++) {
+          const [a, b] = end(i * step).map(([x, y]) => docToScreen(v, w, h, x, y));
+          g.strokeStyle = i % 5 ? 'rgba(128,128,128,0.35)' : 'rgba(128,128,128,0.7)';
+          g.beginPath();
+          g.moveTo(a[0], a[1]);
+          g.lineTo(b[0], b[1]);
+          g.stroke();
+        }
+      };
+      rule(s.width, (x) => [[x, 0], [x, s.height]]);
+      rule(s.height, (y) => [[0, y], [s.width, y]]);
+    }
     // hulplijnen
     if (ui().showGuides) {
       g.strokeStyle = '#2bd4e6';
@@ -224,7 +273,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     }
     // vorm in wording
     if (st.drag?.kind === 'shape' && st.mouse) {
-      const info = pendingShapeInfo(st.drag.docStart!, toDoc(st.mouse));
+      const info = pendingShapeInfo(st.drag.docStart!, magnet(toDoc(st.mouse)));
       if (info) {
         const o = docToScreen(v, w, h, 0, 0), ex = docToScreen(v, w, h, 1, 0), ey = docToScreen(v, w, h, 0, 1);
         const path = shapePath(info, new DOMMatrix([ex[0] - o[0], ex[1] - o[1], ey[0] - o[0], ey[1] - o[1], o[0], o[1]]));
@@ -367,6 +416,19 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     }
     const xf = activeTransform();
     if (xf && xf.doc === doc) xf.draw(g, (q) => docToScreen(v, w, h, q[0], q[1]));
+    // waarop nu vastgeklikt is
+    const at = xf && st.drag?.kind === 'xform' ? xf.snapped : st.drag?.kind === 'marquee' || st.drag?.kind === 'shape' ? st.snapLine : null;
+    if (at && (at.x !== null || at.y !== null)) {
+      g.strokeStyle = '#ff4fd8';
+      g.lineWidth = 1;
+      for (const [a, b] of [at.x !== null && [[at.x, 0], [at.x, s.height]], at.y !== null && [[0, at.y], [s.width, at.y]]].filter(Boolean) as [Pt, Pt][]) {
+        const [p, q] = [docToScreen(v, w, h, a[0], a[1]), docToScreen(v, w, h, b[0], b[1])];
+        g.beginPath();
+        g.moveTo(p[0], p[1]);
+        g.lineTo(q[0], q[1]);
+        g.stroke();
+      }
+    }
     if (ui().showRulers) drawRulers(g, w, h);
   };
 
@@ -481,7 +543,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     };
   }, [doc]);
 
-  useEffect(request, [rev, doc, showRulers, showGuides, brushSize, tool, cloneSrc, clipWarn, xform, proofKey]);
+  useEffect(request, [rev, doc, showRulers, showGuides, grid, brushSize, tool, cloneSrc, clipWarn, xform, proofKey]);
 
   // ---------- invoer ----------
   const local = (e: { clientX: number; clientY: number }): [number, number] => {
@@ -519,6 +581,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
   const onPointerDown = async (e: React.PointerEvent) => {
     const st = state.current;
     st.down = true;
+    st.upAt = null;
     const p = local(e);
     (e.target as Element).setPointerCapture(e.pointerId);
     const rulers = ui().showRulers;
@@ -537,15 +600,11 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     if (e.button !== 0) return;
     // vrije transformatie loopt: alle klikken gaan naar het kader
     const xf = activeTransform();
-    if (t === 'move' && doc.selectedLayerIds().length > 1) {
-      if (activeTransform()) await commitTransform();
-      st.drag = { kind: 'multimove', startX: p[0], startY: p[1], view: doc.view, docStart: toDoc(p) };
-      return;
-    }
     if (xf && xf.doc === doc) {
       const [w, h] = st.size;
       const hd = xf.hit(p, (q) => docToScreen(doc.view, w, h, q[0], q[1]), toDoc);
       if (hd) {
+        st.snapTo = snapTargets(doc, xf.src.selectionOnly ? [] : (xf.src.many ?? [xf.src.layerId]));
         xf.down(hd, toDoc(p));
         st.drag = { kind: 'xform', startX: p[0], startY: p[1], view: doc.view };
       }
@@ -554,9 +613,12 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     if (t === 'move') {
       const c = await startTransform(doc, false, 'Verplaatsen');
       if (!c) return;
+      st.snapTo = snapTargets(doc, c.src.many ?? [c.src.layerId]);
       st.drag = { kind: 'xform', startX: p[0], startY: p[1], view: doc.view, moveTool: true };
       c.down({ kind: 'move' }, toDoc(p));
-      if (st.mouse) c.move(toDoc(st.mouse), { shift: e.shiftKey, alt: false, ctrl: false });
+      // een snelle sleep kan al voorbij zijn: dan telt waar de muis is losgelaten
+      const at = st.upAt ?? st.mouse;
+      if (at) c.move(toDoc(at), { shift: e.shiftKey, alt: false, ctrl: false, snap: st.snapTo && { to: st.snapTo, tol: 7 / doc.view.zoom } });
       if (!st.down) {
         st.drag = null;
         c.up();
@@ -586,7 +648,8 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     }
     if (SHAPE_TOOLS[t]) {
       st.modifiers = { shift: e.shiftKey, alt: e.altKey };
-      st.drag = { kind: 'shape', startX: p[0], startY: p[1], view: doc.view, docStart: toDoc(p) };
+      st.snapTo = snapTargets(doc);
+      st.drag = { kind: 'shape', startX: p[0], startY: p[1], view: doc.view, docStart: magnet(toDoc(p)) };
       request();
       return;
     }
@@ -671,14 +734,31 @@ export function CanvasView({ doc }: { doc: DocSession }) {
         request();
         return;
       }
-      st.drag = { kind: t === 'lasso' ? 'lasso' : 'marquee', startX: p[0], startY: p[1], view: doc.view, mode, docStart: dp, points: [dp], moved: false, guide: undefined };
-      (st.drag as any).startShift = e.shiftKey;
-      (st.drag as any).startAlt = e.altKey;
+      st.snapTo = t === 'lasso' ? null : snapTargets(doc);
+      const drag: Drag = { kind: t === 'lasso' ? 'lasso' : 'marquee', startX: p[0], startY: p[1], view: doc.view, mode, docStart: t === 'lasso' ? dp : magnet(dp), points: [dp], moved: false, startShift: e.shiftKey, startAlt: e.altKey };
+      st.drag = drag;
+      if (mode === 'replace' && doc.state.selection && dp[0] >= 0 && dp[1] >= 0 && dp[0] < doc.state.width && dp[1] < doc.state.height) {
+        // in de selectie slepen verplaatst de selectie zelf (zonder pixels)
+        drag.probe = doc.compositor
+          .samplePixel(compile(doc.state, { selectionView: true }), dp[0], dp[1])
+          .then((v) => {
+            if (v[0] > 0.5) {
+              drag.kind = 'selmove';
+              drag.docStart = dp;
+            }
+          })
+          .catch((err) => console.error(err))
+          .finally(() => {
+            drag.probe = null;
+            request();
+          });
+      }
       return;
     }
     if (t === 'redeye' || t === 'patch' || t === 'camove') {
       const why = doc.canPaint();
       if (why) return toast(why, 'warning');
+      if (doc.state.quickMask) return toast(QUICK_MSG, 'warning');
       if (doc.state.editMask) return toast(`${TOOL_BY_ID[t].nl} werkt op de pixels van een laag, niet op een masker. Klik op de laagminiatuur.`, 'warning');
       const dp = toDoc(p);
       if (t === 'redeye') {
@@ -713,8 +793,9 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       return;
     }
     if (t === 'magiceraser') {
-      const why = doc.canPaint();
+      const why = doc.canPaint(true);
       if (why) return toast(why, 'warning');
+      if (doc.state.quickMask) return toast(QUICK_MSG, 'warning');
       if (doc.state.editMask) return toast('De tovergum werkt op de pixels van een laag, niet op een masker.', 'warning');
       const dp = toDoc(p);
       const m = ui().magicEraser;
@@ -744,12 +825,13 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       return;
     }
     if (isBrushTool(t)) {
-      const why = doc.canPaint();
+      const why = doc.canPaint(t === 'eraser' || t === 'bgeraser');
       if (why) {
         toast(why, 'warning');
         return;
       }
-      const retouch = t === 'clone' || t === 'heal' || t === 'spot' || t === 'dodge' || t === 'burn' || t === 'sponge' || t === 'colorreplace' || t === 'bgeraser' || t === 'blur' || t === 'sharpen' || t === 'smudge';
+      const retouch = t === 'clone' || t === 'heal' || t === 'spot' || t === 'dodge' || t === 'burn' || t === 'sponge' || t === 'colorreplace' || t === 'bgeraser' || t === 'blur' || t === 'sharpen' || t === 'smudge' || t === 'histbrush';
+      if (retouch && doc.state.quickMask) return toast(QUICK_MSG, 'warning');
       if (retouch && doc.state.editMask) {
         toast(`${TOOL_BY_ID[t].nl} werkt op de pixels van een laag, niet op een masker. Klik op de laagminiatuur.`, 'warning');
         return;
@@ -769,6 +851,10 @@ export function CanvasView({ doc }: { doc: DocSession }) {
         if (aligned && !cs.offset) setUi({ cloneSrc: { ...cs, offset } });
         st.cloneOffset = offset;
         extra = { clone: { offset, allLayers: ui().clone.allLayers, heal: t === 'heal' } };
+      } else if (t === 'histbrush') {
+        const src = historySource(doc);
+        if (typeof src === 'string') return toast(src, 'warning');
+        extra = { history: src.tiles, label: 'Historiepenseel' };
       } else if (t === 'spot') {
         extra = { spot: true };
       } else if (t === 'dodge' || t === 'burn') {
@@ -856,7 +942,11 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     } else if (st.pending && st.down) {
       st.pending.push(toDoc(p));
     } else if (d?.kind === 'xform') {
-      activeTransform()?.move(toDoc(p), { shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey });
+      activeTransform()?.move(toDoc(p), { shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey, snap: st.snapTo && { to: st.snapTo, tol: 7 / doc.view.zoom } });
+      request();
+    } else if (d?.kind === 'selmove') {
+      if (Math.hypot(p[0] - d.startX, p[1] - d.startY) > 2) d.moved = true;
+      st.modifiers = { shift: e.shiftKey, alt: false };
       request();
     } else if (d?.kind === 'pen') {
       pen.move(toDoc(p), 6 / doc.view.zoom, { shift: e.shiftKey });
@@ -869,7 +959,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       request();
     } else if (d?.kind === 'marquee') {
       if (Math.hypot(p[0] - d.startX, p[1] - d.startY) > 2) d.moved = true;
-      st.modifiers = { shift: e.shiftKey && !(d as any).startShift, alt: e.altKey && !(d as any).startAlt };
+      st.modifiers = { shift: e.shiftKey && !d.startShift, alt: e.altKey && !d.startAlt };
       request();
     } else if (d?.kind === 'patch') {
       request();
@@ -915,11 +1005,22 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     const d = st.drag;
     st.drag = null;
     const p = local(e);
+    st.upAt = p;
     if (!d) return;
-    if (d.kind === 'multimove') {
-      const q = toDoc(p);
-      const ids = doc.selectedLayerIds();
-      void runTask('Lagen verplaatsen', () => shiftLayers(doc, ids, q[0] - d.docStart![0], q[1] - d.docStart![1]), false);
+    if (d.probe) {
+      // nog niet bekend of er in de selectie geklikt is: afwerken zodra dat er is
+      const { shiftKey, altKey, ctrlKey } = e;
+      void d.probe.then(() => finishDrag(d, p, { shiftKey, altKey, ctrlKey }));
+    } else finishDrag(d, p, e);
+  };
+
+  const finishDrag = (d: Drag, p: [number, number], e: { shiftKey: boolean; altKey: boolean; ctrlKey: boolean }) => {
+    const st = state.current;
+    if (d.kind === 'selmove') {
+      const [dx, dy] = selOffset(d, p);
+      if (!d.moved) deselect(doc);
+      else if (dx || dy) void runTask('Selectie verplaatsen', () => moveSelection(doc, dx, dy), false);
+      request();
       return;
     }
     if (d.kind === 'textbox') {
@@ -948,7 +1049,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     }
     else if (d.kind === 'pen') pen.up(6 / doc.view.zoom);
     else if (d.kind === 'shape') {
-      const info = pendingShapeInfo(d.docStart!, toDoc(p));
+      const info = pendingShapeInfo(d.docStart!, magnet(toDoc(p)));
       request();
       if (info) runTask(`${SHAPE_NAMES[info.kind]} tekenen`, () => addShapeLayer(doc, info), false);
     }
@@ -970,7 +1071,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
         if (d.mode === 'replace') deselect(doc);
       } else {
         const ell = ui().tool === 'ellipse' || ui().tool === 'circle';
-        const poly = marqueePoly(d.docStart!, toDoc(p), ell);
+        const poly = marqueePoly(d.docStart!, magnet(toDoc(p)), ell);
         runTask('Selecteren', () => selectShape(doc, [poly], d.mode!, ell ? 'Ovale selectie' : 'Rechthoekige selectie', ui().select.antiAlias), false);
       }
     } else if (d.kind === 'quick') {
@@ -1012,7 +1113,13 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       const g = d.guide!;
       const s = doc.state;
       const overRuler = ui().showRulers && (g.axis === 'h' ? p[1] < RULER : p[0] < RULER);
-      const [x, y] = toDoc(p);
+      st.snapTo = snapTargets(doc, [], false);
+      if (st.snapTo) {
+        // een hulplijn klikt niet op zichzelf vast
+        st.snapTo.x = [0, s.width / 2, s.width];
+        st.snapTo.y = [0, s.height / 2, s.height];
+      }
+      const [x, y] = magnet(toDoc(p), e.ctrlKey);
       const val = Math.round(g.axis === 'h' ? y : x);
       const list = [...(g.axis === 'h' ? s.guides.h : s.guides.v)];
       if (g.fromRuler) {
@@ -1100,6 +1207,48 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     return () => window.removeEventListener('keydown', key, true);
   }, [doc]);
 
+  // pijltjes: laag, kader of selectie per pixel verschuiven (Shift = 10 pixels)
+  useEffect(() => {
+    const step: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+    const flush = async () => {
+      const n = state.current.nudge!;
+      n.busy = true;
+      while (n.dx || n.dy) {
+        const [dx, dy] = [n.dx, n.dy];
+        n.dx = n.dy = 0;
+        await runTask('Verschuiven', async () => {
+          if (ui().tool !== 'move') return moveSelection(doc, dx, dy, 'nudge-sel');
+          if (doc.state.selection) {
+            // met een selectie schuift alleen dat stuk van de laag op
+            const c = await startTransform(doc, false, 'Verplaatsen');
+            c?.nudge(dx, dy);
+            return commitTransform();
+          }
+          return moveLayers(doc, new Map(doc.selectedLayerIds().map((id) => [id, [dx, dy]])), 'Verplaatsen', undefined, undefined, 'nudge');
+        }, false);
+      }
+      state.current.nudge = null;
+    };
+    const key = (e: KeyboardEvent) => {
+      const s = step[e.key];
+      if (!s || e.ctrlKey || e.altKey || e.metaKey || isTyping(e) || (e.target as HTMLElement)?.tagName === 'INPUT' || ui().dialog || state.current.drag) return;
+      const k = e.shiftKey ? 10 : 1;
+      const xf = activeTransform();
+      if (xf?.doc === doc) xf.nudge(s[0] * k, s[1] * k);
+      else if (ui().tool === 'move' ? doc.activeLayer : SELECTION_TOOLS.includes(ui().tool) && doc.state.selection) {
+        const n = (state.current.nudge ??= { dx: 0, dy: 0, busy: false });
+        n.dx += s[0] * k;
+        n.dy += s[1] * k;
+        if (!n.busy) void flush();
+      } else return;
+      e.preventDefault();
+      e.stopPropagation();
+      request();
+    };
+    window.addEventListener('keydown', key, true);
+    return () => window.removeEventListener('keydown', key, true);
+  }, [doc]);
+
   // veelhoeklasso: toetsen tijdens het klikken
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -1122,6 +1271,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
   // ander gereedschap gekozen: halve veelhoek vergeten
   useEffect(() => {
     if (activeTransform() && tool !== 'move') void commitTransform();
+    state.current.snapTo = null;
     if (ui().textEdit && tool !== 'text' && tool !== 'vtext') void commitTextEdit();
     if (tool !== 'polylasso') state.current.poly = null;
     if (tool !== 'maglasso' && state.current.mag) {
@@ -1214,8 +1364,9 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       <canvas ref={gpuCanvas} className="gpu-canvas" />
       <canvas ref={overlay} className="overlay-canvas" />
       <TextBox doc={doc} size={state.current.size} />
-      {(doc.beforeView || clipWarn || proof.on || chan > 0) && (
+      {(doc.state.quickMask || doc.beforeView || clipWarn || proof.on || chan > 0) && (
         <div className="view-badges">
+          {doc.state.quickMask && <span title="Quick Mask Mode">Snelmasker: rood is niet geselecteerd. Schilder met zwart om weg te nemen, met wit om toe te voegen (Q = klaar)</span>}
           {proof.on && <span title="Proof Colors">Drukproef: {proof.name}{proof.gamut ? ', gamutwaarschuwing' : ''} (Ctrl+Y = uit)</span>}
           {chan > 0 && <span title="Channel">Kanaal: {['', 'rood', 'groen', 'blauw'][chan]} (Ctrl+2 = alle kanalen)</span>}
           {doc.beforeView && <span title="Before">Voor: zonder aanpassingslagen ({'\\'} = terug)</span>}

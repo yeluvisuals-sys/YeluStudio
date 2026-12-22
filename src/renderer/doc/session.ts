@@ -11,14 +11,14 @@ import { History } from '../../core/history';
 import type { VectorPath } from '../../core/path';
 import { ADJUST_INFO, type Adjustment } from '../../core/adjust';
 import {
-  type DocState, type Selection, type Layer, type PixelLayer, type GroupLayer, type Rgba, type SmartObject, type TileRef,
+  allTileKeys, type DocState, type Selection, type Layer, type Locks, type PixelLayer, type GroupLayer, type Rgba, type SmartObject, type TileRef,
   newDocument, newPixelLayer, newGroup, newAdjustLayer, newId, find, updateLayer, removeLayer, insertLayer, moveLayer,
-  tileIds, tileKey, tilesX, tilesY, solidTiles, flatList, mapLayer, SMART_MSG } from '../../core/document';
+  tileIds, tileKey, tilesX, tilesY, solidTiles, flatList, mapLayer, locksOf, lockViolation, SMART_MSG } from '../../core/document';
 import { convertColor } from '../../core/color';
 import { fitView, type View } from '../../core/viewport';
 import { renderSmart } from './filterOps';
 import { recrop } from './cropOps';
-import { clearSelection, fillSelection, maskFromSelection, selectionToLayer } from './selectionOps';
+import { ALPHA_MSG, clearSelection, fillSelection, maskFromSelection, selectionToLayer } from './selectionOps';
 import type { OpenedImage, RawRender, RawSettings, SpaceId, YeluApi } from '../../shared/api';
 
 declare global {
@@ -361,8 +361,14 @@ export class DocSession {
    * Legt een nieuwe toestand vast in de geschiedenis. Met `merge` worden snelle opeenvolgende
    * wijzigingen (zoals slepen aan een schuifregelaar) samengevoegd tot één stap.
    */
-  commit(next: DocState, label: string, merge?: string) {
+  commit(next: DocState, label: string, merge?: string, free: boolean | 'move' = false) {
     if (next === this.history.current) return;
+    const why = free === true ? null : lockViolation(this.history.current, next, free === 'move');
+    if (why) {
+      this.onError?.(why);
+      this.emit();
+      return;
+    }
     const now = performance.now();
     if (merge && merge === this.mergeKey && now - this.mergeTime < 1500 && this.history.index > 0) this.history.replaceCurrent(next, label);
     else this.history.push(next, label);
@@ -411,7 +417,7 @@ export class DocSession {
   restoreSnapshot(i: number) {
     const s = this.history.snapshots[i];
     if (!s || this.stroke) return;
-    this.commit(s.state, `Momentopname "${s.label}"`);
+    this.commit(s.state, `Momentopname "${s.label}"`, undefined, true);
   }
   deleteSnapshot(i: number) {
     this.history.deleteSnapshot(i);
@@ -546,10 +552,13 @@ export class DocSession {
 
   // ---------- penseel ----------
 
-  canPaint(): string | null {
+  canPaint(erase = false): string | null {
+    if (this.state.quickMask) return null;
     const l = this.activeLayer;
     if (!l) return 'Kies eerst een laag.';
     if (!l.visible) return 'De actieve laag is verborgen.';
+    const lk = locksOf(this.state.layers, l.id);
+    if (lk.all) return 'Deze laag is helemaal vergrendeld. Klik op het slotje in het lagenpaneel om verder te werken.';
     if (this.state.editMask) {
       if (!l.mask) return 'Deze laag heeft geen masker.';
       return null;
@@ -557,6 +566,8 @@ export class DocSession {
     if (l.kind === 'group') return 'Op een groep kun je niet schilderen. Kies een laag of het groepsmasker.';
     if (l.kind === 'adjust') return 'Een aanpassingslaag heeft geen pixels. Klik op haar masker om te schilderen waar de aanpassing werkt.';
     if (l.kind === 'pixel' && l.smart) return SMART_MSG;
+    if (lk.pixels) return 'De pixels van deze laag zijn vergrendeld. Klik op het slotje in het lagenpaneel om verder te werken.';
+    if (erase && lk.alpha) return ALPHA_MSG;
     return null;
   }
 
@@ -579,6 +590,8 @@ export class DocSession {
       bgErase?: { sample: [number, number, number]; tol: number; protect: [number, number, number] | null };
       /** vervagen/verscherpen: de laag zelf, gefilterd, wordt erover gekloond */
       filter?: { kind: 'blur' | 'sharpen'; amount: number };
+      /** historiepenseel: de tegels van deze laag in een eerdere stap */
+      history?: Record<string, TileRef>;
       /** natte vinger: kleur meeslepen (sterkte 0..1) */
       smudge?: { strength: number };
       /** naam in de geschiedenis (anders afgeleid van het soort streek) */
@@ -587,8 +600,12 @@ export class DocSession {
   ) {
     const l = this.activeLayer!;
     const st = this.history.current;
-    this.strokeRec = DocSession.onStroke ? { settings, mode, color: fgWorking, extra, lines: [[]], label: '' } : null;
-    if (st.editMask && l.mask) {
+    this.strokeRec = DocSession.onStroke && !st.quickMask ? { settings, mode, color: fgWorking, extra, lines: [[]], label: '' } : null;
+    if (st.quickMask) {
+      const g = (fgWorking[0] + fgWorking[1] + fgWorking[2]) / 3;
+      this.stroke = new Stroke(this.gpu, this.tiles, { kind: 'mask', tiles: st.quickMask.tiles, fill: 0, value: mode === 'erase' ? 1 - g : g, sel: st.selection?.tiles ?? null }, settings, st.width, st.height);
+      this.strokeLabel = 'Snelmasker schilderen';
+    } else if (st.editMask && l.mask) {
       const value = mode === 'erase' ? 1 - (fgWorking[0] + fgWorking[1] + fgWorking[2]) / 3 : (fgWorking[0] + fgWorking[1] + fgWorking[2]) / 3;
       this.stroke = new Stroke(this.gpu, this.tiles, { kind: 'mask', tiles: l.mask.tiles, fill: l.mask.fill, value, sel: st.selection?.tiles ?? null }, settings, st.width, st.height);
       this.strokeLabel = 'Masker schilderen';
@@ -610,10 +627,12 @@ export class DocSession {
         ? new CloneSource(this.gpu, this.tiles, this.compositor, { kind: 'layer', tiles: pl.tiles }, st.width, st.height, [0, 0], extra.filter)
         : extra.clone
         ? new CloneSource(this.gpu, this.tiles, this.compositor, extra.clone.allLayers ? { kind: 'all', program: compile(st, { fx: this.fx }) } : { kind: 'layer', tiles: pl.tiles }, st.width, st.height, extra.clone.offset)
+        : extra.history
+          ? new CloneSource(this.gpu, this.tiles, this.compositor, { kind: 'layer', tiles: extra.history }, st.width, st.height, [0, 0])
         : extra.spot
           ? new CloneSource(this.gpu, this.tiles, this.compositor, { kind: 'layer', tiles: pl.tiles }, st.width, st.height, [0, 0])
           : undefined;
-      this.stroke = new Stroke(this.gpu, this.tiles, { kind: 'pixel', tiles: pl.tiles, color: fgWorking, erase: mode === 'erase', clone, spot: extra.spot, tone: extra.tone, sponge: extra.sponge, replace: extra.replace, bgErase: extra.bgErase, sel: st.selection?.tiles ?? null }, settings, st.width, st.height);
+      this.stroke = new Stroke(this.gpu, this.tiles, { kind: 'pixel', tiles: pl.tiles, lockAlpha: !!locksOf(st.layers, pl.id).alpha, color: fgWorking, erase: mode === 'erase', clone, spot: extra.spot, tone: extra.tone, sponge: extra.sponge, replace: extra.replace, bgErase: extra.bgErase, sel: st.selection?.tiles ?? null }, settings, st.width, st.height);
       this.strokeLabel = extra.label ? extra.label : extra.spot ? 'Snel retoucheren' : extra.clone ? (extra.clone.heal ? 'Retoucheerpenseel' : 'Kloonstempel') : extra.tone ? (extra.tone.mode === 'dodge' ? 'Tegenhouden' : 'Doordrukken') : mode === 'erase' ? 'Gum' : 'Penseel';
       this.strokeHeal = !!extra.clone?.heal;
       this.strokeSpot = !!extra.spot;
@@ -654,6 +673,10 @@ export class DocSession {
     if (!changed.length) return;
     const rep = this.stroke.replaced;
     const st = this.history.current;
+    if (st.quickMask) {
+      this.working = { ...st, quickMask: { tiles: { ...st.quickMask.tiles, ...rep } } };
+      return this.emit();
+    }
     const l = find(st.layers, st.activeLayerId)!.layer;
     let next: Layer;
     if (st.editMask && l.mask) next = { ...l, mask: { ...l.mask, tiles: { ...l.mask.tiles, ...rep } } };
@@ -899,7 +922,7 @@ export class DocSession {
     await this.fx.ensure(st.layers);
     const px = await this.compositor.readComposite({ ...st, selection: null }, compile({ ...st, selection: null }, { fx: this.fx }), onProgress, signal);
     const bg = this.importPixels('Achtergrond', new Uint8Array(px), st.width, st.height, 0, 0);
-    this.commit({ ...st, layers: [bg], activeLayerId: bg.id, selectedIds: undefined, editMask: false }, 'Plat maken');
+    this.commit({ ...st, layers: [bg], activeLayerId: bg.id, selectedIds: undefined, editMask: false }, 'Plat maken', undefined, true);
   }
 
   /** Zichtbaarheid van alle geselecteerde lagen tegelijk. */
@@ -922,6 +945,21 @@ export class DocSession {
 
   setLayerProps(id: string, patch: Partial<Layer>, label: string, merge?: string) {
     this.commit(updateLayer(this.state, id, patch as any), label, merge);
+  }
+
+  /** Vergrendeling van de gekozen lagen aan of uit (aan zodra er een nog los is). */
+  toggleLock(kind: keyof Locks) {
+    const st = this.state;
+    const ids = this.selectedLayerIds();
+    if (!ids.length) return;
+    const on = ids.some((id) => !find(st.layers, id)!.layer.locks?.[kind]);
+    let next = st;
+    for (const id of ids) {
+      const { [kind]: _, ...rest } = find(next.layers, id)!.layer.locks ?? {};
+      const locks = on ? { ...rest, [kind]: true } : rest;
+      next = updateLayer(next, id, { locks: Object.keys(locks).length ? locks : undefined });
+    }
+    this.commit(next, on ? 'Laag vergrendelen' : 'Laag ontgrendelen');
   }
 
   renameLayer(id: string, name: string) {
@@ -1025,12 +1063,18 @@ export class DocSession {
   async clearLayer() {
     const l = this.activeLayer;
     if (!l) return;
+    if (this.state.quickMask) {
+      if (this.state.selection) return clearSelection(this);
+      this.commit({ ...this.state, quickMask: { tiles: Object.fromEntries(allTileKeys(this.state).map((k) => [k, { solid: 1 }])) } }, 'Snelmasker wissen');
+      return;
+    }
     if (this.state.selection && (l.kind === 'pixel' || (this.state.editMask && l.mask))) return clearSelection(this);
     if (this.state.editMask && l.mask) {
       this.setLayerProps(l.id, { mask: { ...l.mask, tiles: {}, fill: 1 } }, 'Masker wissen');
       return;
     }
     if (l.kind !== 'pixel') return;
+    if (locksOf(this.state.layers, l.id).alpha) throw new Error(ALPHA_MSG);
     this.setLayerProps(l.id, { tiles: {} }, 'Laag wissen');
   }
 

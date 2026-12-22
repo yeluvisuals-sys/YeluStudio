@@ -14,6 +14,7 @@ import { Gpu } from './gpu/gpu';
 import { compile } from './gpu/compositor';
 import { runBench } from './bench';
 import { CanvasView, isTyping } from './components/CanvasView';
+import { activeTransform } from './components/transformTool';
 import { MenuBar } from './components/MenuBar';
 import { OptionsBar } from './components/OptionsBar';
 import { Toolbar } from './components/Toolbar';
@@ -326,6 +327,8 @@ export function App() {
   runBatch, playActionOnActive,
   automation: () => import('./app/automation'),
   textOps: () => import('./doc/textOps'),
+  layerOps: () => import('./doc/layerOps'),
+  transform: () => activeTransform(),
   runScript: (name: string, code: string) => import('./app/scripts').then((m) => m.runScript(name, code)),
   rawDefaults: () => structuredClone(RAW_DEFAULTS),
   filterIds: () => FILTERS.map((f) => f.id),

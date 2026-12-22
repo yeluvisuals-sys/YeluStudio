@@ -1,3 +1,6 @@
+import { sourceEntry } from '../doc/historyBrush';
+import { Icon } from './icons';
+import { ACTION_BY_ID } from '../../core/keymap';
 import { useRef, useState } from 'react';
 // Optiebalk boven het canvas: instellingen van het gekozen gereedschap.
 import { useUi, setUi, ui, activeDoc, BRUSH_KEY, isBrushTool, type GradientStop } from '../app/store';
@@ -525,6 +528,12 @@ function TextOptions() {
   );
 }
 
+const ALIGN_BTN: [string, keyof typeof Icon][] = [
+  ['align.left', 'alignLeft'], ['align.centerH', 'alignCenterH'], ['align.right', 'alignRight'],
+  ['align.top', 'alignTop'], ['align.centerV', 'alignCenterV'], ['align.bottom', 'alignBottom'],
+  ['distribute.gapsH', 'distH'], ['distribute.gapsV', 'distV'],
+];
+
 function TransformOptions() {
   const x = useUi((s) => s.xform)!;
   const c = activeTransform();
@@ -532,7 +541,7 @@ function TransformOptions() {
   const set = (n: Parameters<typeof c.setNumbers>[0]) => c.setNumbers(n);
   return (
     <div className="options-bar">
-      <span className="opt-title">{x.warp ? 'Verdraaien' : 'Vrije transformatie'}</span>
+      <span className="opt-title">{c.src.selectionOnly ? 'Selectie transformeren' : x.warp ? 'Verdraaien' : c.src.many ? 'Samen transformeren' : 'Vrije transformatie'}</span>
       {!x.warp && (
         <>
           <Field label="X" en="Reference point X" value={x.x} unit="px" digits={0} onCommit={(v) => set({ x: v })} />
@@ -545,7 +554,7 @@ function TransformOptions() {
       <button title="Horizontaal spiegelen (Flip Horizontal)" onClick={() => c.flip('h')}>⇋</button>
       <button title="Verticaal spiegelen (Flip Vertical)" onClick={() => c.flip('v')}>⇵</button>
       <button title="90° rechtsom draaien (Rotate 90° Clockwise)" onClick={() => c.rotate(90)}>↻ 90°</button>
-      <button className={x.warp ? 'active' : ''} title="Wisselen tussen vrije transformatie en verdraaien (Switch between free transform and warp modes)" onClick={() => c.toggleWarp()}>
+      <button className={x.warp ? 'active' : ''} disabled={!!c.src.many} title="Wisselen tussen vrije transformatie en verdraaien (Switch between free transform and warp modes)" onClick={() => c.toggleWarp()}>
         Verdraaien
       </button>
       <label className="opt" title="Interpolatie (Interpolation)">
@@ -583,6 +592,7 @@ export function OptionsBar() {
     replace: useUi((s) => s.replace),
     bgErase: useUi((s) => s.bgErase),
     fxBrush: useUi((s) => s.fxBrush),
+    histBrush: useUi((s) => s.histBrush),
     fxStrength: useUi((s) => s.fxStrength),
     clone: useUi((s) => s.clone),
     tone: useUi((s) => s.tone),
@@ -590,6 +600,8 @@ export function OptionsBar() {
   };
   useUi((s) => s.rev);
   const xform = useUi((s) => s.xform);
+  const snap = useUi((s) => s.snap);
+  const alignToDoc = useUi((s) => s.alignToDoc);
   const doc = activeDoc();
   if (xform && activeTransform()) return <TransformOptions />;
 
@@ -678,6 +690,7 @@ export function OptionsBar() {
             <span className="opt-note" title={tool === 'heal' ? 'Kleur en licht passen zich aan de omgeving aan zodra je de muis loslaat.' : undefined}>{all.cloneSrc && all.cloneSrc.docId === doc?.id ? 'Bron gekozen (Alt+klik: andere bron).' : 'Alt+klik om de bron te kiezen.'}</span>
           </>
         )}
+        {tool === 'histbrush' && doc && <span className="opt-note">Schildert "{sourceEntry(doc).label}" terug. Een andere bron kies je in Geschiedenis, met het penseeltje voor een stap.</span>}
         {tool === 'spot' && <span className="opt-note">Schilder over een vlekje; na het loslaten wordt het weggewerkt met de omgeving.</span>}
         {tool === 'colorreplace' && <span className="opt-note">De kleur waar je begint, krijgt de voorgrondkleur; licht en schaduw blijven.</span>}
         {tool === 'bgeraser' && <span className="opt-note">Veegt de kleur weg waar je begint; andere kleuren (bv. de rand van een auto) blijven staan.</span>}
@@ -685,7 +698,7 @@ export function OptionsBar() {
         {tool === 'sharpen' && <span className="opt-note">Maakt details scherper waar je schildert; niet te vaak over dezelfde plek.</span>}
         {tool === 'smudge' && <span className="opt-note">Sleept kleur mee in de richting van je streek, zoals met een natte vinger in verf.</span>}
         {isPencil && <span className="opt-note">Harde pixels zonder vloeiende rand. Shift+klik: rechte lijn.</span>}
-        {!isStamp && !isTone && !isSponge && !isFx && tool !== 'spot' && tool !== 'colorreplace' && tool !== 'bgeraser' && doc?.activeLayer?.mask && (
+        {!isStamp && !isTone && !isSponge && !isFx && tool !== 'spot' && tool !== 'histbrush' && tool !== 'colorreplace' && tool !== 'bgeraser' && doc?.activeLayer?.mask && (
           <span className="opt-note" title="Schilderen op laag of masker (Ctrl+\)">
             Je schildert op het <b>{target}</b>.
           </span>
@@ -707,7 +720,27 @@ export function OptionsBar() {
         <button title="Vrije transformatie (Free Transform), Ctrl+T" onClick={() => run('edit.freeTransform')}>Transformeren…</button>
         <button title="Horizontaal spiegelen (Flip Horizontal)" onClick={() => run('edit.flipH')}>⇋</button>
         <button title="Verticaal spiegelen (Flip Vertical)" onClick={() => run('edit.flipV')}>⇵</button>
-        <span className="opt-note">Sleep om de actieve laag te verplaatsen, of alleen de selectie als er een is. Shift = recht horizontaal of verticaal.</span>
+        <span className="opt-group">
+          {ALIGN_BTN.map(([id, icon]) => {
+            const I = Icon[icon], a = ACTION_BY_ID[id];
+            return (
+              <button key={id} className="icon-btn" title={`${a.nl} (${a.en})`} onClick={() => run(id)}>
+                <I size={16} />
+              </button>
+            );
+          })}
+        </span>
+        <label className="opt" title="Waarop uitgelijnd wordt (Align To). Met een selectie altijd op de selectie.">
+          <span>op</span>
+          <select value={alignToDoc ? 'doc' : 'layers'} onChange={(e) => setUi({ alignToDoc: e.target.value === 'doc' })}>
+            <option value="layers">elkaar</option>
+            <option value="doc">het document</option>
+          </select>
+        </label>
+        <button className={`icon-btn ${snap ? 'active' : ''}`} aria-pressed={snap} title="Magnetisch uitlijnen (Snap): Ctrl ingedrukt = even niet" onClick={() => run('view.snap')}>
+          <Icon.magnet size={16} />
+        </button>
+        <span className="opt-note">Sleep om de gekozen lagen te verplaatsen, of alleen de selectie als er een is. Shift = recht, pijltjes = per pixel.</span>
       </div>
     );
   }

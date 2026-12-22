@@ -5,9 +5,10 @@ import { TILE, allTileKeys, newPixelLayer, parseKey, type AlphaChannel, type Doc
 import { cropPoint, mapSubPath, roundRect, uncropPoint, type Crop, type CropStep, type Pt, type Rect } from '../../core/crop';
 import { engine, gatherColor, gatherMask, regionAround, scatterColor, scatterMask, type Region } from './region';
 import { FILTER_BY_ID } from '../app/filters';
-import { fromHalf, toHalf } from '../../core/half';
+import { toHalf } from '../../core/half';
 import { renderSmart, runTransform } from './filterOps';
 import { cover } from './retouchOps';
+import { inverseTable } from './layerOps';
 import { textSource } from './textOps';
 import { shapeSource } from './shapeOps';
 
@@ -61,16 +62,6 @@ export async function cropColor(d: DocSession, tiles: Record<string, TileRef>, c
   return out ? present(scatterColor(d, out.px, out.rect)) : {};
 }
 
-let INV: Uint16Array | null = null;
-/** 1 − waarde, voor alle half floats */
-function inverse() {
-  if (!INV) {
-    INV = new Uint16Array(65536);
-    for (let i = 0; i < 65536; i++) INV[i] = toHalf(1 - fromHalf(i));
-  }
-  return INV;
-}
-
 export async function cropMask(d: DocSession, tiles: Record<string, MaskTileRef>, fill: number, c: CropStep, signal?: AbortSignal): Promise<Record<string, MaskTileRef>> {
   if (c.scale) {
     const S = regionAround({ width: c.W, height: c.H }, Object.keys(tiles), 0);
@@ -84,7 +75,7 @@ export async function cropMask(d: DocSession, tiles: Record<string, MaskTileRef>
   const whole: Region = { x: 0, y: 0, w: c.w, h: c.h };
   if (!c.angle) return scatterMask(d, cut(m, R, c, 1, fill), whole);
   // als alfakanaal door dezelfde bemonstering; bij een wit masker het gat in plaats van het wit
-  const inv = fill >= 0.5 ? inverse() : null;
+  const inv = fill >= 0.5 ? inverseTable() : null;
   const px = new Uint16Array(m.length * 4);
   const one = toHalf(1);
   for (let i = 0, o = 0; i < m.length; i++, o += 4) {
@@ -253,8 +244,9 @@ export async function stepDocument(d: DocSession, c: CropStep, label: string, on
   if (signal?.aborted) throw new DOMException('Geannuleerd', 'AbortError');
   const f = (p: Pt) => cropPoint(c, p);
   let selection: Selection | null = null;
-  if (st.selection && !isCrop && !angle) {
-    const t = Object.fromEntries(Object.entries(await cropMask(d, st.selection.tiles, 0, c, signal)).filter(([, r]) => typeof r === 'string' || r.solid > 0));
+  const sel = st.quickMask ?? st.selection;
+  if (sel && !isCrop && !angle) {
+    const t = Object.fromEntries(Object.entries(await cropMask(d, sel.tiles, 0, c, signal)).filter(([, r]) => typeof r === 'string' || r.solid > 0));
     if (Object.keys(t).length) selection = { tiles: t };
   }
   const next: DocState = {
@@ -264,6 +256,7 @@ export async function stepDocument(d: DocSession, c: CropStep, label: string, on
     height: c.h,
     layers,
     selection,
+    ...(st.quickMask ? { quickMask: null } : {}),
     lastSelection: null,
     // na draaien liggen hulplijnen niet meer recht; ze verdwijnen dan
     guides: angle ? { h: [], v: [] } : { h: st.guides.h.map((y) => f([0, y])[1]).filter((y) => y >= 0 && y <= c.h), v: st.guides.v.map((x) => f([x, 0])[0]).filter((x) => x >= 0 && x <= c.w) },

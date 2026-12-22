@@ -20,7 +20,9 @@ import { applyPreset } from '../../core/presets';
 import { RAW_DEFAULTS, type RawSettings } from '../../shared/api';
 import { chooseTool, groupKey } from './tools';
 import { fillPath, pathToSelection, strokePath } from '../doc/paths';
-import { deselect, invertSelection, reselect, selectAll, selectionToLayer, type ModifyKind } from '../doc/selectionOps';
+import { toggleQuickMask, deselect, invertSelection, reselect, selectAll, selectionToLayer, type ModifyKind } from '../doc/selectionOps';
+import { ALIGN_NL, DISTRIBUTE_NL, alignLayers, distributeLayers } from '../doc/layerOps';
+import type { AlignKind, DistributeKind } from '../../core/snap';
 import { contentAwareFill } from '../doc/retouchOps';
 import { isPenToolId } from '../components/penTool';
 import { activePixelLayer, applyFilter, convertToSmart, rasterize } from '../doc/filterOps';
@@ -28,7 +30,7 @@ import { SMART_MSG } from '../../core/document';
 import { FILTER_BY_ID } from './filters';
 import { applySpec } from './displace';
 import { openSmartContent, saveSmartContent } from '../doc/smartContent';
-import { quickTransform, startTransform } from '../components/transformTool';
+import { activeTransform, quickTransform, startTransform } from '../components/transformTool';
 import { aiDenoise, removeBackground, removeObject, dayToDusk, removePeople, windowPull, selectSubject, upscaleImage } from './ai';
 
 const api = () => window.yelu;
@@ -376,6 +378,23 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   'view.chan2': () => setUi({ viewChannel: 2 }),
   'view.chan3': () => setUi({ viewChannel: 3 }),
   'file.print': requireDoc(() => setUi({ dialog: 'print' })),
+  'select.transform': requireDoc((d) => startTransform(d, false, 'Selectie transformeren', true)),
+  'select.quickMask': requireDoc((d) => {
+    if (activeTransform()) return;
+    toggleQuickMask(d);
+    // zoals verwacht: met zwart wegnemen, met wit toevoegen
+    if (d.state.quickMask) {
+      setUi({ fg: '#000000', bg: '#ffffff' });
+      if (!['brush', 'pencil', 'eraser', 'gradient', 'bucket'].includes(ui().tool)) chooseTool('brush');
+    }
+  }),
+  ...Object.fromEntries((Object.keys(ALIGN_NL) as AlignKind[]).map((k) => [`align.${k}`, requireDoc((d) => runTask(ALIGN_NL[k], (p, s) => alignLayers(d, k, ui().alignToDoc, p, s)))])),
+  ...Object.fromEntries((Object.keys(DISTRIBUTE_NL) as DistributeKind[]).map((k) => [`distribute.${k}`, requireDoc((d) => runTask(DISTRIBUTE_NL[k], (p, s) => distributeLayers(d, k, p, s)))])),
+  'layer.lock': requireDoc((d) => d.toggleLock('all')),
+  'view.snap': () => setUi({ snap: !ui().snap }),
+  'view.grid': () => setUi({ showGrid: !ui().showGrid }),
+  'view.gridSize': () => setUi({ dialog: 'grid' }),
+  'tool.history': () => groupKey('histbrush'),
   'select.save': requireDoc((d) => {
     if (saveSelectionAsChannel(d)) {
       panels.show('channels');

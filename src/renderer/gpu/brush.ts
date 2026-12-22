@@ -8,7 +8,7 @@ import { toHalf } from '../../core/half';
 import { TILE as DOC_TILE, tileKey, type MaskTileRef, type TileRef } from '../../core/document';
 
 /** grootte van de instellingen voor het toepassen van een streek (struct A in APPLY_WGSL) */
-const APPLY_BYTES = 96;
+const APPLY_BYTES = 112;
 
 export interface BrushSettings {
   size: number; // diameter in documentpixels
@@ -26,6 +26,8 @@ export type StrokeTarget = (
   | {
       kind: 'pixel';
       tiles: Record<string, TileRef>;
+      /** transparante pixels vergrendeld: de dekking blijft zoals ze is */
+      lockAlpha?: boolean;
       color: [number, number, number];
       erase: boolean;
       /** kloonstempel / retoucheerpenseel: pixels uit deze bron */
@@ -78,6 +80,7 @@ export class Stroke {
     const u = new Uint32Array(a);
     if (target.kind === 'pixel') {
       f.set([...target.color, 1], 0);
+      if (target.lockAlpha) f[24] = 1;
       u[4] = target.erase ? 1 : target.spot ? 0 : target.clone ? 4 : target.tone ? (target.tone.mode === 'dodge' ? 5 : 6) : target.sponge ? 7 : target.replace ? 8 : target.bgErase ? 9 : 0;
       if (target.sponge) {
         f[13] = target.sponge.strength;

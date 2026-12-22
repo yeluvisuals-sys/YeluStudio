@@ -1,15 +1,18 @@
 // Vrije transformatie en verdraaien: de pixels die meegaan ophalen, een voorbeeldbeeld maken
 // en het resultaat (berekend in de beeldmotor) terugzetten op de laag.
 import type { DocSession } from './session';
-import { TILE, find, mapLayer, updateLayer, type Layer, type MaskTileRef, type PixelLayer, type Selection, type SmartObject, type TileRef } from '../../core/document';
+import { TILE, find, mapLayer, updateLayer, type Layer, type Mask, type MaskTileRef, type PixelLayer, type Selection, type SmartObject, type TileRef } from '../../core/document';
 import { renderSmart } from './filterOps';
 import { fromHalf, toHalf } from '../../core/half';
 import { convertColor } from '../../core/color';
 import { MaskOps } from '../gpu/maskops';
 import { UNBOUNDED, gatherColor, gatherMask, regionAround, scatterColor, scatterMask, type Region } from './region';
 import type { Rect } from './retouchOps';
+import { assertMovable, editLayers, inverseTable, mapSmart, moveLayers } from './layerOps';
+import { opaqueBounds } from './clipOps';
+import { corners, quadToQuad, translation, type Pt } from '../../core/homography';
 
-export type Pt = [number, number];
+export type { Pt };
 
 /** Wat getransformeerd wordt: de pixels (rechte alfa, halve floats) en wat er op de laag achterblijft. */
 export interface FloatSource {
@@ -26,6 +29,97 @@ export interface FloatSource {
   previewLayers: Layer[];
   /** slim object: de bron wordt getransformeerd, zonder kwaliteitsverlies bij opnieuw transformeren */
   smart?: SmartObject;
+  /** meerdere lagen of een groep samen: deze lagen krijgen allemaal dezelfde transformatie */
+  many?: string[];
+  /** alleen de selectie zelf, niet de pixels */
+  selectionOnly?: boolean;
+}
+
+/** Een dekking (1 kanaal) als wit beeld met die dekking als alfa: zo gaat ze door de beeldmotor. */
+function asAlpha(m: Uint16Array): Uint16Array {
+  const one = toHalf(1);
+  const rgba = new Uint16Array(m.length * 4);
+  for (let i = 0; i < m.length; i++) {
+    rgba[i * 4] = rgba[i * 4 + 1] = rgba[i * 4 + 2] = one;
+    rgba[i * 4 + 3] = m[i];
+  }
+  return rgba;
+}
+
+/** Transformeert een masker of selectie; `map` is de kaart van `bounds`, of een functie die elk punt verplaatst. */
+async function warpMask(d: DocSession, tiles: Record<string, MaskTileRef>, fill: number, bounds: Rect | null, map: TransformMap | ((p: Pt) => Pt), signal?: AbortSignal): Promise<Record<string, MaskTileRef>> {
+  const R = regionAround(d.history.current, Object.keys(tiles), 0);
+  if (!R) return {};
+  const m = await gatherMask(d, tiles, fill, R, signal);
+  const inv = fill >= 0.5 ? inverseTable() : null;
+  if (inv) for (let i = 0; i < m.length; i++) m[i] = inv[m[i]];
+  const o = await runEngine(d, asAlpha(m), R, bounds ?? R, typeof map === 'function' ? { quad: corners(R).map(map) } : map, 'bilinear');
+  if (!o) return {};
+  const a = new Uint16Array(o.rect.w * o.rect.h);
+  for (let i = 0; i < a.length; i++) a[i] = inv ? inv[o.px[i * 4 + 3]] : o.px[i * 4 + 3];
+  return Object.fromEntries(Object.entries(scatterMask(d, a, o.rect)).filter(([, r]) => !(isSolid(r) && r.solid === fill)));
+}
+
+/** Meerdere lagen samen (of een groep): het kader ligt rond alles samen. */
+async function beginMany(d: DocSession, ids: string[], signal?: AbortSignal): Promise<FloatSource> {
+  const st = d.history.current;
+  assertMovable(d, ids);
+  const R = { x: 0, y: 0, w: st.width, h: st.height };
+  const px = new Uint16Array(await d.layersPixels(ids, undefined, signal));
+  const bounds = opaqueBounds(px, R);
+  if (!bounds) throw new Error('Deze lagen zijn leeg of verborgen.');
+  let previewLayers = st.layers;
+  for (const id of ids) previewLayers = mapLayer(previewLayers, id, (x) => ({ ...x, visible: false }) as Layer);
+  return { layerId: ids[0], R, px, bounds, rest: {}, whole: true, selection: null, previewLayers, many: ids };
+}
+
+async function applyMany(d: DocSession, src: FloatSource, map: TransformMap, interp: string, label: string, onProgress?: (f: number) => void, signal?: AbortSignal) {
+  if (!('quad' in map)) throw new Error('Verdraaien werkt op één laag tegelijk.');
+  const from = corners(src.bounds);
+  const t = translation(from, map.quad);
+  if (t) return moveLayers(d, new Map(src.many!.map((id) => [id, t])), label, onProgress, signal);
+  const f = quadToQuad(from, map.quad);
+  if (!f) throw new Error('Dit kader is platgedrukt; zo blijft er niets over.');
+  await editLayers(d, src.many!, label, async (l) => {
+    const mask: Mask | null = l.mask && { ...l.mask, tiles: await warpMask(d, l.mask.tiles, l.mask.fill, null, f, signal) };
+    if (l.kind !== 'pixel') return { ...l, mask };
+    if (l.smart) {
+      const smart = mapSmart(l.smart, f);
+      return { ...l, mask, smart, tiles: await renderSmart(d, smart, undefined, signal) };
+    }
+    const R = regionAround(d.history.current, Object.keys(l.tiles), 0);
+    if (!R) return { ...l, mask };
+    const o = await runEngine(d, await gatherColor(d, l.tiles, R, signal), R, R, { quad: corners(R).map(f) }, interp);
+    const tiles = o ? (Object.fromEntries(Object.entries(scatterColor(d, o.px, o.rect)).filter(([, v]) => v)) as Record<string, TileRef>) : {};
+    return { ...l, mask, tiles };
+  }, onProgress);
+}
+
+/** De selectie zelf transformeren (Transform Selection). */
+export async function beginSelectionTransform(d: DocSession, signal?: AbortSignal): Promise<FloatSource> {
+  const st = d.history.current;
+  const sel = st.selection;
+  if (!sel) throw new Error('Maak eerst een selectie.');
+  const R = regionAround(st, Object.keys(sel.tiles), 0)!;
+  const px = asAlpha(await gatherMask(d, sel.tiles, 0, R, signal));
+  const bounds = opaqueBounds(px, R);
+  if (!bounds) throw new Error('De selectie is leeg.');
+  return { layerId: '', R, px, bounds, rest: {}, whole: true, selection: sel, previewLayers: st.layers, selectionOnly: true };
+}
+
+/** Het masker van een laag die in haar geheel getransformeerd is, gaat mee. */
+async function moveMask(d: DocSession, l: Layer, src: FloatSource, map: TransformMap, signal?: AbortSignal): Promise<Mask | null> {
+  const m = l.mask;
+  if (!m || !Object.keys(m.tiles).length) return m;
+  const prev = src.smart?.transform;
+  if (!prev) return { ...m, tiles: await warpMask(d, m.tiles, m.fill, src.bounds, map, signal) };
+  // slim object dat al getransformeerd was: alleen het verschil telt voor het masker
+  const pts = (x: TransformMap) => ('quad' in x ? x.quad : 'mesh' in x ? x.mesh : null);
+  const a = pts(prev as TransformMap), b = pts(map);
+  if (!a || !b || a.length !== b.length) return m;
+  const t = translation(a, b);
+  const f = t ? (p: Pt): Pt => [p[0] + t[0], p[1] + t[1]] : a.length === 4 ? quadToQuad(a, b) : null;
+  return f ? { ...m, tiles: await warpMask(d, m.tiles, m.fill, null, f, signal) } : m;
 }
 
 const isSolid = (r: MaskTileRef | undefined): r is { solid: number } => typeof r === 'object';
@@ -42,9 +136,12 @@ export function halfTable() {
 export async function beginTransform(d: DocSession, signal?: AbortSignal): Promise<FloatSource> {
   const st = d.history.current;
   const l = d.activeLayer;
+  const ids = d.selectedLayerIds();
+  if (ids.length > 1 || l?.kind === 'group') return beginMany(d, ids, signal);
   if (!l || l.kind !== 'pixel') throw new Error('Kies een pixellaag om te transformeren.');
   if (st.editMask) throw new Error('Transformeren werkt op de pixels van een laag. Klik op de laagminiatuur.');
   if (!l.visible) throw new Error('De actieve laag is verborgen.');
+  assertMovable(d, [l.id]);
   if (l.smart) {
     // slim object: altijd het hele object, vanaf de bewaarde bron
     const s = l.smart;
@@ -154,10 +251,24 @@ async function runEngine(d: DocSession, src: Uint16Array, R: Region, bounds: Rec
 
 /** Zet het resultaat op de laag (en verplaatst de selectie mee). */
 export async function applyTransform(d: DocSession, src: FloatSource, map: TransformMap, interp: string, label: string, onProgress?: (f: number) => void, signal?: AbortSignal) {
+  if (src.many) return applyMany(d, src, map, interp, label, onProgress, signal);
+  if (src.selectionOnly) {
+    const tiles = await warpMask(d, src.selection!.tiles, 0, src.bounds, map, signal);
+    d.commit({ ...d.history.current, selection: Object.keys(tiles).length ? { tiles } : null, lastSelection: src.selection }, label);
+    return;
+  }
+  const cur = find(d.history.current.layers, src.layerId)?.layer;
+  if (!cur) throw new Error('De laag bestaat niet meer.');
+  if (src.whole && !src.smart && 'quad' in map) {
+    // gewoon verschuiven: exact dezelfde pixels
+    const t = translation(corners(src.bounds), map.quad);
+    if (t && t.every((v) => Math.abs(v - Math.round(v)) < 1e-6)) return moveLayers(d, new Map([[src.layerId, t]]), label, onProgress, signal);
+  }
+  const mask = src.whole ? await moveMask(d, cur, src, map, signal) : cur.mask;
   if (src.smart) {
     const smart: SmartObject = { ...src.smart, transform: map as SmartObject['transform'] };
     const tiles = await renderSmart(d, smart, onProgress, signal);
-    d.commit(updateLayer(d.history.current, src.layerId, { smart, tiles } as Partial<PixelLayer>), label);
+    d.commit(updateLayer(d.history.current, src.layerId, { smart, tiles, mask } as Partial<PixelLayer>), label, undefined, 'move');
     return;
   }
   onProgress?.(0.1);
@@ -191,30 +302,13 @@ export async function applyTransform(d: DocSession, src: FloatSource, map: Trans
       else tiles[k] = v;
     }
   }
-  let next = updateLayer(st, src.layerId, { tiles } as Partial<PixelLayer>);
+  let next = updateLayer(st, src.layerId, { tiles, mask } as Partial<PixelLayer>);
   // de selectie gaat mee
   if (src.selection) {
-    const keys = Object.keys(src.selection.tiles);
-    const Rs = regionAround(st, keys, 0);
-    let sel: Selection | null = null;
-    if (Rs) {
-      const m = await gatherMask(d, src.selection.tiles, 0, Rs, signal);
-      const one = toHalf(1);
-      const rgba = new Uint16Array(m.length * 4);
-      for (let i = 0; i < m.length; i++) {
-        rgba[i * 4] = rgba[i * 4 + 1] = rgba[i * 4 + 2] = one;
-        rgba[i * 4 + 3] = m[i];
-      }
-      const so = await runEngine(d, rgba, Rs, src.bounds, map, 'bilinear');
-      if (so) {
-        const a = new Uint16Array(so.rect.w * so.rect.h);
-        for (let i = 0; i < a.length; i++) a[i] = so.px[i * 4 + 3];
-        const t = Object.fromEntries(Object.entries(scatterMask(d, a, so.rect)).filter(([, r]) => !(isSolid(r) && r.solid <= 0)));
-        sel = Object.keys(t).length ? { tiles: t } : null;
-      }
-    }
+    const t = await warpMask(d, src.selection.tiles, 0, src.bounds, map, signal);
+    const sel: Selection | null = Object.keys(t).length ? { tiles: t } : null;
     next = { ...next, selection: sel, lastSelection: src.selection };
   }
   onProgress?.(0.95);
-  d.commit(next, label);
+  d.commit(next, label, undefined, 'move');
 }

@@ -2010,3 +2010,18 @@ button.link { all: unset; cursor: pointer; color: var(--accent, #4a90e2); font-s
 .anchor-grid button.active {
   background: var(--accent);
 }
+
+/* fase 10: zoeken en vergrendelen in het lagenpaneel, bron van het historiepenseel */
+.layer-search { display: flex; gap: 6px; padding: 6px 8px 0; }
+.layer-search input { flex: 1; min-width: 0; }
+.layer-search select { width: 110px; }
+.layer-locks { display: flex; align-items: center; gap: 4px; padding: 2px 8px 6px; font-size: 11px; color: #aaa; }
+.layer-locks span { margin-right: 4px; }
+.layer-locks .icon-btn.active, .options-bar .icon-btn.active { background: #2f5f94; color: #fff; }
+.badge.lock { display: inline-flex; align-items: center; }
+.opt-group { display: inline-flex; gap: 2px; }
+.hist-line { display: flex; align-items: center; }
+.hist-line .hist-row { flex: 1; min-width: 0; }
+.hist-src { flex: none; width: 22px; height: 22px; padding: 0; display: inline-flex; align-items: center; justify-content: center; background: none; border: 0; color: #aaa; opacity: 0.25; cursor: pointer; }
+.hist-src:hover, .hist-src:focus-visible { opacity: 0.8; }
+.hist-src.on { opacity: 1; color: #6db3ff; }
