@@ -34,6 +34,9 @@ const api: YeluApi = {
   aiModelDownload: invoke('aiModelDownload') as YeluApi['aiModelDownload'],
   aiModelCancel: invoke('aiModelCancel') as YeluApi['aiModelCancel'],
   aiModelRemove: invoke('aiModelRemove') as YeluApi['aiModelRemove'],
+  llmState: invoke('llmState') as YeluApi['llmState'],
+  llmAsk: invoke('llmAsk') as YeluApi['llmAsk'],
+  llmCancel: invoke('llmCancel') as YeluApi['llmCancel'],
   onAiProgress: (cb) => {
     ipcRenderer.on('ai-progress', (_e, p) => cb(p));
   },

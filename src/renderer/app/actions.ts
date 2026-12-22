@@ -303,6 +303,7 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   'layer.selectUp': requireDoc((d) => d.selectNeighbour(-1)),
   'layer.selectDown': requireDoc((d) => d.selectNeighbour(1)),
   'image.convert': requireDoc(() => setUi({ dialog: 'convert' })),
+  'edit.prompt': requireDoc(() => setUi({ dialog: 'prompt' })),
   'image.crop': requireDoc(() => setUi({ dialog: 'crop' })),
   'image.straighten': requireDoc((d) => {
     recordStep({ type: 'crop', nl: 'Automatisch rechtzetten', auto: 'level', angle: 0, x: 0, y: 0, w: 1, h: 1, ratio: null });

@@ -64,6 +64,10 @@
         "to": "THIRD-PARTY-NOTICES.txt"
       },
       {
+        "from": "engine/llama-win/llama-server.exe",
+        "to": "llm/llama-server.exe"
+      },
+      {
         "from": "engine/ort-win/onnxruntime.dll",
         "to": "engine/onnxruntime.dll"
       },

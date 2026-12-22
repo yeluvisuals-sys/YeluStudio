@@ -1,6 +1,6 @@
-MediaPipe Face Landmarker (face_detector, face_landmarks_detector, face_blendshapes)
-Copyright The MediaPipe Authors (Google LLC). Apache License 2.0.
-Omgezet naar ONNX vanuit face_landmarker.task (https://storage.googleapis.com/mediapipe-models/face_landmarker/).
+SigLIP 2 ViT-B/32 256 px (vision.onnx, woorden.bin)
+Copyright Google LLC (big_vision). Apache License 2.0.
+Omgezet naar ONNX en 8-bits gewichten vanuit de officiële gewichten (https://github.com/google-research/big_vision).
 
                               Apache License
                         Version 2.0, January 2004

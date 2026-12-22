@@ -3,7 +3,7 @@
 import type { AiModelInfo } from '../../shared/api';
 import type { SelectMode } from '../../core/selection';
 import type { Selection } from '../../core/document';
-import { TILE, find, insertLayer, newAdjustLayer, newGroup, newId, type MaskTileRef } from '../../core/document';
+import { TILE, find, insertLayer, newAdjustLayer, newGroup, newId, type Mask, type MaskTileRef } from '../../core/document';
 import { fromHalf, toHalf } from '../../core/half';
 import { activePixelLayer, filteredLayer, renderSmart } from '../doc/filterOps';
 import { invertMaskTiles } from '../gpu/brush';
@@ -477,6 +477,40 @@ export async function findFaces(d: DocSession, progress?: (f: number) => void, s
 async function faceShape(d: DocSession, part: 'skin' | 'eyes' | 'teeth', progress?: (f: number) => void, signal?: AbortSignal) {
   const dir = await ensureModel('face-landmarker');
   return dir ? toShape(d, await withImage(d, 'ai_face_mask', { model: dir, part }, progress, signal)) : null;
+}
+
+// ---------- delen van de foto voor een tekstopdracht ----------
+
+/** Masker van een deel van de foto ("onderwerp", "achtergrond", "lucht", "gezicht" of een eigen woord); null = niet gevonden. */
+export async function partMask(d: DocSession, part: string, progress: (f: number) => void, signal: AbortSignal): Promise<Mask | null> {
+  const on = (s: Selection | null): Mask | null => (s ? { tiles: s.tiles, fill: 0, enabled: true } : null);
+  if (part === 'onderwerp') return on(await subjectShape(d, progress, signal));
+  if (part === 'achtergrond') {
+    const s = await subjectShape(d, progress, signal);
+    return s && { tiles: await invertTiles(d, s.tiles), fill: 1, enabled: true };
+  }
+  if (part === 'lucht') {
+    const dir = await ensureModel('skyseg');
+    return dir ? on((await findSky(d, dir, progress, signal))?.shape ?? null) : null;
+  }
+  if (part === 'gezicht') return on(await faceShape(d, 'skin', progress, signal));
+  return on(await textShape(d, part, 0.35, progress, signal));
+}
+
+/** Zoekt wat je beschrijft op de foto en vult het weg op de actieve laag. */
+export async function removeByText(d: DocSession, what: string) {
+  if (!(await ensureModel('clipseg'))) return;
+  const lama = await ensureModel('lama');
+  if (!lama) return;
+  await runTask(`Verwijderen: ${what}`, async (progress, signal) => {
+    const shape = await textShape(d, what, 0.35, (f) => progress(f * 0.5), signal);
+    if (!shape) return toast(`"${what}" is niet gevonden in deze foto. Selecteer het zelf en gebruik Object verwijderen.`, 'warning');
+    const st = d.history.current;
+    const grown = (await modifiedSelection(d, shape, 'expand', Math.max(4, Math.round(Math.max(st.width, st.height) / 250)), signal)) ?? shape;
+    setSelection(d, grown, `Selecteren: ${what}`);
+    await aiRemoveObject(d, lama, (f) => progress(0.5 + f * 0.5), signal);
+    setSelection(d, null, 'Deselecteren');
+  });
 }
 
 // ---------- portretretouche ----------

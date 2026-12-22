@@ -6,6 +6,7 @@ import { SOCIAL_FORMATS } from '../app/social';
 import { SocialDialog } from './SocialDialog';
 import { GalleryDialog } from './GalleryDialog';
 import { TetherDialog } from './TetherDialog';
+import { PromptDialog } from './PromptDialog';
 import { GlareDialog, PortraitDialog, ReflectionDialog, SkyDialog, TextSelectDialog } from './ExtraDialogs';
 import { LensBlurDialog } from './LensBlurDialog';
 import { CropDialog } from './CropDialog';
@@ -497,6 +498,7 @@ export function Dialogs() {
       {d === 'sky' && <SkyDialog />}
       {d === 'reflection' && <ReflectionDialog />}
       {d === 'textSelect' && <TextSelectDialog />}
+      {d === 'prompt' && <PromptDialog />}
       <SelectionDialogs />
       <Confirm />
       <TaskOverlay />

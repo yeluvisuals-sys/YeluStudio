@@ -9,6 +9,7 @@ import { SessionStore } from './sessions';
 import { TetherWatch } from './tether';
 import { Library } from './library';
 import { PresetStore, findSidecar } from './presets';
+import { askLlm, cancelPrompt, llmState, stopLlm } from './llm';
 import { listModels, downloadModel, cancelDownload, removeModel, modelInfo } from './models';
 import { DEFAULT_PREFS, ENGINE_OPS, RAW_DEFAULTS, RAW_EXT, isRawPath, type Prefs, type EncodeOptions, type PrintLayout, type RawSettings, type RawPreset, type SpaceId } from '../shared/api';
 
@@ -432,6 +433,9 @@ if (process.argv.includes('--self-test')) {
     });
   });
   handle('aiModelCancel', (id: string) => cancelDownload(String(id)));
+  handle('llmState', () => llmState());
+  handle('llmAsk', (messages: unknown[], schema: unknown) => askLlm(messages, schema));
+  handle('llmCancel', () => cancelPrompt());
   handle('aiModelRemove', async (id: string) => {
     if (modelInfo(String(id)).installed) await engine.request({ op: 'ai_unload' });
     removeModel(String(id));
@@ -462,6 +466,7 @@ if (process.argv.includes('--self-test')) {
   createWindow();
 });
 
+app.on('will-quit', stopLlm);
 app.on('window-all-closed', () => {
   engine.stop();
   app.quit();

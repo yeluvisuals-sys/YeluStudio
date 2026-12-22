@@ -145,6 +145,17 @@ export const MODELS: ModelDef[] = [
       { name: 'woorden.json', url: '', bytes: 10371, sha256: '5b99532513961c437642a5822795ecd4d65a8646877a0461ccf76988284f17e4' },
     ],
   },
+  // het bestand (naam, grootte en controlegetal) wordt ingevuld zodra het op de laptop nagekeken is; tot dan niet in de lijst
+  {
+    id: 'taalmodel',
+    title: 'Bewerken met een opdracht',
+    en: 'Qwen3.5 2B',
+    purpose: 'Begrijpt in gewone taal hoe je de foto wil zien en kiest de bewerkingen.',
+    licence: 'Apache-2.0',
+    licenceUrl: 'https://www.apache.org/licenses/LICENSE-2.0',
+    source: `${HF}/Qwen/Qwen3.5-2B`,
+    files: [],
+  },
   {
     id: 'scunet',
     title: 'Ruis verminderen',
@@ -216,7 +227,7 @@ export function modelInfo(id: string): AiModelInfo {
   };
 }
 
-export const listModels = (): AiModelInfo[] => MODELS.map((m) => modelInfo(m.id));
+export const listModels = (): AiModelInfo[] => MODELS.filter((m) => m.files.length).map((m) => modelInfo(m.id));
 
 const running = new Map<string, AbortController>();
 

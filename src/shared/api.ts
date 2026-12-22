@@ -579,6 +579,10 @@ export interface YeluApi {
   aiModelDownload(id: string): Promise<AiModelInfo>;
   aiModelCancel(id: string): Promise<void>;
   aiModelRemove(id: string): Promise<void>;
+  /** lokaal taalmodel voor tekstopdrachten */
+  llmState(): Promise<'ready' | 'download' | 'none'>;
+  llmAsk(messages: unknown[], schema: unknown): Promise<unknown>;
+  llmCancel(): Promise<void>;
   onAiProgress(cb: (p: { id: string; done: number; total: number }) => void): void;
   engineCall(op: EngineOp, params: Record<string, unknown>, payload: ArrayBuffer): Promise<{ head: Record<string, any>; payload: ArrayBuffer }>;
   // sessie-opslag (autosave, geschiedenis op schijf, projectbestanden)

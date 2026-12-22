@@ -1978,3 +1978,18 @@ button.link { all: unset; cursor: pointer; color: var(--accent, #4a90e2); font-s
 .lib-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .lib-tags button { font-size: 11px; padding: 2px 7px; }
 .lib-tags .lib-suggest { width: 100%; font-size: 12px; padding: 4px 8px; }
+/* bewerken met een opdracht */
+.prompt-dialog textarea { width: 100%; box-sizing: border-box; resize: vertical; min-height: 56px; background: var(--bg-1); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px; font: inherit; line-height: 1.4; }
+.prompt-dialog textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.prompt-log { max-height: 300px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.prompt-turn p { margin: 0; }
+.prompt-turn .hint { margin-top: 4px; }
+.prompt-ask { font-weight: 600; overflow-wrap: anywhere; }
+.prompt-turn ul { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.prompt-turn li { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 4px; line-height: 1.4; }
+.prompt-turn li small { display: block; color: var(--text-dim); }
+.prompt-turn li.bad > span:first-child { color: var(--warn); font-weight: 700; }
+.prompt-turn li.now { color: var(--text-dim); }
+.prompt-turn.undone .prompt-ask, .prompt-turn.undone ul { opacity: 0.5; }
+.prompt-dialog .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.prompt-dialog .chips button { font-size: 12px; padding: 4px 8px; }

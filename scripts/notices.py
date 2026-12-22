@@ -17,8 +17,9 @@ out = [
     "Drukproef-profiel: craft-coated-fogra39.icc uit craft-libs/crates/cms (MIT OR Apache-2.0), gegenereerd",
     "uit de openbare FOGRA39-karakterisatiegegevens; geen profiel van Adobe of ECI.",
     "",
-    "AI-modellen: worden niet met de installer meegeleverd. Ze worden pas na jouw toestemming gedownload",
-    "van huggingface.co en lokaal gebruikt. Licenties: SAM 2.1 small (Meta, Apache-2.0, ONNX-versie",
+    "AI-modellen die meegeleverd worden: Real-ESRGAN, SCUNet, MediaPipe Face Landmarker en SigLIP 2 (licenties hieronder).",
+    "Andere AI-modellen worden pas na jouw toestemming gedownload van huggingface.co en lokaal gebruikt: Qwen3.5 2B",
+    "(Alibaba Cloud, Apache-2.0), Depth Anything V2 Small (Apache-2.0), SAM 2.1 small (Meta, Apache-2.0, ONNX-versie",
     "onnx-community/sam2.1-hiera-small-ONNX), BiRefNet_lite (ZhengPeng7, MIT, onnx-community/BiRefNet_lite-ONNX),",
     "LaMa (Samsung AI / advimman, Apache-2.0, ONNX-versie Carve/LaMa-ONNX), CLIPSeg rd64-refined (CIDAS, Apache-2.0,",
     "ONNX-versie Xenova/clipseg-rd64-refined). Commercieel gebruik is toegestaan.",
@@ -90,6 +91,15 @@ add('Real-ESRGAN realesr-general-x4v3 (meegeleverd model, models/realesr-general
 # Meegeleverd AI-model voor ruisonderdrukking: SCUNet (Kai Zhang e.a., Apache-2.0), door YeluStudio naar ONNX omgezet
 fp = os.path.join(root, 'models', 'scunet', 'LICENSE.txt')
 add('SCUNet scunet_color_real_psnr (meegeleverd model, models/scunet)', 'Apache-2.0', open(fp, encoding='utf-8').read().strip())
+# Meegeleverde modellen van Google: gezichtspunten en trefwoorden
+for map_, naam in [('face-landmarker', 'MediaPipe Face Landmarker'), ('siglip2-b32', 'SigLIP 2 ViT-B/32')]:
+    add(f'{naam} (meegeleverd model, models/{map_})', 'Apache-2.0', open(os.path.join(root, 'models', map_, 'LICENSE.txt'), encoding='utf-8').read().strip())
+# llama.cpp (MIT): draait het lokale taalmodel voor tekstopdrachten
+for f, owner in [('LICENSE-llama.cpp.txt', 'llama.cpp (llama-server.exe)'), ('LICENSE-llama.cpp-onderdelen.txt', 'llama.cpp: onderdelen van derden')]:
+    fp = os.path.join(root, 'engine', 'llama-win', f)
+    if not os.path.exists(fp):
+        raise SystemExit(f'{fp} ontbreekt: draai eerst scripts/build-llama-win.sh')
+    add(owner, f, open(fp, encoding='utf-8', errors='replace').read().strip())
 # AI-model voor generatief vullen (niet meegeleverd, met toestemming gedownload): de licentie moet mee
 fp = os.path.join(root, 'models', 'licences', 'LICENSE-CreativeML-OpenRAIL-M.txt')
 add('Stable Diffusion 1.5 Inpainting (gedownload model voor generatief vullen)', 'CreativeML OpenRAIL-M', open(fp, encoding='utf-8').read().strip())
