@@ -8,12 +8,14 @@ import { SELECT_MODES } from '../../core/selection';
 import { SELECTION_TOOLS, TOOL_BY_ID } from '../app/tools';
 import { isPenToolId } from './penTool';
 import { activeTransform, cancelTransform, commitTransform } from './transformTool';
-import { cancelTextEdit, commitTextEdit, updateTextEdit } from './textTool';
+import { cancelTextEdit, commitTextEdit } from './textTool';
 import { FONTS, updateTextLayer } from '../doc/textOps';
 import { CUSTOM_SHAPES, updateShapeLayer } from '../doc/shapeOps';
 import { SHAPE_TOOLS } from '../app/tools';
 import type { ShapeStyle } from '../../core/document';
 import { runTask } from '../app/store';
+import { applyTextPatch, styleTextEdit } from './textTool';
+import { styleAt } from '../../core/textLayout';
 import type { TextInfo, TextStyle } from '../../core/document';
 
 const MODE_ICON: Record<string, string> = { replace: '▭', add: '+', subtract: '−', intersect: '∩' };
@@ -432,20 +434,32 @@ function TextOptions() {
   const doc = activeDoc();
   const al = doc?.activeLayer;
   const layer = !te && al && al.kind === 'pixel' && al.text ? al : null;
-  const cur: TextStyle & { vertical?: boolean } = te ? te.info : layer ? layer.text! : { ...def, color: ui().fg };
+  const part = !!te && te.sel[1] > te.sel[0];
+  const cur: TextStyle & Partial<TextInfo> = te ? { ...te.info, ...styleAt(te.info, part ? te.sel[0] : Math.max(0, te.sel[0] - 1)) } : layer ? layer.text! : { ...def, color: ui().fg };
   const set = (patch: Partial<TextInfo>) => {
-    const { content: _c, x: _x, y: _y, vertical: _v, ...style } = patch;
-    if (Object.keys(style).length) setUi({ textStyle: { ...ui().textStyle, ...style } });
-    if (patch.color) setUi({ fg: patch.color });
-    if (te) updateTextEdit(patch);
+    const { content: _c, x: _x, y: _y, vertical: _v, runs: _r, box: _b, path: _p, ...style } = patch;
+    // één woord opmaken verandert de standaard voor nieuwe tekst niet
+    if (Object.keys(style).length && !part) setUi({ textStyle: { ...ui().textStyle, ...style } });
+    if (patch.color && !part) setUi({ fg: patch.color });
+    if (te) styleTextEdit(patch);
     else if (layer && doc) {
-      const id = layer.id, info = { ...layer.text!, ...patch };
+      const id = layer.id, info = applyTextPatch(layer.text!, patch);
       void runTask('Tekstopmaak', () => updateTextLayer(doc, id, info, 'Tekstopmaak'), false);
     }
   };
   return (
     <div className="options-bar">
       <span className="opt-title">{TOOL_BY_ID[tool]?.nl ?? 'Tekst'}</span>
+      {te && (
+        <>
+          <button className="primary" title="Toepassen (Commit) — Ctrl+Enter" onClick={() => void commitTextEdit()}>
+            ✓ Toepassen
+          </button>
+          <button title="Annuleren (Cancel) — Esc" onClick={() => cancelTextEdit()}>
+            ✕ Annuleren
+          </button>
+        </>
+      )}
       <label className="opt" title="Lettertype (Font Family)">
         <span>Lettertype</span>
         <input
@@ -488,22 +502,24 @@ function TextOptions() {
         <span>Kleur</span>
         <input type="color" value={cur.color} onChange={(e) => set({ color: e.currentTarget.value })} />
       </label>
-      {layer && (
+      {cur.box !== undefined && (
+        <Field label="Vakbreedte" en="Text Box Width" value={cur.box} unit="px" digits={0} onCommit={(v) => v >= 8 && set({ box: v })} />
+      )}
+      {cur.path && (
+        <>
+          <Field label="Begin op pad" en="Path start" value={cur.path.start} unit="px" digits={0} onCommit={(v) => set({ path: { ...cur.path!, start: v } })} />
+          <button className={cur.path.flip ? 'active' : ''} title="Tekst aan de andere kant van het pad (Flip text on path)" onClick={() => set({ path: { ...cur.path!, flip: !cur.path!.flip } })}>⇅ Andere kant</button>
+        </>
+      )}
+      {layer && !cur.box && !cur.path && (
         <button title="Horizontaal/verticaal omzetten (Toggle Text Orientation)" onClick={() => set({ vertical: !layer.text!.vertical })}>
           ⇄ Richting
         </button>
       )}
       {te ? (
-        <>
-          <button className="primary" title="Toepassen (Commit) — Ctrl+Enter" onClick={() => void commitTextEdit()}>
-            ✓ Toepassen
-          </button>
-          <button title="Annuleren (Cancel) — Esc" onClick={() => cancelTextEdit()}>
-            ✕ Annuleren
-          </button>
-        </>
+        !cur.path && <span className="opt-note">{part ? 'Opmaak geldt voor de geselecteerde tekst.' : 'Selecteer een woord om alleen dat op te maken.'}</span>
       ) : (
-        <span className="opt-note">{layer ? 'Klik op de tekst om ze te bewerken; wijzigingen hier gelden voor de hele tekstlaag.' : 'Klik in de foto en typ. Klik op bestaande tekst om ze te bewerken. Verplaatsen en schalen: Ctrl+T.'}</span>
+        <span className="opt-note">{layer ? 'Klik op de tekst om ze te bewerken; wijzigingen hier gelden voor de hele tekstlaag.' : 'Klik in de foto en typ, sleep een kader voor een tekstvak of klik op een pad. Klik op bestaande tekst om ze te bewerken. Verplaatsen en schalen: Ctrl+T.'}</span>
       )}
     </div>
   );

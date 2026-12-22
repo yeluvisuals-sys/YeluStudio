@@ -2,7 +2,7 @@
 // Puur rekenwerk op de metingen van de beeldmotor (scherpte, belichting, vingerafdruk).
 import type { CullInfo } from '../../shared/api';
 
-export type CullIssue = 'blur' | 'softer' | 'over' | 'under';
+export type CullIssue = 'blur' | 'eyes' | 'softer' | 'over' | 'under';
 export interface CullResult {
   group: number;
   /** plaats in de reeks (1-gebaseerd) en grootte van de reeks */
@@ -12,9 +12,25 @@ export interface CullResult {
   issues: CullIssue[];
 }
 
-export const ISSUE_NL: Record<CullIssue, string> = { blur: 'Onscherp', softer: 'Minder scherp dan de rest van de reeks', over: 'Overbelicht', under: 'Onderbelicht' };
+export const ISSUE_NL: Record<CullIssue, string> = { blur: 'Onscherp', eyes: 'Ogen dicht (iemand knippert of kijkt omlaag)', softer: 'Minder scherp dan de rest van de reeks', over: 'Overbelicht', under: 'Onderbelicht' };
 /** onder deze scherpte is een foto duidelijk onscherp (gemeten: scherp 28 tot 47, licht vaag 3,5 tot 5,6) */
 export const BLUR_LIMIT = 8;
+
+/** vanaf hier telt een oog als dicht (gemeten: open ogen 0,05 tot 0,3) */
+export const BLINK_LIMIT = 0.4;
+/** Gezichten die meetellen: niet de kleine figuranten op de achtergrond. */
+export function mainFaces(i: CullInfo) {
+  const f = i.faces ?? [];
+  const big = Math.max(0, ...f.map((x) => x.size));
+  return f.filter((x) => x.size >= 0.02 && x.size >= big * 0.4);
+}
+/** Uitdrukking van de foto, 0..1: iedereen de ogen open telt het zwaarst, daarna een glimlach. */
+export function expression(i: CullInfo) {
+  const f = mainFaces(i);
+  if (!f.length) return null;
+  const open = f.filter((x) => x.blink < BLINK_LIMIT).length / f.length;
+  return open * 0.7 + (f.reduce((s, x) => s + x.smile, 0) / f.length) * 0.3;
+}
 
 export function hamming(a: string, b: string) {
   let x = BigInt('0x' + a) ^ BigInt('0x' + b), n = 0;
@@ -40,6 +56,7 @@ export function groupSimilar(list: { path: string; info: CullInfo }[], maxBits =
 export function issuesOf(i: CullInfo): CullIssue[] {
   const out: CullIssue[] = [];
   if (i.sharp < BLUR_LIMIT) out.push('blur');
+  if (mainFaces(i).some((f) => f.blink >= BLINK_LIMIT)) out.push('eyes');
   if (i.hi > 0.08) out.push('over');
   if (i.mean < 0.08 && i.lo > 0.3) out.push('under');
   return out;
@@ -50,7 +67,13 @@ export function analyzeCull(list: { path: string; info: CullInfo }[]): Map<strin
   const info = new Map(list.map((x) => [x.path, x.info]));
   const out = new Map<string, CullResult>();
   groupSimilar(list).forEach((g, gi) => {
-    const score = (p: string) => info.get(p)!.sharp * (issuesOf(info.get(p)!).some((x) => x === 'over' || x === 'under') ? 0.5 : 1);
+    const top0 = Math.max(...g.map((p) => info.get(p)!.sharp), 1e-6);
+    // scherpte telt tot ze duidelijk lager ligt dan de scherpste; daarbinnen beslist de uitdrukking
+    const score = (p: string) => {
+      const i = info.get(p)!, iss = issuesOf(i), e = expression(i);
+      const s = i.sharp / top0;
+      return (e === null ? s : Math.min(s, 0.75) + 0.05 * s + e) * (iss.includes('blur') ? 0.3 : 1) * (iss.includes('over') || iss.includes('under') ? 0.5 : 1);
+    };
     const best = g.reduce((a, b) => (score(b) > score(a) ? b : a));
     const top = Math.max(...g.map((p) => info.get(p)!.sharp));
     g.forEach((p, i) => {

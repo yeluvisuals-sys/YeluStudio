@@ -71,6 +71,14 @@ export interface TextStyle {
   tracking: number;
 }
 
+/** Wat per woord of letter kan verschillen. */
+export type TextRunStyle = Pick<TextStyle, 'font' | 'size' | 'bold' | 'italic' | 'color' | 'tracking'>;
+/** De volgende `n` tekens met alleen de afwijkingen van de basisopmaak. */
+export interface TextRun {
+  n: number;
+  s?: Partial<TextRunStyle>;
+}
+
 /** Tekstlaag: de tekst blijft bewerkbaar; de pixels worden eruit getekend (als bron van een slim object). */
 export interface TextInfo extends TextStyle {
   content: string;
@@ -78,6 +86,12 @@ export interface TextInfo extends TextStyle {
   x: number;
   y: number;
   vertical: boolean;
+  /** opmaak per stuk; ontbreekt als alles gelijk is */
+  runs?: TextRun[];
+  /** tekstvak: breedte waarbinnen de tekst vanzelf terugloopt (x = linkerkant) */
+  box?: number;
+  /** tekst op een pad: `start` = afstand langs het pad, `flip` = andere kant */
+  path?: { sp: import('./path').SubPath; start: number; flip?: boolean };
 }
 
 export type ShapeKind = 'rect' | 'ellipse' | 'line' | 'polygon' | 'custom';

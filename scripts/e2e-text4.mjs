@@ -44,7 +44,7 @@ try {
 
   // ---------- nieuwe tekst ----------
   await clickDoc(100, 300);
-  await win.waitForSelector('textarea.text-box:focus', { timeout: 5000 });
+  await win.waitForSelector('.text-box:focus', { timeout: 5000 });
   await win.keyboard.type('Hallo');
   await win.keyboard.press('Enter');
   await win.keyboard.type('Yelu');
@@ -57,13 +57,13 @@ try {
   ok(L.bounds && L.bounds.x >= 95 && L.bounds.x < 130 && L.bounds.y < 300 && L.bounds.h > 200, `tekst staat bij het klikpunt over twee regels (${JSON.stringify(L.bounds)})`);
   ok((await countColor(L.bounds, [1, 0, 0])) > 20, 'de tekst is rood (voorgrondkleur)');
   ok(await win.locator('.badge.smart:has-text("T")').count() === 1, 'het lagenpaneel toont T');
-  ok(await win.locator('textarea.text-box').count() === 0, 'het tekstvak is weg na toepassen');
+  ok(await win.locator('.text-box').count() === 0, 'het tekstvak is weg na toepassen');
   await shot(win, 'text4-02-toegepast');
 
   // ---------- bestaande tekst bewerken ----------
   await clickDoc(L.bounds.x + 20, L.bounds.y + 40);
-  await win.waitForSelector('textarea.text-box:focus', { timeout: 5000 });
-  ok((await win.locator('textarea.text-box').inputValue()) === 'Hallo\nYelu', 'klikken op tekst opent ze om te bewerken');
+  await win.waitForSelector('.text-box:focus', { timeout: 5000 });
+  ok((await ev(() => window.__yelu.ui().textEdit.info.content)) === 'Hallo\nYelu', 'klikken op tekst opent ze om te bewerken');
   ok(await ev(() => !!window.__yelu.activeDoc().previewLayers), 'de laag zelf is verborgen tijdens het bewerken');
   await win.keyboard.press('End');
   await win.keyboard.type(' Studio');
@@ -104,7 +104,7 @@ try {
   ok((await ev(() => window.__yelu.ui().tool)) === 'text', 'T wisselt binnen de tekstgroep');
   const L4 = await layer();
   await clickDoc(L4.bounds.x + L4.bounds.w / 2, L4.bounds.y + L4.bounds.h / 2);
-  await win.waitForSelector('textarea.text-box:focus', { timeout: 5000 });
+  await win.waitForSelector('.text-box:focus', { timeout: 5000 });
   await win.keyboard.press('Control+End');
   await win.keyboard.type('!');
   await win.keyboard.press('Control+Enter');
@@ -117,7 +117,7 @@ try {
   await win.keyboard.press('t');
   ok((await ev(() => window.__yelu.ui().tool)) === 'vtext', 'T nogmaals: verticale tekst');
   await clickDoc(1000, 60);
-  await win.waitForSelector('textarea.text-box:focus', { timeout: 5000 });
+  await win.waitForSelector('.text-box:focus', { timeout: 5000 });
   await win.keyboard.type('ABC');
   await win.keyboard.press('Control+Enter');
   await waitLabel('Tekst toevoegen');
@@ -129,13 +129,13 @@ try {
   // ---------- Esc annuleert, lege tekst maakt niets ----------
   const h0 = await hist();
   await clickDoc(300, 650);
-  await win.waitForSelector('textarea.text-box:focus', { timeout: 5000 });
+  await win.waitForSelector('.text-box:focus', { timeout: 5000 });
   await win.keyboard.type('weg');
   await win.keyboard.press('Escape');
   await win.waitForTimeout(300);
-  ok((await hist()) === h0 && (await win.locator('textarea.text-box').count()) === 0, 'Esc annuleert zonder laag');
+  ok((await hist()) === h0 && (await win.locator('.text-box').count()) === 0, 'Esc annuleert zonder laag');
   await clickDoc(300, 650);
-  await win.waitForSelector('textarea.text-box:focus', { timeout: 5000 });
+  await win.waitForSelector('.text-box:focus', { timeout: 5000 });
   await clickDoc(500, 650); // ergens anders klikken past toe; leeg = niets
   await win.waitForTimeout(500);
   ok((await hist()) === h0, 'lege tekst maakt geen laag');

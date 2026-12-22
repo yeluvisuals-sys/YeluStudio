@@ -368,6 +368,64 @@ impl Default for Settings {
 
 static CACHE: Mutex<Option<(String, Arc<RawBase>)>> = Mutex::new(None);
 
+/// Vooruit ingelezen bestand (batch): de draad die het volledig ontwikkelt.
+type Ahead = (String, std::thread::JoinHandle<Result<Arc<RawBase>>>);
+static AHEAD: Mutex<Option<Ahead>> = Mutex::new(None);
+
+/// Batch: begint `path` alvast volledig te ontwikkelen terwijl de vorige foto geëxporteerd wordt.
+/// Het vorige basisbeeld gaat eerst weg, zodat er nooit twee volle beelden bijkomen.
+pub fn prefetch(path: &Path, quick: bool) {
+    let key = path.to_string_lossy().to_string();
+    let Ok(mut a) = AHEAD.lock() else { return };
+    if a.as_ref().is_some_and(|(k, _)| *k == key) {
+        return;
+    }
+    if let Ok(mut c) = CACHE.lock() {
+        if c.as_ref().is_some_and(|(k, _)| *k == key) {
+            return;
+        }
+        *c = None;
+    }
+    let p = path.to_path_buf();
+    *a = Some((key, std::thread::spawn(move || load_full(&p, quick))));
+}
+
+fn load_full(path: &Path, quick: bool) -> Result<Arc<RawBase>> {
+    let bytes = std::fs::read(path).map_err(|e| anyhow!("kan {} niet lezen: {e}", path.display()))?;
+    let base = decode(&bytes, quick)?;
+    if !quick {
+        base.full(&|| false)?;
+    }
+    Ok(base)
+}
+
+/// Zoals `load`, voor de batch: meteen volledig, of (`quick`) alleen de snelle halve kopie.
+pub fn load_direct(path: &Path, quick: bool) -> Result<Arc<RawBase>> {
+    let key = path.to_string_lossy().to_string();
+    if let Ok(c) = CACHE.lock()
+        && let Some((k, b)) = c.as_ref()
+        && *k == key
+    {
+        return Ok(b.clone());
+    }
+    let ahead = AHEAD.lock().ok().and_then(|mut a| a.take());
+    let base = match ahead {
+        Some((k, h)) if k == key => h.join().map_err(|_| anyhow!("RAW-bestand niet te ontwikkelen"))??,
+        other => {
+            // een ander bestand vooruit gelezen (overgeslagen of geannuleerd): laat het los
+            drop(other);
+            if let Ok(mut c) = CACHE.lock() {
+                *c = None;
+            }
+            load_full(path, quick)?
+        }
+    };
+    if let Ok(mut c) = CACHE.lock() {
+        *c = Some((key, base.clone()));
+    }
+    Ok(base)
+}
+
 /// Het basisbeeld van `path`, uit het geheugen als het net al gelezen is.
 pub fn load(path: &Path) -> Result<Arc<RawBase>> {
     let key = path.to_string_lossy().to_string();
@@ -382,7 +440,7 @@ pub fn load(path: &Path) -> Result<Arc<RawBase>> {
         *c = None;
     }
     let bytes = std::fs::read(path).map_err(|e| anyhow!("kan {} niet lezen: {e}", path.display()))?;
-    let base = decode(&bytes)?;
+    let base = decode(&bytes, true)?;
     if let Ok(mut c) = CACHE.lock() {
         *c = Some((key, base.clone()));
     }
@@ -422,7 +480,7 @@ fn timing(what: &str, t0: std::time::Instant) {
 
 /// Leest het bestand. Waar het kan komt eerst een snelle kopie op halve grootte; het volledig
 /// demozaïeken loopt dan op de achtergrond verder.
-fn decode(bytes: &[u8]) -> Result<Arc<RawBase>> {
+fn decode(bytes: &[u8], want_quick: bool) -> Result<Arc<RawBase>> {
     let t0 = std::time::Instant::now();
     let mut raw = craft_raw::decode(bytes).map_err(|e| anyhow!("RAW-bestand niet leesbaar: {e}"))?;
     let make = raw.camera.make.clone().unwrap_or_default();
@@ -444,7 +502,7 @@ fn decode(bytes: &[u8]) -> Result<Arc<RawBase>> {
     let lens = LensInfo { distortion: sony_distortion(&raw), shading: sony_shading(&raw), ca: None, focal35: focal35(bytes) };
     // De snelle halve kopie, als de sensor zich laat samenvoegen en het volledige beeld groot is.
     let (dw, dh) = raw.info().developed_size();
-    let quick = if dw.max(dh) >= 2400 && raw.opcodes.list3.is_empty() && raw.can_bin(2) {
+    let quick = if want_quick && dw.max(dh) >= 2400 && raw.opcodes.list3.is_empty() && raw.can_bin(2) {
         raw.develop_binned_masked(2, CLIP).ok().flatten()
     } else {
         None
@@ -1009,7 +1067,11 @@ pub fn render(base: &RawBase, s: &Settings, space: Space, max_long: Option<usize
         glow(&mut out, w, h, s.glow, space);
     }
     if !s.local.is_empty() {
-        crate::local::apply(&mut out, w, h, &s.local);
+        let remap = |l: &crate::local::Local, m: Vec<f32>| match plan.from_frame(&l.frame, base.lens.distortion) {
+            Some(old) if !old.same_frame(&plan) => plan.remap_mask(&old, &m, w, h),
+            _ => m,
+        };
+        crate::local::apply(&mut out, w, h, &s.local, &remap);
         tlog("lokaal");
     }
     if stop() {
@@ -1089,7 +1151,7 @@ pub mod tests {
     #[test]
     fn kleurmixer_en_puntkleur_raken_alleen_hun_eigen_kleur() {
         let dng = synthetic_dng(64, 48, color_scene);
-        let base = decode(&dng).expect("decode");
+        let base = decode(&dng, true).expect("decode");
         let at = |s: &Settings| {
             let (w, _, px, _) = render(&base, s, Space::Srgb, None, &|| false).expect("render");
             (px[24 * w + 10], px[24 * w + 54])
@@ -1115,7 +1177,7 @@ pub mod tests {
     #[test]
     fn tooncurve_en_gloed_maken_lichter() {
         let dng = synthetic_dng(64, 48, gray_scene);
-        let base = decode(&dng).expect("decode");
+        let base = decode(&dng, true).expect("decode");
         let mean = |s: &Settings| {
             let (_, _, px, _) = render(&base, s, Space::Srgb, None, &|| false).expect("render");
             px.iter().map(|p| p[1]).sum::<f32>() / px.len() as f32
@@ -1125,7 +1187,7 @@ pub mod tests {
         assert!(mean(&curve) > m0 + 0.03);
         // gloed: naast een lichte vlek wordt het donker iets lichter
         let spot = synthetic_dng(96, 96, |x, y| if (40..56).contains(&x) && (40..56).contains(&y) { [0.95; 3] } else { [0.03; 3] });
-        let base = decode(&spot).expect("decode");
+        let base = decode(&spot, true).expect("decode");
         let near = |s: &Settings| {
             let (w, _, px, _) = render(&base, s, Space::Srgb, None, &|| false).expect("render");
             px[48 * w + 60][1]
@@ -1136,7 +1198,7 @@ pub mod tests {
     #[test]
     fn grijs_blijft_grijs_bij_opnamewitbalans() {
         let dng = synthetic_dng(64, 48, gray_scene);
-        let base = decode(&dng).expect("decode");
+        let base = decode(&dng, true).expect("decode");
         let (w, h, px, _) = render(&base, &Settings::default(), Space::Srgb, None, &|| false).expect("render");
         assert_eq!((w, h), (64, 48));
         let p = px[24 * w + 32];
@@ -1148,7 +1210,7 @@ pub mod tests {
     #[test]
     fn belichting_en_temperatuur_doen_wat_ze_zeggen() {
         let dng = synthetic_dng(64, 48, gray_scene);
-        let base = decode(&dng).expect("decode");
+        let base = decode(&dng, true).expect("decode");
         let at = |s: &Settings| {
             let (w, _, px, _) = render(&base, s, Space::Srgb, None, &|| false).expect("render");
             px[24 * w + 20]
@@ -1165,7 +1227,7 @@ pub mod tests {
     #[test]
     fn voorvertoning_is_kleiner_en_lijkt_op_het_geheel() {
         let dng = synthetic_dng(256, 128, gray_scene);
-        let base = decode(&dng).expect("decode");
+        let base = decode(&dng, true).expect("decode");
         let (w, h, small, _) = render(&base, &Settings::default(), Space::Srgb, Some(64), &|| false).expect("render");
         assert_eq!((w, h), (64, 32));
         let (fw, _, full, _) = render(&base, &Settings::default(), Space::Srgb, None, &|| false).expect("render");
@@ -1211,7 +1273,7 @@ mod tools {
             [v, v * 0.8, v * 0.6]
         });
         let t = std::time::Instant::now();
-        let base = decode(&dng).expect("decode");
+        let base = decode(&dng, true).expect("decode");
         println!("inlezen + demozaïeken: {:?}", t.elapsed());
         let s = Settings { exposure: 0.3, shadows: 30.0, highlights: -40.0, clarity: 10.0, ..Default::default() };
         for (name, s) in [("neutraal", Settings::default()), ("belichting", Settings { exposure: 0.3, ..Default::default() }), ("schaduwen", Settings { shadows: 30.0, ..Default::default() }), ("helderheid", Settings { clarity: 10.0, ..Default::default() }), ("alles", s.clone())] {

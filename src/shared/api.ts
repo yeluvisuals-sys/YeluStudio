@@ -134,6 +134,9 @@ export type ActionStep = (
   | { type: 'adjust'; nl: string; name: string; adjust: unknown; opacity: number; blend: string }
   | { type: 'geometry'; nl: string; geometry: GeometrySettings }
   | { type: 'raw'; nl: string; settings: RawSettings }
+  /** penseelstreek; punten in delen van breedte/hoogte, `diag` = diagonaal van het document bij het opnemen */
+  | { type: 'stroke'; nl: string; settings: Record<string, any>; mode: 'paint' | 'erase'; color: string; extra: Record<string, any>; lines: [number, number][][]; diag: number }
+  | { type: 'wand'; nl: string; x: number; y: number; mode: string; settings: Record<string, any> }
   /** een laag kiezen: op naam, anders op plaats van onderen geteld */
   | { type: 'selectLayer'; nl: string; name: string; fromBottom: number; mask: boolean }
 ) & { when?: StepWhen };
@@ -213,6 +216,8 @@ export interface GeometrySummary {
   zoom: number;
   center: [number, number];
   aspect: number;
+  k: number;
+  lens: boolean;
   report: { lines: number; applied: boolean; message: string };
 }
 
@@ -224,6 +229,8 @@ export interface LocalStroke {
   erase: boolean;
 }
 export type LocalKind = 'linear' | 'radial' | 'brush' | 'subject' | 'sky';
+/** Hoe de foto rechtgezet was toen een masker gemaakt werd; daardoor schuift het masker mee. */
+export type LocalFrame = Pick<GeometrySummary, 'h' | 'zoom' | 'center' | 'aspect' | 'k' | 'lens'>;
 /** Lokale aanpassing in het RAW-venster; coördinaten genormaliseerd 0..1. */
 export interface LocalAdjust {
   id: string;
@@ -237,6 +244,10 @@ export interface LocalAdjust {
   mask: string;
   maskW: number;
   maskH: number;
+  frame?: LocalFrame | null;
+  /** maskers die erbij of eraf gaan */
+  parts?: LocalAdjust[];
+  mode?: 'add' | 'subtract' | 'intersect';
   exposure: number;
   contrast: number;
   highlights: number;
@@ -418,7 +429,7 @@ export interface RawRender {
 }
 
 /** Bewerkingen die de beeldmotor op een gebied uitvoert (alleen deze zijn toegestaan). */
-export const ENGINE_OPS = ['mask_blur', 'mask_grow', 'mask_shrink', 'mask_border', 'mask_smooth', 'mask_refine', 'wand', 'color_range', 'blur_rgba', 'heal', 'spot_heal', 'freq_sep', 'oklch', 'img_cache', 'img_has', 'magnetic_snap', 'magnetic_trace', 'quick_select', 'red_eye', 'ca_fill', 'filter', 'liquify_begin', 'liquify_stroke', 'liquify_global', 'liquify_undo', 'liquify_apply', 'liquify_end', 'transform', 'export_prep', 'merge_begin', 'merge_add', 'merge_add_pixels', 'merge_align', 'merge_run', 'merge_frame', 'merge_mask', 'merge_end', 'pano_prepare', 'pano_render', 'psd_begin', 'psd_layer', 'psd_group_begin', 'psd_group_end', 'psd_finish', 'psd_cancel', 'psd_open', 'psd_layer_pixels', 'psd_layer_mask', 'psd_composite', 'psd_close', 'ai_info', 'ai_unload', 'ai_sam_ready', 'ai_select', 'ai_subject', 'ai_sky', 'ai_inpaint', 'ai_upscale', 'gen_start', 'gen_step', 'gen_finish', 'gen_cancel', 'ai_denoise', 'ai_prob', 'ca_scale', 'proof_lut', 'proof_profiles', 'deglare', 'ai_text', 'ai_config', 'ai_depth', 'depth_blur', 'merge_focus_index', 'merge_focus_mask'] as const;
+export const ENGINE_OPS = ['mask_blur', 'mask_grow', 'mask_shrink', 'mask_border', 'mask_smooth', 'mask_refine', 'wand', 'color_range', 'blur_rgba', 'heal', 'spot_heal', 'freq_sep', 'oklch', 'img_cache', 'img_has', 'magnetic_snap', 'magnetic_trace', 'quick_select', 'red_eye', 'ca_fill', 'filter', 'liquify_begin', 'liquify_stroke', 'liquify_global', 'liquify_undo', 'liquify_face', 'ai_faces', 'ai_face_mask', 'raw_prefetch', 'liquify_apply', 'liquify_end', 'transform', 'export_prep', 'merge_begin', 'merge_add', 'merge_add_pixels', 'merge_align', 'merge_run', 'merge_frame', 'merge_mask', 'merge_end', 'pano_prepare', 'pano_render', 'psd_begin', 'psd_layer', 'psd_group_begin', 'psd_group_end', 'psd_finish', 'psd_cancel', 'psd_open', 'psd_layer_pixels', 'psd_layer_mask', 'psd_composite', 'psd_close', 'ai_info', 'ai_unload', 'ai_sam_ready', 'ai_select', 'ai_subject', 'ai_sky', 'ai_inpaint', 'ai_upscale', 'gen_start', 'gen_step', 'gen_finish', 'gen_cancel', 'ai_denoise', 'ai_prob', 'ca_scale', 'proof_lut', 'proof_profiles', 'deglare', 'ai_text', 'ai_config', 'ai_depth', 'depth_blur', 'merge_focus_index', 'merge_focus_mask'] as const;
 export type EngineOp = (typeof ENGINE_OPS)[number];
 
 /** Voorinstelling voor het RAW-venster; `settings` bevat alleen wat de preset aanpast. */
@@ -500,6 +511,8 @@ export interface CullInfo {
   hi: number;
   lo: number;
   date: string | null;
+  /** gezichten, grootste eerst: breedte als deel van de foto, ogen dicht 0..1, glimlach 0..1 */
+  faces?: { size: number; blink: number; smile: number }[] | null;
 }
 export interface LibraryThumb {
   jpeg: Uint8Array;
@@ -532,9 +545,12 @@ export interface YeluApi {
   runScriptCode(code: string): Promise<{ ok: boolean; error?: string }>;
   /** drukt de pixels af via het afdrukvenster van het systeem */
   printImage(opts: Omit<EncodeOptions, 'path'>, pixels: ArrayBuffer, layout: PrintLayout): Promise<{ ok: boolean; error?: string }>;
-  rawOpen(path: string): Promise<RawInfo>;
+  /** `direct` (batch): meteen volledig ontwikkelen, of net alleen de snelle kopie; niet in 'recente bestanden' */
+  rawOpen(path: string, direct?: 'full' | 'small'): Promise<RawInfo>;
+  /** de ingebouwde JPEG-voorvertoning van een RAW-bestand (rechtop gezet), of null */
+  rawPreview(path: string): Promise<Uint8Array | null>;
   /** RAW ontwikkelen; maxLong geeft een kleinere voorvertoning. */
-  rawRender(path: string, settings: RawSettings, space: SpaceId, maxLong: number | null): Promise<RawRender>;
+  rawRender(path: string, settings: RawSettings, space: SpaceId, maxLong: number | null, batch?: boolean): Promise<RawRender>;
   /** het originele bestand dat bij de sessie bewaard wordt (RAW opnieuw ontwikkelen) */
   sessionSourcePath(sessionId: string): Promise<string | null>;
   /** Lens en perspectief voor een gewone foto: eerst de pixels laden, dan zo vaak renderen als nodig. */

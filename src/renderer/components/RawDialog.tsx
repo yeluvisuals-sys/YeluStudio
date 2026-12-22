@@ -3,7 +3,7 @@
 // ontwikkelt het de RAW-laag opnieuw. Het originele RAW-bestand wordt nooit gewijzigd.
 import { recordStep } from '../app/automation';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { LocalOverlay, LocalPanel, type BrushState } from './LocalPanel';
+import { LocalOverlay, LocalPanel, frameOf, type BrushState } from './LocalPanel';
 import { activeDoc, runTask, setUi, toast, ui, useUi } from '../app/store';
 import { addDoc } from '../app/actions';
 import { DocSession } from '../doc/session';
@@ -220,8 +220,12 @@ export function RawDialog() {
   const canvas = useRef<HTMLCanvasElement>(null);
   const seq = useRef(0);
   const [localSel, setLocalSel] = useState<string | null>(null);
+  const [localPart, setLocalPart] = useState<string | null>(null);
+  // ingebouwde voorvertoning van de camera, getoond tot de eerste eigen ontwikkeling klaar is
+  const [camera, setCamera] = useState<string | null>(null);
   const [brush, setBrush] = useState<BrushState>({ radius: 0.05, feather: 0.5, flow: 1, erase: false });
-  const localCur = (settings.local ?? []).find((l) => l.id === localSel) ?? null;
+  const localBase = (settings.local ?? []).find((l) => l.id === localSel) ?? null;
+  const localCur = localBase?.parts?.find((p) => p.id === localPart) ?? localBase;
   const [picker, setPicker] = useState<((lch: [number, number, number]) => void) | null>(null);
   const pickRef = useRef(false);
   const onPick = (cb: ((lch: [number, number, number]) => void) | null) => {
@@ -270,6 +274,9 @@ export function RawDialog() {
           return close();
         }
       }
+      void api().rawPreview(p).then((j) => {
+        if (j) setCamera(URL.createObjectURL(new Blob([j as BlobPart], { type: 'image/jpeg' })));
+      }).catch(() => undefined);
       const i = await runTask('RAW-bestand inlezen', () => api().rawOpen(p!), false);
       if (!i) return close();
       setSettings(start);
@@ -351,6 +358,7 @@ export function RawDialog() {
   useEffect(() => {
     seq.current++;
   }, [path]);
+  useEffect(() => () => { if (camera) URL.revokeObjectURL(camera); }, [camera]);
 
   // "voor" = standaardinstellingen, één keer
   useEffect(() => {
@@ -466,10 +474,15 @@ export function RawDialog() {
               <div className="preview-stack">
                 <canvas ref={canvas} />
                 {!showBefore && localCur && localCur.kind !== 'subject' && localCur.kind !== 'sky' && (
-                  <LocalOverlay w={img.width} h={img.height} l={localCur} brush={brush} onChange={(p) => set({ local: (settings.local ?? []).map((l) => (l.id === localCur.id ? { ...l, ...p } : l)) })} />
+                  <LocalOverlay w={img.width} h={img.height} l={localCur} frame={frameOf(summary)} brush={brush} onChange={(p) => set({ local: (settings.local ?? []).map((l) => (l.id === localCur.id ? { ...l, ...p } : { ...l, parts: l.parts?.map((x) => (x.id === localCur.id ? { ...x, ...p } : x)) })) })} />
                 )}
                 {!showBefore && !localCur && <GuideOverlay w={img.width} h={img.height} g={settings.geometry} summary={summary} grid={grid} onGuides={(guides) => setGeo({ guides })} />}
                 {picker && <div className="pick-overlay" title="Klik op de kleur die je wilt aanpassen (Esc om te stoppen)" onPointerDown={pickAt} />}
+              </div>
+            ) : camera ? (
+              <div className="preview-stack camera-preview" title="Voorvertoning van de camera; de eigen ontwikkeling volgt meteen (Embedded preview)">
+                <img src={camera} alt="" />
+                <span className="badge">Voorvertoning van de camera</span>
               </div>
             ) : <p className="hint">{info ? 'Voorvertoning wordt gemaakt…' : 'RAW-bestand wordt ingelezen…'}</p>}
             <div className="raw-badges">
@@ -533,7 +546,7 @@ export function RawDialog() {
                   ))}
                 </section>
               ))}
-              <LocalPanel s={settings} set={set} sel={localSel} setSel={setLocalSel} img={img} brush={brush} setBrush={setBrush} />
+              <LocalPanel s={settings} set={set} sel={localSel} setSel={setLocalSel} part={localPart} setPart={setLocalPart} frame={frameOf(summary)} img={img} brush={brush} setBrush={setBrush} />
               <ToneCurvePanel s={settings} set={set} />
               <MixerPanel s={settings} set={set} />
               <PointColorPanel s={settings} set={set} picking={!!picker} onPick={onPick} />

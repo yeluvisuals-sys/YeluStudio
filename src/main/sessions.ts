@@ -14,13 +14,16 @@ import zlib from 'node:zlib';
 const MAGIC = Buffer.from('YELUPRJ\u0001', 'latin1');
 const ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
 
+/** zoveel tegels tegelijk lezen of schrijven */
+const GROUP = 16;
+
 function checkId(id: string) {
   if (!ID_RE.test(id)) throw new Error('ongeldige id');
 }
 
 function zstd(data: Buffer): Promise<Buffer> {
   return new Promise((res, rej) =>
-    zlib.zstdCompress(data, { params: { [zlib.constants.ZSTD_c_compressionLevel]: 3 } }, (e, out) => (e ? rej(e) : res(out))),
+    zlib.zstdCompress(data, { params: { [zlib.constants.ZSTD_c_compressionLevel]: 1 } }, (e, out) => (e ? rej(e) : res(out))),
   );
 }
 function unzstd(data: Buffer): Promise<Buffer> {
@@ -181,9 +184,22 @@ export class SessionStore {
         return [at, b.length] as [number, number];
       };
       const tiles: Record<string, [number, number]> = {};
-      for (const t of new Set(tileIds)) {
-        checkId(t);
-        tiles[t] = await append(await fsp.readFile(path.join(d, 'tiles', t + '.zst')));
+      // tegels in groepen tegelijk lezen en als één blok wegschrijven
+      const ids = [...new Set(tileIds)];
+      ids.forEach(checkId);
+      const load = (i: number) => Promise.all(ids.slice(i, i + GROUP).map((t) => fsp.readFile(path.join(d, 'tiles', t + '.zst'))));
+      let ahead = load(0);
+      ahead.catch(() => undefined);
+      for (let i = 0; i < ids.length; i += GROUP) {
+        const bufs = await ahead;
+        ahead = load(i + GROUP);
+        ahead.catch(() => undefined);
+        let at = pos;
+        bufs.forEach((b, k) => {
+          tiles[ids[i + k]] = [at, b.length];
+          at += b.length;
+        });
+        await append(Buffer.concat(bufs));
       }
       let source: { name: string; at: [number, number] } | null = null;
       if (meta?.sourceName) {
@@ -226,10 +242,9 @@ export class SessionStore {
       const st = manifest.state as { title?: string; width: number; height: number };
       await this.create(newId, { title: path.basename(file), width: st.width, height: st.height });
       const d = this.dir(newId);
-      for (const [tid, at] of Object.entries(manifest.tiles as Record<string, [number, number]>)) {
-        checkId(tid);
-        await fsp.writeFile(path.join(d, 'tiles', tid + '.zst'), await read(at));
-      }
+      const list = Object.entries(manifest.tiles as Record<string, [number, number]>);
+      list.forEach(([tid]) => checkId(tid));
+      for (let i = 0; i < list.length; i += GROUP) await Promise.all(list.slice(i, i + GROUP).map(async ([tid, at]) => fsp.writeFile(path.join(d, 'tiles', tid + '.zst'), await read(at))));
       if (manifest.source) {
         const name = path.basename(manifest.source.name);
         await fsp.mkdir(path.join(d, 'source'), { recursive: true });

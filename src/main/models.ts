@@ -116,6 +116,21 @@ export const MODELS: ModelDef[] = [
     ],
   },
   {
+    id: 'face-landmarker',
+    title: 'Gezichten herkennen',
+    en: 'MediaPipe Face Landmarker',
+    purpose: 'Vindt gezichten, ogen en mond: voor ogen dicht in de selectiehulp, portretretouche en uitvloeien.',
+    licence: 'Apache-2.0',
+    licenceUrl: 'https://github.com/google-ai-edge/mediapipe/blob/master/LICENSE',
+    source: 'https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker (officiële gewichten, door YeluStudio naar ONNX omgezet)',
+    bundled: true,
+    files: [
+      { name: 'face_detector.onnx', url: '', bytes: 418454, sha256: 'aa9fd84fd446e135048199dc44d5565cb17e26d20949c8e14bd332ce02e2ec00' },
+      { name: 'face_landmarks_detector.onnx', url: '', bytes: 4920995, sha256: '0fbf64c5ddcf373335197ea1778a4055627dd5b17c479c941bb5059753306408' },
+      { name: 'face_blendshapes.onnx', url: '', bytes: 1883710, sha256: '6315c3f6fa4e9eab8766d0609e0823c09e720f9e6b285538178e77467f69cbac' },
+    ],
+  },
+  {
     id: 'scunet',
     title: 'Ruis verminderen',
     en: 'SCUNet (real noise, PSNR)',

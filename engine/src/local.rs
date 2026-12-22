@@ -37,6 +37,13 @@ pub struct Local {
     pub mask: String,
     pub mask_w: usize,
     pub mask_h: usize,
+    /// hoe de foto rechtgezet en bijgesneden was toen dit masker gemaakt werd (geometrie-verslag);
+    /// daardoor schuift het masker mee als dat later verandert
+    pub frame: serde_json::Value,
+    /// extra maskers die erbij of eraf gaan, in volgorde
+    pub parts: Vec<Local>,
+    /// alleen bij `parts`: add | subtract | intersect
+    pub mode: String,
     // schuifregelaars (−100..100, belichting in stops)
     pub exposure: f32,
     pub contrast: f32,
@@ -53,8 +60,27 @@ fn smooth(t: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Het masker (0..1) op de uitvoergrootte.
-pub fn mask(l: &Local, w: usize, h: usize) -> Vec<f32> {
+/// Rekent een enkel masker om naar de huidige plaatsing van de foto.
+pub type Remap<'a> = &'a dyn Fn(&Local, Vec<f32>) -> Vec<f32>;
+
+/// Het samengestelde masker (0..1): het basismasker met alles wat erbij of eraf gaat.
+pub fn mask(l: &Local, w: usize, h: usize, remap: Remap) -> Vec<f32> {
+    let mut m = remap(l, single(l, w, h));
+    for p in l.parts.iter().filter(|p| p.enabled) {
+        let q = remap(p, single(p, w, h));
+        m.par_iter_mut().zip(&q).for_each(|(a, &b)| {
+            *a = match p.mode.as_str() {
+                "subtract" => *a * (1.0 - b),
+                "intersect" => *a * b,
+                _ => a.max(b),
+            }
+        });
+    }
+    m
+}
+
+/// Eén masker, in de plaatsing waarin het getekend is.
+fn single(l: &Local, w: usize, h: usize) -> Vec<f32> {
     let (fw, fh) = (w as f32, h as f32);
     let mut m = match l.kind.as_str() {
         "linear" => {
@@ -210,9 +236,9 @@ fn box_blur(src: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
 }
 
 /// Past alle lokale aanpassingen toe op `px` (gamma-gecodeerd, 0..1).
-pub fn apply(px: &mut [[f32; 4]], w: usize, h: usize, locals: &[Local]) {
+pub fn apply(px: &mut [[f32; 4]], w: usize, h: usize, locals: &[Local], remap: Remap) {
     for l in locals.iter().filter(|l| l.enabled) {
-        let m = mask(l, w, h);
+        let m = mask(l, w, h, remap);
         let ev = 2f32.powf(l.exposure.clamp(-4.0, 4.0) / 2.2);
         let con = 1.0 + l.contrast / 100.0;
         let (hi, sh) = (l.highlights / 100.0, l.shadows / 100.0);
@@ -264,7 +290,7 @@ mod tests {
         let (w, h) = (100, 10);
         let mut px = vec![[0.5f32, 0.5, 0.5, 1.0]; w * h];
         let l = Local { kind: "linear".into(), enabled: true, geom: [0.0, 0.5, 1.0, 0.5], exposure: 1.0, ..Default::default() };
-        apply(&mut px, w, h, &[l]);
+        apply(&mut px, w, h, &[l], &|_, m| m);
         assert!(px[5 * w + 1][0] > 0.6, "begin lichter: {}", px[5 * w + 1][0]);
         assert!((px[5 * w + 98][0] - 0.5).abs() < 0.01, "eind onveranderd: {}", px[5 * w + 98][0]);
     }
@@ -275,5 +301,15 @@ mod tests {
         assert!(m[50 * 100 + 50] > 0.99 && m[10 * 100 + 50] == 0.0);
         let m = brush(&[s(false), Stroke { pts: vec![[0.5, 0.5]], radius: 0.03, ..s(true) }], 100, 100);
         assert!(m[50 * 100 + 50] < 0.01 && m[50 * 100 + 30] > 0.99);
+    }
+
+    #[test]
+    fn optellen_en_aftrekken() {
+        let leaf = |x0: f32, x1: f32, mode: &str| Local { kind: "radial".into(), enabled: true, geom: [(x0 + x1) / 2.0, 0.5, (x1 - x0) / 2.0, 0.5], mode: mode.into(), ..Default::default() };
+        let mut l = leaf(0.1, 0.5, "");
+        l.parts = vec![leaf(0.6, 0.9, "add"), leaf(0.1, 0.3, "subtract")];
+        let m = mask(&l, 100, 100, &|_, m| m);
+        let at = |x: usize| m[50 * 100 + x];
+        assert!(at(20) < 0.01 && at(40) > 0.99 && at(55) < 0.01 && at(75) > 0.99);
     }
 }

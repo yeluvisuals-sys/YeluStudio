@@ -1,9 +1,10 @@
 // Tekstlagen. Een tekstlaag is een slim object waarvan de bron de getekende tekst is: de tekst
 // blijft bewerkbaar, en transformaties en slimme filters werken erop zoals op elk slim object.
 import type { DocSession } from './session';
-import { find, insertLayer, newPixelLayer, removeLayer, updateLayer, type PixelLayer, type SmartObject, type TextInfo, type TextStyle } from '../../core/document';
+import { find, insertLayer, newPixelLayer, removeLayer, updateLayer, type PixelLayer, type SmartObject, type TextInfo, type TextRunStyle, type TextStyle } from '../../core/document';
 import { convertColor, hexToRgb } from '../../core/color';
-import { toHalf } from '../../core/half';
+import { fromHalf, toHalf } from '../../core/half';
+import { placeText, type Measure } from '../../core/textLayout';
 import { scatterColor } from './region';
 import { cover } from './retouchOps';
 import { renderSmart } from './filterOps';
@@ -35,89 +36,88 @@ interface Drawn {
   y: number;
   w: number;
   h: number;
-  /** alfa per pixel (0..255) */
-  alpha: Uint8ClampedArray;
+  /** alfa per pixel (0..255), per kleur; latere kleuren liggen erboven */
+  inks: { color: string; alpha: Uint8ClampedArray }[];
 }
 
-/** Tekent de tekst in alfa. Het ankerpunt en de regelopbouw komen overeen met het tekstvak op het scherm. */
-export function drawText(info: TextInfo): Drawn | null {
-  const text = info.content.replace(/\r/g, '');
-  if (!text.trim()) return null;
-  const lh = lineHeight(info);
-  const probe = new OffscreenCanvas(4, 4).getContext('2d')!;
-  probe.font = fontCss(info);
-  (probe as any).letterSpacing = `${info.tracking}px`;
-  const m = probe.measureText('Hg');
-  const asc = m.fontBoundingBoxAscent ?? info.size * 0.8;
-  const desc = m.fontBoundingBoxDescent ?? info.size * 0.2;
-  const lines = text.split('\n');
-  const pad = Math.ceil(info.size * 0.6 + Math.abs(info.tracking));
-  // plaats van elk stuk tekst relatief aan het ankerpunt
-  type Glyph = { s: string; x: number; y: number; align: CanvasTextAlign; base: CanvasTextBaseline };
-  const glyphs: Glyph[] = [];
-  let minX = 0, maxX = 0, minY = 0, maxY = 0;
-  if (!info.vertical) {
-    const widths = lines.map((l) => probe.measureText(l).width);
-    const maxW = Math.max(...widths, 0);
-    lines.forEach((l, i) => {
-      const w = widths[i];
-      // zoals een tekstvak: alle regels in een blok zo breed als de langste regel
-      const left = info.align === 'left' ? 0 : info.align === 'center' ? -maxW / 2 + (maxW - w) / 2 : -w;
-      const base = i * lh + (lh - (asc + desc)) / 2 + asc;
-      glyphs.push({ s: l, x: left, y: base, align: 'left', base: 'alphabetic' });
-    });
-    minX = info.align === 'left' ? 0 : info.align === 'center' ? -maxW / 2 : -maxW;
-    maxX = minX + maxW;
-    maxY = lines.length * lh;
-  } else {
-    // kolommen van rechts naar links, letters rechtop onder elkaar
-    const step = info.size + info.tracking;
-    let longest = 0;
-    lines.forEach((l, i) => {
-      const cx = -i * lh;
-      const chars = Array.from(l);
-      longest = Math.max(longest, chars.length);
-      chars.forEach((c, k) => glyphs.push({ s: c, x: cx, y: k * step + info.size / 2, align: 'center', base: 'middle' }));
-    });
-    minX = -(lines.length - 1) * lh - lh / 2;
-    maxX = lh / 2;
-    maxY = Math.max(1, longest) * step;
-  }
-  const ox = Math.floor(info.x + minX) - pad, oy = Math.floor(info.y + minY) - pad;
-  const cw = Math.ceil(maxX - minX) + 2 * pad + 2, ch = Math.ceil(maxY - minY) + 2 * pad + 2;
+let probe: OffscreenCanvasRenderingContext2D | null = null;
+const cssOf = (s: TextRunStyle) => fontCss(s as TextStyle);
+/** Meet tekst zoals het canvas ze tekent. */
+export const canvasMeasure: Measure = {
+  width(t, s) {
+    const g = (probe ??= new OffscreenCanvas(4, 4).getContext('2d')!);
+    g.font = cssOf(s);
+    (g as any).letterSpacing = `${s.tracking}px`;
+    return g.measureText(t).width;
+  },
+  metrics(s) {
+    const g = (probe ??= new OffscreenCanvas(4, 4).getContext('2d')!);
+    g.font = cssOf(s);
+    const m = g.measureText('Hg');
+    return { asc: m.fontBoundingBoxAscent ?? s.size * 0.8, desc: m.fontBoundingBoxDescent ?? s.size * 0.2 };
+  },
+};
+
+/** Tekent de tekst in alfa. De opbouw is dezelfde als die van het tekstvak op het scherm. */
+export function drawText(input: TextInfo): Drawn | null {
+  const info = { ...input, content: input.content.replace(/\r/g, '') };
+  if (!info.content.trim()) return null;
+  const pl = placeText(info, canvasMeasure);
+  if (!pl.glyphs.length) return null;
+  const ax = info.path ? 0 : info.x, ay = info.path ? 0 : info.y;
+  const big = Math.max(...pl.glyphs.map((g) => g.style.size)), track = Math.max(...pl.glyphs.map((g) => Math.abs(g.style.tracking)));
+  const pad = Math.ceil(big * 0.6 + track);
+  const ox = Math.floor(ax + pl.x0) - pad, oy = Math.floor(ay + pl.y0) - pad;
+  const cw = Math.ceil(pl.x1 - pl.x0) + 2 * pad + 2, ch = Math.ceil(pl.y1 - pl.y0) + 2 * pad + 2;
   if (cw * ch > 400e6) throw new Error('Deze tekst is te groot om te tekenen. Maak de letters kleiner.');
   const c = new OffscreenCanvas(cw, ch);
   const g = c.getContext('2d', { willReadFrequently: true })!;
-  g.font = fontCss(info);
-  (g as any).letterSpacing = info.vertical ? '0px' : `${info.tracking}px`;
   g.fillStyle = '#000';
-  for (const gl of glyphs) {
-    g.textAlign = gl.align;
-    g.textBaseline = gl.base;
-    g.fillText(gl.s, info.x + gl.x - ox, info.y + gl.y - oy);
-  }
-  const data = g.getImageData(0, 0, cw, ch).data;
-  // exacte inkt zoeken
+  // elke kleur apart: zo blijft de rand van de letters zuiver van kleur
+  const colors = [...new Set(pl.glyphs.map((q) => q.style.color))];
+  const datas: Uint8ClampedArray[] = [];
   let x0 = cw, y0 = ch, x1 = -1, y1 = -1;
-  for (let y = 0; y < ch; y++) {
-    const row = y * cw * 4;
-    for (let x = 0; x < cw; x++) {
-      if (data[row + x * 4 + 3]) {
-        if (x < x0) x0 = x;
-        if (x > x1) x1 = x;
-        if (y < y0) y0 = y;
-        y1 = y;
+  for (const color of colors) {
+    g.clearRect(0, 0, cw, ch);
+    for (const q of pl.glyphs) {
+      if (q.style.color !== color) continue;
+      g.font = cssOf(q.style);
+      (g as any).letterSpacing = q.mid ? '0px' : `${q.style.tracking}px`;
+      g.textAlign = q.mid ? 'center' : 'left';
+      g.textBaseline = q.mid === 'xy' ? 'middle' : 'alphabetic';
+      const x = ax + q.x - ox, y = ay + q.y - oy;
+      if (q.a) {
+        g.setTransform(Math.cos(q.a), Math.sin(q.a), -Math.sin(q.a), Math.cos(q.a), x, y);
+        g.fillText(q.s, 0, 0);
+        g.setTransform(1, 0, 0, 1, 0, 0);
+      } else g.fillText(q.s, x, y);
+    }
+    const data = g.getImageData(0, 0, cw, ch).data;
+    datas.push(data);
+    // exacte inkt zoeken
+    for (let y = 0; y < ch; y++) {
+      const row = y * cw * 4;
+      for (let x = 0; x < cw; x++) {
+        if (data[row + x * 4 + 3]) {
+          if (x < x0) x0 = x;
+          if (x > x1) x1 = x;
+          if (y < y0) y0 = y;
+          if (y > y1) y1 = y;
+        }
       }
     }
   }
   if (x1 < 0) return null;
   const w = x1 - x0 + 1, h = y1 - y0 + 1;
-  const alpha = new Uint8ClampedArray(w * h);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) alpha[y * w + x] = data[((y0 + y) * cw + x0 + x) * 4 + 3];
-  return { x: ox + x0, y: oy + y0, w, h, alpha };
+  const inks = datas.map((data, i) => {
+    const alpha = new Uint8ClampedArray(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) alpha[y * w + x] = data[((y0 + y) * cw + x0 + x) * 4 + 3];
+    return { color: colors[i], alpha };
+  });
+  return { x: ox + x0, y: oy + y0, w, h, inks };
 }
 
-/** Bron van het slim object: de tekst in de voorgrondkleur, in tegels. */
+/** Bron van het slim object: de getekende tekst, in tegels. */
 function textSource(d: DocSession, info: TextInfo): Pick<SmartObject, 'tiles' | 'bounds'> | null {
   const st = d.history.current;
   const dr = drawText(info);
@@ -126,20 +126,30 @@ function textSource(d: DocSession, info: TextInfo): Pick<SmartObject, 'tiles' | 
   const bx1 = Math.min(st.width, dr.x + dr.w), by1 = Math.min(st.height, dr.y + dr.h);
   if (bx1 <= bx0 || by1 <= by0) return null;
   const R = cover(st, { x: bx0, y: by0, w: bx1 - bx0, h: by1 - by0 })!;
-  const [r, gr, b] = convertColor(hexToRgb(info.color), 'srgb', st.space).map(toHalf);
   const px = new Uint16Array(R.w * R.h * 4);
   const aLut = new Uint16Array(256);
   for (let i = 0; i < 256; i++) aLut[i] = toHalf(i / 255);
-  for (let y = by0; y < by1; y++) {
-    const srow = (y - dr.y) * dr.w;
-    let o = ((y - R.y) * R.w + (bx0 - R.x)) * 4;
-    for (let x = bx0; x < bx1; x++, o += 4) {
-      const a = dr.alpha[srow + x - dr.x];
-      if (!a) continue;
-      px[o] = r;
-      px[o + 1] = gr;
-      px[o + 2] = b;
-      px[o + 3] = aLut[a];
+  for (const ink of dr.inks) {
+    const rgb = convertColor(hexToRgb(ink.color), 'srgb', st.space);
+    const half = rgb.map(toHalf);
+    for (let y = by0; y < by1; y++) {
+      const srow = (y - dr.y) * dr.w;
+      let o = ((y - R.y) * R.w + (bx0 - R.x)) * 4;
+      for (let x = bx0; x < bx1; x++, o += 4) {
+        const a = ink.alpha[srow + x - dr.x];
+        if (!a) continue;
+        if (!px[o + 3] || a === 255) {
+          px[o] = half[0];
+          px[o + 1] = half[1];
+          px[o + 2] = half[2];
+          px[o + 3] = aLut[a];
+          continue;
+        }
+        // letters van twee kleuren raken elkaar: gewoon over elkaar leggen
+        const f = a / 255, under = fromHalf(px[o + 3]) * (1 - f), all = f + under;
+        for (let k = 0; k < 3; k++) px[o + k] = toHalf((rgb[k] * f + fromHalf(px[o + k]) * under) / all);
+        px[o + 3] = toHalf(all);
+      }
     }
   }
   const tiles: SmartObject['tiles'] = {};

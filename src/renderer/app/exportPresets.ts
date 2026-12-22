@@ -84,6 +84,21 @@ export function planSize(w: number, h: number, s: ExportSize): Plan {
   }
 }
 
+/**
+ * Batch zonder actie met alleen kleine exports: op welke lange zijde de RAW ontwikkeld mag worden.
+ * null = volle grootte. De beeldmotor deelt door een heel getal, dus dubbel vragen geeft altijd minstens
+ * de gevraagde maat.
+ */
+export function batchRawSize(presets: ExportPreset[]): number | null {
+  let px = 0;
+  for (const p of presets) {
+    const s = p.size;
+    const need = s.upscale ? Infinity : s.mode === 'long' ? (s.px ?? Infinity) : s.mode === 'box' ? Math.max(s.w ?? Infinity, s.h ?? Infinity) : Infinity;
+    px = Math.max(px, need);
+  }
+  return px > 0 && px <= 3000 ? px * 2 : null;
+}
+
 export function sizeLabel(s: ExportSize): string {
   switch (s.mode) {
     case 'long': return `lange zijde ${s.px} px`;

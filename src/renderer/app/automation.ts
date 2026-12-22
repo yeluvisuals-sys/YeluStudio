@@ -6,12 +6,15 @@ import { RAW_DEFAULTS } from '../../shared/api';
 import { ACTION_BY_ID } from '../../core/keymap';
 import { find, flatList, updateLayer, type AdjustLayer } from '../../core/document';
 import type { Adjustment } from '../../core/adjust';
-import type { DocSession } from '../doc/session';
+import { DocSession } from '../doc/session';
 import { gatherColor, scatterColor, wholeDoc } from '../doc/region';
 import { applyFilter } from '../doc/filterOps';
 import { FILTER_BY_ID } from './filters';
 import { activeDoc, confirmDialog, setUi, ui } from './store';
-import { selectShape, selectionHooks } from '../doc/selectionOps';
+import { magicWand, selectShape, selectionHooks, type WandSettings } from '../doc/selectionOps';
+import { convertColor, hexToRgb, rgbToHex } from '../../core/color';
+import { compile } from '../gpu/compositor';
+import type { BrushSettings } from '../gpu/brush';
 import type { SelectMode } from '../../core/selection';
 import type { StepWhen } from '../../shared/api';
 
@@ -90,6 +93,44 @@ selectionHooks.onShape = (d, polys, mode, label, antiAlias) => {
   const rel = polys.map((p) => p.map(([x, y]) => [+(x / W).toFixed(5), +(y / H).toFixed(5)] as [number, number]));
   recordStep({ type: 'shape', nl: `${label}${mode !== 'replace' ? ` (${MODE_NL[mode] ?? mode})` : ''}`, polys: rel, mode, antiAlias });
 };
+// penseelstreken (elk penseelgereedschap) en de toverstaf
+DocSession.onStroke = (d, s) => {
+  if (!isRecording()) return;
+  const W = d.state.width, H = d.state.height;
+  const lines = s.lines.filter((l) => l.length).map((l) => l.map(([x, y]) => [+(x / W).toFixed(5), +(y / H).toFixed(5)] as [number, number]));
+  if (!lines.length) return;
+  const extra = structuredClone(s.extra) as Record<string, any>;
+  if (extra.clone) extra.clone.offset = [extra.clone.offset[0] / W, extra.clone.offset[1] / H];
+  recordStep({ type: 'stroke', nl: s.label, settings: structuredClone(s.settings) as any, mode: s.mode, color: rgbToHex(convertColor(s.color, d.state.space, 'srgb')), extra, lines, diag: Math.hypot(W, H) });
+};
+
+/** De gebruiker klikt met de toverstaf. */
+export function recordWand(d: DocSession, x: number, y: number, settings: WandSettings, mode: SelectMode) {
+  recordStep({ type: 'wand', nl: `Toverstaf${mode !== 'replace' ? ` (${MODE_NL[mode] ?? mode})` : ''}`, x: +(x / d.state.width).toFixed(5), y: +(y / d.state.height).toFixed(5), settings: { ...settings }, mode });
+}
+
+async function playStroke(d: DocSession, s: Extract<ActionStep, { type: 'stroke' }>) {
+  const why = d.canPaint();
+  if (why) throw new Error(why);
+  const W = d.state.width, H = d.state.height;
+  const extra = structuredClone(s.extra) as any;
+  if (extra.clone) extra.clone.offset = [extra.clone.offset[0] * W, extra.clone.offset[1] * H];
+  const first = s.lines[0][0];
+  for (const k of ['replace', 'bgErase']) {
+    if (!extra[k]) continue;
+    // deze gereedschappen werken op de kleur onder het beginpunt: die is in elke foto anders
+    const c = await d.compositor.samplePixel(compile(d.state, { solo: d.state.activeLayerId }), first[0] * W, first[1] * H);
+    extra[k].sample = [c[0], c[1], c[2]];
+  }
+  const settings = { ...s.settings, size: Math.max(1, (s.settings.size * Math.hypot(W, H)) / s.diag) } as BrushSettings;
+  d.beginStroke(settings, s.mode, convertColor(hexToRgb(s.color), 'srgb', d.state.space), extra);
+  if (!d.painting) throw new Error('op deze laag kun je niet schilderen');
+  for (const [i, line] of s.lines.entries()) {
+    if (i) await d.liftStroke();
+    for (const p of line) await d.strokeTo(p[0] * W, p[1] * H);
+  }
+  await d.endStroke();
+}
 const MODE_NL: Record<string, string> = { add: 'toevoegen', subtract: 'aftrekken', intersect: 'doorsnede' };
 
 /** Een pauze in de actie: bij afspelen doe je zelf iets (bv. penseelstreken) en klik je op Doorgaan. */
@@ -227,6 +268,10 @@ export async function playStep(d: DocSession, s: ActionStep, runAsync: (id: stri
       const W = d.state.width, H = d.state.height;
       return selectShape(d, s.polys.map((p) => p.map(([x, y]) => [x * W, y * H] as [number, number])), s.mode as SelectMode, s.nl, s.antiAlias);
     }
+    case 'stroke':
+      return playStroke(d, s);
+    case 'wand':
+      return magicWand(d, s.x * d.state.width, s.y * d.state.height, s.settings as WandSettings, s.mode as SelectMode, undefined, signal);
     case 'pause': {
       if (batchRunning) return;
       const v = await confirmDialog({ title: 'Actie gepauzeerd', text: `${s.message}\n\nDoe wat nodig is en klik dan op Doorgaan.`, buttons: [{ label: 'Actie stoppen', value: 'stop' }, { label: 'Doorgaan', value: 'go', primary: true }] });

@@ -12,6 +12,9 @@ import { PresetStore, findSidecar } from './presets';
 import { listModels, downloadModel, cancelDownload, removeModel, modelInfo } from './models';
 import { DEFAULT_PREFS, ENGINE_OPS, RAW_DEFAULTS, RAW_EXT, isRawPath, type Prefs, type EncodeOptions, type PrintLayout, type RawSettings, type RawPreset, type SpaceId } from '../shared/api';
 
+// inpakken en wegschrijven van tegels op alle rekenkernen (standaard maar vier tegelijk)
+process.env.UV_THREADPOOL_SIZE ??= String(Math.min(16, Math.max(4, os.cpus().length)));
+
 if (process.env.YELU_SOFTWARE_GPU === '1') {
   // Alleen voor automatische tests zonder videokaart.
   app.commandLine.appendSwitch('enable-unsafe-webgpu');
@@ -323,14 +326,23 @@ if (process.argv.includes('--self-test')) {
     if (fs.statSync(p).size > 64 * 1024 * 1024) throw new Error('Dit LUT-bestand is groter dan 64 MB.');
     return { name: path.basename(p, path.extname(p)), text: fs.readFileSync(p, 'utf8') };
   });
-  handle('rawOpen', async (p: string) => {
-    const { head } = await engine.request({ op: 'raw_open', path: p });
+  handle('rawPreview', async (p: string) => {
+    try {
+      const { payload } = await engine.request({ op: 'thumb', path: p, size: 1600 });
+      return new Uint8Array(payload);
+    } catch {
+      return null; // geen voorvertoning in het bestand: dan wacht het venster op de ontwikkeling
+    }
+  });
+  handle('rawOpen', async (p: string, direct?: 'full' | 'small') => {
+    const { head } = await engine.request({ op: 'raw_open', path: p, direct: !!direct, quick: direct === 'small' });
+    if (direct) return head.info;
     const prefs = readPrefs();
     writePrefs({ ...prefs, recentFiles: [p, ...prefs.recentFiles.filter((f) => f !== p)].slice(0, 10) });
     return head.info;
   });
-  handle('rawRender', async (p: string, settings: RawSettings, space: SpaceId, maxLong: number | null) => {
-    const { head, payload } = await engine.request({ op: 'raw_render', path: p, settings, space, maxLong });
+  handle('rawRender', async (p: string, settings: RawSettings, space: SpaceId, maxLong: number | null, batch?: boolean) => {
+    const { head, payload } = await engine.request({ op: 'raw_render', path: p, settings, space, maxLong, batch: !!batch });
     return { w: head.w, h: head.h, pixels: toArrayBuffer(payload), geometry: head.geometry };
   });
   handle('geomLoad', async (w: number, h: number, sourcePath: string | null, pixels: ArrayBuffer) => {

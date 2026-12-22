@@ -12,7 +12,7 @@ import { confirmDialog, runTask, setUi, toast, ui } from './store';
 import { prepareImage } from '../doc/smartSelect';
 import { combine, modifiedSelection, setSelection } from '../doc/selectionOps';
 import { gatherMask, scatterMask } from '../doc/region';
-import { aiRemoveObject, selectionBounds } from '../doc/retouchOps';
+import { aiRemoveObject } from '../doc/retouchOps';
 import { SKY_PRESETS, renderSky } from '../doc/skies';
 
 const api = () => window.yelu;
@@ -72,7 +72,7 @@ function download(m: AiModelInfo) {
 }
 
 /** Stuurt een AI-opdracht die het beeld van het document nodig heeft; stuurt het beeld opnieuw als de beeldmotor het kwijt is. */
-async function withImage(d: DocSession, op: 'ai_select' | 'ai_subject' | 'ai_sky' | 'ai_text' | 'ai_depth', params: Record<string, unknown>, progress?: (f: number) => void, signal?: AbortSignal): Promise<ArrayBuffer> {
+async function withImage(d: DocSession, op: 'ai_select' | 'ai_subject' | 'ai_sky' | 'ai_text' | 'ai_depth' | 'ai_faces' | 'ai_face_mask', params: Record<string, unknown>, progress?: (f: number) => void, signal?: AbortSignal): Promise<ArrayBuffer> {
   let key = await prepareImage(d, progress, signal);
   try {
     return await d.api.engineOp(op, { ...params, key, tile: TILE }, new ArrayBuffer(0));
@@ -454,16 +454,32 @@ export async function depthTiles(d: DocSession, progress: (f: number) => void, s
   return scatterMask(d, new Uint16Array(res, 16, w * h), { x, y, w, h }) as Record<string, MaskTileRef>;
 }
 
-// ---------- portretretouche ----------
+// ---------- gezichten ----------
 
-/** Probeert een paar omschrijvingen na elkaar tot er iets gevonden wordt (kleine dingen zoals ogen). */
-async function firstShape(d: DocSession, prompts: string[], threshold: number, progress: (f: number) => void, signal: AbortSignal, crop?: [number, number, number, number]) {
-  for (let i = 0; i < prompts.length; i++) {
-    const s = await textShape(d, prompts[i], threshold, (f) => progress((i + f) / prompts.length), signal, 8, crop, !!crop);
-    if (s) return s;
-  }
-  return null;
+export interface FoundFace {
+  box: [number, number, number, number];
+  blink: number;
+  smile: number;
+  score: number;
+  /** 478 punten in documentpixels */
+  pts: [number, number][];
 }
+
+/** Gezichten in het samengestelde beeld, grootste eerst (meegeleverd model, geen download). */
+export async function findFaces(d: DocSession, progress?: (f: number) => void, signal?: AbortSignal): Promise<FoundFace[]> {
+  const dir = await ensureModel('face-landmarker');
+  if (!dir) return [];
+  const res = await withImage(d, 'ai_faces', { model: dir }, progress, signal);
+  return JSON.parse(new TextDecoder().decode(res)) as FoundFace[];
+}
+
+/** Masker van huid, ogen of tanden van alle gezichten. */
+async function faceShape(d: DocSession, part: 'skin' | 'eyes' | 'teeth', progress?: (f: number) => void, signal?: AbortSignal) {
+  const dir = await ensureModel('face-landmarker');
+  return dir ? toShape(d, await withImage(d, 'ai_face_mask', { model: dir, part }, progress, signal)) : null;
+}
+
+// ---------- portretretouche ----------
 
 export interface PortraitOptions {
   /** 0..1: hoe sterk de huid gladder wordt (dekking van de gladde laag) */
@@ -473,35 +489,30 @@ export interface PortraitOptions {
 }
 
 /**
- * Afbeelding > Portretretouche: zoekt huid, ogen en tanden (lokaal AI-model) en maakt een groep
+ * Afbeelding > Portretretouche: zoekt huid, ogen en tanden met de gezichtspunten (meegeleverd model) en maakt een groep
  * met aparte lagen: een gladgemaakte kopie met huidmasker, ogen ophelderen en tanden witten.
  * Alles blijft aanpasbaar: dekking, maskers en instellingen.
  */
 export async function portraitRetouch(d: DocSession, o: PortraitOptions) {
   const src = activePixelLayer(d);
-  if (!(await ensureModel('clipseg'))) return;
   await runTask('Portretretouche', async (progress, signal) => {
-    const skin = await firstShape(d, ['face', 'human face'], 0.3, (f) => progress(f * 0.3), signal);
-    if (!skin) return toast('Er is geen huid gevonden. Portretretouche werkt op foto\'s met mensen.', 'warning');
+    const skin = await faceShape(d, 'skin', (f) => progress(f * 0.3), signal);
+    if (!skin) return toast('Er is geen gezicht gevonden. Portretretouche werkt op foto\'s met mensen.', 'warning');
     const st = d.history.current;
     const r = Math.max(3, Math.round(Math.max(st.width, st.height) / 350));
     const patch = await filteredLayer(d, src, { filter: 'surfaceBlur', radius: r, threshold: 20 } as never, 'Huid gladmaken', (f) => progress(0.3 + f * 0.4), signal);
     const smooth = { ...src, ...patch, id: newId('l'), name: 'Huid gladmaken', opacity: Math.max(0, Math.min(1, o.smooth)), visible: true, mask: { tiles: skin.tiles, fill: 0, enabled: true } };
     const layers: unknown[] = [smooth];
-    // ogen en tanden zijn klein: zoek ze in een uitsnede rond de huid (het gezicht)
-    const b = await selectionBounds(d, skin, signal);
-    const pad = b ? Math.round(Math.max(b.w, b.h) * 0.1) : 0;
-    const crop: [number, number, number, number] | undefined = b ? [Math.max(0, b.x - pad), Math.max(0, b.y - pad), Math.min(st.width, b.x + b.w + pad) - Math.max(0, b.x - pad), Math.min(st.height, b.y + b.h + pad) - Math.max(0, b.y - pad)] : undefined;
     let found = 'huid';
     if (o.eyes) {
-      const eyes = await firstShape(d, ['eyes', 'eyelashes'], 0.25, (f) => progress(0.7 + f * 0.15), signal, crop);
+      const eyes = await faceShape(d, 'eyes', (f) => progress(0.7 + f * 0.15), signal);
       if (eyes) {
         layers.unshift({ ...newAdjustLayer('Ogen ophelderen', { type: 'exposure', exposure: 0.4, offset: 0, gamma: 1.05 }), mask: { tiles: eyes.tiles, fill: 0, enabled: true } });
         found += ', ogen';
       }
     }
     if (o.teeth) {
-      const teeth = await firstShape(d, ['teeth', 'mouth'], 0.25, (f) => progress(0.85 + f * 0.15), signal, crop);
+      const teeth = await faceShape(d, 'teeth', (f) => progress(0.85 + f * 0.15), signal);
       if (teeth) {
         const sat = Array(8).fill(0), lum = Array(8).fill(0);
         sat[1] = -40; sat[2] = -70; lum[1] = 10; lum[2] = 15;

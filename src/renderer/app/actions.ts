@@ -11,7 +11,7 @@ import { nextZoom, zoomAt } from '../../core/viewport';
 import { newId, updateLayer, type PixelLayer, type Rgba } from '../../core/document';
 import { copyRawSettings, pasteRawSettings, pasteRawSettingsAll, virtualCopy } from './rawSync';
 import { isRawPath, type EncodeOptions, type ExportPreset, type SpaceId } from '../../shared/api';
-import { encodeOptionsFor, FORMAT_EXT, prepareExport } from './exportPresets';
+import { batchRawSize, encodeOptionsFor, FORMAT_EXT, prepareExport } from './exportPresets';
 import { freePath, playAction, recordRun, recordStep, safeName, setBatchRunning, type BatchOptions, type BatchResult } from './automation';
 import { applyPreset } from '../../core/presets';
 import { RAW_DEFAULTS, type RawSettings } from '../../shared/api';
@@ -658,7 +658,7 @@ export async function playActionOnActive(actionId: string) {
 }
 
 /** Opent een bestand voor de batch zonder venster: RAW met de gekozen instellingen. */
-export async function openForBatch(p: string, raw: BatchOptions['raw'], rawPresetSettings: Record<string, unknown> | null, signal: AbortSignal) {
+export async function openForBatch(p: string, raw: BatchOptions['raw'], rawPresetSettings: Record<string, unknown> | null, signal: AbortSignal, maxLong: number | null = null) {
   const gpu = ui().gpu;
   if (!gpu) throw new Error('geen videokaart');
   if (isRawPath(p)) {
@@ -668,8 +668,8 @@ export async function openForBatch(p: string, raw: BatchOptions['raw'], rawPrese
       if (sc) s = applyPreset(RAW_DEFAULTS, sc.preset.settings);
     } else if (raw.mode === 'preset' && rawPresetSettings) s = applyPreset(RAW_DEFAULTS, rawPresetSettings);
     const space = ui().prefs.defaultSpace;
-    await api().rawOpen(p);
-    const r = await api().rawRender(p, s, space, null);
+    await api().rawOpen(p, maxLong ? 'small' : 'full');
+    const r = await api().rawRender(p, s, space, maxLong, true);
     if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
     return DocSession.fromRaw(gpu, api(), p, r, space, s);
   }
@@ -699,6 +699,9 @@ export async function runBatch(o: BatchOptions): Promise<BatchResult> {
   let rawPreset: Record<string, unknown> | null = null;
   if (o.raw.mode === 'preset' && o.raw.presetId) rawPreset = (await api().presetList()).find((x) => x.id === o.raw.presetId)?.settings ?? null;
   const ctl = new AbortController();
+  const redevelops = !!action?.steps.some((s) => s.type === 'raw' || s.type === 'geometry');
+  // enkel kleine exports zonder actie: op een kleinere maat ontwikkelen (nog altijd ruim groter dan de export)
+  const small = !action && !o.saveProject ? batchRawSize(o.presets) : null;
   const taken = new Set<string>();
   const n = o.files.length;
   const status = (i: number, what: string, f = 0) =>
@@ -713,8 +716,11 @@ export async function runBatch(o: BatchOptions): Promise<BatchResult> {
       let d: DocSession | null = null;
       try {
         status(i, 'openen');
-        d = await openForBatch(file, o.raw, rawPreset, ctl.signal);
+        d = await openForBatch(file, o.raw, rawPreset, ctl.signal, small);
         addDoc(d);
+        // de volgende RAW alvast ontwikkelen terwijl deze geëxporteerd wordt (niet als de actie zelf opnieuw ontwikkelt)
+        const next = o.files[i + 1];
+        if (next && isRawPath(next) && !redevelops) void api().engineOp('raw_prefetch', { path: next, quick: !!small }, new ArrayBuffer(0)).catch(() => undefined);
         if (action) {
           status(i, `actie "${action.name}"`, 0.3);
           setBatchRunning(true);

@@ -1,5 +1,6 @@
 // Tekstgereedschap: klikken opent een tekstvak op het canvas; toepassen maakt of wijzigt de tekstlaag.
 import { mapLayer, type Layer, type TextInfo } from '../../core/document';
+import { nearestOnPath, styleRange } from '../../core/textLayout';
 import { runTask, setUi, ui } from '../app/store';
 import type { DocSession } from '../doc/session';
 import { addTextLayer, lineHeight, updateTextLayer } from '../doc/textOps';
@@ -11,7 +12,7 @@ let busy: Promise<unknown> | null = null;
 export function beginTextEdit(d: DocSession, layerId: string | null, info: TextInfo) {
   editDoc = d;
   if (layerId) d.previewLayers = mapLayer(d.state.layers, layerId, (x) => ({ ...x, visible: false }) as Layer);
-  setUi({ textEdit: { docId: d.id, layerId, info } });
+  setUi({ textEdit: { docId: d.id, layerId, info, sel: [info.content.length, info.content.length] } });
   d.emit();
 }
 
@@ -21,6 +22,38 @@ export function newTextAt(d: DocSession, x: number, y: number, vertical: boolean
   const lh = lineHeight(st);
   const info: TextInfo = { ...st, color: ui().fg, content: '', x, y: vertical ? y : y - ((lh - st.size) / 2 + st.size * 0.8), vertical };
   beginTextEdit(d, null, info);
+}
+
+/** Leeg tekstvak met automatische terugloop, `w` documentpixels breed. */
+export function newTextBox(d: DocSession, x: number, y: number, w: number) {
+  beginTextEdit(d, null, { ...ui().textStyle, color: ui().fg, content: '', x, y, vertical: false, box: Math.max(8, Math.round(w)) });
+}
+
+/** Tekst op het actieve pad als er vlakbij geklikt is (`r` documentpixels). */
+export function newTextOnPath(d: DocSession, x: number, y: number, r: number): boolean {
+  let best: { at: number; dist: number; k: number } | null = null;
+  d.activePath?.subpaths.forEach((sp, k) => {
+    if (sp.anchors.length < 2) return;
+    const n = nearestOnPath(sp, [x, y]);
+    if (n.dist <= r && (!best || n.dist < best.dist)) best = { ...n, k };
+  });
+  const hit = best as { at: number; k: number } | null;
+  if (!hit) return false;
+  beginTextEdit(d, null, { ...ui().textStyle, color: ui().fg, content: '', x, y, vertical: false, path: { sp: structuredClone(d.activePath!.subpaths[hit.k]), start: hit.at } });
+  return true;
+}
+
+/** Opmaak op de selectie in het tekstvak; zonder selectie op alle tekst. */
+export function styleTextEdit(patch: Partial<TextInfo>) {
+  const te = ui().textEdit;
+  if (te) setUi({ textEdit: { ...te, info: applyTextPatch(te.info, patch, te.sel) } });
+}
+
+export function applyTextPatch(info: TextInfo, patch: Partial<TextInfo>, sel: [number, number] = [0, 0]): TextInfo {
+  const { font, size, bold, italic, color, tracking, ...rest } = patch;
+  const run = Object.fromEntries(Object.entries({ font, size, bold, italic, color, tracking }).filter(([, v]) => v !== undefined));
+  const next = { ...info, ...rest };
+  return Object.keys(run).length ? styleRange(next, sel[0], sel[1], run) : next;
 }
 
 export function updateTextEdit(patch: Partial<TextInfo>) {

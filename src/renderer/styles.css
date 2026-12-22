@@ -1950,3 +1950,16 @@ button.link { all: unset; cursor: pointer; color: var(--accent, #4a90e2); font-s
 .tether-badge { display: flex; align-items: center; gap: 8px; margin-right: 12px; font-size: 12px; color: #ddd; background: #2b3a2e; border: 1px solid #3e5a44; border-radius: 4px; padding: 2px 4px 2px 8px; }
 .tether-badge .dot { width: 8px; height: 8px; border-radius: 50%; background: #5fd17a; }
 .tether-badge button { font-size: 11px; padding: 1px 8px; }
+
+/* fase 9 */
+.camera-preview img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; }
+.camera-preview .badge { position: absolute; left: 8px; bottom: 8px; }
+.local-parts { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+.local-parts button { font-size: 11px; padding: 2px 6px; }
+.local-parts .active > button:first-child, .local-parts > button.active { background: color-mix(in srgb, var(--accent, #4a9eff) 40%, transparent); }
+.local-part { display: inline-flex; align-items: center; }
+.local-combine { display: flex; gap: 4px; margin-bottom: 6px; }
+.local-combine select { flex: 1; min-width: 0; }
+.text-box { padding: 0; margin: 0; border: none; cursor: text; user-select: text; }
+.path-glyph { position: absolute; left: 0; top: 0; transform-origin: 0 0; white-space: pre; pointer-events: none; z-index: 4; }
+.text-grip { position: absolute; left: 0; top: 0; width: 10px; height: 18px; border-radius: 3px; background: #78aaff; border: 1px solid #fff; cursor: ew-resize; z-index: 6; transform-origin: 0 0; }
