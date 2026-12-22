@@ -111,6 +111,15 @@ export function cleanPlan(raw: unknown): PromptPlan {
   return { stappen: mergeSteps(stappen), opmerking: typeof o.opmerking === 'string' ? o.opmerking.trim().slice(0, 200) : '' };
 }
 
+/** Ingrepen die veel veranderen alleen als de opdracht er echt om vraagt (het taalmodel is soms te gul). */
+export function guardPlan(text: string, plan: PromptPlan): PromptPlan {
+  const t = text.toLowerCase();
+  const blur = /vervag|vaag|wazig|onscherp|bokeh|scherptediepte|blur/.test(t);
+  const remove = /\bweg|verwijder|\bhaal|zonder|\bwis|uitgum|gum |knip|vrijstaand|doorzichtig|transparant|losmaken|vrijstell|\bmoet(en)? er ?uit/.test(t);
+  const stappen = plan.stappen.filter((s) => (s.soort === 'achtergrond' ? (s.actie === 'vervagen' ? blur : remove) : s.soort === 'verwijder' ? remove && !/valt weg|vallen weg/.test(t) : true));
+  return stappen.length === plan.stappen.length ? plan : { ...plan, stappen };
+}
+
 const sign = (n: number, u = '') => `${n > 0 ? '+' : ''}${n.toLocaleString('nl-BE')}${u}`;
 /** Leesbare omschrijving van een stap. */
 export function describeStep(s: PromptStep): string {
@@ -203,7 +212,13 @@ export function parsePrompt(text: string): PromptPlan {
     if (has(/\bwarmer|\bwarme?\b|gezellig/)) w.temperatuur = n(over || has(/minder/) ? -25 : 30);
     if (has(/\bkoeler|\bkouder|\bkoele?\b|\bkoud\b|\bkil(le)?\b/)) w.temperatuur = n(over || has(/minder/) ? 25 : -30);
     const band = has(/donkerder|lichter|verzadig|kleur|feller|blauwer|groener|roder|geler|intenser|minder|meer/) ? (has(/blauwer/) ? 'blauw' : has(/groener/) ? 'groen' : has(/\broder/) ? 'rood' : has(/geler/) ? 'geel' : BAND_WORDS.find(([r]) => r.test(c))?.[1]) : undefined;
-    if (band && !sky) {
+    // "te blauw" is een kleurzweem: de tegenkleur erbij
+    const cast = c.match(/\bte (?:veel |hard |erg )?(blauw|geel|oranje|groen|roze|magenta|paars)\b/)?.[1];
+    if (cast && where === 'alles') {
+      if (cast === 'blauw') w.temperatuur = n(25);
+      else if (cast === 'geel' || cast === 'oranje') w.temperatuur = n(-25);
+      else w.tint = n(cast === 'groen' ? 20 : -20);
+    } else if (band && !sky) {
       steps.push({ soort: 'kleurband', waar: where, kleur: band, kleurtoon: 0, verzadiging: n(has(/donkerder|lichter/) ? 0 : 35 * less), helderheid: n(has(/donkerder/) ? -30 : has(/lichter/) ? 30 : 0) });
       const last = steps.findIndex((s) => s === (l as PromptStep));
       if (last >= 0) steps.splice(last, 1);

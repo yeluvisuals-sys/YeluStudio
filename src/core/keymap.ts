@@ -87,6 +87,7 @@ export const ACTIONS: ActionDef[] = [
   { id: 'image.geometry', nl: 'Lens en perspectief…', en: 'Lens Correction / Perspective', group: 'Afbeelding', keys: ['Ctrl+Shift+R'] },
   { id: 'filter.last', nl: 'Laatste filter herhalen', en: 'Last Filter', group: 'Filter', keys: ['Ctrl+Alt+F'] },
   { id: 'layer.toSmart', nl: 'Omzetten naar slim object', en: 'Convert to Smart Object', group: 'Laag', keys: [] },
+  { id: 'layer.editContents', nl: 'Inhoud van slim object bewerken', en: 'Edit Contents (Smart Object)', group: 'Laag', keys: [] },
   { id: 'layer.style', nl: 'Laagstijl…', en: 'Layer Style…', group: 'Laag', keys: [] },
   { id: 'layer.clearStyle', nl: 'Laagstijl wissen', en: 'Clear Layer Style', group: 'Laag', keys: [] },
   { id: 'layer.rasterize', nl: 'Laag rasteren', en: 'Rasterize Layer', group: 'Laag', keys: [] },

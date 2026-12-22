@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanPlan, describeStep, MAX_STEPS, parsePrompt } from './promptPlan';
+import { cleanPlan, describeStep, guardPlan, MAX_STEPS, parsePrompt } from './promptPlan';
 
 const p = (t: string) => parsePrompt(t).stappen.map((s) => describeStep(s));
 
@@ -35,6 +35,17 @@ describe('tekstprompt', () => {
     expect(p('minder groen')).toEqual(['Kleur groen: verzadiging -35']);
     expect(p('huid iets gladder en tanden witter')).toEqual(['Portret: huid gladder (25), tanden witter']);
     expect(p('veel donkerder')).toEqual(['Licht: belichting -1,02 EV']);
+  });
+  it('haalt een kleurzweem weg', () => {
+    expect(p('de foto is te blauw')).toEqual(['Kleur: warmer +25']);
+    expect(p('te geel')).toEqual(['Kleur: koeler +25']);
+    expect(p('de foto is te groen')).toEqual(['Kleur: tint +20']);
+  });
+  it('laat het model niet ongevraagd vervagen of weghalen', () => {
+    const plan = cleanPlan({ stappen: [{ soort: 'verwijder', wat: 'auto' }, { soort: 'achtergrond', actie: 'vervagen', sterkte: 40 }, { soort: 'licht', waar: 'auto', contrast: 20 }] });
+    const kinds = (t: string) => guardPlan(t, plan).stappen.map((s) => s.soort);
+    expect(kinds('de auto valt weg tegen de achtergrond')).toEqual(['licht']);
+    expect(kinds('haal de auto weg en maak de achtergrond wazig')).toEqual(['verwijder', 'achtergrond', 'licht']);
   });
   it('zegt wat het niet begreep', () => {
     expect(parsePrompt('warmer, voeg een draak toe').opmerking).toContain('draak');

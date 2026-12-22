@@ -18,7 +18,7 @@ out = [
     "uit de openbare FOGRA39-karakterisatiegegevens; geen profiel van Adobe of ECI.",
     "",
     "AI-modellen die meegeleverd worden: Real-ESRGAN, SCUNet, MediaPipe Face Landmarker en SigLIP 2 (licenties hieronder).",
-    "Andere AI-modellen worden pas na jouw toestemming gedownload van huggingface.co en lokaal gebruikt: Qwen3.5 2B",
+    "Andere AI-modellen worden pas na jouw toestemming gedownload van huggingface.co en lokaal gebruikt: Qwen3.5 4B",
     "(Alibaba Cloud, Apache-2.0), Depth Anything V2 Small (Apache-2.0), SAM 2.1 small (Meta, Apache-2.0, ONNX-versie",
     "onnx-community/sam2.1-hiera-small-ONNX), BiRefNet_lite (ZhengPeng7, MIT, onnx-community/BiRefNet_lite-ONNX),",
     "LaMa (Samsung AI / advimman, Apache-2.0, ONNX-versie Carve/LaMa-ONNX), CLIPSeg rd64-refined (CIDAS, Apache-2.0,",

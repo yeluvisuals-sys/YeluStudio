@@ -148,12 +148,12 @@ export const MODELS: ModelDef[] = [
   {
     id: 'taalmodel',
     title: 'Bewerken met een opdracht',
-    en: 'Qwen3.5 2B',
+    en: 'Qwen3.5 4B',
     purpose: 'Begrijpt in gewone taal hoe je de foto wil zien en kiest de bewerkingen.',
     licence: 'Apache-2.0',
     licenceUrl: 'https://www.apache.org/licenses/LICENSE-2.0',
-    source: `${HF}/unsloth/Qwen3.5-2B-GGUF (gewichten van ${HF}/Qwen/Qwen3.5-2B)`,
-    files: [{ name: 'Qwen3.5-2B-Q4_K_M.gguf', url: `${HF}/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf`, bytes: 1280835840, sha256: 'aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223' }],
+    source: `${HF}/unsloth/Qwen3.5-4B-GGUF (gewichten van ${HF}/Qwen/Qwen3.5-4B)`,
+    files: [{ name: 'Qwen3.5-4B-Q4_K_M.gguf', url: `${HF}/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf`, bytes: 2740937888, sha256: '00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4' }],
   },
   {
     id: 'scunet',

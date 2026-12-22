@@ -35,6 +35,7 @@ const api: YeluApi = {
   aiModelCancel: invoke('aiModelCancel') as YeluApi['aiModelCancel'],
   aiModelRemove: invoke('aiModelRemove') as YeluApi['aiModelRemove'],
   llmState: invoke('llmState') as YeluApi['llmState'],
+  llmWarm: invoke('llmWarm') as YeluApi['llmWarm'],
   llmAsk: invoke('llmAsk') as YeluApi['llmAsk'],
   llmCancel: invoke('llmCancel') as YeluApi['llmCancel'],
   onAiProgress: (cb) => {

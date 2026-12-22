@@ -11,11 +11,12 @@ import { History } from '../../core/history';
 import type { VectorPath } from '../../core/path';
 import { ADJUST_INFO, type Adjustment } from '../../core/adjust';
 import {
-  type DocState, type Selection, type Layer, type PixelLayer, type GroupLayer, type Rgba, type TileRef,
+  type DocState, type Selection, type Layer, type PixelLayer, type GroupLayer, type Rgba, type SmartObject, type TileRef,
   newDocument, newPixelLayer, newGroup, newAdjustLayer, newId, find, updateLayer, removeLayer, insertLayer, moveLayer,
   tileIds, tileKey, tilesX, tilesY, solidTiles, flatList, mapLayer, SMART_MSG } from '../../core/document';
 import { convertColor } from '../../core/color';
 import { fitView, type View } from '../../core/viewport';
+import { renderSmart } from './filterOps';
 import { recrop } from './cropOps';
 import { clearSelection, fillSelection, maskFromSelection, selectionToLayer } from './selectionOps';
 import type { OpenedImage, RawRender, RawSettings, SpaceId, YeluApi } from '../../shared/api';
@@ -311,6 +312,16 @@ export class DocSession {
   get title() {
     return this.state.title;
   }
+  /** Geldt als bewaard (de inhoud van een slim object staat in het andere document). */
+  markSaved() {
+    this.savedState = this.history.current;
+    this.savedSnaps = this.snapKey();
+    this.emit();
+  }
+
+  /** Dit document is de inhoud van een slim object in een ander document: bewaren werkt dat bij. */
+  contentOf: { docId: string; layerId: string } | null = null;
+
   get dirty() {
     return this.history.current !== this.savedState || this.snapKey() !== this.savedSnaps;
   }
@@ -1012,9 +1023,21 @@ export class DocSession {
     return { ...l, smart: { tiles: l.tiles, bounds: { x: ox, y: oy, w, h }, transform: null, filters: [] } };
   }
 
-  /** Plaatst een geopende afbeelding als nieuwe laag, gecentreerd. */
-  placeImage(img: OpenedImage) {
+  /**
+   * Plaatst een geopende afbeelding als nieuwe laag, gecentreerd. Een afbeelding die groter is dan het
+   * document wordt passend gemaakt; het slim object houdt alle pixels van de afbeelding.
+   */
+  async placeImage(img: OpenedImage, onProgress?: (f: number) => void, signal?: AbortSignal) {
     const st = this.state;
+    const { width: w, height: h } = img.info;
+    const k = Math.min(st.width / w, st.height / h);
+    if (k < 1) {
+      const src = this.importPixels(img.name.replace(/\.[^.]+$/, ''), new Uint8Array(img.pixels), w, h, 0, 0, { width: w, height: h });
+      const x0 = (st.width - w * k) / 2, y0 = (st.height - h * k) / 2, x1 = x0 + w * k, y1 = y0 + h * k;
+      const smart: SmartObject = { tiles: src.tiles, bounds: { x: 0, y: 0, w, h }, transform: { quad: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] }, filters: [] };
+      this.insertPlaced({ ...src, smart, tiles: await renderSmart(this, smart, onProgress, signal) });
+      return;
+    }
     const ox = Math.round((st.width - img.info.width) / 2);
     const oy = Math.round((st.height - img.info.height) / 2);
     const imported = this.importPixels(img.name.replace(/\.[^.]+$/, ''), new Uint8Array(img.pixels), img.info.width, img.info.height, ox, oy);
@@ -1022,6 +1045,10 @@ export class DocSession {
     const x0 = Math.max(0, ox), y0 = Math.max(0, oy);
     const x1 = Math.min(st.width, ox + img.info.width), y1 = Math.min(st.height, oy + img.info.height);
     const l = x1 > x0 && y1 > y0 ? { ...imported, smart: { tiles: imported.tiles, bounds: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, transform: null, filters: [] } } : imported;
+    this.insertPlaced(l);
+  }
+
+  private insertPlaced(l: PixelLayer) {
     const { parentId, index } = this.activeContext();
     const cur = this.state;
     this.commit({ ...cur, layers: insertLayer(cur.layers, parentId, index, l), activeLayerId: l.id, editMask: false }, 'Afbeelding plaatsen');

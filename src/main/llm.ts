@@ -63,6 +63,11 @@ function request(method: string, url: string, body?: unknown, signal?: AbortSign
   });
 }
 
+function armIdle() {
+  if (idle) clearTimeout(idle);
+  idle = setTimeout(stopLlm, IDLE_MS);
+}
+
 export function stopLlm() {
   if (idle) clearTimeout(idle);
   idle = null;
@@ -110,12 +115,25 @@ async function start() {
 let current: AbortController | null = null;
 export const cancelPrompt = () => current?.abort();
 
+/** Leest uitleg en voorbeelden alvast in, zodat de eerste opdracht niet op dat inlezen wacht. */
+export async function warmLlm(messages: unknown[]) {
+  if (proc || starting || current || llmState() !== 'ready') return;
+  try {
+    await (starting = start().finally(() => (starting = null)));
+    armIdle();
+    await request('POST', '/v1/chat/completions', { messages, max_tokens: 1, cache_prompt: true, chat_template_kwargs: { enable_thinking: false } });
+  } catch (e) {
+    console.error('[taalmodel]', e);
+  }
+}
+
 /** Stelt een vraag en geeft het JSON-antwoord terug dat aan het schema voldoet. */
 export async function askLlm(messages: unknown[], schema: unknown): Promise<unknown> {
   if (idle) clearTimeout(idle);
   const ctl = (current = new AbortController());
   try {
-    if (!proc) await (starting ??= start().finally(() => (starting = null)));
+    if (starting || !proc) await (starting ??= start().finally(() => (starting = null)));
+    if (idle) clearTimeout(idle);
     if (ctl.signal.aborted) throw new Error('geannuleerd');
     // zonder beeldbestand kan het model de foto niet bekijken: dan alleen de tekst
     const msgs = vision ? messages : (messages as { role: string; content: unknown }[]).map((m) => (Array.isArray(m.content) ? { ...m, content: m.content.filter((c: any) => c.type === 'text').map((c: any) => c.text).join('\n') } : m));
@@ -129,6 +147,6 @@ export async function askLlm(messages: unknown[], schema: unknown): Promise<unkn
     throw e;
   } finally {
     if (current === ctl) current = null;
-    idle = setTimeout(stopLlm, IDLE_MS);
+    armIdle();
   }
 }

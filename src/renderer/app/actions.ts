@@ -25,6 +25,8 @@ import { isPenToolId } from '../components/penTool';
 import { activePixelLayer, applyFilter, convertToSmart, rasterize } from '../doc/filterOps';
 import { SMART_MSG } from '../../core/document';
 import { FILTER_BY_ID } from './filters';
+import { applySpec } from './displace';
+import { openSmartContent, saveSmartContent } from '../doc/smartContent';
 import { quickTransform, startTransform } from '../components/transformTool';
 import { aiDenoise, removeBackground, removeObject, dayToDusk, removePeople, windowPull, selectSubject, upscaleImage } from './ai';
 
@@ -106,16 +108,32 @@ async function placeImage() {
   const paths = await api().openImageDialog();
   if (!paths?.length) return;
   for (const p of paths) {
-    const img = await runTask('Afbeelding plaatsen', () => api().decodeImage(p, d.state.space), false);
+    const img = await runTask('Afbeelding plaatsen', async (pr, signal) => {
+      const im = await api().decodeImage(p, d.state.space);
+      await d.placeImage(im, pr, signal);
+      return im;
+    });
     if (!img) continue;
     if (img.info.converted) toast(`Omgezet naar de werkruimte van het document (${spaceName(d.state.space)}).`);
-    d.placeImage(img);
+    if (img.info.width > d.state.width || img.info.height > d.state.height) toast('Passend gemaakt in het document. Ctrl+T om de grootte te wijzigen; alle pixels blijven bewaard.', 'info');
   }
 }
 
 export async function saveDoc(asNew = false): Promise<boolean> {
   const d = activeDoc();
   if (!d) return false;
+  if (d.contentOf && !asNew) {
+    const parent = ui().docs.find((x) => x.id === d.contentOf!.docId);
+    if (parent) {
+      const done = await runTask('Slim object bijwerken', async (p, signal) => {
+        await saveSmartContent(d, parent, p, signal);
+        return true;
+      });
+      if (done) toast(`Slim object bijgewerkt in "${parent.title}".`);
+      return !!done;
+    }
+    toast('Het document met het slim object is gesloten. Je kunt dit als apart project bewaren.', 'warning');
+  }
   let path = d.filePath;
   if (!path || asNew) {
     const base = d.title.replace(/\.[^.]+$/, '');
@@ -457,9 +475,20 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     if (!f) return toast('Je hebt nog geen filter gebruikt.', 'info');
     activePixelLayer(d);
     recordStep({ type: 'filter', spec: f.id, values: structuredClone(f.values), nl: f.nl });
-    return runTask(f.nl, (pr, signal) => applyFilter(d, FILTER_BY_ID[f.id].build(f.values), f.nl, pr, signal, { spec: f.id, values: f.values }));
+    return runTask(f.nl, (pr, signal) => applySpec(d, f.id, f.values, pr, signal));
   }),
   'layer.toSmart': requireDoc((d) => runTask('Omzetten naar slim object', (_p, signal) => convertToSmart(d, signal))),
+  'layer.editContents': requireDoc(async (d) => {
+    const l = d.activeLayer;
+    if (!l || l.kind !== 'pixel' || !l.smart) return toast('Kies eerst een slim object.', 'info');
+    if (l.text || l.shape) return toast('Tekst en vormen pas je aan met hun eigen gereedschap (T of U).', 'info');
+    const open = ui().docs.find((x) => x.contentOf?.docId === d.id && x.contentOf.layerId === l.id);
+    if (open) return setUi({ activeId: open.id });
+    const c = await runTask('Inhoud openen', (_p, signal) => openSmartContent(d, l, signal));
+    if (!c) return;
+    addDoc(c);
+    toast('Pas de inhoud aan en bewaar met Ctrl+S: het slim object wordt dan bijgewerkt.', 'info', 7000);
+  }),
   'layer.style': requireDoc((d) => {
     const l = d.activeLayer;
     if (!l || l.kind !== 'pixel') return toast('Laagstijlen werken op een pixel-, tekst- of vormlaag. Kies eerst zo\'n laag.', 'warning');

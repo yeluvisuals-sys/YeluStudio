@@ -70,6 +70,9 @@ export interface ChatMessage { role: 'system' | 'user' | 'assistant'; content: s
 /** Een plan zonder de velden die niets doen, zoals in de voorbeelden. */
 const compact = (plan: unknown) => JSON.parse(JSON.stringify(plan, (_k, v) => (v === 0 ? undefined : v)));
 
+/** Het vaste begin van elk gesprek (om vooraf in te lezen). */
+export const warmMessages = (): ChatMessage[] => [{ role: 'system', content: SYSTEM_PROMPT }, ...EXAMPLES.flatMap(([q, a]): ChatMessage[] => [{ role: 'user', content: q }, { role: 'assistant', content: JSON.stringify(a) }]), { role: 'user', content: 'Foto:' }];
+
 /** Berichten voor het model: uitleg, voorbeelden, eerdere opdrachten op deze foto, en de nieuwe opdracht (met de foto als dat kan). */
 export function buildMessages(text: string, facts: PhotoFacts, earlier: { text: string; plan: unknown }[], image?: string): ChatMessage[] {
   const out: ChatMessage[] = [{ role: 'system', content: SYSTEM_PROMPT }];

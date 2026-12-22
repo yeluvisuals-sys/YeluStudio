@@ -1,6 +1,6 @@
 // Van een tekstopdracht naar een plan: met het lokale taalmodel, of met de ingebouwde woordherkenning als dat er niet is.
 import type { DocSession } from '../doc/session';
-import { cleanPlan, parsePrompt, PLAN_SCHEMA, type PromptPlan } from '../../core/promptPlan';
+import { cleanPlan, guardPlan, parsePrompt, PLAN_SCHEMA, type PromptPlan } from '../../core/promptPlan';
 import { buildMessages, measure } from '../../core/promptLlm';
 import { findFaces } from './ai';
 import { rawLayer } from './automation';
@@ -19,6 +19,6 @@ export async function makePlan(d: DocSession, text: string, earlier: Turn[]): Pr
   c.height = img.height;
   c.getContext('2d')!.putImageData(img, 0, 0);
   const facts = { ...measure(img.data), raw: !!rawLayer(d), portrait: d.state.height > d.state.width, faces: faces.length, selection: !!d.state.selection };
-  const plan = cleanPlan(await window.yelu.llmAsk(buildMessages(text, facts, earlier, c.toDataURL('image/jpeg', 0.85)), PLAN_SCHEMA));
+  const plan = guardPlan(text, cleanPlan(await window.yelu.llmAsk(buildMessages(text, facts, earlier, c.toDataURL('image/jpeg', 0.85)), PLAN_SCHEMA)));
   return { plan, model: true };
 }

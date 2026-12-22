@@ -13,7 +13,7 @@ import { find, flatList, updateLayer, type AdjustLayer } from '../../core/docume
 import type { Adjustment } from '../../core/adjust';
 import { DocSession } from '../doc/session';
 import { gatherColor, scatterColor, wholeDoc } from '../doc/region';
-import { applyFilter } from '../doc/filterOps';
+import { applySpec } from './displace';
 import { FILTER_BY_ID } from './filters';
 import { activeDoc, confirmDialog, setUi, ui } from './store';
 import { magicWand, selectShape, selectionHooks, type WandSettings } from '../doc/selectionOps';
@@ -289,7 +289,7 @@ export async function playStep(d: DocSession, s: ActionStep, runAsync: (id: stri
     case 'filter': {
       const spec = FILTER_BY_ID[s.spec];
       if (!spec) throw new Error(`onbekend filter "${s.spec}"`);
-      return applyFilter(d, spec.build(s.values as any), spec.nl, undefined, signal, { spec: s.spec, values: s.values as any });
+      return applySpec(d, s.spec, s.values as any, undefined, signal);
     }
     case 'adjust': {
       const l = d.addAdjustment(structuredClone(s.adjust) as Adjustment, s.name);

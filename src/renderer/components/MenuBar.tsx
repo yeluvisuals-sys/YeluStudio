@@ -45,7 +45,7 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
       { id: 'adjust.curves' }, { id: 'adjust.levels' }, { id: 'adjust.exposure' }, { id: 'adjust.hsl' }, { id: 'adjust.colorBalance' }, { id: 'adjust.blackWhite' }, { id: 'adjust.lut' }, 'sep',
       { id: 'layer.rawEdit' }, { id: 'raw.copySettings' }, { id: 'raw.pasteSettings' }, { id: 'raw.pasteAll' }, { id: 'raw.virtualCopy' }, { id: 'layer.freqSep' }, { id: 'layer.autoAlign' }, 'sep',
       { id: 'layer.style' }, { id: 'layer.clearStyle' }, 'sep',
-      { id: 'layer.toSmart' }, { id: 'layer.rasterize' }, 'sep',
+      { id: 'layer.toSmart' }, { id: 'layer.editContents' }, { id: 'layer.rasterize' }, 'sep',
       { id: 'layer.raise' }, { id: 'layer.lower' }, { id: 'layer.selectUp' }, { id: 'layer.selectDown' },
     ],
   },

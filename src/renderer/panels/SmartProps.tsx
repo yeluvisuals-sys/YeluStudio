@@ -51,6 +51,9 @@ export function SmartProps({ doc, layer }: { doc: DocSession; layer: PixelLayer 
         </ul>
       )}
       <div className="btn-row">
+        {!layer.text && !layer.shape && (
+          <button onClick={() => run('layer.editContents')} title="Open de oorspronkelijke pixels als apart document (Edit Contents)">Inhoud bewerken</button>
+        )}
         <button disabled={!smart.transform} onClick={resetTransform} title="Reset Transform">Transformatie herstellen</button>
         <button onClick={() => run('layer.rasterize')} title="Rasterize Layer">Rasteren</button>
       </div>

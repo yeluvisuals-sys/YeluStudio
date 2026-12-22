@@ -1,0 +1,68 @@
+// De inhoud van een slim object apart openen en bewerken (Edit Contents). Bewaren zet het resultaat
+// terug in het slim object; transformatie en slimme filters worden opnieuw toegepast.
+import { DocSession } from './session';
+import { TILE, find, updateLayer, type PixelLayer, type SmartObject, type TileRef } from '../../core/document';
+import { UNBOUNDED, gatherColor, regionAround, scatterColor } from './region';
+import { renderSmart } from './filterOps';
+
+/** Nieuw document met de bronpixels van het slim object, op ware grootte. */
+export async function openSmartContent(d: DocSession, l: PixelLayer, signal?: AbortSignal): Promise<DocSession> {
+  const s = l.smart;
+  if (!s) throw new Error('De actieve laag is geen slim object.');
+  const R = regionAround(UNBOUNDED, Object.keys(s.tiles), 0);
+  if (!R) throw new Error('Dit slim object is leeg.');
+  const px = await gatherColor(d, s.tiles, R, signal);
+  const b = s.bounds;
+  const x0 = Math.floor(b.x), y0 = Math.floor(b.y), w = Math.ceil(b.x + b.w) - x0, h = Math.ceil(b.y + b.h) - y0;
+  const out = new Uint16Array(w * h * 4);
+  for (let y = Math.max(0, R.y - y0); y < Math.min(h, R.y + R.h - y0); y++) {
+    const a = Math.max(x0, R.x), z = Math.min(x0 + w, R.x + R.w);
+    if (z <= a) break;
+    const o = ((y + y0 - R.y) * R.w + a - R.x) * 4;
+    out.set(px.subarray(o, o + (z - a) * 4), (y * w + a - x0) * 4);
+  }
+  const c = await DocSession.fromLayers(d.gpu, d.api, { title: `${l.name} (inhoud)`, width: w, height: h, space: d.history.current.space }, [{ name: l.name, pixels: out.buffer }], 'Inhoud openen');
+  c.contentOf = { docId: d.id, layerId: l.id };
+  c.markSaved();
+  return c;
+}
+
+/** Vierhoek voor een inhoud met andere afmetingen: zelfde plek linksboven en zelfde schaal. */
+export function resizeQuad(q: [number, number][], kx: number, ky: number): [number, number][] {
+  const [a, b, , e] = q;
+  const u = [(b[0] - a[0]) * kx, (b[1] - a[1]) * kx], v = [(e[0] - a[0]) * ky, (e[1] - a[1]) * ky];
+  const c = q[2];
+  // afwijking van een parallellogram (perspectief) blijft in verhouding behouden
+  const p = [c[0] - b[0] - e[0] + a[0], c[1] - b[1] - e[1] + a[1]];
+  return [a, [a[0] + u[0], a[1] + u[1]], [a[0] + u[0] + v[0] + p[0] * kx * ky, a[1] + u[1] + v[1] + p[1] * kx * ky], [a[0] + v[0], a[1] + v[1]]];
+}
+
+/** Zet het (samengevoegde) beeld van het inhoudsdocument terug in het slim object. */
+export async function saveSmartContent(c: DocSession, parent: DocSession, onProgress?: (f: number) => void, signal?: AbortSignal) {
+  const id = c.contentOf!.layerId;
+  const before = find(parent.history.current.layers, id)?.layer;
+  if (!before || before.kind !== 'pixel' || !before.smart) throw new Error('Het slim object bestaat niet meer in het andere document.');
+  const saved = c.history.current;
+  const { width: w, height: h, space } = saved;
+  let buf = await c.compositePixels((f) => onProgress?.(f * 0.4), signal);
+  const target = parent.history.current.space;
+  if (space !== target) buf = await c.api.convertPixels(space, target, buf);
+  const px = new Uint16Array(buf);
+  const old = before.smart;
+  const x0 = Math.floor(old.bounds.x), y0 = Math.floor(old.bounds.y);
+  const R = { x: Math.floor(x0 / TILE) * TILE, y: Math.floor(y0 / TILE) * TILE, w: 0, h: 0 };
+  R.w = Math.ceil((x0 + w) / TILE) * TILE - R.x;
+  R.h = Math.ceil((y0 + h) / TILE) * TILE - R.y;
+  const all = new Uint16Array(R.w * R.h * 4);
+  for (let y = 0; y < h; y++) all.set(px.subarray(y * w * 4, (y + 1) * w * 4), ((y + y0 - R.y) * R.w + x0 - R.x) * 4);
+  const tiles: Record<string, TileRef> = {};
+  for (const [k, v] of Object.entries(scatterColor(parent, all, R))) if (v !== undefined) tiles[k] = v;
+  const ow = Math.ceil(old.bounds.x + old.bounds.w) - x0, oh = Math.ceil(old.bounds.y + old.bounds.h) - y0;
+  const same = ow === w && oh === h;
+  let transform = old.transform;
+  if (!same && transform && 'quad' in transform) transform = { ...transform, quad: resizeQuad(transform.quad as [number, number][], w / ow, h / oh) as never };
+  const smart: SmartObject = { ...old, tiles, bounds: same ? old.bounds : { x: x0, y: y0, w, h }, transform };
+  const out = await renderSmart(parent, smart, (f) => onProgress?.(0.4 + f * 0.6), signal);
+  parent.commit(updateLayer(parent.history.current, id, { smart, tiles: out } as Partial<PixelLayer>), 'Inhoud slim object bijwerken');
+  if (c.history.current === saved) c.markSaved();
+}

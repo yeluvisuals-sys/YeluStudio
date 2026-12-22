@@ -46,6 +46,9 @@ fn to_pixels(v: Vec<f32>) -> Vec<[f32; 4]> {
 
 /// `px` over (x, y, w, h); `mask` (optioneel, zelfde gebied) = de selectie.
 pub fn run(cmd: &Value, px: &[[f32; 4]], mask: Option<&[f32]>, w: usize, h: usize) -> Result<Out> {
+    if cmd["params"]["filter"] == "displace" {
+        return displace(cmd, px, mask, w, h);
+    }
     let params: FilterParams = serde_json::from_value(cmd["params"].clone()).map_err(|e| anyhow!("onbekende filterinstellingen: {e}"))?;
     let x = cmd["x"].as_i64().unwrap_or(0) as i32;
     let y = cmd["y"].as_i64().unwrap_or(0) as i32;
@@ -70,6 +73,162 @@ pub fn run(cmd: &Value, px: &[[f32; 4]], mask: Option<&[f32]>, w: usize, h: usiz
     let o = Rect::new(x0, y0, x1, y1);
     let data = out.read_region(o);
     Ok(Out { rect: [x0, y0, x1 - x0, y1 - y0], px: to_pixels(data) })
+}
+
+/// Verplaatsen (Displace): elke pixel schuift volgens een kaart. Rood = horizontaal, groen = verticaal.
+/// De kaart (`map`, base64, 2 bytes per punt) ligt over het hele document, of wordt herhaald (`tile`).
+/// Middengrijs verschuift niet; met `auto` is dat het gemiddelde van de kaart onder de laag.
+fn displace(cmd: &Value, px: &[[f32; 4]], mask: Option<&[f32]>, w: usize, h: usize) -> Result<Out> {
+    use base64::Engine as _;
+    use rayon::prelude::*;
+    let p = &cmd["params"];
+    let int = |v: &Value, naam: &str| v.as_i64().ok_or_else(|| anyhow!("{naam} ontbreekt"));
+    let (x, y) = (cmd["x"].as_i64().unwrap_or(0) as i32, cmd["y"].as_i64().unwrap_or(0) as i32);
+    let (doc_w, doc_h) = (int(&cmd["docW"], "docW")? as i32, int(&cmd["docH"], "docH")? as i32);
+    let tile = cmd["tile"].as_i64().unwrap_or(512).max(1) as i32;
+    let (mw, mh) = (int(&p["mapW"], "de kaart")? as usize, int(&p["mapH"], "de kaart")? as usize);
+    let raw = base64::engine::general_purpose::STANDARD.decode(p["map"].as_str().unwrap_or("")).map_err(|_| anyhow!("de verplaatsingskaart is beschadigd"))?;
+    if mw == 0 || mh == 0 || raw.len() != mw * mh * 2 {
+        return Err(anyhow!("kies eerst een verplaatsingskaart"));
+    }
+    let f = |k: &str, d: f64| p[k].as_f64().unwrap_or(d) as f32;
+    let (sh, sv) = (f("horizontal", 0.0), f("vertical", 0.0));
+    let (repeat_map, wrap, auto) = (p["tile"].as_bool().unwrap_or(false), p["wrap"].as_bool().unwrap_or(false), p["auto"].as_bool().unwrap_or(false));
+    // schaal: documentpixels per kaartpunt
+    let (kx, ky) = if repeat_map { let s = f("mapScale", 1.0).max(1e-3); (s, s) } else { (doc_w as f32 / mw as f32, doc_h as f32 / mh as f32) };
+    let mut map: Vec<[f32; 2]> = raw.chunks_exact(2).map(|c| [c[0] as f32 / 255.0, c[1] as f32 / 255.0]).collect();
+    let soft = f("smooth", 0.0) / kx.max(ky);
+    if soft > 0.3 {
+        map = blur_map(&map, mw, mh, soft, repeat_map);
+    }
+    let r = Rect::new(x, y, x + w as i32, y + h as i32);
+    let doc = Rect::new(0, 0, doc_w, doc_h);
+    let content = surface_flat(flat(px), r).content_bounds().intersect(&doc);
+    if content.is_empty() {
+        return Ok(Out { rect: [0; 4], px: Vec::new() });
+    }
+    let at_map = |dx: f32, dy: f32| -> [f32; 2] {
+        let (u, v) = (dx / kx - 0.5, dy / ky - 0.5);
+        let (iu, iv) = (u.floor(), v.floor());
+        let (fu, fv) = (u - iu, v - iv);
+        let ix = |i: i64| if repeat_map { i.rem_euclid(mw as i64) as usize } else { i.clamp(0, mw as i64 - 1) as usize };
+        let iy = |i: i64| if repeat_map { i.rem_euclid(mh as i64) as usize } else { i.clamp(0, mh as i64 - 1) as usize };
+        let (x0, x1, y0, y1) = (ix(iu as i64), ix(iu as i64 + 1), iy(iv as i64), iy(iv as i64 + 1));
+        let mut o = [0.0; 2];
+        for (c, o) in o.iter_mut().enumerate() {
+            let a = map[y0 * mw + x0][c] * (1.0 - fu) + map[y0 * mw + x1][c] * fu;
+            let b = map[y1 * mw + x0][c] * (1.0 - fu) + map[y1 * mw + x1][c] * fu;
+            *o = a * (1.0 - fv) + b * fv;
+        }
+        o
+    };
+    let mid = if auto {
+        let (mut s, mut n) = ([0f64; 2], 0f64);
+        let (sx, sy) = ((content.width() / 200).max(1), (content.height() / 200).max(1));
+        for yy in (content.y0..content.y1).step_by(sy as usize) {
+            for xx in (content.x0..content.x1).step_by(sx as usize) {
+                let m = at_map(xx as f32 + 0.5, yy as f32 + 0.5);
+                s[0] += m[0] as f64;
+                s[1] += m[1] as f64;
+                n += 1.0;
+            }
+        }
+        [(s[0] / n) as f32, (s[1] / n) as f32]
+    } else {
+        [128.0 / 255.0; 2]
+    };
+    // zo ver kan de inhoud hoogstens opschuiven
+    let (gx, gy) = ((sh.abs() * 2.0).ceil() as i32 + 1, (sv.abs() * 2.0).ceil() as i32 + 1);
+    let area = if wrap { doc } else { Rect::new(content.x0 - gx, content.y0 - gy, content.x1 + gx, content.y1 + gy).intersect(&doc) };
+    let x0 = area.x0.div_euclid(tile) * tile;
+    let y0 = area.y0.div_euclid(tile) * tile;
+    let x1 = ((area.x1 + tile - 1).div_euclid(tile) * tile).min(doc_w);
+    let y1 = ((area.y1 + tile - 1).div_euclid(tile) * tile).min(doc_h);
+    let (ow, oh) = ((x1 - x0) as usize, (y1 - y0) as usize);
+    let edge = |v: i32, n: i32| if wrap { v.rem_euclid(n) } else { v.clamp(0, n - 1) };
+    // voorvermenigvuldigd ophalen; buiten het laaggebied is het doorzichtig
+    let get = |xx: i32, yy: i32| -> [f32; 4] {
+        let (a, b) = (edge(xx, doc_w) - x, edge(yy, doc_h) - y);
+        if a < 0 || b < 0 || a >= w as i32 || b >= h as i32 {
+            return [0.0; 4];
+        }
+        let c = px[b as usize * w + a as usize];
+        [c[0] * c[3], c[1] * c[3], c[2] * c[3], c[3]]
+    };
+    let mut out = vec![[0f32; 4]; ow * oh];
+    out.par_chunks_mut(ow).enumerate().for_each(|(j, row)| {
+        let yy = y0 + j as i32;
+        for (i, o) in row.iter_mut().enumerate() {
+            let xx = x0 + i as i32;
+            let (rx, ry) = (xx - x, yy - y);
+            let inside = rx >= 0 && ry >= 0 && rx < w as i32 && ry < h as i32;
+            let k = match mask {
+                Some(m) if inside => m[ry as usize * w + rx as usize],
+                Some(_) => 0.0,
+                None => 1.0,
+            };
+            let m = at_map(xx as f32 + 0.5, yy as f32 + 0.5);
+            let (sx, sy) = (xx as f32 + (m[0] - mid[0]) * 2.0 * sh, yy as f32 + (m[1] - mid[1]) * 2.0 * sv);
+            let (ix, iy) = (sx.floor(), sy.floor());
+            let (fx, fy) = (sx - ix, sy - iy);
+            let (ix, iy) = (ix as i32, iy as i32);
+            let mut c = [0f32; 4];
+            if k > 0.0 {
+                for (dx, dy, g) in [(0, 0, (1.0 - fx) * (1.0 - fy)), (1, 0, fx * (1.0 - fy)), (0, 1, (1.0 - fx) * fy), (1, 1, fx * fy)] {
+                    if g > 0.0 {
+                        let q = get(ix + dx, iy + dy);
+                        for n in 0..4 {
+                            c[n] += q[n] * g;
+                        }
+                    }
+                }
+            }
+            if k < 1.0 {
+                let q = get(xx, yy);
+                for n in 0..4 {
+                    c[n] = c[n] * k + q[n] * (1.0 - k);
+                }
+            }
+            if c[3] > 1e-5 {
+                *o = [c[0] / c[3], c[1] / c[3], c[2] / c[3], c[3]];
+            }
+        }
+    });
+    Ok(Out { rect: [x0, y0, x1 - x0, y1 - y0], px: out })
+}
+
+/// Kaart verzachten: drie keer een lopend gemiddelde, ongeveer een Gauss met die straal.
+fn blur_map(m: &[[f32; 2]], w: usize, h: usize, radius: f32, repeat: bool) -> Vec<[f32; 2]> {
+    let r = radius.round().max(1.0) as i64;
+    let line = |src: &dyn Fn(i64) -> [f32; 2], n: usize, put: &mut dyn FnMut(usize, [f32; 2])| {
+        let at = |i: i64| src(if repeat { i.rem_euclid(n as i64) } else { i.clamp(0, n as i64 - 1) });
+        let mut s = [0f64; 2];
+        for i in -r..=r {
+            let v = at(i);
+            s[0] += v[0] as f64;
+            s[1] += v[1] as f64;
+        }
+        let k = 1.0 / (2 * r + 1) as f64;
+        for i in 0..n as i64 {
+            put(i as usize, [(s[0] * k) as f32, (s[1] * k) as f32]);
+            let (a, b) = (at(i + r + 1), at(i - r));
+            s[0] += (a[0] - b[0]) as f64;
+            s[1] += (a[1] - b[1]) as f64;
+        }
+    };
+    let mut cur = m.to_vec();
+    for _ in 0..3 {
+        let mut t = cur.clone();
+        for y in 0..h {
+            line(&|i| cur[y * w + i as usize], w, &mut |i, v| t[y * w + i] = v);
+        }
+        let mut u = t.clone();
+        for x in 0..w {
+            line(&|i| t[i as usize * w + x], h, &mut |i, v| u[i * w + x] = v);
+        }
+        cur = u;
+    }
+    cur
 }
 
 trait Channel0 {
@@ -128,6 +287,54 @@ mod tests {
         if o.rect[0] + o.rect[2] > 40 {
             assert!(at(39, 32) > 0.99 && at(40, 32) < 0.01);
         }
+    }
+
+    fn kaart(f: impl Fn(usize, usize) -> [u8; 2], n: usize) -> String {
+        use base64::Engine as _;
+        let v: Vec<u8> = (0..n * n).flat_map(|i| f(i % n, i / n)).collect();
+        base64::engine::general_purpose::STANDARD.encode(v)
+    }
+
+    fn verplaats(map: String, extra: Value, px: &[[f32; 4]], mask: Option<&[f32]>) -> Result<Out> {
+        let mut p = json!({"filter": "displace", "mapW": 8, "mapH": 8, "map": map, "horizontal": 10, "vertical": 0});
+        for (k, v) in extra.as_object().unwrap() {
+            p[k] = v.clone();
+        }
+        run(&json!({"params": p, "x": 0, "y": 0, "docW": 64, "docH": 64, "tile": 16}), px, mask, 64, 64)
+    }
+
+    #[test]
+    fn verplaatsen_volgt_de_kaart() {
+        let at = |o: &Out, x: i32, y: i32| o.px[((y - o.rect[1]) * o.rect[2] + x - o.rect[0]) as usize][0];
+        // middengrijs: niets verandert
+        let o = verplaats(kaart(|_, _| [128, 128], 8), json!({}), &img(), None).unwrap();
+        assert!(o.px.iter().zip(img()).all(|(a, b)| (a[0] - b[0]).abs() < 1e-3));
+        // wit = +10 px bemonsteren: het vierkant 24..40 schuift naar links, 14..30
+        let o = verplaats(kaart(|_, _| [255, 128], 8), json!({}), &img(), None).unwrap();
+        assert!(at(&o, 16, 32) > 0.99 && at(&o, 12, 32) < 0.01 && at(&o, 28, 32) > 0.99 && at(&o, 32, 32) < 0.01);
+        // met een automatisch midden doet een effen kaart niets
+        let o = verplaats(kaart(|_, _| [255, 0], 8), json!({"auto": true, "vertical": 10}), &img(), None).unwrap();
+        assert!(o.px.iter().zip(img()).all(|(a, b)| (a[0] - b[0]).abs() < 1e-3));
+        // groen stuurt de verticale richting, en de selectie begrenst
+        let mask: Vec<f32> = (0..64 * 64).map(|i| if i % 64 < 32 { 1.0 } else { 0.0 }).collect();
+        let o = verplaats(kaart(|_, _| [128, 255], 8), json!({"horizontal": 0, "vertical": 10}), &img(), Some(&mask)).unwrap();
+        assert!(at(&o, 28, 17) > 0.99 && at(&o, 28, 35) < 0.01 && at(&o, 36, 35) > 0.99 && at(&o, 36, 17) < 0.01);
+        assert!(verplaats("AAAA".into(), json!({}), &img(), None).is_err());
+    }
+
+    #[test]
+    fn verplaatsen_randen_en_doorzichtig() {
+        // helft links rood: herhalen langs de rand of rondlopen
+        let half: Vec<[f32; 4]> = (0..64 * 64).map(|i| if i % 64 < 32 { [1.0, 0.0, 0.0, 1.0] } else { [0.0, 0.0, 1.0, 1.0] }).collect();
+        let w = kaart(|_, _| [255, 128], 8);
+        let a = verplaats(w.clone(), json!({}), &half, None).unwrap();
+        let b = verplaats(w.clone(), json!({"wrap": true}), &half, None).unwrap();
+        assert!(a.px[63][0] < 0.01 && b.px[63][0] > 0.99);
+        // een losse stip in een doorzichtige laag verhuist en laat niets achter
+        let dot: Vec<[f32; 4]> = (0..64 * 64).map(|i| if (30..34).contains(&(i % 64)) && (30..34).contains(&(i / 64)) { [1.0, 0.5, 0.0, 1.0] } else { [0.0; 4] }).collect();
+        let o = verplaats(w, json!({"smooth": 20}), &dot, None).unwrap();
+        let at = |x: i32, y: i32| o.px[((y - o.rect[1]) * o.rect[2] + x - o.rect[0]) as usize];
+        assert!(at(21, 31)[3] > 0.99 && (at(21, 31)[1] - 0.5).abs() < 1e-3 && at(32, 31)[3] < 0.01);
     }
 
     #[test]

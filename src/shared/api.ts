@@ -590,6 +590,8 @@ export interface YeluApi {
   aiModelRemove(id: string): Promise<void>;
   /** lokaal taalmodel voor tekstopdrachten */
   llmState(): Promise<'ready' | 'download' | 'none'>;
+  /** het taalmodel alvast starten en de vaste uitleg laten inlezen */
+  llmWarm(messages: unknown[]): Promise<void>;
   llmAsk(messages: unknown[], schema: unknown): Promise<unknown>;
   llmCancel(): Promise<void>;
   onAiProgress(cb: (p: { id: string; done: number; total: number }) => void): void;

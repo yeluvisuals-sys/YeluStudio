@@ -1,4 +1,5 @@
 // Bewerken met een opdracht: je typt hoe de foto eruit moet zien, YeluStudio kiest de bewerkingen en voert ze uit.
+import { warmMessages } from '../../core/promptLlm';
 import { useEffect, useRef, useState } from 'react';
 import { activeDoc, setUi } from '../app/store';
 import { ensureModel } from '../app/ai';
@@ -22,7 +23,10 @@ export function PromptDialog() {
   const input = useRef<HTMLTextAreaElement>(null);
   const log = d ? (logs.get(d) ?? []) : [];
   useEffect(() => {
-    window.yelu.llmState().then(setState, () => setState('none'));
+    window.yelu.llmState().then((s) => {
+      setState(s);
+      if (s === 'ready') void window.yelu.llmWarm(warmMessages());
+    }, () => setState('none'));
     input.current?.focus();
   }, []);
   useEffect(() => {
