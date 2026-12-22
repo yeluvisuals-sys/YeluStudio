@@ -578,9 +578,13 @@ function TransformOptions() {
           <Field label="Hoek" en="Rotate" value={x.angle} unit="°" onCommit={(v) => set({ angle: v })} />
         </>
       )}
-      <button title="Horizontaal spiegelen (Flip Horizontal)" onClick={() => c.flip('h')}>⇋</button>
-      <button title="Verticaal spiegelen (Flip Vertical)" onClick={() => c.flip('v')}>⇵</button>
-      <button title="90° rechtsom draaien (Rotate 90° Clockwise)" onClick={() => c.rotate(90)}>↻ 90°</button>
+      {!x.warp && (
+        <>
+          <button title="Horizontaal spiegelen (Flip Horizontal)" onClick={() => c.flip('h')}>⇋</button>
+          <button title="Verticaal spiegelen (Flip Vertical)" onClick={() => c.flip('v')}>⇵</button>
+          <button title="90° rechtsom draaien (Rotate 90° Clockwise)" onClick={() => c.rotate(90)}>↻ 90°</button>
+        </>
+      )}
       <button className={x.warp ? 'active' : ''} disabled={!!c.src.many} title="Wisselen tussen vrije transformatie en verdraaien (Switch between free transform and warp modes)" onClick={() => c.toggleWarp()}>
         Verdraaien
       </button>
@@ -606,6 +610,7 @@ function TransformOptions() {
       <label className="opt" title="Interpolatie (Interpolation)">
         <span>Interpolatie</span>
         <select
+          style={{ width: 130 }}
           value={x.interp}
           onChange={(e) => {
             c.interp = e.target.value;

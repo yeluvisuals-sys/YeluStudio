@@ -1342,7 +1342,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const xf = activeTransform();
-      if (!xf || xf.doc !== doc || isTyping(e)) return;
+      if (!xf || xf.doc !== doc || (isTyping(e) && (e.target as HTMLElement).tagName !== 'SELECT')) return;
       if (e.key === 'Enter') xf.confirm() || void commitTransform();
       else if ((e.key === 'Delete' || e.key === 'Backspace') && xf.erase()) request();
       else if (e.key === 'Escape' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey)) cancelTransform();

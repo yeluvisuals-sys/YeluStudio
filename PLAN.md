@@ -237,7 +237,7 @@ Goedgekeurd op 22 december 2026, in zeven blokken met na elk blok een testversie
 1. Dagelijkse basis: beeld- en canvasgrootte, kopiëren en plakken, selectie transformeren, snelmasker, lagen vergrendelen, uitlijnen en zoeken, magnetische hulplijnen en raster, historiepenseel (gebouwd, versie 0.10.0)
 2. Kleur: nieuwe aanpassingslagen, vullagen, automatisch toon/contrast/kleur, kleur afstemmen, patronen en eigen voorinstellingen (gebouwd, versie 0.11.0)
 3. Lagen en maskers: overvloeien op helderheid, zachtere en vectormaskers, masker per slim filter, uitgebreide laagstijlen, laagcomposities, tekengebieden, gekoppelde slimme objecten, afbeelding toepassen en berekeningen (gebouwd, versie 0.12.0)
-4. Penselen en retoucheren
+4. Penselen en retoucheren: eigen penselen met variatie en textuur, .abr inlezen, klonen met vijf bronnen en in perspectief, mengpenseel, patroonstempel, verwijderpenseel, vaste vervormingen, vervormen in perspectief, kleurranden (gebouwd, versie 0.13.0)
 5. Tekst, vormen en filters
 6. Bestanden, druk en werkruimte
 7. AI, lokaal (elke functie eerst kort uitproberen)

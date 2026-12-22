@@ -161,9 +161,9 @@ export class PlaneController extends TransformController {
     return 'move';
   }
 
-  private sharedSide(i: number, e: number) {
-    const a = this.planes[i][e], b = this.planes[i][(e + 1) % 4];
-    return this.planes.findIndex((pl, j) => j !== i && pl.includes(a) && pl.includes(b));
+  private sharedSide(i: number, e: number, planes = this.planes) {
+    const a = planes[i][e], b = planes[i][(e + 1) % 4];
+    return planes.findIndex((pl, j) => j !== i && pl.includes(a) && pl.includes(b));
   }
 
   override down(h: Handle, dp: Pt) {
@@ -204,7 +204,7 @@ export class PlaneController extends TransformController {
     } else if (h.kind === 'plane') next = shift(f.planes[h.k], d);
     else if (h.kind === 'side') {
       if (!layout) next = shift([f.planes[h.plane][h.k], f.planes[h.plane][(h.k + 1) % 4]], d);
-      else if (this.sharedSide(h.plane, h.k) < 0 && Math.hypot(...d) > 6 * this.perPx) {
+      else if (this.sharedSide(h.plane, h.k, f.planes) < 0 && Math.hypot(...d) > 6 * this.perPx) {
         // een nieuw vlak uit de rand trekken
         const a = f.planes[h.plane][h.k], b = f.planes[h.plane][(h.k + 1) % 4];
         const n = f.verts.length;

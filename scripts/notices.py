@@ -41,7 +41,7 @@ meta = json.loads(subprocess.check_output(['cargo', 'metadata', '--format-versio
 ids = {n['id'] for n in meta['resolve']['nodes']}
 pkgs = sorted((p for p in meta['packages'] if p['id'] in ids and p['name'] != 'yelu-engine'), key=lambda p: (p['name'], p['version']))
 # npm-onderdelen die in de app gebundeld zitten
-npm = ['react', 'react-dom', 'scheduler', 'zustand', 'dockview-react', 'dockview', 'dockview-core', 'electron']
+npm = ['react', 'react-dom', 'scheduler', 'zustand', 'dockview-react', 'dockview', 'dockview-core', 'ag-psd', 'pako', 'base64-js', 'electron']
 
 out.append("== Overzicht ==")
 for p in pkgs:

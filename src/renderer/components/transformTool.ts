@@ -542,7 +542,7 @@ function tri(g: CanvasRenderingContext2D, img: ImageBitmap, s0: Pt, s1: Pt, s2: 
   const grow = (p: Pt): Pt => {
     const dx = p[0] - cx, dy = p[1] - cy;
     const l = Math.hypot(dx, dy) || 1;
-    return [p[0] + (dx / l) * 0.6, p[1] + (dy / l) * 0.6];
+    return [p[0] + (dx / l) * 0.9, p[1] + (dy / l) * 0.9];
   };
   const [e0, e1, e2] = [grow(d0), grow(d1), grow(d2)];
   // affiene afbeelding s → d
