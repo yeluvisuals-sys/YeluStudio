@@ -6,6 +6,7 @@ import { TILE, allTileKeys, find, newId, updateLayer, type PixelLayer, type Smar
 import { UNBOUNDED, gatherColor, gatherMask, regionAround, scatterColor, type Region } from './region';
 import { blendColor } from '../../core/blend';
 import { toHalf } from '../../core/half';
+import { GENERATES } from '../app/filtersMore';
 import { halfTable } from './transformOps';
 import { cover, selectionBounds } from './retouchOps';
 
@@ -149,6 +150,7 @@ export async function filteredLayer(d: DocSession, l: PixelLayer, params: Filter
   const st = d.history.current;
   const sel = st.selection ?? null;
   let R = regionAround(st, Object.keys(l.tiles), 0);
+  if (GENERATES.has(params.filter) && !params.difference) R = { x: 0, y: 0, w: st.width, h: st.height };
   if (!R) throw new Error('Deze laag is leeg.');
   let mask: Uint16Array | null = null;
   if (sel) {

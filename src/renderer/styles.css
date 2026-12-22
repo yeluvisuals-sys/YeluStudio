@@ -2300,3 +2300,23 @@ fieldset.plain:disabled { opacity: 0.45; }
 .shape-grip { position: absolute; left: 0; top: 0; width: 9px; height: 9px; background: #fff; border: 1px solid #1b6fe0; z-index: 5; cursor: move; touch-action: none; }
 .shape-grip.round { border-radius: 50%; background: #1b6fe0; border-color: #fff; }
 .shape-ghost { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 4; }
+
+/* merktekens van filters en filtergalerie */
+.filter-marks { position: absolute; inset: 0; z-index: 5; cursor: copy; }
+.filter-marks.through { pointer-events: none; }
+.filter-marks svg { position: absolute; inset: 0; pointer-events: none; }
+.filter-marks path { fill: none; stroke: #fff; stroke-width: 1.2; }
+.filter-marks path.under { stroke: rgba(0, 0, 0, 0.6); stroke-width: 3; }
+.filter-marks g.on path:not(.under) { stroke: #7db4ff; }
+.filter-mark { position: absolute; left: 0; top: 0; width: 16px; height: 16px; border-radius: 50%; border: 2px solid #fff; background: rgba(30, 30, 34, 0.7); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.7); cursor: move; pointer-events: auto; touch-action: none; }
+.filter-mark.on { background: #1b6fe0; }
+.filter-mark.small, .filter-mark.end { width: 11px; height: 11px; }
+.filter-mark.add { width: 8px; height: 8px; border-width: 1px; cursor: copy; }
+.kernel { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+.kernel input { width: 100%; min-width: 0; text-align: center; }
+.gallery-edit { display: flex; flex-direction: column; gap: 8px; }
+.gallery-list { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; max-height: 150px; overflow-y: auto; }
+.gallery-list button { text-align: left; }
+.gallery-stack { border: 1px solid var(--line); max-height: 84px; overflow-y: auto; }
+.gallery-stack > div { display: flex; gap: 6px; align-items: center; padding: 2px 6px; }
+.gallery-stack > div.on { background: rgba(80, 140, 255, 0.25); }

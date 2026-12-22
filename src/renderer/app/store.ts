@@ -215,6 +215,8 @@ interface UiState {
   textStyle: TextStyle;
   /** opmaak voor nieuwe vormen; vulling volgt de voorgrondkleur tot je zelf een kleur kiest */
   shapeStyle: ShapeStyle & { fillFromFg: boolean };
+  /** merktekens van het open filter op de foto */
+  filterMarks: { docId: string; kind: import('./filtersMore').MarkKind; items: import('./filtersMore').Mark[]; sel: number; change: (items: import('./filtersMore').Mark[], sel: number, done: boolean) => void } | null;
   /** tekst die nu in het tekstvak op het canvas bewerkt wordt */
   textEdit: { docId: string; layerId: string | null; info: TextInfo; sel: [number, number] } | null;
   clone: CloneSettings;
@@ -329,6 +331,7 @@ export const useUi = create<UiState>(() => ({
   redEye: { pupil: 50, darken: 50 },
   textStyle: { font: 'Arial', size: 120, bold: false, italic: false, color: '#ffffff', align: 'left', leading: 1.2, tracking: 0 },
   textEdit: null,
+  filterMarks: null,
   shapeStyle: { fill: '#ffffff', stroke: null, strokeWidth: 6, radius: 0, sides: 5, star: false, starDepth: 0.5, custom: 'heart', arrow: false, fillFromFg: true },
   mixBrush: { size: 80, hardness: 0.5, opacity: 1, flow: 1, spacing: 0.1, smoothing: 0.1 },
   removeBrush: { size: 60, hardness: 0.9, opacity: 1, flow: 1, spacing: 0.1, smoothing: 0 },

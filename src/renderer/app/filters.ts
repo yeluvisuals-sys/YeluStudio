@@ -1,14 +1,23 @@
 // De filters in het menu Filter: naam (Nederlands, met de Engelse term in de tooltip), groep en
 // instellingen. De rekenkern komt uit photocraft-algo; `build` zet de schuifjes om naar de
 // instellingen die de beeldmotor kent.
+import { newEffect } from '../../core/galleryEffects';
 import type { FilterParams } from '../doc/filterOps';
+import { MORE_FILTERS } from './filtersMore';
+import { ui } from './store';
 
 export type ParamSpec =
   | { key: string; nl: string; en: string; kind?: 'num'; min: number; max: number; step?: number; unit: string; def: number }
   | { key: string; nl: string; en: string; kind: 'bool'; def: boolean }
   | { key: string; nl: string; en: string; kind: 'select'; options: { value: string; nl: string; en: string }[]; def: string }
   /** verplaatsingskaart (zie displace.ts); verborgen als een andere bron gekozen is */
-  | { key: string; nl: string; en: string; kind: 'map'; def: string };
+  | { key: string; nl: string; en: string; kind: 'map'; def: string }
+  /** kleur (#rrggbb); 'fg' en 'bg' als standaard = de voor- en achtergrondkleur van dat moment */
+  | { key: string; nl: string; en: string; kind: 'color'; def: string }
+  /** merktekens op de foto, een stapel effecten of 5×5 gewichten, telkens als JSON */
+  | { key: string; nl: string; en: string; kind: 'marks'; mark: 'field' | 'iris' | 'spin' | 'path' | 'light'; def: string }
+  | { key: string; nl: string; en: string; kind: 'gallery'; def: string }
+  | { key: string; nl: string; en: string; kind: 'kernel'; def: string };
 
 export interface FilterSpec {
   id: string;
@@ -16,6 +25,8 @@ export interface FilterSpec {
   en: string;
   group: string;
   params: ParamSpec[];
+  /** het midden (cx, cy) is op de foto te verslepen */
+  point?: boolean;
   build: (v: Record<string, number | boolean | string>) => FilterParams;
 }
 
@@ -33,7 +44,7 @@ const n = (v: V, k: string) => Number(v[k]);
 const seed = () => (Math.random() * 1e9) >>> 0;
 const DIST = { key: 'distribution', nl: 'Verdeling', en: 'Distribution', kind: 'select' as const, def: 'gaussian', options: [{ value: 'uniform', nl: 'Gelijkmatig', en: 'Uniform' }, { value: 'gaussian', nl: 'Gaussiaans', en: 'Gaussian' }] };
 
-export const FILTERS: FilterSpec[] = [
+const BASE: FilterSpec[] = [
   // ---------- vervagen ----------
   { id: 'gaussianBlur', nl: 'Gaussiaans vervagen', en: 'Gaussian Blur', group: 'Vervagen', params: [{ key: 'radius', nl: 'Straal', en: 'Radius', min: 0.1, max: 250, step: 0.1, unit: 'px', def: 4 }], build: (v) => ({ filter: 'gaussianBlur', radius: n(v, 'radius') }) },
   { id: 'boxBlur', nl: 'Rechthoekig vervagen', en: 'Box Blur', group: 'Vervagen', params: [{ key: 'radius', nl: 'Straal', en: 'Radius', min: 1, max: 500, unit: 'px', def: 8 }], build: (v) => ({ filter: 'boxBlur', radius: n(v, 'radius') }) },
@@ -43,7 +54,7 @@ export const FILTERS: FilterSpec[] = [
     build: (v) => ({ filter: 'motionBlur', angle: n(v, 'angle'), distance: n(v, 'distance') }),
   },
   {
-    id: 'radialBlur', nl: 'Radiaal vervagen', en: 'Radial Blur', group: 'Vervagen',
+    id: 'radialBlur', nl: 'Radiaal vervagen', en: 'Radial Blur', group: 'Vervagen', point: true,
     params: [
       { key: 'amount', nl: 'Hoeveelheid', en: 'Amount', min: 1, max: 100, unit: '', def: 10 },
       { key: 'method', nl: 'Methode', en: 'Blur Method', kind: 'select', def: 'zoom', options: [{ value: 'spin', nl: 'Draaien', en: 'Spin' }, { value: 'zoom', nl: 'Zoomen', en: 'Zoom' }] },
@@ -75,7 +86,7 @@ export const FILTERS: FilterSpec[] = [
     build: (v) => ({ filter: 'lensBlur', radius: n(v, 'radius'), blades: n(v, 'blades'), curvature: n(v, 'curvature'), rotation: n(v, 'rotation'), depth: 'none', focalDistance: 0, invertDepth: false, brightness: n(v, 'brightness'), threshold: n(v, 'threshold'), noise: 0, distribution: 'uniform', monochromatic: true, seed: 1 }),
   },
   {
-    id: 'tiltShift', nl: 'Tilt-shift', en: 'Tilt-Shift', group: 'Vervagen',
+    id: 'tiltShift', nl: 'Tilt-shift', en: 'Tilt-Shift', group: 'Vervagingsgalerie', point: true,
     params: [
       { key: 'blur', nl: 'Vervaging', en: 'Blur', min: 0, max: 500, unit: 'px', def: 15 },
       { key: 'cy', nl: 'Hoogte scherpe band', en: 'Center Y', min: 0, max: 100, unit: '%', def: 50 },
@@ -200,7 +211,10 @@ export const FILTERS: FilterSpec[] = [
   },
 ];
 
+/** Alles per groep, in de volgorde van het menu. */
+export const FILTERS: FilterSpec[] = ((all) => [...new Set(all.map((f) => f.group))].flatMap((g) => all.filter((f) => f.group === g)))([...BASE, ...MORE_FILTERS]);
+
 export const FILTER_BY_ID: Record<string, FilterSpec> = Object.fromEntries(FILTERS.map((f) => [f.id, f]));
 export const FILTER_GROUPS = [...new Set(FILTERS.map((f) => f.group))];
 
-export const defaults = (s: FilterSpec): V => Object.fromEntries(s.params.map((p) => [p.key, p.def]));
+export const defaults = (s: FilterSpec): V => Object.fromEntries(s.params.map((p) => [p.key, p.kind === 'gallery' ? JSON.stringify([newEffect('coloredPencil', ui().fg, ui().bg)]) : p.kind === 'color' && p.def.length === 2 ? (p.def === 'fg' ? ui().fg : ui().bg) : p.def]));
