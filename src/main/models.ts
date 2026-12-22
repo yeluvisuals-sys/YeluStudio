@@ -145,7 +145,6 @@ export const MODELS: ModelDef[] = [
       { name: 'woorden.json', url: '', bytes: 10371, sha256: '5b99532513961c437642a5822795ecd4d65a8646877a0461ccf76988284f17e4' },
     ],
   },
-  // het bestand (naam, grootte en controlegetal) wordt ingevuld zodra het op de laptop nagekeken is; tot dan niet in de lijst
   {
     id: 'taalmodel',
     title: 'Bewerken met een opdracht',
@@ -153,8 +152,8 @@ export const MODELS: ModelDef[] = [
     purpose: 'Begrijpt in gewone taal hoe je de foto wil zien en kiest de bewerkingen.',
     licence: 'Apache-2.0',
     licenceUrl: 'https://www.apache.org/licenses/LICENSE-2.0',
-    source: `${HF}/Qwen/Qwen3.5-2B`,
-    files: [],
+    source: `${HF}/unsloth/Qwen3.5-2B-GGUF (gewichten van ${HF}/Qwen/Qwen3.5-2B)`,
+    files: [{ name: 'Qwen3.5-2B-Q4_K_M.gguf', url: `${HF}/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf`, bytes: 1280835840, sha256: 'aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223' }],
   },
   {
     id: 'scunet',
@@ -227,7 +226,7 @@ export function modelInfo(id: string): AiModelInfo {
   };
 }
 
-export const listModels = (): AiModelInfo[] => MODELS.filter((m) => m.files.length).map((m) => modelInfo(m.id));
+export const listModels = (): AiModelInfo[] => MODELS.map((m) => modelInfo(m.id));
 
 const running = new Map<string, AbortController>();
 

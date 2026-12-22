@@ -45,7 +45,7 @@ export const STEP_FIELDS: Record<PromptStep['soort'], Record<string, Field>> = {
 };
 export const MAX_STEPS = 8;
 
-/** JSON-schema waar het taalmodel zich aan moet houden. */
+/** JSON-schema waar het taalmodel zich aan moet houden. Getallen mag het weglaten (= 0): korter antwoord, dus sneller. */
 export const PLAN_SCHEMA = {
   type: 'object',
   properties: {
@@ -53,7 +53,7 @@ export const PLAN_SCHEMA = {
       type: 'array',
       maxItems: MAX_STEPS,
       items: {
-        anyOf: Object.entries(STEP_FIELDS).map(([soort, f]) => ({ type: 'object', properties: { soort: { const: soort }, ...f }, required: ['soort', ...Object.keys(f)], additionalProperties: false })),
+        anyOf: Object.entries(STEP_FIELDS).map(([soort, f]) => ({ type: 'object', properties: { soort: { const: soort }, ...f }, required: ['soort', ...Object.keys(f).filter((k) => f[k].type === 'string')], additionalProperties: false })),
       },
     },
     opmerking: { type: 'string', maxLength: 200 },
@@ -88,6 +88,9 @@ export function cleanPlan(raw: unknown): PromptPlan {
         any ||= out[k] !== 0;
       }
     }
+    // weggelaten sterkte = gewoon; een portretstap zonder keuze = huid iets gladder
+    if (soort === 'achtergrond' && !out.sterkte) out.sterkte = 45;
+    if (soort === 'portret' && !any) any = !!(out.huid = 40);
     if (ok && any) stappen.push(out as PromptStep);
   }
   return { stappen, opmerking: typeof o.opmerking === 'string' ? o.opmerking.trim().slice(0, 200) : '' };

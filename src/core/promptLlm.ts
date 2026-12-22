@@ -27,15 +27,17 @@ Bewerkingen (veld "soort"):
 - bijsnijden: verhouding, rechtzetten, voorstel (mooie uitsnede). avond: maakt van een dagfoto een avondfoto. ruis: verwijdert ruis.
 
 "waar" is alles, onderwerp, achtergrond, lucht, gezicht of een eigen woord zoals auto of gras.
-Regels: doe wat gevraagd is en niets extra. Waarden tussen 15 en 50 zijn normaal; "iets" is 10 tot 20, "veel" is 60 of meer. Zet wat je niet verandert op 0. Bij een algemene wens zoals "mooier" of "filmisch" kies je 2 tot 4 passende stappen op basis van de foto. Kan iets niet, zeg dat dan kort in "opmerking"; laat die anders leeg.`;
+Regels: doe wat gevraagd is en niets extra. Waarden tussen 15 en 50 zijn normaal; "iets" is 10 tot 20, "veel" is 60 of meer. Schrijf alleen wat je verandert, laat de rest weg. Bij een algemene wens zoals "mooier" of "filmisch" kies je 2 tot 4 passende stappen op basis van de foto. Kan iets niet, zeg dat dan kort in "opmerking"; laat die anders leeg.`;
 
-const L = (waar: string, o: Record<string, number>) => ({ soort: 'licht', waar, belichting: 0, contrast: 0, hooglichten: 0, schaduwen: 0, witten: 0, zwarten: 0, ...o });
-const K = (waar: string, o: Record<string, number>) => ({ soort: 'kleur', waar, temperatuur: 0, tint: 0, verzadiging: 0, ...o });
-const E = (o: Record<string, number>) => ({ soort: 'effect', scherpte: 0, helderheid: 0, nevel: 0, korrel: 0, vignet: 0, ...o });
+const L = (waar: string, o: Record<string, number>) => ({ soort: 'licht', waar, ...o });
+const K = (waar: string, o: Record<string, number>) => ({ soort: 'kleur', waar, ...o });
+const E = (o: Record<string, number>) => ({ soort: 'effect', ...o });
 export const EXAMPLES: [string, unknown][] = [
   ['maak de foto iets warmer en haal de lantaarnpaal weg', { stappen: [K('alles', { temperatuur: 18 }), { soort: 'verwijder', wat: 'lantaarnpaal' }], opmerking: '' }],
   ['ik wil een sombere filmlook', { stappen: [L('alles', { belichting: -0.4, contrast: 20, hooglichten: -30, zwarten: 15 }), K('alles', { temperatuur: -12, verzadiging: -25 }), E({ korrel: 25, vignet: 30 })], opmerking: '' }],
   ['de auto moet er meer uitspringen en de lucht mag dramatischer', { stappen: [L('auto', { belichting: 0.4, contrast: 20 }), L('achtergrond', { belichting: -0.3 }), L('lucht', { belichting: -0.5, contrast: 35, hooglichten: -30 })], opmerking: '' }],
+  ['minder schaduw onder de bomen, blauw feller en zet de foto recht', { stappen: [L('alles', { schaduwen: 35 }), { soort: 'kleurband', waar: 'alles', kleur: 'blauw', verzadiging: 35 }, { soort: 'bijsnijden', verhouding: 'foto', rechtzetten: true, voorstel: false }], opmerking: '' }],
+  ['geef hem een andere, dreigende lucht en maak de achtergrond onscherp', { stappen: [{ soort: 'lucht', soortlucht: 'dramatic' }, { soort: 'achtergrond', actie: 'vervagen', sterkte: 45 }], opmerking: '' }],
 ];
 
 export const factsText = (f: PhotoFacts) =>
@@ -61,10 +63,13 @@ export function measure(px: Uint8ClampedArray): Pick<PhotoFacts, 'mean' | 'dark'
 
 export interface ChatMessage { role: 'system' | 'user' | 'assistant'; content: string | { type: string; text?: string; image_url?: { url: string } }[] }
 
+/** Een plan zonder de velden die niets doen, zoals in de voorbeelden. */
+const compact = (plan: unknown) => JSON.parse(JSON.stringify(plan, (_k, v) => (v === 0 ? undefined : v)));
+
 /** Berichten voor het model: uitleg, voorbeelden, eerdere opdrachten op deze foto, en de nieuwe opdracht (met de foto als dat kan). */
 export function buildMessages(text: string, facts: PhotoFacts, earlier: { text: string; plan: unknown }[], image?: string): ChatMessage[] {
   const out: ChatMessage[] = [{ role: 'system', content: SYSTEM_PROMPT }];
-  for (const [q, a] of [...EXAMPLES, ...earlier.slice(-3).map((e) => [e.text, e.plan] as [string, unknown])]) out.push({ role: 'user', content: q }, { role: 'assistant', content: JSON.stringify(a) });
+  for (const [q, a] of [...EXAMPLES, ...earlier.slice(-3).map((e) => [e.text, compact(e.plan)] as [string, unknown])]) out.push({ role: 'user', content: q }, { role: 'assistant', content: JSON.stringify(a) });
   const ask = `${factsText(facts)}\nOpdracht: ${text.slice(0, 600)}`;
   out.push({ role: 'user', content: image ? [{ type: 'image_url', image_url: { url: image } }, { type: 'text', text: ask }] : ask });
   return out;

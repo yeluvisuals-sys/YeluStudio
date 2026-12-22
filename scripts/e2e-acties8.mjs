@@ -19,8 +19,8 @@ const selBounds = () => ev(async () => {
   if (!s) return null;
   const W = d.state.width, H = d.state.height;
   let x0 = 1, y0 = 1, x1 = 0, y1 = 0;
-  for (let y = 0.02; y < 1; y += 0.02)
-    for (let x = 0.02; x < 1; x += 0.02) {
+  for (let y = 0.02; y < 1; y += 0.04)
+    for (let x = 0.02; x < 1; x += 0.04) {
       const v = (await d.compositor.samplePixel(window.__yelu.compile(d.state, { selectionView: true }), x * W, y * H))[0];
       if (v > 0.5) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
     }
