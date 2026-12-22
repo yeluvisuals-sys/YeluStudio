@@ -477,6 +477,7 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   }),
   'edit.caScale': requireDoc(() => setUi({ dialog: 'caScale' })),
   'file.script': () => void import('./scripts').then((m) => m.runScriptFile()),
+  'image.social': requireDoc(() => setUi({ dialog: 'social' })),
   'filter.reflection': requireDoc(() => setUi({ dialog: 'reflection' })),
   'filter.lensBlur': requireDoc((d) => {
     if (paintCheck(d)) setUi({ dialog: 'lensBlur' });
@@ -583,6 +584,13 @@ export async function newDocument(opts: { title: string; width: number; height: 
     bg = [c[0], c[1], c[2], 1];
   }
   const d = await DocSession.blank(gpu, api(), { title: opts.title, width: opts.width, height: opts.height, space: opts.space, background: bg });
+  // socialmediaformaat: veilige zone meteen als hulplijnen
+  const { SOCIAL_FORMATS, safeGuides } = await import('./social');
+  const f = SOCIAL_FORMATS.find((x) => x.w === opts.width && x.h === opts.height && x.safe);
+  if (f) {
+    const g = safeGuides(f);
+    d.setGuides(g.h, g.v, 'Veilige zone');
+  }
   addDoc(d);
 }
 

@@ -75,6 +75,7 @@ export const ACTIONS: ActionDef[] = [
   { id: 'file.script', nl: 'Script uitvoeren…', en: 'Run Script', group: 'Bestand', keys: [] },
   { id: 'filter.reflection', nl: 'Weerspiegeling in water…', en: 'Water Reflection', group: 'Filter', keys: [] },
   { id: 'filter.lensBlur', nl: 'Lensvervaging met diepte (AI)…', en: 'Lens Blur (AI depth, local)', group: 'Filter', keys: [] },
+  { id: 'image.social', nl: 'Socialmediaformaat…', en: 'Social Media Format', group: 'Afbeelding', keys: [] },
   { id: 'image.portrait', nl: 'Portretretouche (AI)…', en: 'Portrait Retouch (AI, local)', group: 'Afbeelding', keys: [] },
   { id: 'image.dusk', nl: 'Dag naar avond (AI)', en: 'Day to Dusk (AI, local)', group: 'Afbeelding', keys: [] },
   { id: 'image.upscale2', nl: 'Opschalen 2× (AI)', en: 'Super Resolution 2× (AI, local)', group: 'Afbeelding', keys: [] },

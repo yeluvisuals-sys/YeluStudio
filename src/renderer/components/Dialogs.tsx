@@ -2,6 +2,8 @@
 import { LiquifyDialog } from './LiquifyDialog';
 import { CaScaleDialog, PuppetDialog } from './PuppetDialog';
 import { PrintDialog, ProofDialog } from './PrintDialogs';
+import { SOCIAL_FORMATS } from '../app/social';
+import { SocialDialog } from './SocialDialog';
 import { GlareDialog, PortraitDialog, ReflectionDialog, SkyDialog, TextSelectDialog } from './ExtraDialogs';
 import { LensBlurDialog } from './LensBlurDialog';
 import { GeometryDialog } from './GeometryDialog';
@@ -84,7 +86,7 @@ function NewDialog() {
     ['Full HD', 1920, 1080],
     ['4K UHD', 3840, 2160],
     ['A4 300 ppi', 2480, 3508],
-    ['Instagram 4:5', 1080, 1350],
+    ...SOCIAL_FORMATS.map((f): [string, number, number] => [f.nl, f.w, f.h]),
   ];
   return (
     <Modal title="Nieuw document" en="New Document" onClose={close}>
@@ -485,6 +487,7 @@ export function Dialogs() {
       {d === 'glare' && <GlareDialog />}
       {d === 'portrait' && <PortraitDialog />}
       {d === 'lensBlur' && <LensBlurDialog />}
+      {d === 'social' && <SocialDialog />}
       {d === 'sky' && <SkyDialog />}
       {d === 'reflection' && <ReflectionDialog />}
       {d === 'textSelect' && <TextSelectDialog />}
