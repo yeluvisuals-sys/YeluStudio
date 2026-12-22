@@ -17,7 +17,15 @@ await suite('fonts10', async ({ win, ev, change, open }) => {
   await win.mouse.click(at[0], at[1]);
   await win.waitForSelector('.text-box:focus');
   await win.keyboard.type('Yelu 911');
-  await win.click('.font-btn');
+  const ms = await ev(async () => {
+    const t = performance.now();
+    document.querySelector('.font-btn').click();
+    await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+    const shown = performance.now() - t;
+    await document.fonts.ready;
+    return [Math.round(shown), Math.round(performance.now() - t)];
+  });
+  ok(ms[0] < 1000, `lijst met ${list.length} lettertypes staat er na ${ms[0]} ms, voorbeelden na ${ms[1]} ms`);
   await win.waitForSelector('.font-pop input:focus');
   await win.waitForTimeout(800);
   await shot(win, 'fonts10-01-lijst');
@@ -26,6 +34,10 @@ await suite('fonts10', async ({ win, ev, change, open }) => {
   ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= view[0] && box.y + box.height <= view[1], 'de lijst past op het scherm');
   const loaded = await ev(() => new Set([...document.fonts].filter((f) => f.status === 'loaded').map((f) => f.family)).size);
   ok(loaded > 0 && loaded < list.length, `lettertypes laden pas als ze (bijna) in beeld zijn (${loaded})`);
+  await win.click('.font-styles button:has-text("Handschrift")');
+  await win.waitForTimeout(500);
+  await shot(win, 'fonts10-01b-stijl');
+  ok((await win.locator('.font-group').allTextContents()).join() === 'Handschrift', 'stijlknop toont alleen die stijl');
   await win.keyboard.type('monoton');
   await win.keyboard.press('Enter');
   await win.waitForSelector('.text-box:focus');
@@ -68,6 +80,14 @@ await suite('fonts10', async ({ win, ev, change, open }) => {
   await win.click('.export-dialog .font-btn');
   await win.keyboard.press('Escape');
   ok((await win.locator('.export-dialog').count()) === 1, 'Escape laat het exportvenster open');
+
+  // aanmelden bij het starten kost bijna niets
+  const reg = await ev((list) => {
+    const t = performance.now();
+    for (const f of list) for (const a of f.faces) new FontFace(f.name + ' x', 'url("./x")', { weight: a.weight });
+    return performance.now() - t;
+  }, list);
+  ok(reg < 200, `alle bestanden aanmelden duurt ${reg.toFixed(1)} ms`);
 
   // elk bestand laadt, en elk lettertype tekent anders dan de reserve
   const bad = await ev(async (list) => {

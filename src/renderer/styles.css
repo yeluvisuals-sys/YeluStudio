@@ -1665,6 +1665,19 @@ button.link { all: unset; cursor: pointer; color: var(--accent, #4a90e2); font-s
   border: 1px solid var(--line);
   border-radius: var(--radius);
 }
+.font-styles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 8px 8px;
+}
+.font-styles button {
+  padding: 2px 8px;
+}
+.font-styles button.active {
+  background: var(--accent-bg);
+  border-color: var(--accent);
+}
 .font-list {
   overflow-y: auto;
   padding-bottom: 4px;

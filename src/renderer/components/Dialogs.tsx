@@ -412,7 +412,7 @@ function AboutDialog() {
           <li>Camerakleurdata afgeleid van rawtoaces-data, Academy Software Foundation (Apache-2.0; CIE-kleurfuncties CC-BY-4.0)</li>
           <li>moxcms, zune-jpeg, jxl-onderdelen, brotli-decompressor, zlib-rs en andere (MIT, Apache-2.0, BSD of Zlib)</li>
           <li>Logo-letters naar TeX Gyre Heros (GUST Font License)</li>
-          <li>72 meegeleverde lettertypes uit Google Fonts (SIL Open Font License / Apache-2.0), ongewijzigd</li>
+          <li>458 meegeleverde lettertypes uit Google Fonts (SIL Open Font License / Apache-2.0), ongewijzigd</li>
         </ul>
         <p className="hint">Pictogrammen en ontwerp zijn eigen werk. De volledige lijst met licentieteksten staat in THIRD-PARTY-NOTICES.txt in de installatiemap.</p>
         <footer>
