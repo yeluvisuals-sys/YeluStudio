@@ -233,7 +233,7 @@ export async function clearSelection(d: DocSession, area?: Selection, label = 'S
 }
 
 /** Kopieert (of knipt) het geselecteerde deel van de actieve laag naar een nieuwe laag erboven. */
-export async function selectionToLayer(d: DocSession, cut: boolean) {
+export async function selectionToLayer(d: DocSession, cut: boolean, name?: string) {
   const st = d.state;
   const sel = st.selection!;
   const f = find(st.layers, st.activeLayerId);
@@ -263,7 +263,7 @@ export async function selectionToLayer(d: DocSession, cut: boolean) {
     ops.run(d.tiles, clr, 'clear').forEach((id, i) => (rest[clr[i].key] = id));
     layers = updateLayer(st, l.id, { tiles: rest }).layers;
   }
-  const nl: Layer = { kind: 'pixel', id: newId('l'), name: cut ? `${l.name} (geknipt)` : `${l.name} (kopie)`, visible: true, opacity: 1, blend: 'normal', clipped: false, mask: null, tiles: newTiles };
+  const nl: Layer = { kind: 'pixel', id: newId('l'), name: name ? name : cut ? `${l.name} (geknipt)` : `${l.name} (kopie)`, visible: true, opacity: 1, blend: 'normal', clipped: false, mask: null, tiles: newTiles };
   const next: DocState = { ...st, layers: insertLayer(layers, f.parent?.id ?? null, f.index, nl), activeLayerId: nl.id, editMask: false };
   d.commit(next, cut ? 'Knippen naar nieuwe laag' : 'Kopiëren naar nieuwe laag');
   return true;

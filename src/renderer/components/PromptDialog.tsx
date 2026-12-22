@@ -11,7 +11,7 @@ interface Entry extends Turn { steps: StepResult[]; now: string | null; before: 
 
 // blijft per document bewaard zolang het open is, zodat je later verder kan praten over dezelfde foto
 const logs = new WeakMap<object, Entry[]>();
-const IDEAS = ['iets warmer en meer contrast', 'schaduwen lichter en de lucht donkerder', 'filmisch met korrel en vignet', 'achtergrond wazig', 'zet recht en snijd bij naar 4:5'];
+const IDEAS = ['iets warmer en meer contrast', 'schaduwen lichter en de lucht donkerder', 'filmisch met korrel en vignet', 'achtergrond wazig', 'zet de wagen op een aparte laag', 'zet recht en snijd bij naar 4:5'];
 
 export function PromptDialog() {
   const d = activeDoc();
@@ -91,7 +91,7 @@ export function PromptDialog() {
                   {e.now && <li className="now"><span aria-hidden="true">…</span><span>{e.now}</span></li>}
                 </ul>
                 {e === last && busy === 'think' && <p className="hint">De opdracht wordt gelezen…</p>}
-                {!busy && !e.error && !e.steps.length && <p className="hint">Hier heb ik geen bewerking voor gevonden. Zeg bijvoorbeeld wat lichter, warmer, scherper of weg moet.</p>}
+                {!busy && !e.error && !e.steps.length && <p className="hint">Hier heb ik geen bewerking voor gevonden. Zeg bijvoorbeeld wat lichter, warmer of scherper moet, wat weg mag, of wat op een aparte laag moet.</p>}
                 {e.plan.opmerking && <p className="hint">{e.plan.opmerking}</p>}
                 {e.error && <p className="hint">{e.error}</p>}
                 {e.undone && <p className="hint">Teruggedraaid.</p>}

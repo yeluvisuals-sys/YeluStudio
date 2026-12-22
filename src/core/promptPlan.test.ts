@@ -12,6 +12,25 @@ describe('tekstprompt', () => {
     expect(cleanPlan('onzin').stappen).toEqual([]);
     expect(cleanPlan({ stappen: Array.from({ length: 50 }, (_, i) => ({ soort: 'verwijder', wat: `ding ${i}` })) }).stappen).toHaveLength(MAX_STEPS);
   });
+  it('voorwerp selecteren of op een aparte laag', () => {
+    const o = (t: string) => { const r = parsePrompt(t); return r.stappen.map(describeStep).join(' | ') + (r.opmerking ? ' ?' : ''); };
+    expect(o('selecteer de wagen en maak van de wagen een aparte layer')).toBe('Op een aparte laag: wagen');
+    expect(o('Selecteer de wagen, en maak er een nieuwe laag van.')).toBe('Op een aparte laag: wagen');
+    expect(o('zet de rode auto op een aparte laag')).toBe('Op een aparte laag: rode auto');
+    expect(o('selecteer de lantaarnpaal')).toBe('Selecteren: lantaarnpaal');
+    expect(o('knip de stoel uit naar een nieuwe laag')).toBe('Op een aparte laag (uitgeknipt): stoel');
+    expect(o('selecteer de wagen en de boom')).toBe('Selecteren: wagen | Selecteren: boom');
+    expect(o('zet de wagen en de boom op een aparte laag')).toBe('Op een aparte laag: wagen | Op een aparte laag: boom');
+    expect(o('zet de wagen op een eigen laag en maak hem lichter')).toBe('Op een aparte laag: wagen | Licht (wagen): belichting +0,6 EV');
+    expect(o('selecteer de hond en verwijder hem')).toBe('Verwijderen: hond');
+    expect(o('zet dit op een nieuwe laag')).toBe('Op een aparte laag: selectie');
+    expect(o('maak het contrast laag')).not.toMatch(/laag:/);
+    // antwoord van het taalmodel: dubbel werk samen, en alleen als erom gevraagd is
+    const plan = cleanPlan({ stappen: [{ soort: 'object', wat: 'de auto', actie: 'selecteren' }, { soort: 'object', wat: 'wagen', actie: 'laag' }] });
+    expect(plan.stappen).toEqual([{ soort: 'object', wat: 'wagen', actie: 'laag' }]);
+    expect(guardPlan('maak de wagen lichter', plan).stappen).toEqual([]);
+    expect(guardPlan('de wagen op een layer aub', plan).stappen).toHaveLength(1);
+  });
   it('te veel, te donker en ontkenningen', () => {
     const p = (t: string) => { const r = parsePrompt(t); return [r.stappen.map(describeStep).join(' | '), !!r.opmerking]; };
     expect(p('de foto is te donker')).toEqual(['Licht: belichting +0,6 EV', false]);

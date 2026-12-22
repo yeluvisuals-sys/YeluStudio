@@ -23,7 +23,7 @@ Bewerkingen (veld "soort"):
 - kleurband: één kleur aanpassen (rood, oranje, geel, groen, aqua, blauw, paars, magenta): kleurtoon, verzadiging, helderheid.
 - zwartwit. effect: scherpte, helderheid (plaatselijk contrast), nevel (+ haalt nevel weg), korrel, vignet (donkere hoeken).
 - lucht: vervangt de hele lucht: clear, fair (blauw met wolken), golden, sunset, dusk, overcast, dramatic. Alleen als een andere lucht gevraagd wordt.
-- achtergrond: vervagen of verwijderen. verwijder: haalt een voorwerp weg, noem het in "wat". portret: huid (0..100), ogen, tanden.
+- achtergrond: vervagen of verwijderen. verwijder: haalt een voorwerp weg, noem het in "wat". object: zoekt een voorwerp ("wat") en doet "actie": selecteren, laag (kopie op een aparte laag) of knippen (uit de foto naar een aparte laag). portret: huid (0..100), ogen, tanden.
 - bijsnijden: verhouding, rechtzetten, voorstel (mooie uitsnede). avond: maakt van een dagfoto een avondfoto. ruis: verwijdert ruis.
 
 "waar" is alles, onderwerp, achtergrond, lucht, gezicht of een eigen woord zoals auto of gras.
@@ -37,6 +37,7 @@ export const EXAMPLES: [string, unknown][] = [
   ['ik wil een sombere filmlook', { stappen: [L('alles', { belichting: -0.4, contrast: 20, hooglichten: -30, zwarten: 15 }), K('alles', { temperatuur: -12, verzadiging: -25 }), E({ korrel: 25, vignet: 30 })], opmerking: '' }],
   ['de auto moet er meer uitspringen en de lucht mag dramatischer', { stappen: [L('auto', { belichting: 0.4, contrast: 20 }), L('achtergrond', { belichting: -0.3 }), L('lucht', { belichting: -0.5, contrast: 35, hooglichten: -30 })], opmerking: '' }],
   ['minder schaduw onder de bomen, blauw feller en zet de foto recht', { stappen: [L('alles', { schaduwen: 35 }), { soort: 'kleurband', waar: 'alles', kleur: 'blauw', verzadiging: 35 }, { soort: 'bijsnijden', verhouding: 'foto', rechtzetten: true, voorstel: false }], opmerking: '' }],
+  ['selecteer de rode fiets en maak er een aparte layer van', { stappen: [{ soort: 'object', wat: 'rode fiets', actie: 'laag' }], opmerking: '' }],
   ['verwijder de voorbijgangers', { stappen: [{ soort: 'verwijder', wat: 'mensen' }], opmerking: '' }],
   ['de muren zijn te licht en alles is te bont', { stappen: [L('muur', { belichting: -0.4, hooglichten: -30 }), K('alles', { verzadiging: -30 })], opmerking: '' }],
   ['de kamer is te donker maar buiten mag niet te wit worden', { stappen: [L('alles', { belichting: 0.4, schaduwen: 45, hooglichten: -45 })], opmerking: '' }],
