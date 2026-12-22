@@ -24,10 +24,16 @@ const clickDoc = async (x, y) => { const p = await docToPage(win, x, y); await w
 /** hoeveel punten in een raster over het gebied (bijna) de gegeven kleur hebben */
 const countColor = (b, rgb) => ev(async ([b, rgb]) => {
   const d = window.__yelu.activeDoc();
+  // het hele vak in één keer teruglezen: pixel per pixel is erg traag op een software-videokaart
+  const R = { x: Math.max(0, Math.floor(b.x)), y: Math.max(0, Math.floor(b.y)) };
+  R.w = Math.min(d.state.width, Math.ceil(b.x + b.w)) - R.x;
+  R.h = Math.min(d.state.height, Math.ceil(b.y + b.h)) - R.y;
+  const px = new Uint16Array(await d.compositePixels(undefined, undefined, R));
+  const f = (v) => { const e = (v >> 10) & 31, m = v & 1023; return (v >> 15 ? -1 : 1) * (e ? (1 + m / 1024) * 2 ** (e - 15) : (m / 1024) * 2 ** -14); };
   let n = 0;
-  for (let y = b.y; y < b.y + b.h; y += Math.max(1, b.h / 24)) for (let x = b.x; x < b.x + b.w; x += Math.max(1, b.w / 24)) {
-    const c = await d.compositor.samplePixel(d.program, Math.floor(x), Math.floor(y));
-    if (Math.abs(c[0] - rgb[0]) < 0.08 && Math.abs(c[1] - rgb[1]) < 0.08 && Math.abs(c[2] - rgb[2]) < 0.08) n++;
+  for (let y = 0; y < R.h; y += Math.max(1, R.h / 24)) for (let x = 0; x < R.w; x += Math.max(1, R.w / 24)) {
+    const o = (Math.floor(y) * R.w + Math.floor(x)) * 4;
+    if ([0, 1, 2].every((c) => Math.abs(f(px[o + c]) - rgb[c]) < 0.08)) n++;
   }
   return n;
 }, [b, rgb]);
