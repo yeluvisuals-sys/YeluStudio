@@ -742,6 +742,37 @@ fn focus_weight(px: &[Px], w: usize, h: usize, p: &FocusParams) -> Vec<f32> {
     e
 }
 
+/// Focus stacking als lagen: per pixel welke opname (index in `use`) het scherpst is.
+pub fn focus_index(set: &Set, use_: &[usize], p: &FocusParams, stop: &dyn Fn() -> bool) -> Result<Vec<u8>> {
+    let (w, h) = (set.w, set.h);
+    let mut best = vec![f32::MIN; w * h];
+    let mut idx = vec![0u8; w * h];
+    for (k, &i) in use_.iter().enumerate().take(255) {
+        if stop() {
+            return Err(anyhow!("geannuleerd"));
+        }
+        let f = set.frames.get(i).ok_or_else(|| anyhow!("opname {i} bestaat niet"))?;
+        let full = to_full(&f.px[..]);
+        let wt = focus_weight(&full, w, h, &FocusParams { sharpness: 1.0, ..p.clone() });
+        best.par_iter_mut().zip(idx.par_iter_mut()).zip(wt.par_iter()).for_each(|((b, ix), &v)| {
+            if v > *b {
+                *b = v;
+                *ix = k as u8;
+            }
+        });
+    }
+    Ok(idx)
+}
+
+/// Zacht masker (0..1) voor opname `k` uit de index van [`focus_index`].
+pub fn focus_mask(idx: &[u8], w: usize, h: usize, k: u8, soft: usize) -> Vec<f32> {
+    let mut m: Vec<f32> = idx.par_iter().map(|&v| if v == k { 1.0 } else { 0.0 }).collect();
+    if soft > 0 {
+        blur_plane(&mut m, w, h, soft);
+    }
+    m
+}
+
 /// Focus stacking: per plek de scherpste opname, naadloos gemengd.
 pub fn run_focus<T: AsPx>(frames: &[&[T]], w: usize, h: usize, p: &FocusParams, stop: &dyn Fn() -> bool) -> Result<Vec<Px>> {
     pyramid_blend(frames, w, h, &|px| focus_weight(px, w, h, p), stop)

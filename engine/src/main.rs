@@ -35,6 +35,7 @@ mod smart;
 mod xform;
 
 /// De reeks opnamen die nu samengevoegd wordt (HDR, stapelen, panorama).
+static FOCUS_IDX: std::sync::Mutex<Option<(usize, usize, Vec<u8>)>> = std::sync::Mutex::new(None);
 static MERGE: std::sync::Mutex<Option<merge::Set>> = std::sync::Mutex::new(None);
 static PSD_OUT: std::sync::Mutex<Option<psd::Writer>> = std::sync::Mutex::new(None);
 static PSD_IN: std::sync::Mutex<Option<psd::Reader>> = std::sync::Mutex::new(None);
@@ -420,6 +421,22 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
                 json!({"ok": true, "w": set.w, "h": set.h, "name": f.name, "exposure": set.exposures.get(i)}),
                 pixels_to_f16(&px),
             ))
+        }
+        "merge_focus_index" => {
+            let slot = MERGE.lock().map_err(|_| anyhow!("samenvoegen bezet"))?;
+            let set = slot.as_ref().ok_or_else(|| anyhow!("geen reeks gestart"))?;
+            let use_: Vec<usize> = cmd["use"].as_array().map(|a| a.iter().filter_map(|v| v.as_u64().map(|v| v as usize)).collect()).unwrap_or_default();
+            let p: merge::FocusParams = serde_json::from_value(cmd["params"].clone()).unwrap_or_default();
+            let idx = merge::focus_index(set, &use_, &p, &|| false)?;
+            *FOCUS_IDX.lock().map_err(|_| anyhow!("bezet"))? = Some((set.w, set.h, idx));
+            Ok((json!({"ok": true}), Vec::new()))
+        }
+        "merge_focus_mask" => {
+            let g = FOCUS_IDX.lock().map_err(|_| anyhow!("bezet"))?;
+            let (w, h, idx) = g.as_ref().ok_or_else(|| anyhow!("eerst de scherptekaart maken"))?;
+            let soft = ((*w).max(*h) / 800).max(1);
+            let m = merge::focus_mask(idx, *w, *h, cmd["k"].as_u64().unwrap_or(0) as u8, soft);
+            Ok((json!({"ok": true, "w": w, "h": h}), mono_to_f16(&m)))
         }
         "merge_mask" => {
             let slot = MERGE.lock().map_err(|_| anyhow!("samenvoegen bezet"))?;

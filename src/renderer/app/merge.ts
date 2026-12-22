@@ -10,7 +10,7 @@ import { toast, ui } from './store';
 
 const api = () => window.yelu;
 
-export type MergeMode = 'fusion' | 'hdr' | 'stack' | 'focus' | 'layers' | 'stackLayers';
+export type MergeMode = 'fusion' | 'hdr' | 'stack' | 'focus' | 'focusLayers' | 'layers' | 'stackLayers';
 export type AlignMode = 'none' | 'shift' | 'auto' | 'perspective';
 export type StackStat = 'mean' | 'median' | 'max' | 'min';
 
@@ -66,7 +66,7 @@ export interface MergeSet {
 }
 
 export interface MergeRun {
-  mode: Exclude<MergeMode, 'layers' | 'stackLayers'>;
+  mode: Exclude<MergeMode, 'layers' | 'stackLayers' | 'focusLayers'>;
   params: FusionParams | HdrParams | FocusParams | { stat: StackStat };
   use: number[];
 }
@@ -113,7 +113,7 @@ export function endSet() {
   return api().engineCall('merge_end', {}, new ArrayBuffer(0)).catch(() => undefined);
 }
 
-const MODE_TITLE: Record<MergeMode, string> = { fusion: 'Belichtingsfusie', hdr: 'HDR', stack: 'Stapel', focus: 'Focus stack', layers: 'Belichtingen', stackLayers: 'Lagen' };
+const MODE_TITLE: Record<MergeMode, string> = { fusion: 'Belichtingsfusie', hdr: 'HDR', stack: 'Stapel', focus: 'Focus stack', focusLayers: 'Focus stack (lagen)', layers: 'Belichtingen', stackLayers: 'Lagen' };
 const STAT_NAME: Record<StackStat, string> = { mean: 'gemiddelde', median: 'mediaan', max: 'maximum', min: 'minimum' };
 
 /** Rekent het resultaat op volle grootte uit en opent het als nieuw document. */
@@ -161,6 +161,33 @@ export async function mergeAsLayers(set: MergeSet, use: number[], reference: num
   abort(signal);
   const title = `${set.frames[reference].name.replace(/\.[^.]+$/, '')} belichtingen`;
   const d = await DocSession.fromLayers(gpu, api(), { title, width: set.w, height: set.h, space: set.space }, layers, 'Belichtingen als lagen');
+  addDoc(d);
+  return d;
+}
+
+/**
+ * Focus stacking als lagen: elke opname met een masker op de plekken waar ze het scherpst is.
+ * Zo kun je halo's of fouten zelf bijwerken met een penseel op de maskers.
+ */
+export async function focusAsLayers(set: MergeSet, use: number[], params: FocusParams, signal: AbortSignal) {
+  const gpu = ui().gpu;
+  if (!gpu) throw new Error('geen videokaart');
+  await api().engineCall('merge_focus_index', { use, params }, new ArrayBuffer(0));
+  const layers: { name: string; pixels: ArrayBuffer; mask?: ArrayBuffer }[] = [];
+  for (let k = 0; k < use.length; k++) {
+    abort(signal);
+    const { payload } = await api().engineCall('merge_frame', { i: use[k] }, new ArrayBuffer(0));
+    const name = set.frames[use[k]].name.replace(/\.[^.]+$/, '');
+    if (k === 0) {
+      layers.push({ name: `${name} (basis)`, pixels: payload });
+      continue;
+    }
+    const m = await api().engineCall('merge_focus_mask', { k }, new ArrayBuffer(0));
+    layers.push({ name, pixels: payload, mask: m.payload });
+  }
+  abort(signal);
+  const title = `${set.frames[use[0]].name.replace(/\.[^.]+$/, '')} focus stack`;
+  const d = await DocSession.fromLayers(gpu, api(), { title, width: set.w, height: set.h, space: set.space }, layers, 'Focus stack als lagen');
   addDoc(d);
   return d;
 }

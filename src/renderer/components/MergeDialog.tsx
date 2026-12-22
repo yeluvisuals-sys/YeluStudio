@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { runTask, setUi, toast, useUi } from '../app/store';
 import {
-  FOCUS_DEFAULTS, FUSION_DEFAULTS, HDR_DEFAULTS, endSet, finishMerge, loadAsLayers, loadSet, mergeAsLayers, runMerge,
+  FOCUS_DEFAULTS, FUSION_DEFAULTS, HDR_DEFAULTS, endSet, finishMerge, focusAsLayers, loadAsLayers, loadSet, mergeAsLayers, runMerge,
   type AlignMode, type FocusParams, type FusionParams, type HdrParams, type MergeMode, type MergeRun, type MergeSet, type StackStat,
 } from '../app/merge';
 import { NumSlider } from '../panels/AdjustProps';
@@ -20,9 +20,10 @@ const MODES: { id: MergeMode; nl: string; en: string; hint: string }[] = [
   { id: 'layers', nl: 'Als lagen met maskers', en: 'Layers with Luminosity Masks', hint: 'Elke opname als laag met een helderheidsmasker: je mengt zelf verder met penseel en maskers.' },
   { id: 'stack', nl: 'Stapelen', en: 'Stack Mode', hint: 'Combineert per pixel alle opnamen: voor lightpainting, polarisatiefilter, bewegende mensen weg of minder ruis.' },
   { id: 'focus', nl: 'Focus stacking (scherpte samenvoegen)', en: 'Focus Stacking', hint: 'Neemt per plek de scherpste opname: voor details en producten (velgen, logo\'s, interieurdetails) die met verschillende scherpstelling zijn gefotografeerd.' },
+  { id: 'focusLayers', nl: 'Focus stacking als lagen met maskers', en: 'Focus Stack as Layers (Auto-Blend)', hint: 'Elke opname als laag met een masker waar ze het scherpst is. Halo\'s of fouten werk je bij door op de maskers te schilderen.' },
   { id: 'stackLayers', nl: 'Als lagen (zelf maskeren)', en: 'Load Files into Stack', hint: 'Elke opname als uitgelijnde laag, zonder samen te voegen. Met overvloeimodus Lichter zie je meteen alle lightpainting en kies je met maskers wat blijft.' },
 ];
-const MODES_FOR = { hdr: ['fusion', 'hdr', 'layers'], stack: ['stack', 'focus', 'stackLayers'] } as const;
+const MODES_FOR = { hdr: ['fusion', 'hdr', 'layers'], stack: ['stack', 'focus', 'focusLayers', 'stackLayers'] } as const;
 
 const LAYER_BLENDS: { id: BlendMode; nl: string; en: string }[] = [
   { id: 'lighten', nl: 'Lichter (lightpainting)', en: 'Lighten' },
@@ -115,7 +116,7 @@ export function MergeDialog() {
   };
 
   const run = (): MergeRun | null => {
-    if (mode === 'layers' || mode === 'stackLayers') return null;
+    if (mode === 'layers' || mode === 'stackLayers' || mode === 'focusLayers') return null;
     const params = mode === 'fusion' ? fusion : mode === 'focus' ? focus : mode === 'hdr' ? { ...hdr, ghostBase: hdr.ghosts ? hdr.ghostBase : null } : { stat };
     return { mode, params, use };
   };
@@ -177,6 +178,7 @@ export function MergeDialog() {
     const ok = await runTask(r ? 'Samenvoegen op volle grootte' : 'Lagen maken', async (_p, signal) => {
       if (r) await finishMerge(set, r, signal);
       else if (mode === 'stackLayers') await loadAsLayers(set, use, layerBlend, signal);
+      else if (mode === 'focusLayers') await focusAsLayers(set, use, focus, signal);
       else await mergeAsLayers(set, use, reference, softness / 100, signal);
       return true;
     });
@@ -327,7 +329,7 @@ export function MergeDialog() {
                     </>
                   )}
 
-                  {mode === 'focus' && (
+                  {(mode === 'focus' || mode === 'focusLayers') && (
                     <>
                       <NumSlider label="Meetstraal" en="Focus measure radius" min={0.3} max={10} step={0.1} value={focus.radius} def={1.5} unit="‰" onChange={(v) => setFocus({ ...focus, radius: v })} />
                       <NumSlider label="Strengheid" en="Selection sharpness" min={1} max={10} step={0.5} value={focus.sharpness} def={4} onChange={(v) => setFocus({ ...focus, sharpness: v })} />
@@ -387,8 +389,8 @@ export function MergeDialog() {
               </button>
               <span className="spacer" />
               <button type="button" onClick={close}>Annuleren</button>
-              <button className="primary" disabled={!img || use.length < (mode === 'layers' || mode === 'stackLayers' ? 2 : 1)} onClick={apply} title="Merge">
-                {mode === 'layers' || mode === 'stackLayers' ? 'Lagen maken' : 'Samenvoegen'}
+              <button className="primary" disabled={(!img && mode !== 'focusLayers') || use.length < (mode === 'layers' || mode === 'stackLayers' || mode === 'focusLayers' ? 2 : 1)} onClick={apply} title="Merge">
+                {mode === 'layers' || mode === 'stackLayers' || mode === 'focusLayers' ? 'Lagen maken' : 'Samenvoegen'}
               </button>
             </footer>
           </>

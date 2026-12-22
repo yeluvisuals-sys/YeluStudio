@@ -197,6 +197,31 @@ print(json.dumps(r))
   ok(sharp.stack[0] > sharp.bron[0] * 0.7 && sharp.stack[1] > sharp.bron[1] * 0.7, 'scherpte bijna zoals het origineel');
   await shot(win, 'focus5-resultaat');
   await closeAll();
+  // focus stacking als lagen met maskers
+  await pickFiles(fs2);
+  await ev(() => window.__yelu.run('file.focusStack'));
+  await win.waitForSelector('.merge-dialog');
+  await win.locator('.merge-dialog button:has-text("Foto\'s toevoegen")').click();
+  await win.locator('.merge-dialog button:has-text("Laden en uitlijnen")').click();
+  await win.waitForSelector('.merge-dialog .raw-preview canvas', { timeout: 300000 });
+  await win.locator('.merge-controls select').first().selectOption('focusLayers');
+  await win.locator('.merge-dialog button.primary').click();
+  await win.waitForFunction(() => window.__yelu.ui().docs.length === 1 && !window.__yelu.ui().dialog, null, { timeout: 600000 });
+  await waitIdle(win);
+  const fl = await ev(() => window.__yelu.activeDoc().state.layers.map((l) => ({ name: l.name, mask: !!l.mask })));
+  ok(fl.length === 2 && fl.filter((l) => l.mask).length === 1, `focus stack als lagen: ${fl.map((l) => l.name + (l.mask ? ' (masker)' : '')).join(', ')}`);
+  const fj2 = path.join(dir, 'focus2.jpg');
+  await exportJpeg(fj2);
+  const sharp2 = JSON.parse(py(`
+import sys, json
+from PIL import Image, ImageFilter, ImageStat
+im = Image.open(sys.argv[1]).convert('L'); W, H = im.size
+e = lambda b: ImageStat.Stat(im.crop((int(W*b[0]), int(H*0.1), int(W*b[1]), int(H*0.9))).filter(ImageFilter.FIND_EDGES)).mean[0]
+print(json.dumps([e((0.05,0.45)), e((0.55,0.95))]))
+`, fj2));
+  console.log(`     lagen: scherpte ${fmt(sharp2)}`);
+  ok(sharp2[0] > sharp.b[0] * 1.4 && sharp2[1] > sharp.a[1] * 1.4, 'lagen met maskers: links én rechts scherp');
+  await closeAll();
 
   ok(errors.length === 0, `geen fouten in de console${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);
 } catch (e) {
