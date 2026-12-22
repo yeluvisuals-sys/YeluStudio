@@ -110,6 +110,23 @@ export const ADJUST_ICONS = {
   colorBalance: P(<><path d="M10 3v14M6 17h8" /><path d="M3.5 6.5h13" /><path d="M3.5 6.5L2 11a1.8 1.8 0 003 0zM16.5 6.5L15 11a1.8 1.8 0 003 0z" /></>),
   blackWhite: P(<><rect x="3" y="3" width="14" height="14" rx="1" /><path d="M3.5 16.5L16.5 3.5V16.5z" fill="currentColor" stroke="none" /></>),
   lut: P(<><path d="M10 2.8l6.3 3.6v7.2L10 17.2l-6.3-3.6V6.4z" /><path d="M3.7 6.4L10 10l6.3-3.6M10 10v7.2" /></>),
+  brightnessContrast: P(<><circle cx="10" cy="10" r="4" /><path d="M10 6a4 4 0 010 8z" fill="currentColor" /><path d="M10 2.2v1.6M10 16.2v1.6M2.2 10h1.6M16.2 10h1.6M4.5 4.5l1.1 1.1M14.4 14.4l1.1 1.1M15.5 4.5l-1.1 1.1M5.6 14.4l-1.1 1.1" /></>),
+  vibrance: P(<><path d="M10 16.5L3 5h14z" /><path d="M6.2 10h7.6" /></>),
+  photoFilter: P(<><circle cx="10" cy="11" r="5.5" /><path d="M7 3.5h6M10 3.5v2" /><path d="M6.5 13.5l6-6" strokeOpacity={0.6} /></>),
+  channelMixer: P(<><circle cx="7.6" cy="8" r="4" /><circle cx="12.4" cy="8" r="4" /><circle cx="10" cy="12.2" r="4" /></>),
+  selectiveColor: P(<><rect x="3" y="3" width="14" height="14" rx="1" /><path d="M3.5 3.5l13 13M16.5 3.5l-13 13" /></>),
+  gradientMap: P(<><rect x="3" y="6" width="14" height="8" rx="1" /><path d="M6 6v8M8.5 6v8M10.5 6v8M12 6v8M13.2 6v8M14.2 6v8M15.2 6v8" strokeOpacity={0.8} /></>),
+  invert: P(<><rect x="3" y="3" width="14" height="14" rx="1" /><path d="M10 3.5h6.5v13H10a6.5 6.5 0 010-13" fill="currentColor" stroke="none" fillOpacity={0.9} /></>),
+  posterize: P(<><rect x="3" y="3" width="14" height="14" rx="1" /><path d="M3.5 13.5h3.5V10h3.5V6.5H14V3.5" /></>),
+  threshold: P(<><rect x="3" y="3" width="14" height="14" rx="1" /><path d="M3.5 13.5H10v-7h6.5" /></>),
+  clarity: P(<><path d="M10 3l6.5 7L10 17l-6.5-7z" /><path d="M10 7l2.8 3-2.8 3-2.8-3z" /></>),
+  dehaze: P(<><path d="M3 6.5h9M14.5 6.5H17M3 10h3M8.5 10H17M3 13.5h10M15.5 13.5H17" /></>),
+  shadowsHighlights: P(<><circle cx="10" cy="10" r="6.8" /><path d="M10 3.2a6.8 6.8 0 000 13.6z" fill="currentColor" stroke="none" /></>),
+  grain: P(<><rect x="3" y="3" width="14" height="14" rx="1" /><path d="M6 6.2v.1M9.2 7.6v.1M13 5.8v.1M6.6 10.6v.1M11 10.4v.1M14.2 9.4v.1M5.8 14.2v.1M9.4 13.6v.1M13.2 13.8v.1" strokeWidth={1.9} /></>),
+  matchColor: P(<><rect x="2.5" y="4" width="8.5" height="7" rx="1" /><rect x="9" y="9.5" width="8.5" height="7" rx="1" /><path d="M13.2 4.2h2.6v2.6" /></>),
+  fillColor: P(<rect x="3.5" y="3.5" width="13" height="13" rx="1.5" fill="currentColor" />),
+  fillGradient: P(<><rect x="3" y="3" width="14" height="14" rx="1" /><path d="M3.5 13.5h13M3.5 11h13M3.5 9h13" strokeOpacity={0.6} /><path d="M3.5 14h13v2.5h-13z" fill="currentColor" /></>),
+  fillPattern: P(<><rect x="3" y="3" width="14" height="14" rx="1" /><path d="M7.7 3.5v13M12.3 3.5v13M3.5 7.7h13M3.5 12.3h13" /></>),
 };
 
 export function AdjustIcon({ type, size }: { type: keyof typeof ADJUST_ICONS; size?: number }) {

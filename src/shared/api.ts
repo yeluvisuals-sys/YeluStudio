@@ -155,6 +155,9 @@ export interface RecordedAction {
   steps: ActionStep[];
 }
 
+export const LIBRARIES = ['adjustPresets', 'patterns'] as const;
+export type LibraryName = (typeof LIBRARIES)[number];
+
 export interface Prefs {
   defaultSpace: SpaceId;
   exportPresets: ExportPreset[];
@@ -621,6 +624,9 @@ export interface YeluApi {
   projectOpen(path: string, newSessionId: string): Promise<ProjectOpenResult>;
   openProjectDialog(): Promise<string | null>;
   isSourceFile(sessionId: string, path: string): Promise<boolean>;
+  /** eigen verzamelingen (voorinstellingen van aanpassingen, patronen), elk als los bestand bij de instellingen */
+  getLibrary(name: LibraryName): Promise<unknown[]>;
+  setLibrary(name: LibraryName, items: unknown[]): Promise<void>;
   getPrefs(): Promise<Prefs>;
   setPrefs(p: Partial<Prefs>): Promise<Prefs>;
   onCloseRequest(cb: () => void): void;

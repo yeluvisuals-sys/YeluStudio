@@ -1,5 +1,5 @@
 // Videokaart: apparaat, pijplijnen en hulpfuncties.
-import { COMPOSITE_WGSL, COPY_WGSL, DAB_WGSL, DISPLAY_WGSL, FULLSCREEN_VS, MIP_WGSL, APPLY_WGSL, ADJUST_WGSL, FILTER_WGSL } from './shaders';
+import { COMPOSITE_WGSL, COPY_WGSL, DAB_WGSL, DISPLAY_WGSL, FULLSCREEN_VS, MIP_WGSL, APPLY_WGSL, ADJUST_LUT_WGSL, ADJUST_WGSL, FILTER_WGSL } from './shaders';
 
 export const TILE = 512;
 export const MIP_LEVELS = 10; // 512 .. 1
@@ -13,7 +13,10 @@ export class Gpu {
   readonly adapterInfo: string;
   readonly compositePipeline: GPURenderPipeline;
   readonly adjustPipeline: GPURenderPipeline;
+  readonly adjustLutPipeline: GPURenderPipeline;
   readonly lutSampler: GPUSampler;
+  /** voor patronen: herhalend, met mipmaps */
+  readonly repeatSampler: GPUSampler;
   readonly copyToCache: GPURenderPipeline;
   readonly copyToAcc: GPURenderPipeline;
   readonly mipColor: GPURenderPipeline;
@@ -29,6 +32,7 @@ export class Gpu {
   readonly dummyColor: GPUTexture;
   readonly dummyMask: GPUTexture;
   readonly dummyAcc: GPUTexture;
+  readonly dummyLut: GPUTexture;
   readonly mipUniformPremul: GPUBuffer;
   readonly mipUniformPlain: GPUBuffer;
   lost: Promise<GPUDeviceLostInfo>;
@@ -68,6 +72,7 @@ export class Gpu {
         T(2),
         { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float', viewDimension: '3d' } },
         { binding: 4, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
+        { binding: 5, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
       ),
     };
     const frag = (code: string, format: GPUTextureFormat, kind: keyof typeof layouts) =>
@@ -79,7 +84,9 @@ export class Gpu {
       });
     this.compositePipeline = frag(COMPOSITE_WGSL, ACC_FORMAT, 'composite');
     this.adjustPipeline = frag(ADJUST_WGSL, ACC_FORMAT, 'adjust');
+    this.adjustLutPipeline = frag(ADJUST_LUT_WGSL, ACC_FORMAT, 'adjust');
     this.lutSampler = d.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge', addressModeW: 'clamp-to-edge' });
+    this.repeatSampler = d.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat' });
     this.copyToCache = frag(COPY_WGSL, COLOR_FORMAT, 'copy');
     this.copyToAcc = frag(COPY_WGSL, ACC_FORMAT, 'copy');
     this.mipColor = frag(MIP_WGSL, COLOR_FORMAT, 'mip');
@@ -126,6 +133,7 @@ export class Gpu {
     this.dummyColor = this.tex(COLOR_FORMAT, 1, 1);
     this.dummyMask = this.tex(MASK_FORMAT, 1, 1);
     this.dummyAcc = this.tex(ACC_FORMAT, 1, 1);
+    this.dummyLut = d.createTexture({ size: [1, 1, 1], dimension: '3d', format: COLOR_FORMAT, usage: GPUTextureUsage.TEXTURE_BINDING });
     this.mipUniformPremul = d.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     d.queue.writeBuffer(this.mipUniformPremul, 0, new Uint32Array([1, 0, 0, 0]));
     this.mipUniformPlain = d.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -156,15 +164,15 @@ export class Gpu {
     });
   }
 
-  /** Mipmaps 1..n opnieuw opbouwen uit niveau 0. */
-  genMips(enc: GPUCommandEncoder, t: GPUTexture, isMask: boolean) {
+  /** Mipmaps 1..n opnieuw opbouwen uit niveau 0; `plain` = waarden zijn al voorvermenigvuldigd. */
+  genMips(enc: GPUCommandEncoder, t: GPUTexture, isMask: boolean, plain = isMask) {
     const pipe = isMask ? this.mipMask : this.mipColor;
     for (let lvl = 1; lvl < t.mipLevelCount; lvl++) {
       const bg = this.device.createBindGroup({
         layout: pipe.getBindGroupLayout(0),
         entries: [
           { binding: 0, resource: t.createView({ baseMipLevel: lvl - 1, mipLevelCount: 1 }) },
-          { binding: 1, resource: { buffer: isMask ? this.mipUniformPlain : this.mipUniformPremul } },
+          { binding: 1, resource: { buffer: plain ? this.mipUniformPlain : this.mipUniformPremul } },
         ],
       });
       const pass = enc.beginRenderPass({

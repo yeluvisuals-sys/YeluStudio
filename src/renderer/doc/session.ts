@@ -9,7 +9,7 @@ import { SmudgeStroke } from '../gpu/smudge';
 import { gatherColor, regionAround, scatterMask, wholeDoc } from './region';
 import { History } from '../../core/history';
 import type { VectorPath } from '../../core/path';
-import { ADJUST_INFO, type Adjustment } from '../../core/adjust';
+import { ADJUST_INFO, isFill, type Adjustment } from '../../core/adjust';
 import {
   allTileKeys, type DocState, type Selection, type Layer, type Locks, type PixelLayer, type GroupLayer, type Rgba, type SmartObject, type TileRef,
   newDocument, newPixelLayer, newGroup, newAdjustLayer, newId, find, updateLayer, removeLayer, insertLayer, moveLayer,
@@ -564,6 +564,7 @@ export class DocSession {
       return null;
     }
     if (l.kind === 'group') return 'Op een groep kun je niet schilderen. Kies een laag of het groepsmasker.';
+    if (l.kind === 'adjust' && isFill(l.adjust)) return 'Een vullaag heeft geen pixels. Klik op haar masker om te schilderen waar de vulling te zien is.';
     if (l.kind === 'adjust') return 'Een aanpassingslaag heeft geen pixels. Klik op haar masker om te schilderen waar de aanpassing werkt.';
     if (l.kind === 'pixel' && l.smart) return SMART_MSG;
     if (lk.pixels) return 'De pixels van deze laag zijn vergrendeld. Klik op het slotje in het lagenpaneel om verder te werken.';
@@ -757,7 +758,7 @@ export class DocSession {
     const l = newAdjustLayer(name ?? this.nextName(ADJUST_INFO[adjust.type].nl.replace(/ \(.*\)$/, '')), adjust);
     const { parentId, index } = this.activeContext();
     const st = this.state;
-    this.commit({ ...st, layers: insertLayer(st.layers, parentId, index, l), activeLayerId: l.id, editMask: true }, `Aanpassingslaag: ${ADJUST_INFO[adjust.type].nl}`);
+    this.commit({ ...st, layers: insertLayer(st.layers, parentId, index, l), activeLayerId: l.id, editMask: true }, `${isFill(adjust) ? 'Vullaag' : 'Aanpassingslaag'}: ${ADJUST_INFO[adjust.type].nl}`);
     return l;
   }
 

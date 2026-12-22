@@ -3,48 +3,19 @@
 import { useRef, useState } from 'react';
 import type { DocSession } from '../doc/session';
 import type { AdjustLayer } from '../../core/document';
-import { ADJUST_INFO, BW_NAMES, BW_NAMES_EN, HSL_BANDS, HSL_BANDS_EN, curveFn, defaultAdjustment, type Adjustment, type Channel, type Levels, type Pt } from '../../core/adjust';
+import { ADJUST_INFO, isFill, BW_NAMES, BW_NAMES_EN, HSL_BANDS, HSL_BANDS_EN, curveFn, defaultAdjustment, type Adjustment, type Channel, type Levels, type Pt } from '../../core/adjust';
 import { loadCube } from '../app/actions';
 import { AdjustIcon } from '../components/icons';
+import { NumSlider } from './NumSlider';
+import { AdjustEditor, AdjustPresets } from './AdjustEditors';
+import { autoExisting } from '../doc/autoColor';
+import { runTask } from '../app/store';
+
+export { NumSlider };
 
 type Of<T extends Adjustment['type']> = Extract<Adjustment, { type: T }>;
 
 let gesture = 0;
-
-interface SliderProps {
-  label: string;
-  en: string;
-  min: number;
-  max: number;
-  step?: number;
-  value: number;
-  def: number;
-  unit?: string;
-  track?: string;
-  onChange: (v: number) => void;
-}
-
-export function NumSlider({ label, en, min, max, step = 1, value, def, unit, track, onChange }: SliderProps) {
-  const digits = step < 0.1 ? 2 : step < 1 ? 1 : 0;
-  return (
-    <label className="slider raw-slider adj-slider" title={`${label} (${en}). Dubbelklik om terug te zetten.`} onDoubleClick={() => onChange(def)}>
-      <span className="slider-label">{label}</span>
-      <input type="range" min={min} max={max} step={step} value={value} style={track ? { background: track } : undefined} className={track ? 'colored' : undefined} onChange={(e) => onChange(Number(e.target.value))} />
-      <input
-        type="number"
-        min={min}
-        max={max}
-        step={step}
-        value={Number(value.toFixed(digits))}
-        onChange={(e) => {
-          const v = Number(e.target.value);
-          if (Number.isFinite(v)) onChange(Math.min(max, Math.max(min, v)));
-        }}
-      />
-      <span className="unit">{unit ?? ''}</span>
-    </label>
-  );
-}
 
 const CHANNELS: { id: Channel; nl: string; en: string }[] = [
   { id: 'rgb', nl: 'RGB', en: 'RGB' },
@@ -400,7 +371,18 @@ export function AdjustProps({ doc, layer }: { doc: DocSession; layer: AdjustLaye
         <AdjustIcon type={a.type} size={16} /> {info.nl}
       </h3>
       {a.type === 'curves' && <CurvesEditor key={layer.id} a={a} set={set} />}
-      {a.type === 'levels' && <LevelsEditor key={layer.id} a={a} set={set} />}
+      {a.type === 'levels' && (
+        <>
+          <LevelsEditor key={layer.id} a={a} set={set} />
+          <h4 title="Auto">Automatisch</h4>
+          <div className="btn-row">
+            {([['tone', 'Toon', 'Auto Tone: elk kanaal apart uitrekken'], ['contrast', 'Contrast', 'Auto Contrast: alle kanalen samen, kleuren blijven'], ['color', 'Kleur', 'Auto Color: uitrekken en middentonen neutraal maken']] as const).map(([k, nl, t]) => (
+              <button key={k} title={t} onClick={() => void runTask('Niveaus bepalen', () => autoExisting(doc, layer, k))}>{nl}</button>
+            ))}
+          </div>
+        </>
+      )}
+      <AdjustEditor doc={doc} layer={layer} set={set} />
       {a.type === 'exposure' && (
         <>
           <NumSlider label="Belichting" en="Exposure" min={-5} max={5} step={0.05} value={a.exposure} def={0} unit="EV" onChange={(v) => set({ ...a, exposure: v })} />
@@ -432,13 +414,14 @@ export function AdjustProps({ doc, layer }: { doc: DocSession; layer: AdjustLaye
           >
             Ander LUT-bestand…
           </button>
-        ) : (
+        ) : a.type === 'invert' || a.type === 'matchColor' ? null : (
           <button title="Reset" onClick={() => doc.setAdjust(layer.id, defaultAdjustment(a.type), null)}>
             Standaard
           </button>
         )}
       </div>
-      <p className="hint">Deze laag verandert de pixels eronder niet. Schilder zwart in het masker om de aanpassing plaatselijk weg te halen.</p>
+      <AdjustPresets doc={doc} layer={layer} />
+      <p className="hint">{isFill(a) ? 'Een vullaag ligt over de foto heen; met dekking en overvloeimodus meng je haar. Schilder zwart in het masker om de foto te laten doorkomen.' : 'Deze laag verandert de pixels eronder niet. Schilder zwart in het masker om de aanpassing plaatselijk weg te halen.'}</p>
     </section>
   );
 }

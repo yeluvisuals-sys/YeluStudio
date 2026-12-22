@@ -4,7 +4,10 @@ import { autoAlignLayers } from './merge';
 import { copy, cut, paste, pasteNew } from './clipboard';
 import { openPsd, savePsd } from './psd';
 import { BRUSH_KEY, activeDoc, confirmDialog, isBrushTool, panels, runTask, setUi, toast, ui, useUi } from './store';
-import { defaultAdjustment, lutFromCube, type AdjustType } from '../../core/adjust';
+import { ADJUST_INFO, defaultAdjustment, lutFromCube, type AdjustType } from '../../core/adjust';
+import { autoLayer } from '../doc/autoColor';
+import { definePattern } from './library';
+import type { AutoKind } from '../../core/adjustColor';
 import { toHalf } from '../../core/half';
 import { DocSession } from '../doc/session';
 import { convertColor, hexToRgb } from '../../core/color';
@@ -198,8 +201,18 @@ export async function quitApp() {
 }
 
 function newAdjust(d: DocSession, type: AdjustType) {
-  d.addAdjustment(defaultAdjustment(type));
+  const a = defaultAdjustment(type);
+  if (a.type === 'fillColor') a.color = ui().fg;
+  if (a.type === 'fillGradient') a.stops = a.stops.map((s) => ({ ...s, hex: ui().fg }));
+  d.addAdjustment(a);
   panels.show('properties');
+}
+
+function auto(kind: AutoKind) {
+  return requireDoc((d) => runTask({ tone: 'Automatisch toon', contrast: 'Automatisch contrast', color: 'Automatisch kleur' }[kind], async () => {
+    await autoLayer(d, kind);
+    panels.show('properties');
+  }));
 }
 
 /** Laat een .cube-bestand kiezen en maakt er een LUT-aanpassing van (null bij annuleren of fout). */
@@ -487,12 +500,12 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     if (!l || l.kind !== 'pixel' || !l.raw) return toast('Kies eerst een RAW-laag (de achtergrond van een geopend RAW-bestand).', 'warning');
     setUi({ dialog: 'raw', rawJob: { mode: 'edit', docId: d.id, layerId: l.id } });
   }),
-  'adjust.curves': requireDoc((d) => newAdjust(d, 'curves')),
-  'adjust.levels': requireDoc((d) => newAdjust(d, 'levels')),
-  'adjust.exposure': requireDoc((d) => newAdjust(d, 'exposure')),
-  'adjust.hsl': requireDoc((d) => newAdjust(d, 'hsl')),
-  'adjust.colorBalance': requireDoc((d) => newAdjust(d, 'colorBalance')),
-  'adjust.blackWhite': requireDoc((d) => newAdjust(d, 'blackWhite')),
+  // elke soort aanpassingslaag; de LUT vraagt eerst een bestand (hieronder)
+  ...Object.fromEntries((Object.keys(ADJUST_INFO) as AdjustType[]).map((t) => ['adjust.' + t, requireDoc((d) => void newAdjust(d, t))])),
+  'image.autoTone': auto('tone'),
+  'image.autoContrast': auto('contrast'),
+  'image.autoColor': auto('color'),
+  'edit.definePattern': requireDoc((d) => runTask('Patroon maken', () => definePattern(d))),
   'adjust.lut': requireDoc(async (d) => {
     const lut = await loadCube();
     if (!lut) return;

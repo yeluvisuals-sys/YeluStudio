@@ -5,6 +5,8 @@
 // behalve Belichting, die in lineair licht rekent.
 import { decode, encode, SPACES } from './color';
 import type { SpaceId } from '../shared/api';
+import type { GradientStop } from './gradient';
+import { brightnessContrastFn, channelMixerFn, matchColorFn, photoFilterFn, selectiveColorFn, vibranceFn, type LabStats } from './adjustColor';
 
 export type Pt = [number, number];
 export type Channel = 'rgb' | 'r' | 'g' | 'b';
@@ -24,7 +26,35 @@ export type Adjustment =
   | { type: 'hsl'; master: { hue: number; sat: number; lum: number }; hue: number[]; sat: number[]; lum: number[] }
   | { type: 'colorBalance'; shadows: [number, number, number]; midtones: [number, number, number]; highlights: [number, number, number]; preserveLum: boolean }
   | { type: 'blackWhite'; weights: [number, number, number, number, number, number]; tint: boolean; tintHue: number; tintSat: number }
-  | { type: 'lut'; name: string; size: number; /** base64 van half floats, RGB, r het snelst */ data: string };
+  | { type: 'lut'; name: string; size: number; /** base64 van half floats, RGB, r het snelst */ data: string }
+  | { type: 'brightnessContrast'; brightness: number; contrast: number }
+  | { type: 'vibrance'; vibrance: number; saturation: number }
+  | { type: 'photoFilter'; color: string; density: number; preserveLum: boolean }
+  | { type: 'channelMixer'; /** per uitvoerkanaal: rood, groen, blauw, vaste waarde (%) */ rows: [number, number, number, number][]; mono: boolean; gray: [number, number, number, number] }
+  | { type: 'selectiveColor'; /** negen bereiken × cyaan, magenta, geel, zwart */ values: number[][]; relative: boolean }
+  | { type: 'gradientMap'; stops: GradientStop[]; reverse: boolean; dither: boolean }
+  | { type: 'invert' }
+  | { type: 'posterize'; levels: number }
+  | { type: 'threshold'; /** 0..1 */ level: number }
+  | { type: 'clarity'; amount: number; /** % van de lange zijde */ radius: number }
+  | { type: 'dehaze'; amount: number }
+  | { type: 'shadowsHighlights'; shadows: number; shadowTone: number; highlights: number; highlightTone: number; radius: number; color: number; midtone: number }
+  | { type: 'grain'; amount: number; size: number; roughness: number; color: boolean }
+  | { type: 'matchColor'; sourceName: string; source: LabStats | null; target: LabStats | null; amount: number; luminance: number; intensity: number }
+  | { type: 'fillColor'; color: string }
+  | { type: 'fillGradient'; stops: GradientStop[]; shape: FillShape; angle: number; scale: number; x: number; y: number; reverse: boolean; dither: boolean }
+  | { type: 'fillPattern'; pattern: PatternRef; scale: number; angle: number };
+
+export type FillShape = 'linear' | 'radial' | 'angle' | 'reflected' | 'diamond';
+
+/** Een tegelbaar patroon: ingebouwd (alleen de naam) of eigen (RGBA 8 bit in sRGB, base64). */
+export interface PatternRef {
+  id: string;
+  name: string;
+  w: number;
+  h: number;
+  data: string;
+}
 
 export type AdjustType = Adjustment['type'];
 
@@ -36,7 +66,47 @@ export const ADJUST_INFO: Record<AdjustType, { nl: string; en: string }> = {
   colorBalance: { nl: 'Kleurbalans', en: 'Color Balance' },
   blackWhite: { nl: 'Zwart-wit', en: 'Black & White' },
   lut: { nl: 'Kleur opzoeken (3D-LUT)', en: 'Color Lookup (3D LUT)' },
+  brightnessContrast: { nl: 'Helderheid/contrast', en: 'Brightness/Contrast' },
+  vibrance: { nl: 'Levendigheid', en: 'Vibrance' },
+  photoFilter: { nl: 'Fotofilter', en: 'Photo Filter' },
+  channelMixer: { nl: 'Kanaalmixer', en: 'Channel Mixer' },
+  selectiveColor: { nl: 'Selectieve kleur', en: 'Selective Color' },
+  gradientMap: { nl: 'Verlooptoewijzing', en: 'Gradient Map' },
+  invert: { nl: 'Omkeren', en: 'Invert' },
+  posterize: { nl: 'Posteriseren', en: 'Posterize' },
+  threshold: { nl: 'Drempel', en: 'Threshold' },
+  clarity: { nl: 'Lokale helderheid', en: 'Clarity' },
+  dehaze: { nl: 'Nevel verwijderen', en: 'Dehaze' },
+  shadowsHighlights: { nl: 'Schaduwen/hooglichten', en: 'Shadows/Highlights' },
+  grain: { nl: 'Korrel', en: 'Grain' },
+  matchColor: { nl: 'Kleur afstemmen', en: 'Match Color' },
+  fillColor: { nl: 'Kleurvulling', en: 'Solid Color' },
+  fillGradient: { nl: 'Verloopvulling', en: 'Gradient Fill' },
+  fillPattern: { nl: 'Patroonvulling', en: 'Pattern Fill' },
 };
+
+/** Volgorde in de menu's; een streepje scheidt de groepen. */
+export const ADJUST_MENU: (AdjustType | '-')[] = [
+  'brightnessContrast', 'levels', 'curves', 'exposure', 'shadowsHighlights', '-',
+  'vibrance', 'hsl', 'colorBalance', 'blackWhite', 'photoFilter', 'channelMixer', 'selectiveColor', 'matchColor', 'lut', '-',
+  'invert', 'posterize', 'threshold', 'gradientMap', '-',
+  'clarity', 'dehaze', 'grain',
+];
+export const FILL_TYPES: AdjustType[] = ['fillColor', 'fillGradient', 'fillPattern'];
+/** Vullagen dekken ook doorzichtige delen; gewone aanpassingen veranderen alleen wat er al ligt. */
+export const isFill = (a: { type: AdjustType }) => FILL_TYPES.includes(a.type);
+/** Aanpassingen die naar de omgeving van een pixel kijken: nodig is een kaart (zie guide.ts). */
+export function guideSpec(a: Adjustment): { kind: 'luma' | 'haze'; radius: number; eps: number } | null {
+  switch (a.type) {
+    case 'clarity': return { kind: 'luma', radius: a.radius / 100, eps: 0.012 };
+    case 'shadowsHighlights': return { kind: 'luma', radius: a.radius / 100, eps: 0.02 };
+    case 'dehaze': return { kind: 'haze', radius: 0.03, eps: 0.0005 };
+    default: return null;
+  }
+}
+/** Berekent de videokaart deze aanpassing met een eigen formule (dus zonder 3D-tabel)? */
+const SHADER_TYPES: AdjustType[] = ['posterize', 'threshold', 'gradientMap', 'clarity', 'dehaze', 'shadowsHighlights', 'grain', 'fillColor', 'fillGradient', 'fillPattern'];
+export const usesLut = (a: Adjustment) => !SHADER_TYPES.includes(a.type);
 
 export const HSL_BANDS = ['Rood', 'Oranje', 'Geel', 'Groen', 'Aqua', 'Blauw', 'Paars', 'Magenta'];
 export const HSL_BANDS_EN = ['Red', 'Orange', 'Yellow', 'Green', 'Aqua', 'Blue', 'Purple', 'Magenta'];
@@ -67,6 +137,40 @@ export function defaultAdjustment(type: AdjustType): Adjustment {
       return { type, weights: [40, 60, 40, 60, 20, 80], tint: false, tintHue: 35, tintSat: 25 };
     case 'lut':
       return { type, name: '', size: 2, data: '' };
+    case 'brightnessContrast':
+      return { type, brightness: 0, contrast: 0 };
+    case 'vibrance':
+      return { type, vibrance: 0, saturation: 0 };
+    case 'photoFilter':
+      return { type, color: '#ec8a00', density: 25, preserveLum: true };
+    case 'channelMixer':
+      return { type, rows: [[100, 0, 0, 0], [0, 100, 0, 0], [0, 0, 100, 0]], mono: false, gray: [40, 40, 20, 0] };
+    case 'selectiveColor':
+      return { type, values: Array.from({ length: 9 }, () => [0, 0, 0, 0]), relative: true };
+    case 'gradientMap':
+      return { type, stops: [{ pos: 0, hex: '#000000', alpha: 1 }, { pos: 1, hex: '#ffffff', alpha: 1 }], reverse: false, dither: true };
+    case 'invert':
+      return { type };
+    case 'posterize':
+      return { type, levels: 4 };
+    case 'threshold':
+      return { type, level: 0.5 };
+    case 'clarity':
+      return { type, amount: 30, radius: 2 };
+    case 'dehaze':
+      return { type, amount: 30 };
+    case 'shadowsHighlights':
+      return { type, shadows: 35, shadowTone: 50, highlights: 0, highlightTone: 50, radius: 2, color: 20, midtone: 0 };
+    case 'grain':
+      return { type, amount: 25, size: 25, roughness: 50, color: false };
+    case 'matchColor':
+      return { type, sourceName: '', source: null, target: null, amount: 100, luminance: 100, intensity: 100 };
+    case 'fillColor':
+      return { type, color: '#808080' };
+    case 'fillGradient':
+      return { type, stops: [{ pos: 0, hex: '#000000', alpha: 1 }, { pos: 1, hex: '#000000', alpha: 0 }], shape: 'linear', angle: 90, scale: 100, x: 50, y: 50, reverse: false, dither: true };
+    case 'fillPattern':
+      return { type, pattern: { id: 'dots', name: 'Stippen', w: 0, h: 0, data: '' }, scale: 100, angle: 0 };
   }
 }
 
@@ -121,7 +225,7 @@ export function levelsFn(l: Levels): (x: number) => number {
 
 // ---------- HSL-hulpfuncties ----------
 
-const lum = (r: number, g: number, b: number) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+export const lum = (r: number, g: number, b: number) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
 
 export function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
   const mx = Math.max(r, g, b);
@@ -175,7 +279,7 @@ const smooth = (a: number, b: number, x: number) => {
 };
 
 /** Zet een kleur naar de gegeven helderheid zonder de tint te verliezen (binnen 0..1). */
-function withLum(c: [number, number, number], target: number): [number, number, number] {
+export function withLum(c: [number, number, number], target: number): [number, number, number] {
   const d = target - lum(...c);
   let r: [number, number, number] = [c[0] + d, c[1] + d, c[2] + d];
   const l = lum(...r);
@@ -324,6 +428,25 @@ export function adjustFn(a: Adjustment, space: SpaceId): (c: [number, number, nu
       for (let i = 0; i < half.length; i++) t[i] = halfToFloat(half[i]);
       return (c) => lutLookup(t, n, c);
     }
+    case 'brightnessContrast': {
+      const f = brightnessContrastFn(a);
+      return (c) => [f(c[0]), f(c[1]), f(c[2])];
+    }
+    case 'vibrance':
+      return vibranceFn(a);
+    case 'photoFilter':
+      return photoFilterFn(a, space);
+    case 'channelMixer':
+      return channelMixerFn(a);
+    case 'selectiveColor':
+      return selectiveColorFn(a);
+    case 'matchColor':
+      return matchColorFn(a, space);
+    case 'invert':
+      return (c) => [1 - c[0], 1 - c[1], 1 - c[2]];
+    default:
+      // de overige soorten berekent de videokaart zelf (ADJUST_WGSL)
+      return (c) => c;
   }
 }
 
@@ -421,7 +544,7 @@ function upsampleLut(src: Float32Array, m: number, toHalf: (v: number) => number
 
 /** Wordt deze aanpassing per kanaal apart berekend (dan is de tabel altijd snel)? */
 export function isSeparable(a: Adjustment): boolean {
-  return a.type === 'curves' || a.type === 'levels' || a.type === 'exposure';
+  return a.type === 'curves' || a.type === 'levels' || a.type === 'exposure' || a.type === 'brightnessContrast' || a.type === 'invert';
 }
 
 /** Voor aanpassingen die elk kanaal apart behandelen: de functie per kanaal (anders null). */
@@ -441,6 +564,14 @@ function separable(a: Adjustment, space: SpaceId): [(x: number) => number, (x: n
       const f = adjustFn(a, space);
       const one = (x: number) => f([x, x, x])[0];
       return [one, one, one];
+    }
+    case 'brightnessContrast': {
+      const f = brightnessContrastFn(a);
+      return [f, f, f];
+    }
+    case 'invert': {
+      const f = (x: number) => 1 - x;
+      return [f, f, f];
     }
     default:
       return null;

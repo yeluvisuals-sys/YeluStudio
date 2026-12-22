@@ -360,19 +360,25 @@ fn likeness(c: vec3f, smp: vec3f, tol: f32) -> f32 {
 }
 `;
 
-// Aanpassingslaag: de kleur eronder door een 3D-opzoektabel, gemengd met dekking × masker
-// en de overvloeimodus van de laag. De doorzichtigheid eronder blijft gelijk.
-export const ADJUST_WGSL = /* wgsl */ `
+// Aanpassingslaag: de kleur eronder door een 3D-opzoektabel of een eigen formule, gemengd met
+// dekking × masker en de overvloeimodus van de laag. De doorzichtigheid eronder blijft gelijk,
+// behalve bij vullagen: die dekken ook doorzichtige delen. De nummers van `kind` staan in ADJUST_KIND.
+const ADJUST_DECL = /* wgsl */ `
 struct U {
-  mode: u32, hasMask: u32, maskLevel: u32, _p: u32,
-  opacity: f32, maskSolid: f32, lutN: f32, _q: f32,
+  mode: u32, hasMask: u32, maskLevel: u32, kind: u32,
+  opacity: f32, maskSolid: f32, lutN: f32, lodScale: f32,
+  origin: vec4f, // tegeloorsprong en documentmaat
+  p0: vec4f, p1: vec4f, p2: vec4f,
 };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var acc: texture_2d<f32>;
 @group(0) @binding(2) var msk: texture_2d<f32>;
 @group(0) @binding(3) var lut: texture_3d<f32>;
 @group(0) @binding(4) var smp: sampler;
+@group(0) @binding(5) var aux: texture_2d<f32>;
 ${BLEND_WGSL}
+`;
+const ADJUST_BEGIN = /* wgsl */ `
 @fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let p = vec2i(pos.xy);
   let b = textureLoad(acc, p, 0);
@@ -380,14 +386,143 @@ ${BLEND_WGSL}
   if (u.hasMask == 1u) { m = textureLoad(msk, p, i32(u.maskLevel)).r; }
   let k = clamp(u.opacity * m, 0.0, 1.0);
   let c = clamp(b.rgb, vec3f(0.0), vec3f(1.0));
-  let coord = c * ((u.lutN - 1.0) / u.lutN) + vec3f(0.5 / u.lutN);
-  let adj = textureSampleLevel(lut, smp, coord, 0.0).rgb;
   var mode = u.mode;
   if (mode == 1u) { mode = 0u; }
-  let bl = blendColor(mode, b.rgb, adj);
-  return vec4f(mix(b.rgb, bl, k), b.a);
+`;
+
+/** Alleen de opzoektabel: de meeste aanpassingen, dus zo kort mogelijk. */
+export const ADJUST_LUT_WGSL = /* wgsl */ `${ADJUST_DECL}${ADJUST_BEGIN}
+  let adj = textureSampleLevel(lut, smp, c * ((u.lutN - 1.0) / u.lutN) + vec3f(0.5 / u.lutN), 0.0).rgb;
+  return vec4f(mix(b.rgb, blendColor(mode, b.rgb, adj), k), b.a);
 }
 `;
+
+/** De aanpassingen met een eigen formule en de vullagen. */
+export const ADJUST_WGSL = /* wgsl */ `${ADJUST_DECL}
+fn lumY(c: vec3f) -> f32 { return dot(c, vec3f(0.2126, 0.7152, 0.0722)); }
+// kleur naar helderheid l, binnen 0..1 zonder de tint te verliezen
+fn toLum(c: vec3f, l: f32) -> vec3f {
+  var r = c + (l - lumY(c));
+  let n = min(r.r, min(r.g, r.b));
+  let x = max(r.r, max(r.g, r.b));
+  if (n < 0.0) { r = l + (r - l) * l / max(l - n, 1e-6); }
+  if (x > 1.0) { r = l + (r - l) * (1.0 - l) / max(x - l, 1e-6); }
+  return r;
+}
+fn ramp(t: f32) -> vec4f {
+  let n = f32(textureDimensions(aux).x);
+  return textureSampleLevel(aux, smp, vec2f((clamp(t, 0.0, 1.0) * (n - 1.0) + 0.5) / n, 0.5), 0.0);
+}
+fn dither(q: vec2f) -> f32 { return (hash2(vec2u(q) + vec2u(17u, 5u)) - 0.5) / 255.0; }
+// herhaalbare ruis op documentpunten, gemiddeld 0
+fn vnoise(q: vec2f, seed: u32) -> f32 {
+  let i = floor(q);
+  let f = q - i;
+  let s = f * f * (3.0 - 2.0 * f);
+  let c = vec2u(vec2i(i) + vec2i(4096)) + vec2u(seed * 7919u, seed * 104729u);
+  let a = mix(hash2(c), hash2(c + vec2u(1u, 0u)), s.x);
+  let b = mix(hash2(c + vec2u(0u, 1u)), hash2(c + vec2u(1u, 1u)), s.x);
+  return mix(a, b, s.y) - 0.5;
+}
+fn grainAt(q: vec2f, size: f32, rough: f32, seed: u32) -> f32 {
+  // ver uitgezoomd middelt korrel uit, net als bij verkleinen
+  let fine = vnoise(q / (size * 0.5), seed + 1u) * min(1.0, size * 0.5 / u.lodScale);
+  let base = vnoise(q / size, seed) * min(1.0, size / u.lodScale);
+  let coarse = vnoise(q / (size * 2.3), seed + 2u) * min(1.0, size * 2.3 / u.lodScale);
+  return base * 0.9 + mix(fine * 0.45, fine * 0.7 + coarse * 0.9, rough);
+}
+fn fillGrad(q: vec2f) -> vec4f {
+  // p0: soort, richting x/y, lengte; p1: midden x/y, ruis
+  let r = q - u.p1.xy;
+  let d = u.p0.yz;
+  let len = max(u.p0.w, 1e-3);
+  var t = 0.0;
+  switch (u32(u.p0.x)) {
+    case 0u: { t = dot(r, d) / len + 0.5; }
+    case 1u: { t = length(r) / (len * 0.5); }
+    case 2u: { t = fract((atan2(r.y, r.x) - atan2(d.y, d.x)) / 6.2831853 + 2.0); }
+    case 3u: { t = abs(dot(r, d)) / (len * 0.5); }
+    default: { t = (abs(dot(r, d)) + abs(dot(r, vec2f(-d.y, d.x)))) / (len * 0.5); }
+  }
+  var c = ramp(t);
+  if (u.p1.z > 0.5) { c = vec4f(c.rgb + dither(q), c.a); }
+  return c;
+}
+${ADJUST_BEGIN}
+  let q = u.origin.xy + pos.xy * u.lodScale; // plaats in het document
+  if (u.kind >= 10u) { // vullagen
+    var f = u.p0;
+    if (u.kind == 11u) { f = fillGrad(q); }
+    if (u.kind == 12u) { // patroon: p0 = cos/sin gedeeld door de schaal, mipniveau
+      let r = q - u.origin.zw * 0.5;
+      let uv = vec2f(r.x * u.p0.x + r.y * u.p0.y, -r.x * u.p0.y + r.y * u.p0.x) / vec2f(textureDimensions(aux));
+      f = textureSampleLevel(aux, smp, uv, u.p0.z);
+      if (f.a > 0.0) { f = vec4f(f.rgb / f.a, f.a); }
+    }
+    let a = clamp(f.a, 0.0, 1.0) * k;
+    if (u.p2.x > 0.5) { return vec4f(mix(b.rgb, blendColor(mode, b.rgb, f.rgb), a), b.a); } // uitgeknipt
+    return compositeOver(mode, b.rgb, b.a, f.rgb, a);
+  }
+
+  var adj = c;
+  var w = 1.0;
+  let y = lumY(c);
+  switch (u.kind) {
+    case 1u: { // posteriseren
+      adj = clamp(floor(c * u.p0.x) / (u.p0.x - 1.0), vec3f(0.0), vec3f(1.0));
+    }
+    case 2u: { adj = vec3f(step(u.p0.x, y)); } // drempel
+    case 3u: { // verlooptoewijzing
+      let g = ramp(y);
+      adj = g.rgb;
+      w = g.a;
+      if (u.p0.x > 0.5) { adj += dither(q); }
+    }
+    case 7u: { // korrel: p0 = sterkte, grootte, ruwheid, kleur
+      let s = u.p0.x * (0.35 + 0.65 * (1.0 - pow(abs(2.0 * y - 1.0), 2.5)));
+      let g = grainAt(q, u.p0.y, u.p0.z, 1u);
+      if (u.p0.w > 0.5) {
+        adj = clamp(c + s * (vec3f(g) * 0.5 + 0.8 * vec3f(grainAt(q, u.p0.y, u.p0.z, 11u), grainAt(q, u.p0.y, u.p0.z, 23u), grainAt(q, u.p0.y, u.p0.z, 37u))), vec3f(0.0), vec3f(1.0));
+      } else { adj = toLum(c, clamp(y + s * g, 0.0, 1.0)); }
+    }
+    default: {
+      // omgevingskaart: gladde basis (of hoeveelheid nevel) op deze plek
+      let ab = textureSampleLevel(aux, smp, q / u.p2.xy, 0.0).rg;
+      let base = clamp(ab.r * y + ab.g, 0.0, 1.0);
+      if (u.kind == 4u) { // lokale helderheid
+        let mid = 1.0 - pow(abs(2.0 * base - 1.0), 3.0);
+        adj = toLum(c, clamp(y + (y - base) * u.p0.x * mix(0.35, 1.0, mid), 0.0, 1.0));
+      }
+      if (u.kind == 5u) { // nevel: p1 = kleur van de nevel
+        if (u.p0.x >= 0.0) {
+          let t = max(1.0 - 0.95 * u.p0.x * base, 0.12);
+          adj = clamp((c - u.p1.rgb) / t + u.p1.rgb, vec3f(0.0), vec3f(1.0));
+        } else { adj = mix(c, u.p1.rgb, -u.p0.x * (0.25 + 0.6 * base)); }
+      }
+      if (u.kind == 6u) { // schaduwen/hooglichten: p0 = schaduwen, bereik, hooglichten, bereik; p1 = kleur, middentonen
+        let ws = 1.0 - smoothstep(0.0, max(u.p0.y, 1e-3), base);
+        let wh = smoothstep(min(1.0 - u.p0.w, 0.999), 1.0, base);
+        var t = pow(max(base, 1e-4), 1.0 / (1.0 + 1.6 * u.p0.x * ws));
+        t = 1.0 - pow(max(1.0 - t, 1e-4), 1.0 / (1.0 + 1.6 * u.p0.z * wh));
+        // de structuur verhuist mee met de basis
+        var l = t + (y - base) * mix(1.0, clamp(t / max(base, 0.02), 0.5, 2.5), ws);
+        let mz = l - 0.5;
+        l = l + mz * u.p1.y * (1.0 - smoothstep(0.0, 0.5, abs(mz)));
+        let ly = clamp(l, 0.0, 1.0);
+        // verhouding houdt de kleur levendig waar het lichter wordt
+        let ratio = clamp(ly / max(y, 1e-3), 0.0, 6.0);
+        let sat = 1.0 + u.p1.x * clamp(abs(ly - y) * 3.0, 0.0, 1.0);
+        let col = mix(c + (ly - y), c * ratio, 0.6);
+        adj = toLum(lumY(col) + (col - lumY(col)) * sat, ly);
+      }
+    }
+  }
+  let bl = blendColor(mode, b.rgb, adj);
+  return vec4f(mix(b.rgb, bl, k * w), b.a);
+}
+`;
+/** Nummer van elke formule in ADJUST_WGSL (0 = opzoektabel). */
+export const ADJUST_KIND: Record<string, number> = { posterize: 1, threshold: 2, gradientMap: 3, clarity: 4, dehaze: 5, shadowsHighlights: 6, grain: 7, fillColor: 10, fillGradient: 11, fillPattern: 12 };
 
 // Vervagen / verscherpen voor de penselen: leest een tegel met rand (apron) en schrijft de
 // gefilterde tegel. Buiten het document wordt de rand herhaald (geen zwarte of doorzichtige rand).

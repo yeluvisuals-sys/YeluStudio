@@ -32,6 +32,7 @@ export const RECORDABLE_RUN = new Set([
   'layer.new', 'layer.duplicate', 'layer.cutToLayer', 'layer.delete', 'layer.group', 'layer.ungroup', 'layer.clip',
   'layer.addMask', 'layer.addMaskHide', 'layer.invertMask', 'layer.deleteMask', 'layer.toggleMask',
   'layer.toSmart', 'layer.rasterize', 'layer.clearStyle', 'layer.raise', 'layer.lower', 'layer.selectUp', 'layer.selectDown',
+  'image.autoTone', 'image.autoContrast', 'image.autoColor',
   'select.all', 'select.deselect', 'select.reselect', 'select.invert',
 ]);
 

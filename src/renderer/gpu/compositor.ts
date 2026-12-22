@@ -6,9 +6,13 @@ import { MaskOps } from './maskops';
 import type { Selection } from '../../core/document';
 import { BLEND_BY_ID } from '../../core/blend';
 import { TILE as DOC_TILE, type AdjustLayer, type DocState, type GroupLayer, type Layer, type Mask, type PixelLayer, tileKey, tilesX, tilesY, parseKey } from '../../core/document';
-import { buildLut, isSeparable, LUT_N } from '../../core/adjust';
-import { toHalf } from '../../core/half';
-import { linearMatrix, SPACES, trcCode } from '../../core/color';
+import { buildLut, guideSpec, isFill, isSeparable, LUT_N, usesLut, type Adjustment } from '../../core/adjust';
+import { gradientRamp, RAMP_N } from '../../core/gradient';
+import { patternPixels } from '../../core/pattern';
+import { fromHalf, toHalf, toHalfArray } from '../../core/half';
+import { convertColor, hexToRgb, linearMatrix, SPACES, trcCode } from '../../core/color';
+import { buildGuide, type SmallImage } from '../../core/guide';
+import { ADJUST_KIND } from './shaders';
 import { lodForZoom, screenToDoc, type View } from '../../core/viewport';
 import type { FxRender } from '../doc/layerStyles';
 import type { SpaceId } from '../../shared/api';
@@ -20,10 +24,14 @@ type Op =
   | { k: 'merge'; mode: number; opacity: number; mask: Mask | null; sig: string }
   | { k: 'lerp'; opacity: number; mask: Mask | null; sig: string }
   | { k: 'maskView'; mask: Mask }
-  | { k: 'adjust'; l: AdjustLayer; space: SpaceId; lutKey: string; mode: number; opacity: number; mask: Mask | null; sig: string };
+  | { k: 'adjust'; l: AdjustLayer; space: SpaceId; lutKey: string; mode: number; opacity: number; mask: Mask | null; sig: string; /** alleen voor vullagen: binnen de basis van een uitknipgroep blijven */ clipped: boolean };
+type AdjustOp = Extract<Op, { k: 'adjust' }>;
 
 export interface Program {
   ops: Op[];
+  /** maat van het document */
+  w: number;
+  h: number;
 }
 
 const modeCode = (b: string) => (b === 'passThrough' ? 0 : BLEND_BY_ID[b as keyof typeof BLEND_BY_ID].code);
@@ -39,6 +47,15 @@ function hash(s: string): string {
   return (h >>> 0).toString(36) + s.length.toString(36);
 }
 
+/** Aanpassingen zijn onveranderlijk: de sleutel hoeft maar één keer berekend te worden. */
+const adjHash = new WeakMap<Adjustment, string>();
+function adjustHash(a: Adjustment): string {
+  let h = adjHash.get(a);
+  if (!h) adjHash.set(a, (h = hash(JSON.stringify(a))));
+  return h;
+}
+
+let emitSize = '';
 let emitSpace: SpaceId = 'srgb';
 /** levert de berekende laagstijl-effecten van een laag (of null) */
 export interface FxSource {
@@ -52,8 +69,8 @@ function emitLayer(l: Layer, ops: Op[], over?: { mode: number; opacity: number; 
   if (l.kind === 'adjust') {
     const mode = over?.mode ?? modeCode(l.blend);
     const opacity = over?.opacity ?? l.opacity;
-    const lutKey = `${emitSpace}:${hash(JSON.stringify(l.adjust))}`;
-    ops.push({ k: 'adjust', l, space: emitSpace, lutKey, mode, opacity, mask, sig: `${lutKey}:${mode}:${opacity}` });
+    const lutKey = `${emitSpace}:${adjustHash(l.adjust)}`;
+    ops.push({ k: 'adjust', l, space: emitSpace, lutKey, mode, opacity, mask, clipped, sig: `${lutKey}:${mode}:${opacity}:${clipped ? 1 : 0}${usesLut(l.adjust) ? '' : ':' + emitSize}` });
     return;
   }
   if (l.kind === 'pixel') {
@@ -125,9 +142,9 @@ function hasBase(layers: Layer[], i: number) {
 
 const progCache = new WeakMap<object, Program & { space: SpaceId; fxv: number }>();
 const progCacheBefore = new WeakMap<object, Program & { space: SpaceId; fxv: number }>();
-/** Lagen zonder aanpassingslagen: de "voor"-weergave. */
+/** Lagen zonder aanpassingslagen (vullagen blijven): de "voor"-weergave. */
 function withoutAdjust(ls: Layer[]): Layer[] {
-  return ls.filter((l) => l.kind !== 'adjust').map((l) => (l.kind === 'group' ? { ...l, children: withoutAdjust(l.children) } : l));
+  return ls.filter((l) => l.kind !== 'adjust' || isFill(l.adjust)).map((l) => (l.kind === 'group' ? { ...l, children: withoutAdjust(l.children) } : l));
 }
 
 export function compile(state: DocState, opts: { maskView?: string | null; solo?: string | null; selectionView?: boolean; before?: boolean; fx?: FxSource | null } = {}): Program {
@@ -135,8 +152,9 @@ export function compile(state: DocState, opts: { maskView?: string | null; solo?
   const cache = opts.before ? progCacheBefore : progCache;
   const cached = key && cache.get(key);
   const fxv = opts.fx ? opts.fx.version : -1;
-  if (cached && cached.space === state.space && cached.fxv === fxv) return cached;
+  if (cached && cached.space === state.space && cached.fxv === fxv && cached.w === state.width && cached.h === state.height) return cached;
   emitSpace = state.space;
+  emitSize = `${state.width}x${state.height}`;
   emitFx = opts.fx ?? null;
   const ops: Op[] = [];
   if (opts.selectionView) {
@@ -170,7 +188,7 @@ export function compile(state: DocState, opts: { maskView?: string | null; solo?
     if (l) emitLayer({ ...l, visible: true } as Layer, ops, { mode: 0, opacity: 1, noMask: true });
   } else emitList(opts.before ? withoutAdjust(state.layers) : state.layers, ops);
   emitFx = null;
-  const p = { ops, space: state.space, fxv };
+  const p = { ops, w: state.width, h: state.height, space: state.space, fxv };
   if (key) cache.set(key, p);
   return p;
 }
@@ -180,7 +198,7 @@ const refStr = (r: unknown, ver?: Ver) => (r === undefined ? '-' : typeof r === 
 const maskRef = (m: Mask | null, key: string, ver?: Ver) => (m ? refStr(m.tiles[key] ?? { solid: m.fill }, ver) : '');
 
 /** Een sleutel die verandert zodra iets dat deze tegel beïnvloedt verandert (ook de inhoud van een tegel tijdens een streek). */
-export function tileSignature(p: Program, key: string, ver?: Ver, lut?: (lutKey: string) => string): string {
+export function tileSignature(p: Program, key: string, ver?: Ver, lut?: (op: AdjustOp) => string): string {
   let s = '';
   for (const op of p.ops) {
     switch (op.k) {
@@ -195,7 +213,7 @@ export function tileSignature(p: Program, key: string, ver?: Ver, lut?: (lutKey:
       case 'merge': s += `M${op.sig}|${maskRef(op.mask, key, ver)};`; break;
       case 'lerp': s += `X${op.sig}|${maskRef(op.mask, key, ver)};`; break;
       case 'maskView': s += `V${maskRef(op.mask, key, ver)};`; break;
-      case 'adjust': s += `A${op.sig}${lut ? lut(op.lutKey) : ''}|${maskRef(op.mask, key, ver)};`; break;
+      case 'adjust': s += `A${op.sig}${lut ? lut(op) : ''}|${maskRef(op.mask, key, ver)};`; break;
     }
   }
   return s;
@@ -238,6 +256,24 @@ export interface DisplayTarget {
   chan?: number;
 }
 
+interface GuideTex {
+  key: string;
+  tex: GPUTexture;
+  air: [number, number, number];
+  /** documentpixels die de kaart beslaat */
+  cover: [number, number];
+  lastUse: number;
+}
+/** Langste zijde van de omgevingskaart. */
+const GUIDE_MAX = 1024;
+const FILL_SHAPES = ['linear', 'radial', 'angle', 'reflected', 'diamond'];
+
+const allKeys = (p: { w: number; h: number }) => {
+  const out: string[] = [];
+  for (let ty = 0; ty * TILE < p.h; ty++) for (let tx = 0; tx * TILE < p.w; tx++) out.push(tileKey(tx, ty));
+  return out;
+};
+
 export class Compositor {
   private ring: UniformRing;
   private pool = new Map<number, GPUTexture[]>();
@@ -255,7 +291,7 @@ export class Compositor {
   private exactLuts = false;
 
   /** Bouwt de tabel. Volgen wijzigingen elkaar snel op (schuiven), dan eerst een grovere tussenversie. */
-  private buildLutTex(op: Extract<Op, { k: 'adjust' }>, old?: GPUTexture): { tex: GPUTexture; draft: boolean } {
+  private buildLutTex(op: AdjustOp, old?: GPUTexture): { tex: GPUTexture; draft: boolean } {
     const n = LUT_N;
     const sep = isSeparable(op.l.adjust);
     const now = performance.now();
@@ -268,7 +304,7 @@ export class Compositor {
   }
 
   /** De 3D-opzoektabel van een aanpassing (gemaakt bij het eerste gebruik, daarna hergebruikt). */
-  private lutTexture(op: Extract<Op, { k: 'adjust' }>): GPUTexture {
+  private lutTexture(op: AdjustOp): GPUTexture {
     const hit = this.luts.get(op.lutKey);
     if (hit) {
       hit.lastUse = ++this.clock;
@@ -298,7 +334,7 @@ export class Compositor {
   }
 
   /** Voor de tegelsleutel: hoort bij deze aanpassing nog een grove tussentabel? */
-  private lutState = (key: string) => (this.luts.get(key)?.draft ? 'd' : '');
+  private lutState = (op: AdjustOp) => (this.luts.get(op.lutKey)?.draft ? 'd' : '') + (this.opGuide.get(op)?.key ?? '');
 
   /**
    * Vóór het samenstellen: tabellen klaarzetten (zodat de tegelsleutel klopt) en tussenversies
@@ -307,7 +343,7 @@ export class Compositor {
   private prepareLuts(p: Program): boolean {
     let draft = false;
     for (const op of p.ops) {
-      if (op.k !== 'adjust') continue;
+      if (op.k !== 'adjust' || !usesLut(op.l.adjust)) continue;
       this.lutTexture(op);
       const e = this.luts.get(op.lutKey)!;
       if (e.draft && performance.now() - this.lastLutBuild >= 250) {
@@ -317,6 +353,224 @@ export class Compositor {
       draft ||= e.draft;
     }
     return draft;
+  }
+
+  // ---------- hulpbeelden van aanpassingen: verlopen, patronen en omgevingskaarten ----------
+  private aux = new Map<string, { tex: GPUTexture; lastUse: number }>();
+  /** Kleurentabel van een verloop of de pixels van een patroon, in de werkruimte. */
+  private auxTexture(op: AdjustOp): GPUTexture | null {
+    const a = op.l.adjust;
+    if (a.type !== 'gradientMap' && a.type !== 'fillGradient' && a.type !== 'fillPattern') return null;
+    const hit = this.aux.get(op.lutKey);
+    if (hit) {
+      hit.lastUse = ++this.clock;
+      return hit.tex;
+    }
+    const q = this.gpu.device.queue;
+    let tex: GPUTexture;
+    if (a.type === 'fillPattern') {
+      const { w, h, px } = patternPixels(a.pattern);
+      const f = new Float32Array(w * h * 4);
+      const memo = new Map<number, [number, number, number]>();
+      for (let i = 0; i < f.length; i += 4) {
+        const id = (px[i] << 16) | (px[i + 1] << 8) | px[i + 2];
+        let c = memo.get(id);
+        if (!c) memo.set(id, (c = convertColor([px[i] / 255, px[i + 1] / 255, px[i + 2] / 255], 'srgb', op.space)));
+        const al = px[i + 3] / 255;
+        // voorvermenigvuldigd: zo mengen de randen netjes bij verkleinen en draaien
+        f[i] = c[0] * al; f[i + 1] = c[1] * al; f[i + 2] = c[2] * al; f[i + 3] = al;
+      }
+      tex = this.gpu.tex(COLOR_FORMAT, w, h, Math.floor(Math.log2(Math.max(w, h))) + 1);
+      q.writeTexture({ texture: tex }, toHalfArray(f) as Uint16Array<ArrayBuffer>, { bytesPerRow: w * 8 }, [w, h]);
+      const enc = this.gpu.device.createCommandEncoder();
+      this.gpu.genMips(enc, tex, false, true);
+      q.submit([enc.finish()]);
+    } else {
+      const r = gradientRamp(a.stops, (hex) => convertColor(hexToRgb(hex), 'srgb', op.space), a.reverse);
+      tex = this.gpu.tex(COLOR_FORMAT, RAMP_N, 1);
+      q.writeTexture({ texture: tex }, toHalfArray(r) as Uint16Array<ArrayBuffer>, { bytesPerRow: RAMP_N * 8 }, [RAMP_N, 1]);
+    }
+    this.aux.set(op.lutKey, { tex, lastUse: ++this.clock });
+    this.trimAux(this.aux, 24);
+    return tex;
+  }
+
+  private trimAux(m: Map<string, { tex: GPUTexture; lastUse: number }>, max: number) {
+    if (m.size <= max) return;
+    for (const [k, v] of [...m.entries()].sort((a, b) => a[1].lastUse - b[1].lastUse).slice(0, m.size - Math.ceil(max * 0.6))) {
+      v.tex.destroy();
+      m.delete(k);
+    }
+  }
+
+  /** Omgevingskaarten (lokale helderheid, nevel, schaduwen/hooglichten), op inhoud van wat eronder ligt. */
+  private guides = new Map<string, GuideTex>();
+  private guideJobs = new Map<string, Promise<void>>();
+  /** kaart die een stap nu gebruikt, en de laatste per laag (tijdelijk goed genoeg tijdens het bewerken) */
+  private opGuide = new WeakMap<AdjustOp, GuideTex>();
+  private lastGuide = new Map<string, string>();
+  private lastGuideAt = -Infinity;
+
+  private guideKey(p: Program, i: number): string {
+    const op = p.ops[i] as AdjustOp;
+    const s = guideSpec(op.l.adjust)!;
+    const below: Program = { ...p, ops: p.ops.slice(0, i) };
+    let t = '';
+    for (const k of allKeys(p)) t += tileSignature(below, k, this.ver, this.lutState) + '#';
+    return `${s.kind}:${s.radius}:${s.eps}:${op.space}:${p.w}x${p.h}:${hash(t)}`;
+  }
+
+  private useGuide(op: AdjustOp, key: string): boolean {
+    const g = this.guides.get(key);
+    if (!g) return false;
+    g.lastUse = ++this.clock;
+    this.opGuide.set(op, g);
+    this.lastGuide.set(op.l.id, key);
+    return true;
+  }
+
+  /**
+   * Koppelt aan elke stap die er een nodig heeft de juiste kaart. Ontbreekt die nog, dan wordt ze op de
+   * achtergrond gemaakt en doet de vorige zolang dienst. Geeft true als alles klopt.
+   */
+  private syncGuides(p: Program): boolean {
+    let ok = true;
+    for (let i = 0; i < p.ops.length; i++) {
+      const op = p.ops[i];
+      if (op.k !== 'adjust' || !guideSpec(op.l.adjust)) continue;
+      const key = this.guideKey(p, i);
+      if (this.useGuide(op, key)) continue;
+      ok = false;
+      const old = this.guides.get(this.lastGuide.get(op.l.id) ?? '');
+      if (old) this.opGuide.set(op, old);
+      if (!this.guideJobs.size && (!old || performance.now() - this.lastGuideAt > 300)) void this.makeGuide(p, i, key).catch((e) => console.error(e));
+    }
+    return ok;
+  }
+
+  /** Voor opslaan, meten en miniaturen: wacht tot alle kaarten er zijn. */
+  private async prepareGuides(p: Program, signal?: AbortSignal) {
+    for (let i = 0; i < p.ops.length; i++) {
+      const op = p.ops[i];
+      if (op.k !== 'adjust' || !guideSpec(op.l.adjust)) continue;
+      const key = this.guideKey(p, i);
+      if (this.useGuide(op, key)) continue;
+      if (signal?.aborted) throw new DOMException('Geannuleerd', 'AbortError');
+      await this.makeGuide(p, i, key);
+      if (!this.useGuide(op, key)) this.useGuide(op, this.guideKey(p, i));
+    }
+  }
+
+  private makeGuide(p: Program, i: number, key: string): Promise<void> {
+    const busy = this.guideJobs.get(key);
+    if (busy) return busy;
+    const op = p.ops[i] as AdjustOp;
+    const s = guideSpec(op.l.adjust)!;
+    const job = (async () => {
+      const img = await this.readSmall({ ...p, ops: p.ops.slice(0, i) }, GUIDE_MAX, `guide-${op.l.id}`);
+      if (!img || this.gone) return;
+      const g = buildGuide(img, s.kind, s.radius, s.eps);
+      const n = g.w * g.h;
+      const f = new Uint16Array(n * 4);
+      for (let j = 0; j < n; j++) {
+        f[j * 4] = toHalf(g.ab[j * 2]);
+        f[j * 4 + 1] = toHalf(g.ab[j * 2 + 1]);
+      }
+      const tex = this.gpu.tex(COLOR_FORMAT, g.w, g.h);
+      this.gpu.device.queue.writeTexture({ texture: tex }, f, { bytesPerRow: g.w * 8 }, [g.w, g.h]);
+      this.guides.set(key, { key, tex, air: g.air, cover: [g.w * img.scale, g.h * img.scale], lastUse: ++this.clock });
+      this.trimAux(this.guides, 10);
+    })().finally(() => {
+      this.guideJobs.delete(key);
+      this.lastGuideAt = performance.now();
+    });
+    this.guideJobs.set(key, job);
+    return job;
+  }
+
+  /** Het beeld verkleind (langste zijde hoogstens `max`), in de werkruimte; `scale` = documentpixels per pixel. */
+  async readSmall(p: Program, max: number, tag = 'small'): Promise<(SmallImage & { scale: number }) | null> {
+    await this.prepareGuides(p);
+    let lod = 0;
+    while (lod < 9 && Math.ceil(Math.max(p.w, p.h) / (1 << lod)) > max) lod++;
+    const size = TILE >> lod;
+    const scale = 1 << lod;
+    const w = Math.ceil(p.w / scale);
+    const h = Math.ceil(p.h / scale);
+    const keys = allKeys(p);
+    const big = this.gpu.tex(COLOR_FORMAT, Math.ceil(p.w / TILE) * size, Math.ceil(p.h / TILE) * size);
+    try {
+      for (let i = 0; i < keys.length; i += 8) {
+        const batch = keys.slice(i, i + 8);
+        await this.tiles.ensure(batch.flatMap((k) => tilesNeeded(p, k)));
+        if (this.gone) return null;
+        const enc = this.gpu.device.createCommandEncoder();
+        for (const k of batch) {
+          const e = this.exact(() => this.ensureCached(enc, p, k, lod, tag));
+          if (!e) continue;
+          const [tx, ty] = parseKey(k);
+          enc.copyTextureToTexture({ texture: e.tex }, { texture: big, origin: [tx * size, ty * size] }, [size, size]);
+        }
+        this.submit(enc);
+      }
+      const half = new Uint16Array(await this.gpu.readTexture(big, 8, w, h));
+      const data = new Float32Array(half.length);
+      for (let i = 0; i < half.length; i++) data[i] = fromHalf(half[i]);
+      return { w, h, data, scale };
+    } finally {
+      big.destroy();
+    }
+  }
+
+  /** Alles onder laag `id` in het programma (voor automatische niveaus en kleur afstemmen). */
+  below(p: Program, id: string): Program {
+    const i = p.ops.findIndex((o) => o.k === 'adjust' && o.l.id === id);
+    return i < 0 ? p : { ...p, ops: p.ops.slice(0, i) };
+  }
+
+  private gone = false;
+
+  /** Vult de instellingen van een aanpassing met eigen formule in; `lod` bepaalt de fijnheid van patronen. */
+  private adjustUniforms(op: AdjustOp, p: Program, f: Float32Array, lod: number, guide: GuideTex | undefined) {
+    const a = op.l.adjust;
+    const P0 = 12, P1 = 16, P2 = 20;
+    f.fill(0, P0, P2 + 4);
+    f[P2] = op.clipped ? 1 : 0;
+    switch (a.type) {
+      case 'posterize': f[P0] = Math.max(2, Math.round(a.levels)); break;
+      case 'threshold': f[P0] = a.level; break;
+      case 'gradientMap': f[P0] = a.dither ? 1 : 0; break;
+      case 'grain': {
+        // korrelgrootte in verhouding tot de foto, zodat elke resolutie er hetzelfde uitziet
+        const px = Math.max(1, (0.9 + (a.size / 100) * 6) * (Math.max(p.w, p.h) / 6000));
+        f.set([(a.amount / 100) * 0.55, px, a.roughness / 100, a.color ? 1 : 0], P0);
+        break;
+      }
+      case 'fillColor': f.set([...convertColor(hexToRgb(a.color), 'srgb', op.space), 1], P0); break;
+      case 'fillGradient': {
+        const r = (a.angle * Math.PI) / 180;
+        const dx = Math.cos(r), dy = -Math.sin(r);
+        const len = a.shape === 'linear' ? Math.abs(p.w * dx) + Math.abs(p.h * dy) : a.shape === 'reflected' ? Math.abs(p.w * dx) + Math.abs(p.h * dy) : Math.min(p.w, p.h);
+        f.set([FILL_SHAPES.indexOf(a.shape), dx, dy, (len * a.scale) / 100, (p.w * a.x) / 100, (p.h * a.y) / 100, a.dither ? 1 : 0, 0], P0);
+        break;
+      }
+      case 'fillPattern': {
+        const r = (a.angle * Math.PI) / 180;
+        const k = 100 / Math.max(1, a.scale);
+        f.set([Math.cos(r) * k, -Math.sin(r) * k, Math.max(0, lod + Math.log2(k))], P0);
+        break;
+      }
+      case 'clarity':
+      case 'dehaze':
+      case 'shadowsHighlights':
+        if (a.type === 'clarity') f[P0] = a.amount >= 0 ? (a.amount / 100) * 1.8 : a.amount / 100;
+        else if (a.type === 'dehaze') {
+          f[P0] = a.amount / 100;
+          f.set(guide?.air ?? [1, 1, 1], P1);
+        } else f.set([a.shadows / 100, 0.1 + (a.shadowTone / 100) * 0.9, a.highlights / 100, 0.1 + (a.highlightTone / 100) * 0.9, a.color / 100, a.midtone / 100], P0);
+        if (guide) f.set(guide.cover, P2);
+        break;
+    }
   }
 
   constructor(private gpu: Gpu, private tiles: TileStore) {
@@ -460,24 +714,34 @@ export class Compositor {
         const top = stack.pop()!;
         const out = this.acquire(size);
         const u = this.ring.alloc();
+        const guide = this.opGuide.get(op);
+        const lut = usesLut(op.l.adjust);
+        const kind = ADJUST_KIND[op.l.adjust.type] ?? 0;
+        const pipe = lut ? this.gpu.adjustLutPipeline : this.gpu.adjustPipeline;
+        const waiting = !guide && !!guideSpec(op.l.adjust); // kaart nog onderweg: laag even zonder effect
         u.u32[0] = op.mode;
         u.u32[1] = m.has;
         u.u32[2] = lod;
-        u.f32[4] = op.opacity;
+        u.u32[3] = kind;
+        u.f32[4] = waiting ? 0 : op.opacity;
         u.f32[5] = m.solid;
         u.f32[6] = LUT_N;
+        u.f32[7] = 1 << lod;
+        u.f32.set([tx * TILE, ty * TILE, p.w, p.h], 8);
+        this.adjustUniforms(op, p, u.f32, lod, guide);
         const bg = d.createBindGroup({
-          layout: this.gpu.adjustPipeline.getBindGroupLayout(0),
+          layout: pipe.getBindGroupLayout(0),
           entries: [
-            { binding: 0, resource: { buffer: this.ring.buffer, offset: u.offset, size: 32 } },
+            { binding: 0, resource: { buffer: this.ring.buffer, offset: u.offset, size: 96 } },
             { binding: 1, resource: top.createView() },
             { binding: 2, resource: m.view },
-            { binding: 3, resource: this.lutTexture(op).createView({ dimension: '3d' }) },
-            { binding: 4, resource: this.gpu.lutSampler },
+            { binding: 3, resource: (lut ? this.lutTexture(op) : this.gpu.dummyLut).createView({ dimension: '3d' }) },
+            { binding: 4, resource: kind === ADJUST_KIND.fillPattern ? this.gpu.repeatSampler : this.gpu.lutSampler },
+            { binding: 5, resource: (guide?.tex ?? this.auxTexture(op) ?? this.gpu.dummyColor).createView() },
           ],
         });
         const rp = enc.beginRenderPass({ colorAttachments: [{ view: out.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] });
-        rp.setPipeline(this.gpu.adjustPipeline);
+        rp.setPipeline(pipe);
         rp.setBindGroup(0, bg);
         rp.draw(3);
         rp.end();
@@ -502,6 +766,7 @@ export class Compositor {
 
   /** Stelt één tegel samen in `dst` (COLOR_FORMAT, TILE×TILE). De tegels moeten geladen zijn. */
   composeInto(p: Program, key: string, dst: GPUTexture): boolean {
+    if (!this.syncGuides(p)) return false;
     const enc = this.gpu.device.createCommandEncoder();
     const acc = this.exact(() => this.composeTile(enc, p, key, 0));
     if (!acc) return false;
@@ -602,6 +867,7 @@ export class Compositor {
     const d = this.gpu.device;
     // een grove tussentabel: zo meteen nog eens tekenen met de volledige
     let complete = !this.prepareLuts(p);
+    if (!this.syncGuides(p)) complete = false;
     const ready: [string, CacheEntry][] = [];
     const keep = new Set<string>();
     let enc = d.createCommandEncoder();
@@ -694,6 +960,7 @@ export class Compositor {
   /** Stelt het hele document samen op volle resolutie en geeft RGBA half float terug. */
   /** Het samengestelde beeld (of een gebied ervan, met x/y een veelvoud van TILE) als RGBA half float. */
   async readComposite(state: DocState, p: Program, onProgress?: (f: number) => void, signal?: AbortSignal, region?: { x: number; y: number; w: number; h: number }): Promise<ArrayBuffer> {
+    await this.prepareGuides(p, signal);
     const R = region ?? { x: 0, y: 0, w: state.width, h: state.height };
     const W = R.w;
     const H = R.h;
@@ -748,6 +1015,7 @@ export class Compositor {
     const tx = Math.floor(x / TILE);
     const ty = Math.floor(y / TILE);
     const k = tileKey(tx, ty);
+    await this.prepareGuides(p);
     await this.tiles.ensure(tilesNeeded(p, k));
     const enc = this.gpu.device.createCommandEncoder();
     const acc = this.exact(() => this.composeTile(enc, p, k, 0));
@@ -760,6 +1028,7 @@ export class Compositor {
 
   /** Een kleine sRGB-afbeelding (miniatuur) van een programma, met dambord. */
   async thumbnail(state: DocState, p: Program, maxSize: number, cacheTag: string, outSpace: SpaceId = 'srgb'): Promise<ImageData | null> {
+    await this.prepareGuides(p);
     const scale = Math.min(maxSize / state.width, maxSize / state.height, 1);
     const w = Math.max(1, Math.round(state.width * scale));
     const h = Math.max(1, Math.round(state.height * scale));
@@ -817,6 +1086,11 @@ export class Compositor {
     this.clearCache();
     for (const v of this.luts.values()) v.tex.destroy();
     this.luts.clear();
+    this.gone = true;
+    for (const m of [this.aux, this.guides]) {
+      for (const v of m.values()) v.tex.destroy();
+      m.clear();
+    }
     for (const list of this.pool.values()) for (const t of list) t.destroy();
     this.pool.clear();
   }

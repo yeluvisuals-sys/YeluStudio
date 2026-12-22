@@ -113,7 +113,7 @@ export const GRADIENT_PRESETS: { name: string; stops: GradientStop[] }[] = [
 ];
 
 /** Balk met kleurpunten: klik op de balk = punt toevoegen, slepen = verschuiven, dubbelklik = verwijderen. */
-function StopsEditor({ stops, onChange }: { stops: GradientStop[]; onChange: (s: GradientStop[]) => void }) {
+export function StopsEditor({ stops, onChange }: { stops: GradientStop[]; onChange: (s: GradientStop[]) => void }) {
   const [sel, setSel] = useState(0);
   const bar = useRef<HTMLDivElement>(null);
   const sorted = [...stops].sort((a, b) => a.pos - b.pos);

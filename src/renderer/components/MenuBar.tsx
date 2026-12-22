@@ -5,6 +5,7 @@ import { run, openFiles } from '../app/actions';
 import { ACTION_BY_ID, prettyChord } from '../../core/keymap';
 import { Icon, Logo } from './icons';
 import { FILTERS, FILTER_GROUPS } from '../app/filters';
+import { ADJUST_INFO, ADJUST_MENU, FILL_TYPES, type AdjustType } from '../../core/adjust';
 
 type Item = { id: string; nl?: string; en?: string; check?: () => boolean } | 'sep' | { recent: true } | { sub: string; en: string; items: Item[] };
 
@@ -18,6 +19,8 @@ const EXTRA: Record<string, { nl: string; en: string }> = {
   'file.quit': { nl: 'Afsluiten', en: 'Exit' },
 };
 
+const adjustItem = (t: AdjustType): Item => ({ id: 'adjust.' + t, nl: ADJUST_INFO[t].nl + (t === 'invert' ? '' : '…'), en: ADJUST_INFO[t].en });
+
 const MENUS: { nl: string; en: string; items: Item[] }[] = [
   {
     nl: 'Bestand',
@@ -27,12 +30,12 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
   {
     nl: 'Bewerken',
     en: 'Edit',
-    items: [{ id: 'edit.undo' }, { id: 'edit.redo' }, { id: 'history.snapshot' }, 'sep', { id: 'edit.cut' }, { id: 'edit.copy' }, { id: 'edit.copyMerged' }, { id: 'edit.paste' }, { id: 'edit.pastePlace' }, { id: 'edit.pasteInto' }, { id: 'edit.pasteNew' }, 'sep', { id: 'edit.prompt' }, 'sep', { id: 'edit.fillFg' }, { id: 'edit.fillBg' }, { id: 'edit.contentFill' }, { id: 'edit.genFill' }, { id: 'edit.removeObject' }, { id: 'edit.removePeople' }, { id: 'edit.replaceSky' }, { id: 'edit.glare' }, { id: 'edit.clear' }, 'sep', { id: 'edit.freeTransform' }, { id: 'edit.warp' }, { id: 'edit.puppet' }, { id: 'edit.caScale' }, { id: 'edit.flipH' }, { id: 'edit.flipV' }, { id: 'edit.rot90' }, { id: 'edit.rot-90' }, { id: 'edit.rot180' }, 'sep', { id: 'path.fill' }, { id: 'path.stroke' }, 'sep', { id: 'edit.shortcuts' }, { id: 'edit.prefs' }],
+    items: [{ id: 'edit.undo' }, { id: 'edit.redo' }, { id: 'history.snapshot' }, 'sep', { id: 'edit.cut' }, { id: 'edit.copy' }, { id: 'edit.copyMerged' }, { id: 'edit.paste' }, { id: 'edit.pastePlace' }, { id: 'edit.pasteInto' }, { id: 'edit.pasteNew' }, 'sep', { id: 'edit.prompt' }, 'sep', { id: 'edit.fillFg' }, { id: 'edit.fillBg' }, { id: 'edit.contentFill' }, { id: 'edit.genFill' }, { id: 'edit.removeObject' }, { id: 'edit.removePeople' }, { id: 'edit.replaceSky' }, { id: 'edit.glare' }, { id: 'edit.clear' }, { id: 'edit.definePattern' }, 'sep', { id: 'edit.freeTransform' }, { id: 'edit.warp' }, { id: 'edit.puppet' }, { id: 'edit.caScale' }, { id: 'edit.flipH' }, { id: 'edit.flipV' }, { id: 'edit.rot90' }, { id: 'edit.rot-90' }, { id: 'edit.rot180' }, 'sep', { id: 'path.fill' }, { id: 'path.stroke' }, 'sep', { id: 'edit.shortcuts' }, { id: 'edit.prefs' }],
   },
   {
     nl: 'Afbeelding',
     en: 'Image',
-    items: [{ id: 'image.convert' }, 'sep', { id: 'image.size' }, { id: 'image.canvas' }, 'sep', { id: 'image.crop' }, { id: 'image.straighten' }, { id: 'image.geometry' }, 'sep', { id: 'image.genExpand' }, { id: 'image.upscale2' }, { id: 'image.upscale4' }, 'sep', { id: 'image.social' }, { sub: 'Portret', en: 'Portrait', items: [{ id: 'image.portrait' }, { id: 'layer.freqSep' }] }, { sub: 'Vastgoed', en: 'Real Estate', items: [{ id: 'image.windowPull' }, { id: 'image.dusk' }] }],
+    items: [{ id: 'image.convert' }, 'sep', { id: 'image.autoTone' }, { id: 'image.autoContrast' }, { id: 'image.autoColor' }, { id: 'adjust.matchColor', nl: 'Kleur afstemmen op andere foto…', en: 'Match Color' }, 'sep', { id: 'image.size' }, { id: 'image.canvas' }, 'sep', { id: 'image.crop' }, { id: 'image.straighten' }, { id: 'image.geometry' }, 'sep', { id: 'image.genExpand' }, { id: 'image.upscale2' }, { id: 'image.upscale4' }, 'sep', { id: 'image.social' }, { sub: 'Portret', en: 'Portrait', items: [{ id: 'image.portrait' }, { id: 'layer.freqSep' }] }, { sub: 'Vastgoed', en: 'Real Estate', items: [{ id: 'image.windowPull' }, { id: 'image.dusk' }] }],
   },
   {
     nl: 'Laag',
@@ -42,7 +45,8 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
       { id: 'layer.mergeDown' }, { id: 'layer.mergeVisible' }, { id: 'layer.stampVisible' }, { id: 'layer.flatten' }, 'sep',
       { id: 'layer.group' }, { id: 'layer.ungroup' }, { id: 'layer.clip' }, 'sep',
       { id: 'layer.addMask' }, { id: 'layer.addMaskHide' }, { id: 'layer.toggleMask' }, { id: 'layer.invertMask' }, { id: 'layer.toggleMaskTarget' }, { id: 'layer.deleteMask' }, { id: 'layer.removeBg' }, 'sep',
-      { id: 'adjust.curves' }, { id: 'adjust.levels' }, { id: 'adjust.exposure' }, { id: 'adjust.hsl' }, { id: 'adjust.colorBalance' }, { id: 'adjust.blackWhite' }, { id: 'adjust.lut' }, 'sep',
+      { sub: 'Nieuwe aanpassingslaag', en: 'New Adjustment Layer', items: ADJUST_MENU.map((t) => (t === '-' ? ('sep' as const) : adjustItem(t))) },
+      { sub: 'Nieuwe vullaag', en: 'New Fill Layer', items: FILL_TYPES.map(adjustItem) }, 'sep',
       { id: 'layer.rawEdit' }, { id: 'raw.copySettings' }, { id: 'raw.pasteSettings' }, { id: 'raw.pasteAll' }, { id: 'raw.virtualCopy' }, { id: 'layer.freqSep' }, { id: 'layer.autoAlign' }, 'sep',
       { id: 'layer.style' }, { id: 'layer.clearStyle' }, 'sep',
       { id: 'layer.toSmart' }, { id: 'layer.editContents' }, { id: 'layer.rasterize' }, 'sep',

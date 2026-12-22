@@ -1,4 +1,5 @@
 // Hoofdvenster: menubalk, optiebalk, gereedschap links, canvas in het midden, panelen rechts.
+import { loadLibraries } from './app/library';
 import { startGpuChoice } from './app/aiBench';
 import { LibraryView } from './components/LibraryView';
 import { FILTERS } from './app/filters';
@@ -214,6 +215,7 @@ export function App() {
     (async () => {
       const prefs = await window.yelu.getPrefs();
       setUi({ prefs, keymap: effectiveKeymap(prefs.keymap) });
+      void loadLibraries().catch((e) => console.error(e));
       startGpuChoice(prefs);
       try {
         const g = await Gpu.create();

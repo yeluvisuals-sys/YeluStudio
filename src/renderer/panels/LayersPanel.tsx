@@ -1,6 +1,7 @@
 // Lagenpaneel: boom met groepen, zichtbaarheid, miniaturen, maskers, slepen om te ordenen.
+import { createPortal } from 'react-dom';
 import { recordSelectLayer } from '../app/automation';
-import { useEffect, useState, type DragEvent } from 'react';
+import { useRef, useEffect, useState, type DragEvent } from 'react';
 import { setUi, useActiveDoc, useUi } from '../app/store';
 import { hasEffects } from '../doc/layerStyles';
 import { run } from '../app/actions';
@@ -10,7 +11,7 @@ import { compile } from '../gpu/compositor';
 import type { Layer, Locks, Mask } from '../../core/document';
 import { flatList } from '../../core/document';
 import { Icon, AdjustIcon } from '../components/icons';
-import { ADJUST_INFO, type AdjustType } from '../../core/adjust';
+import { ADJUST_INFO, ADJUST_MENU, FILL_TYPES, isFill, type AdjustType } from '../../core/adjust';
 import { panels } from '../app/store';
 
 // ---------- miniaturen ----------
@@ -183,7 +184,7 @@ function Row({ doc, layer, depth, parentId, index, flat }: { doc: DocSession; la
               panels.show('properties');
             }}
           >
-            <AdjustIcon type={layer.adjust.type} />
+            {layer.adjust.type === 'fillColor' ? <i className="fill-swatch" style={{ background: layer.adjust.color }} /> : <AdjustIcon type={layer.adjust.type} />}
           </span>
         ) : (
           <Thumb doc={doc} layer={layer} kind="layer" active={active && !st.editMask} onClick={(e) => { e.stopPropagation(); select(false); }} />
@@ -278,7 +279,8 @@ const LOCKS: { id: keyof Locks; nl: string; en: string; icon: keyof typeof Icon 
 
 const KINDS: { id: string; nl: string; test: (l: Layer) => boolean }[] = [
   { id: 'pixel', nl: 'Pixellagen', test: (l) => l.kind === 'pixel' && !l.smart },
-  { id: 'adjust', nl: 'Aanpassingslagen', test: (l) => l.kind === 'adjust' },
+  { id: 'adjust', nl: 'Aanpassingslagen', test: (l) => l.kind === 'adjust' && !isFill(l.adjust) },
+  { id: 'fill', nl: 'Vullagen', test: (l) => l.kind === 'adjust' && isFill(l.adjust) },
   { id: 'text', nl: 'Tekst', test: (l) => l.kind === 'pixel' && !!l.text },
   { id: 'shape', nl: 'Vormen', test: (l) => l.kind === 'pixel' && !!l.shape },
   { id: 'smart', nl: 'Slimme objecten', test: (l) => l.kind === 'pixel' && !!l.smart && !l.text && !l.shape },
@@ -391,31 +393,43 @@ export function LayersPanel() {
   );
 }
 
-const ADJUST_ORDER: AdjustType[] = ['curves', 'levels', 'exposure', 'hsl', 'colorBalance', 'blackWhite', 'lut'];
+const ADJUST_ORDER: (AdjustType | '-')[] = [...FILL_TYPES, '-', ...ADJUST_MENU];
 
 /** Knop met een lijstje: nieuwe aanpassingslaag kiezen. */
 function AdjustMenu() {
-  const [open, setOpen] = useState(false);
+  const btn = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState<{ right: number; bottom: number } | null>(null);
   useEffect(() => {
     if (!open) return;
-    const close = () => setOpen(false);
+    const close = () => setOpen(null);
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
     window.addEventListener('pointerdown', close);
-    return () => window.removeEventListener('pointerdown', close);
+    window.addEventListener('resize', close);
+    window.addEventListener('keydown', esc);
+    return () => {
+      window.removeEventListener('pointerdown', close);
+      window.removeEventListener('resize', close);
+      window.removeEventListener('keydown', esc);
+    };
   }, [open]);
   return (
     <span className="adjust-menu-wrap">
-      <button className="icon-btn" title="Nieuwe aanpassingslaag (New Adjustment Layer)" onClick={() => setOpen(!open)} onPointerDown={(e) => e.stopPropagation()}>
+      <button ref={btn} className="icon-btn" title="Nieuwe aanpassings- of vullaag (New Fill or Adjustment Layer)" onClick={() => {
+        const r = btn.current!.getBoundingClientRect();
+        setOpen(open ? null : { right: Math.max(8, window.innerWidth - r.right), bottom: window.innerHeight - r.top + 4 });
+      }} onPointerDown={(e) => e.stopPropagation()}>
         <AdjustIcon type="hsl" />
       </button>
-      {open && (
-        <div className="adjust-menu" role="menu" onPointerDown={(e) => e.stopPropagation()}>
-          {ADJUST_ORDER.map((t) => (
+      {/* los van het paneel, dat anders een stuk van de lijst afsnijdt */}
+      {open && createPortal(
+        <div className="adjust-menu" style={open} role="menu" onPointerDown={(e) => e.stopPropagation()}>
+          {ADJUST_ORDER.map((t, i) => (t === '-' ? <hr key={i} /> :
             <button
               key={t}
               role="menuitem"
               title={ADJUST_INFO[t].en}
               onClick={() => {
-                setOpen(false);
+                setOpen(null);
                 run('adjust.' + t);
               }}
             >
@@ -423,7 +437,8 @@ function AdjustMenu() {
               <span>{ADJUST_INFO[t].nl}</span>
             </button>
           ))}
-        </div>
+        </div>,
+        document.body,
       )}
     </span>
   );

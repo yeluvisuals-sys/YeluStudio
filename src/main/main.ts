@@ -11,7 +11,7 @@ import { Library } from './library';
 import { PresetStore, findSidecar } from './presets';
 import { askLlm, cancelPrompt, llmState, stopLlm, warmLlm } from './llm';
 import { listModels, downloadModel, cancelDownload, removeModel, modelInfo } from './models';
-import { DEFAULT_PREFS, ENGINE_OPS, RAW_DEFAULTS, RAW_EXT, isRawPath, type Prefs, type EncodeOptions, type PrintLayout, type RawSettings, type RawPreset, type SpaceId } from '../shared/api';
+import { DEFAULT_PREFS, ENGINE_OPS, LIBRARIES, RAW_DEFAULTS, RAW_EXT, isRawPath, type Prefs, type EncodeOptions, type PrintLayout, type RawSettings, type RawPreset, type SpaceId } from '../shared/api';
 
 // inpakken en wegschrijven van tegels op alle rekenkernen (standaard maar vier tegelijk)
 process.env.UV_THREADPOOL_SIZE ??= String(Math.min(16, Math.max(4, os.cpus().length)));
@@ -459,6 +459,25 @@ if (process.argv.includes('--self-test')) {
     const f = launchFiles;
     launchFiles = [];
     return f;
+  });
+  const libraryFile = (name: string) => {
+    if (!(LIBRARIES as readonly string[]).includes(name)) throw new Error('onbekende verzameling');
+    return path.join(app.getPath('userData'), 'bibliotheek', name + '.json');
+  };
+  handle('getLibrary', (name: string) => {
+    const file = libraryFile(name);
+    try {
+      const v = JSON.parse(fs.readFileSync(file, 'utf8'));
+      return Array.isArray(v) ? v : [];
+    } catch {
+      return [];
+    }
+  });
+  handle('setLibrary', (name: string, items: unknown[]) => {
+    const file = libraryFile(name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file + '.tmp', JSON.stringify(items));
+    fs.renameSync(file + '.tmp', file);
   });
   handle('getPrefs', () => readPrefs());
   handle('aiModels', () => listModels());

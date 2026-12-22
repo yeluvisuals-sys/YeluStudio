@@ -76,6 +76,8 @@ const api: YeluApi = {
   presetDelete: invoke('presetDelete') as YeluApi['presetDelete'],
   presetRename: invoke('presetRename') as YeluApi['presetRename'],
   rawSidecar: invoke('rawSidecar') as YeluApi['rawSidecar'],
+  getLibrary: invoke('getLibrary') as YeluApi['getLibrary'],
+  setLibrary: invoke('setLibrary') as YeluApi['setLibrary'],
   getPrefs: invoke('getPrefs') as YeluApi['getPrefs'],
   setPrefs: invoke('setPrefs') as YeluApi['setPrefs'],
   onCloseRequest: (cb) => {

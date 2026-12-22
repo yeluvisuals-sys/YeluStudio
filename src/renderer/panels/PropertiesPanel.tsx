@@ -2,6 +2,7 @@
 import { useActiveDoc, setUi } from '../app/store';
 import { run, spaceName } from '../app/actions';
 import { BLEND_BY_ID } from '../../core/blend';
+import { isFill } from '../../core/adjust';
 import { AdjustProps } from './AdjustProps';
 import { SmartProps } from './SmartProps';
 
@@ -40,7 +41,7 @@ export function PropertiesPanel() {
       </section>
       {l && (
         <section>
-          <h3 title={l.kind === 'group' ? 'Group' : l.kind === 'adjust' ? 'Adjustment Layer' : 'Layer'}>{l.kind === 'group' ? 'Groep' : l.kind === 'adjust' ? 'Aanpassingslaag' : 'Laag'}</h3>
+          <h3 title={l.kind === 'group' ? 'Group' : l.kind === 'adjust' ? 'Adjustment Layer' : 'Layer'}>{l.kind === 'group' ? 'Groep' : l.kind === 'adjust' ? (isFill(l.adjust) ? 'Vullaag' : 'Aanpassingslaag') : 'Laag'}</h3>
           <dl>
             <dt>Naam</dt>
             <dd>

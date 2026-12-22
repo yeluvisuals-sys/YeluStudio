@@ -13,12 +13,11 @@ import type { ShapeStyle, TextInfo, TextStyle } from '../../core/document';
 import type { MoveMode, PatchMode } from '../doc/retouchOps';
 import type { TransformInfo } from '../components/transformTool';
 import type { GradientType } from '../gpu/maskops';
+import type { GradientStop } from '../../core/gradient';
+import type { AdjustPreset } from './library';
+import type { PatternRef } from '../../core/adjust';
 
-export interface GradientStop {
-  pos: number;
-  hex: string;
-  alpha: number;
-}
+export type { GradientStop };
 
 export interface GradientSettings {
   type: GradientType;
@@ -231,6 +230,9 @@ interface UiState {
   toasts: Toast[];
   task: Task | null;
   dialog: DialogId;
+  /** eigen verzamelingen, zie library.ts */
+  adjustPresets: AdjustPreset[];
+  patterns: PatternRef[];
   /** werkruimte: bewerken of bibliotheek */
   view: 'edit' | 'library';
   /** bestanden die het batchvenster meekrijgt (uit de bibliotheek) */
@@ -314,6 +316,8 @@ export const useUi = create<UiState>(() => ({
   toasts: [],
   task: null,
   dialog: null,
+  adjustPresets: [],
+  patterns: [],
   filterDialog: null,
   styleDialog: null,
   recording: null,
