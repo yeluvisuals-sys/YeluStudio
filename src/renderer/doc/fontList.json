@@ -1,0 +1,1153 @@
+[
+ {
+  "name": "Inter",
+  "group": "Schreefloos",
+  "license": "OFL-1.1",
+  "licenseFile": "inter/OFL.txt",
+  "faces": [
+   {
+    "file": "inter/Inter[opsz,wght].ttf",
+    "style": "normal",
+    "weight": "100 900"
+   },
+   {
+    "file": "inter/Inter-Italic[opsz,wght].ttf",
+    "style": "italic",
+    "weight": "100 900"
+   }
+  ]
+ },
+ {
+  "name": "Roboto",
+  "group": "Schreefloos",
+  "license": "OFL-1.1",
+  "licenseFile": "roboto/OFL.txt",
+  "faces": [
+   {
+    "file": "roboto/Roboto[wdth,wght].ttf",
+    "style": "normal",
+    "weight": "100 900"
+   },
+   {
+    "file": "roboto/Roboto-Italic[wdth,wght].ttf",
+    "style": "italic",
+    "weight": "100 900"
+   }
+  ]
+ },
+ {
+  "name": "Open Sans",
+  "group": "Schreefloos",
+  "license": "OFL-1.1",
+  "licenseFile": "opensans/OFL.txt",
+  "faces": [
+   {
+    "file": "opensans/OpenSans[wdth,wght].ttf",
+    "style": "normal",
+    "weight": "300 800"
+   },
+   {
+    "file": "opensans/OpenSans-Italic[wdth,wght].ttf",
+    "style": "italic",
+    "weight": "300 800"
+   }
+  ]
+ },
+ {
+  "name": "Montserrat",
+  "group": "Schreefloos",
+  "license": "OFL-1.1",
+  "licenseFile": "montserrat/OFL.txt",
+  "faces": [
+   {
+    "file": "montserrat/Montserrat[wght].ttf",
+    "style": "normal",
+    "weight": "100 900"
+   },
+   {
+    "file": "montserrat/Montserrat-Italic[wght].ttf",
+    "style": "italic",
+    "weight": "100 900"
+   }
+  ]
+ },
+ {
+  "name": "Poppins",
+  "group": "Schreefloos",
+  "license": "OFL-1.1",
+  "licenseFile": "poppins/OFL.txt",
+  "faces": [
+   {
+    "file": "poppins/Poppins-Regular.ttf",
+    "style": "normal",
+    "weight": "400"
+   },
+   {
+    "file": "poppins/Poppins-Italic.ttf",
+    "style": "italic",
+    "weight": "400"
+   },
+   {
+    "file": "poppins/Poppins-Bold.ttf",
+    "style": "normal",
+    "weight": "700"
+   },
+   {
+    "file": "poppins/Poppins-BoldItalic.ttf",
+    "style": "italic",
+    "weight": "700"
+   }
+  ]
+ },
+ {
+  "name": "Lato",
+  "group": "Schreefloos",
+  "license": "OFL-1.1",
+  "licenseFile": "lato/OFL.txt",
+  "faces": [
+   {
+    "file": "lato/Lato-Regular.ttf",
+    "style": "normal",
+    "weight": "400"
+   },
+   {
+    "file": "lato/Lato-Italic.ttf",
+    "style": "italic",
+    "weight": "400"
+   },
+   {
+    "file": "lato/Lato-Bold.ttf",
+    "style": "normal",
+    "weight": "700"
+   },
+   {
+    "file": "lato/Lato-BoldItalic.ttf",
+    "style": "italic",
+    "weight": "700"
+   }
+  ]
+ },
+ {
+  "name": "Raleway",
+  "group": "Schreefloos",
+  "license": "OFL-1.1",
+  "licenseFile": "raleway/OFL.txt",
+  "faces": [
+   {
+    "file": "raleway/Raleway[wght].ttf",
+    "style": "normal",
+    "weight": "100 900"
+   },
+   {
+    "file": "raleway/Raleway-Italic[wght].ttf",
+    "style": "italic",
+    "weight": "100 900"
+   }
+  ]
+ },
+ {
+  "name": "Work Sans",
+  "group": "Schreefloos",
+  "license": "OFL-1.1",
+  "licenseFile": "worksans/OFL.txt",
+  "faces": [
+   {
+    "file": "worksans/WorkSans[wght].ttf",
+    "style": "normal",
+    "weight": "100 900"
+   },
+   {
+    "file": "worksans/WorkSans-Italic[wght].ttf",
+    "style": "italic",
+    "weight": "100 900"
+   }
+  ]
+ },
+ {
+  "name": "DM Sans",
+  "group": "Schreefloos",
+  "license": "OFL-1.1",
+  "licenseFile": "dmsans/OFL.txt",
+  "faces": [
+   {
+    "file": "dmsans/DMSans[opsz,wght].ttf",
+    "style": "normal",
+    "weight": "100 1000"
+   },
+   {
+    "file": "dmsans/DMSans-Italic[opsz,wght].ttf",
+    "style": "italic",
+    "weight": "100 1000"
+   }
+  ]
+ },
+ {
+  "name": "Manrope",
+  "group": "Schreefloos",
+  "license": "OFL-1.1",
+  "licenseFile": "manrope/OFL.txt",
+  "faces": [
+   {
+    "file": "manrope/Manrope[wght].ttf",
+    "style": "normal",
+    "weight": "200 800"
+   }
+  ]
+ },
+ {
+  "name": "Outfit",
+  "group": "Schreefloos",
+  "license": "OFL-1.1",
+  "licenseFile": "outfit/OFL.txt",
+  "faces": [
+   {
+    "file": "outfit/Outfit[wght].ttf",
+    "style": "normal",
+    "weight": "100 900"
+   }
+  ]
+ },
+ {
+  "name": "Plus Jakarta Sans",
+  "group": "Schreefloos",
+  "license": "OFL-1.1",
+  "licenseFile": "plusjakartasans/OFL.txt",
+  "faces": [
+   {
+    "file": "plusjakartasans/PlusJakartaSans[wght].ttf",
+    "style": "normal",
+    "weight": "200 800"
+   },
+   {
+    "file": "plusjakartasans/PlusJakartaSans-Italic[wght].ttf",
+    "style": "italic",
+    "weight": "200 800"
+   }
+  ]
+ },
+ {
+  "name": "Figtree",
+  "group": "Schreefloos",
+  "license": "OFL-1.1",
+  "licenseFile": "figtree/OFL.txt",
+  "faces": [
+   {
+    "file": "figtree/Figtree[wght].ttf",
+    "style": "normal",
+    "weight": "300 900"
+   },
+   {
+    "file": "figtree/Figtree-Italic[wght].ttf",
+    "style": "italic",
+    "weight": "300 900"
+   }
+  ]
+ },
+ {
+  "name": "Urbanist",
+  "group": "Schreefloos",
+  "license": "OFL-1.1",
+  "licenseFile": "urbanist/OFL.txt",
+  "faces": [
+   {
+    "file": "urbanist/Urbanist[wght].ttf",
+    "style": "normal",
+    "weight": "100 900"
+   },
+   {
+    "file": "urbanist/Urbanist-Italic[wght].ttf",
+    "style": "italic",
+    "weight": "100 900"
+   }
+  ]
+ },
+ {
+  "name": "Sora",
+  "group": "Schreefloos",
+  "license": "OFL-1.1",
+  "licenseFile": "sora/OFL.txt",
+  "faces": [
+   {
+    "file": "sora/Sora[wght].ttf",
+    "style": "normal",
+    "weight": "100 800"
+   }
+  ]
+ },
+ {
+  "name": "Space Grotesk",
+  "group": "Schreefloos",
+  "license": "OFL-1.1",
+  "licenseFile": "spacegrotesk/OFL.txt",
+  "faces": [
+   {
+    "file": "spacegrotesk/SpaceGrotesk[wght].ttf",
+    "style": "normal",
+    "weight": "300 700"
+   }
+  ]
+ },
+ {
+  "name": "Lexend",
+  "group": "Schreefloos",
+  "license": "OFL-1.1",
+  "licenseFile": "lexend/OFL.txt",
+  "faces": [
+   {
+    "file": "lexend/Lexend[wght].ttf",
+    "style": "normal",
+    "weight": "100 900"
+   }
+  ]
+ },
+ {
+  "name": "Jost",
+  "group": "Schreefloos",
+  "license": "OFL-1.1",
+  "licenseFile": "jost/OFL.txt",
+  "faces": [
+   {
+    "file": "jost/Jost[wght].ttf",
+    "style": "normal",
+    "weight": "100 900"
+   },
+   {
+    "file": "jost/Jost-Italic[wght].ttf",
+    "style": "italic",
+    "weight": "100 900"
+   }
+  ]
+ },
+ {
+  "name": "Questrial",
+  "group": "Schreefloos",
+  "license": "OFL-1.1",
+  "licenseFile": "questrial/OFL.txt",
+  "faces": [
+   {
+    "file": "questrial/Questrial-Regular.ttf",
+    "style": "normal",
+    "weight": "400"
+   }
+  ]
+ },
+ {
+  "name": "Syne",
+  "group": "Schreefloos",
+  "license": "OFL-1.1",
+  "licenseFile": "syne/OFL.txt",
+  "faces": [
+   {
+    "file": "syne/Syne[wght].ttf",
+    "style": "normal",
+    "weight": "400 800"
+   }
+  ]
+ },
+ {
+  "name": "Oswald",
+  "group": "Smal en stoer",
+  "license": "OFL-1.1",
+  "licenseFile": "oswald/OFL.txt",
+  "faces": [
+   {
+    "file": "oswald/Oswald[wght].ttf",
+    "style": "normal",
+    "weight": "200 700"
+   }
+  ]
+ },
+ {
+  "name": "Bebas Neue",
+  "group": "Smal en stoer",
+  "license": "OFL-1.1",
+  "licenseFile": "bebasneue/OFL.txt",
+  "faces": [
+   {
+    "file": "bebasneue/BebasNeue-Regular.ttf",
+    "style": "normal",
+    "weight": "400"
+   }
+  ]
+ },
+ {
+  "name": "Anton",
+  "group": "Smal en stoer",
+  "license": "OFL-1.1",
+  "licenseFile": "anton/OFL.txt",
+  "faces": [
+   {
+    "file": "anton/Anton-Regular.ttf",
+    "style": "normal",
+    "weight": "400"
+   }
+  ]
+ },
+ {
+  "name": "Archivo Narrow",
+  "group": "Smal en stoer",
+  "license": "OFL-1.1",
+  "licenseFile": "archivonarrow/OFL.txt",
+  "faces": [
+   {
+    "file": "archivonarrow/ArchivoNarrow[wght].ttf",
+    "style": "normal",
+    "weight": "400 700"
+   },
+   {
+    "file": "archivonarrow/ArchivoNarrow-Italic[wght].ttf",
+    "style": "italic",
+    "weight": "400 700"
+   }
+  ]
+ },
+ {
+  "name": "Barlow Condensed",
+  "group": "Smal en stoer",
+  "license": "OFL-1.1",
+  "licenseFile": "barlowcondensed/OFL.txt",
+  "faces": [
+   {
+    "file": "barlowcondensed/BarlowCondensed-Regular.ttf",
+    "style": "normal",
+    "weight": "400"
+   },
+   {
+    "file": "barlowcondensed/BarlowCondensed-Italic.ttf",
+    "style": "italic",
+    "weight": "400"
+   },
+   {
+    "file": "barlowcondensed/BarlowCondensed-Bold.ttf",
+    "style": "normal",
+    "weight": "700"
+   },
+   {
+    "file": "barlowcondensed/BarlowCondensed-BoldItalic.ttf",
+    "style": "italic",
+    "weight": "700"
+   }
+  ]
+ },
+ {
+  "name": "League Gothic",
+  "group": "Smal en stoer",
+  "license": "OFL-1.1",
+  "licenseFile": "leaguegothic/OFL.txt",
+  "faces": [
+   {
+    "file": "leaguegothic/LeagueGothic[wdth].ttf",
+    "style": "normal",
+    "weight": "400"
+   }
+  ]
+ },
+ {
+  "name": "Fjalla One",
+  "group": "Smal en stoer",
+  "license": "OFL-1.1",
+  "licenseFile": "fjallaone/OFL.txt",
+  "faces": [
+   {
+    "file": "fjallaone/FjallaOne-Regular.ttf",
+    "style": "normal",
+    "weight": "400"
+   }
+  ]
+ },
+ {
+  "name": "Teko",
+  "group": "Smal en stoer",
+  "license": "OFL-1.1",
+  "licenseFile": "teko/OFL.txt",
+  "faces": [
+   {
+    "file": "teko/Teko[wght].ttf",
+    "style": "normal",
+    "weight": "300 700"
+   }
+  ]
+ },
+ {
+  "name": "Saira",
+  "group": "Smal en stoer",
+  "license": "OFL-1.1",
+  "licenseFile": "saira/OFL.txt",
+  "faces": [
+   {
+    "file": "saira/Saira[wdth,wght].ttf",
+    "style": "normal",
+    "weight": "100 900"
+   },
+   {
+    "file": "saira/Saira-Italic[wdth,wght].ttf",
+    "style": "italic",
+    "weight": "100 900"
+   }
+  ]
+ },
+ {
+  "name": "Rajdhani",
+  "group": "Smal en stoer",
+  "license": "OFL-1.1",
+  "licenseFile": "rajdhani/OFL.txt",
+  "faces": [
+   {
+    "file": "rajdhani/Rajdhani-Regular.ttf",
+    "style": "normal",
+    "weight": "400"
+   },
+   {
+    "file": "rajdhani/Rajdhani-Bold.ttf",
+    "style": "normal",
+    "weight": "700"
+   }
+  ]
+ },
+ {
+  "name": "Playfair Display",
+  "group": "Schreef",
+  "license": "OFL-1.1",
+  "licenseFile": "playfairdisplay/OFL.txt",
+  "faces": [
+   {
+    "file": "playfairdisplay/PlayfairDisplay[wght].ttf",
+    "style": "normal",
+    "weight": "400 900"
+   },
+   {
+    "file": "playfairdisplay/PlayfairDisplay-Italic[wght].ttf",
+    "style": "italic",
+    "weight": "400 900"
+   }
+  ]
+ },
+ {
+  "name": "PT Serif",
+  "group": "Schreef",
+  "license": "OFL-1.1",
+  "licenseFile": "ptserif/OFL.txt",
+  "faces": [
+   {
+    "file": "ptserif/PT_Serif-Web-Regular.ttf",
+    "style": "normal",
+    "weight": "400"
+   },
+   {
+    "file": "ptserif/PT_Serif-Web-Italic.ttf",
+    "style": "italic",
+    "weight": "400"
+   },
+   {
+    "file": "ptserif/PT_Serif-Web-Bold.ttf",
+    "style": "normal",
+    "weight": "700"
+   },
+   {
+    "file": "ptserif/PT_Serif-Web-BoldItalic.ttf",
+    "style": "italic",
+    "weight": "700"
+   }
+  ]
+ },
+ {
+  "name": "Lora",
+  "group": "Schreef",
+  "license": "OFL-1.1",
+  "licenseFile": "lora/OFL.txt",
+  "faces": [
+   {
+    "file": "lora/Lora[wght].ttf",
+    "style": "normal",
+    "weight": "400 700"
+   },
+   {
+    "file": "lora/Lora-Italic[wght].ttf",
+    "style": "italic",
+    "weight": "400 700"
+   }
+  ]
+ },
+ {
+  "name": "EB Garamond",
+  "group": "Schreef",
+  "license": "OFL-1.1",
+  "licenseFile": "ebgaramond/OFL.txt",
+  "faces": [
+   {
+    "file": "ebgaramond/EBGaramond[wght].ttf",
+    "style": "normal",
+    "weight": "400 800"
+   },
+   {
+    "file": "ebgaramond/EBGaramond-Italic[wght].ttf",
+    "style": "italic",
+    "weight": "400 800"
+   }
+  ]
+ },
+ {
+  "name": "Cormorant Garamond",
+  "group": "Schreef",
+  "license": "OFL-1.1",
+  "licenseFile": "cormorantgaramond/OFL.txt",
+  "faces": [
+   {
+    "file": "cormorantgaramond/CormorantGaramond[wght].ttf",
+    "style": "normal",
+    "weight": "300 700"
+   },
+   {
+    "file": "cormorantgaramond/CormorantGaramond-Italic[wght].ttf",
+    "style": "italic",
+    "weight": "300 700"
+   }
+  ]
+ },
+ {
+  "name": "Libre Baskerville",
+  "group": "Schreef",
+  "license": "OFL-1.1",
+  "licenseFile": "librebaskerville/OFL.txt",
+  "faces": [
+   {
+    "file": "librebaskerville/LibreBaskerville[wght].ttf",
+    "style": "normal",
+    "weight": "400 700"
+   },
+   {
+    "file": "librebaskerville/LibreBaskerville-Italic[wght].ttf",
+    "style": "italic",
+    "weight": "400 700"
+   }
+  ]
+ },
+ {
+  "name": "Bodoni Moda",
+  "group": "Schreef",
+  "license": "OFL-1.1",
+  "licenseFile": "bodonimoda/OFL.txt",
+  "faces": [
+   {
+    "file": "bodonimoda/BodoniModa[opsz,wght].ttf",
+    "style": "normal",
+    "weight": "400 900"
+   },
+   {
+    "file": "bodonimoda/BodoniModa-Italic[opsz,wght].ttf",
+    "style": "italic",
+    "weight": "400 900"
+   }
+  ]
+ },
+ {
+  "name": "DM Serif Display",
+  "group": "Schreef",
+  "license": "OFL-1.1",
+  "licenseFile": "dmserifdisplay/OFL.txt",
+  "faces": [
+   {
+    "file": "dmserifdisplay/DMSerifDisplay-Regular.ttf",
+    "style": "normal",
+    "weight": "400"
+   },
+   {
+    "file": "dmserifdisplay/DMSerifDisplay-Italic.ttf",
+    "style": "italic",
+    "weight": "400"
+   }
+  ]
+ },
+ {
+  "name": "Cinzel",
+  "group": "Schreef",
+  "license": "OFL-1.1",
+  "licenseFile": "cinzel/OFL.txt",
+  "faces": [
+   {
+    "file": "cinzel/Cinzel[wght].ttf",
+    "style": "normal",
+    "weight": "400 900"
+   }
+  ]
+ },
+ {
+  "name": "Marcellus",
+  "group": "Schreef",
+  "license": "OFL-1.1",
+  "licenseFile": "marcellus/OFL.txt",
+  "faces": [
+   {
+    "file": "marcellus/Marcellus-Regular.ttf",
+    "style": "normal",
+    "weight": "400"
+   }
+  ]
+ },
+ {
+  "name": "Fraunces",
+  "group": "Schreef",
+  "license": "OFL-1.1",
+  "licenseFile": "fraunces/OFL.txt",
+  "faces": [
+   {
+    "file": "fraunces/Fraunces[SOFT,WONK,opsz,wght].ttf",
+    "style": "normal",
+    "weight": "100 900"
+   },
+   {
+    "file": "fraunces/Fraunces-Italic[SOFT,WONK,opsz,wght].ttf",
+    "style": "italic",
+    "weight": "100 900"
+   }
+  ]
+ },
+ {
+  "name": "Crimson Pro",
+  "group": "Schreef",
+  "license": "OFL-1.1",
+  "licenseFile": "crimsonpro/OFL.txt",
+  "faces": [
+   {
+    "file": "crimsonpro/CrimsonPro[wght].ttf",
+    "style": "normal",
+    "weight": "200 900"
+   },
+   {
+    "file": "crimsonpro/CrimsonPro-Italic[wght].ttf",
+    "style": "italic",
+    "weight": "200 900"
+   }
+  ]
+ },
+ {
+  "name": "Roboto Slab",
+  "group": "Schreef",
+  "license": "Apache-2.0",
+  "licenseFile": "robotoslab/LICENSE.txt",
+  "faces": [
+   {
+    "file": "robotoslab/RobotoSlab[wght].ttf",
+    "style": "normal",
+    "weight": "100 900"
+   }
+  ]
+ },
+ {
+  "name": "Orbitron",
+  "group": "Opvallend",
+  "license": "OFL-1.1",
+  "licenseFile": "orbitron/OFL.txt",
+  "faces": [
+   {
+    "file": "orbitron/Orbitron[wght].ttf",
+    "style": "normal",
+    "weight": "400 900"
+   }
+  ]
+ },
+ {
+  "name": "Audiowide",
+  "group": "Opvallend",
+  "license": "OFL-1.1",
+  "licenseFile": "audiowide/OFL.txt",
+  "faces": [
+   {
+    "file": "audiowide/Audiowide-Regular.ttf",
+    "style": "normal",
+    "weight": "400"
+   }
+  ]
+ },
+ {
+  "name": "Russo One",
+  "group": "Opvallend",
+  "license": "OFL-1.1",
+  "licenseFile": "russoone/OFL.txt",
+  "faces": [
+   {
+    "file": "russoone/RussoOne-Regular.ttf",
+    "style": "normal",
+    "weight": "400"
+   }
+  ]
+ },
+ {
+  "name": "Racing Sans One",
+  "group": "Opvallend",
+  "license": "OFL-1.1",
+  "licenseFile": "racingsansone/OFL.txt",
+  "faces": [
+   {
+    "file": "racingsansone/RacingSansOne-Regular.ttf",
+    "style": "normal",
+    "weight": "400"
+   }
+  ]
+ },
+ {
+  "name": "Michroma",
+  "group": "Opvallend",
+  "license": "OFL-1.1",
+  "licenseFile": "michroma/OFL.txt",
+  "faces": [
+   {
+    "file": "michroma/Michroma-Regular.ttf",
+    "style": "normal",
+    "weight": "400"
+   }
+  ]
+ },
+ {
+  "name": "Black Ops One",
+  "group": "Opvallend",
+  "license": "OFL-1.1",
+  "licenseFile": "blackopsone/OFL.txt",
+  "faces": [
+   {
+    "file": "blackopsone/BlackOpsOne-Regular.ttf",
+    "style": "normal",
+    "weight": "400"
+   }
+  ]
+ },
+ {
+  "name": "Bungee",
+  "group": "Opvallend",
+  "license": "OFL-1.1",
+  "licenseFile": "bungee/OFL.txt",
+  "faces": [
+   {
+    "file": "bungee/Bungee-Regular.ttf",
+    "style": "normal",
+    "weight": "400"
+   }
+  ]
+ },
+ {
+  "name": "Monoton",
+  "group": "Opvallend",
+  "license": "OFL-1.1",
+  "licenseFile": "monoton/OFL.txt",
+  "faces": [
+   {
+    "file": "monoton/Monoton-Regular.ttf",
+    "style": "normal",
+    "weight": "400"
+   }
+  ]
+ },
+ {
+  "name": "Righteous",
+  "group": "Opvallend",
+  "license": "OFL-1.1",
+  "licenseFile": "righteous/OFL.txt",
+  "faces": [
+   {
+    "file": "righteous/Righteous-Regular.ttf",
+    "style": "normal",
+    "weight": "400"
+   }
+  ]
+ },
+ {
+  "name": "Abril Fatface",
+  "group": "Opvallend",
+  "license": "OFL-1.1",
+  "licenseFile": "abrilfatface/OFL.txt",
+  "faces": [
+   {
+    "file": "abrilfatface/AbrilFatface-Regular.ttf",
+    "style": "normal",
+    "weight": "400"
+   }
+  ]
+ },
+ {
+  "name": "Alfa Slab One",
+  "group": "Opvallend",
+  "license": "OFL-1.1",
+  "licenseFile": "alfaslabone/OFL.txt",
+  "faces": [
+   {
+    "file": "alfaslabone/AlfaSlabOne-Regular.ttf",
+    "style": "normal",
+    "weight": "400"
+   }
+  ]
+ },
+ {
+  "name": "Lobster",
+  "group": "Opvallend",
+  "license": "OFL-1.1",
+  "licenseFile": "lobster/OFL.txt",
+  "faces": [
+   {
+    "file": "lobster/Lobster-Regular.ttf",
+    "style": "normal",
+    "weight": "400"
+   }
+  ]
+ },
+ {
+  "name": "Limelight",
+  "group": "Opvallend",
+  "license": "OFL-1.1",
+  "licenseFile": "limelight/OFL.txt",
+  "faces": [
+   {
+    "file": "limelight/Limelight-Regular.ttf",
+    "style": "normal",
+    "weight": "400"
+   }
+  ]
+ },
+ {
+  "name": "Press Start 2P",
+  "group": "Opvallend",
+  "license": "OFL-1.1",
+  "licenseFile": "pressstart2p/OFL.txt",
+  "faces": [
+   {
+    "file": "pressstart2p/PressStart2P-Regular.ttf",
+    "style": "normal",
+    "weight": "400"
+   }
+  ]
+ },
+ {
+  "name": "Pacifico",
+  "group": "Handschrift",
+  "license": "OFL-1.1",
+  "licenseFile": "pacifico/OFL.txt",
+  "faces": [
+   {
+    "file": "pacifico/Pacifico-Regular.ttf",
+    "style": "normal",
+    "weight": "400"
+   }
+  ]
+ },
+ {
+  "name": "Great Vibes",
+  "group": "Handschrift",
+  "license": "OFL-1.1",
+  "licenseFile": "greatvibes/OFL.txt",
+  "faces": [
+   {
+    "file": "greatvibes/GreatVibes-Regular.ttf",
+    "style": "normal",
+    "weight": "400"
+   }
+  ]
+ },
+ {
+  "name": "Dancing Script",
+  "group": "Handschrift",
+  "license": "OFL-1.1",
+  "licenseFile": "dancingscript/OFL.txt",
+  "faces": [
+   {
+    "file": "dancingscript/DancingScript[wght].ttf",
+    "style": "normal",
+    "weight": "400 700"
+   }
+  ]
+ },
+ {
+  "name": "Caveat",
+  "group": "Handschrift",
+  "license": "OFL-1.1",
+  "licenseFile": "caveat/OFL.txt",
+  "faces": [
+   {
+    "file": "caveat/Caveat[wght].ttf",
+    "style": "normal",
+    "weight": "400 700"
+   }
+  ]
+ },
+ {
+  "name": "Sacramento",
+  "group": "Handschrift",
+  "license": "OFL-1.1",
+  "licenseFile": "sacramento/OFL.txt",
+  "faces": [
+   {
+    "file": "sacramento/Sacramento-Regular.ttf",
+    "style": "normal",
+    "weight": "400"
+   }
+  ]
+ },
+ {
+  "name": "Allura",
+  "group": "Handschrift",
+  "license": "OFL-1.1",
+  "licenseFile": "allura/OFL.txt",
+  "faces": [
+   {
+    "file": "allura/Allura-Regular.ttf",
+    "style": "normal",
+    "weight": "400"
+   }
+  ]
+ },
+ {
+  "name": "Satisfy",
+  "group": "Handschrift",
+  "license": "Apache-2.0",
+  "licenseFile": "satisfy/LICENSE.txt",
+  "faces": [
+   {
+    "file": "satisfy/Satisfy-Regular.ttf",
+    "style": "normal",
+    "weight": "400"
+   }
+  ]
+ },
+ {
+  "name": "Kaushan Script",
+  "group": "Handschrift",
+  "license": "OFL-1.1",
+  "licenseFile": "kaushanscript/OFL.txt",
+  "faces": [
+   {
+    "file": "kaushanscript/KaushanScript-Regular.ttf",
+    "style": "normal",
+    "weight": "400"
+   }
+  ]
+ },
+ {
+  "name": "Permanent Marker",
+  "group": "Handschrift",
+  "license": "Apache-2.0",
+  "licenseFile": "permanentmarker/LICENSE.txt",
+  "faces": [
+   {
+    "file": "permanentmarker/PermanentMarker-Regular.ttf",
+    "style": "normal",
+    "weight": "400"
+   }
+  ]
+ },
+ {
+  "name": "Parisienne",
+  "group": "Handschrift",
+  "license": "OFL-1.1",
+  "licenseFile": "parisienne/OFL.txt",
+  "faces": [
+   {
+    "file": "parisienne/Parisienne-Regular.ttf",
+    "style": "normal",
+    "weight": "400"
+   }
+  ]
+ },
+ {
+  "name": "Shadows Into Light",
+  "group": "Handschrift",
+  "license": "OFL-1.1",
+  "licenseFile": "shadowsintolight/OFL.txt",
+  "faces": [
+   {
+    "file": "shadowsintolight/ShadowsIntoLight.ttf",
+    "style": "normal",
+    "weight": "400"
+   }
+  ]
+ },
+ {
+  "name": "JetBrains Mono",
+  "group": "Vaste breedte",
+  "license": "OFL-1.1",
+  "licenseFile": "jetbrainsmono/OFL.txt",
+  "faces": [
+   {
+    "file": "jetbrainsmono/JetBrainsMono[wght].ttf",
+    "style": "normal",
+    "weight": "100 800"
+   },
+   {
+    "file": "jetbrainsmono/JetBrainsMono-Italic[wght].ttf",
+    "style": "italic",
+    "weight": "100 800"
+   }
+  ]
+ },
+ {
+  "name": "Space Mono",
+  "group": "Vaste breedte",
+  "license": "OFL-1.1",
+  "licenseFile": "spacemono/OFL.txt",
+  "faces": [
+   {
+    "file": "spacemono/SpaceMono-Regular.ttf",
+    "style": "normal",
+    "weight": "400"
+   },
+   {
+    "file": "spacemono/SpaceMono-Italic.ttf",
+    "style": "italic",
+    "weight": "400"
+   },
+   {
+    "file": "spacemono/SpaceMono-Bold.ttf",
+    "style": "normal",
+    "weight": "700"
+   },
+   {
+    "file": "spacemono/SpaceMono-BoldItalic.ttf",
+    "style": "italic",
+    "weight": "700"
+   }
+  ]
+ },
+ {
+  "name": "IBM Plex Mono",
+  "group": "Vaste breedte",
+  "license": "OFL-1.1",
+  "licenseFile": "ibmplexmono/OFL.txt",
+  "faces": [
+   {
+    "file": "ibmplexmono/IBMPlexMono-Regular.ttf",
+    "style": "normal",
+    "weight": "400"
+   },
+   {
+    "file": "ibmplexmono/IBMPlexMono-Italic.ttf",
+    "style": "italic",
+    "weight": "400"
+   },
+   {
+    "file": "ibmplexmono/IBMPlexMono-Bold.ttf",
+    "style": "normal",
+    "weight": "700"
+   },
+   {
+    "file": "ibmplexmono/IBMPlexMono-BoldItalic.ttf",
+    "style": "italic",
+    "weight": "700"
+   }
+  ]
+ },
+ {
+  "name": "Roboto Mono",
+  "group": "Vaste breedte",
+  "license": "OFL-1.1",
+  "licenseFile": "robotomono/OFL.txt",
+  "faces": [
+   {
+    "file": "robotomono/RobotoMono[wght].ttf",
+    "style": "normal",
+    "weight": "100 700"
+   },
+   {
+    "file": "robotomono/RobotoMono-Italic[wght].ttf",
+    "style": "italic",
+    "weight": "100 700"
+   }
+  ]
+ }
+]

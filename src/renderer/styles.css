@@ -1629,9 +1629,75 @@ button.link { all: unset; cursor: pointer; color: var(--accent, #4a90e2); font-s
 .canvas-host .text-box::selection {
   background: rgba(90, 150, 255, 0.45);
 }
-.opt select.opt-font,
-.opt input.opt-font {
-  width: 150px;
+.font-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 160px;
+  text-align: left;
+}
+.font-btn span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.font-pop {
+  position: fixed;
+  z-index: 200;
+  display: flex;
+  flex-direction: column;
+  width: 400px;
+  background: var(--bg-2);
+  border: 1px solid #4a4a4a;
+  border-radius: var(--radius);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+}
+.font-pop input {
+  margin: 8px;
+  padding: 5px 8px;
+  background: var(--bg-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.font-list {
+  overflow-y: auto;
+  padding-bottom: 4px;
+}
+.font-group {
+  padding: 8px 12px 3px;
+  color: var(--text-dim);
+  font-size: 11px;
+}
+.font-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 32px;
+  padding: 0 12px;
+  cursor: pointer;
+  /* rijen buiten beeld niet opmaken: zo laadt een lettertype pas als je het ziet */
+  content-visibility: auto;
+  contain-intrinsic-height: 32px;
+}
+.font-row.at {
+  background: var(--accent-bg);
+}
+.font-row .name {
+  flex: 0 0 165px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.font-row.on .name {
+  color: var(--accent);
+}
+.font-row .sample {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 18px;
+  line-height: 32px;
 }
 .modal.floating:has(.fx-dialog) {
   width: 640px;

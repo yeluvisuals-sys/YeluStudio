@@ -5,14 +5,13 @@ import { find, insertLayer, newPixelLayer, removeLayer, updateLayer, type PixelL
 import { convertColor, hexToRgb } from '../../core/color';
 import { fromHalf, toHalf } from '../../core/half';
 import { placeText, type Measure } from '../../core/textLayout';
+import { loadTextFonts } from './fonts';
 import { UNBOUNDED, scatterColor } from './region';
 import { cover } from './retouchOps';
 import { renderSmart } from './filterOps';
 import { squareToQuad } from '../components/transformTool';
 
 type Pt = [number, number];
-
-export const FONTS = ['Arial', 'Helvetica', 'Segoe UI', 'Calibri', 'Cambria', 'Georgia', 'Times New Roman', 'Verdana', 'Tahoma', 'Trebuchet MS', 'Courier New', 'Impact', 'Consolas', 'Garamond', 'Palatino Linotype', 'Century Gothic', 'Franklin Gothic Medium', 'Bahnschrift'];
 
 export const DEFAULT_TEXT_STYLE: TextStyle = { font: 'Arial', size: 120, bold: false, italic: false, color: '#ffffff', align: 'left', leading: 1.2, tracking: 0 };
 
@@ -172,6 +171,7 @@ export function carryTransform(t: SmartObject['transform'], from: SmartObject['b
 
 /** Nieuwe tekstlaag boven de actieve laag. Geeft de id terug, of null als de tekst leeg is. */
 export async function addTextLayer(d: DocSession, info: TextInfo): Promise<string | null> {
+  await loadTextFonts(info);
   const src = textSource(d, info);
   if (!src) return null;
   const smart: SmartObject = { ...src, transform: null, filters: [] };
@@ -185,6 +185,7 @@ export async function addTextLayer(d: DocSession, info: TextInfo): Promise<strin
 
 /** Tekst of opmaak van een tekstlaag wijzigen; lege tekst verwijdert de laag. */
 export async function updateTextLayer(d: DocSession, layerId: string, info: TextInfo, label = 'Tekst bewerken') {
+  await loadTextFonts(info);
   const cur = d.history.current;
   const f = find(cur.layers, layerId);
   if (!f || f.layer.kind !== 'pixel' || !f.layer.text || !f.layer.smart) throw new Error('Deze tekstlaag bestaat niet meer.');

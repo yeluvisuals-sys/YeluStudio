@@ -75,6 +75,13 @@ export function TextBox({ doc, size }: { doc: DocSession; size: [number, number]
   const ref = useRef<HTMLDivElement>(null);
   const [focus, setFocus] = useState(false);
   const composing = useRef(false);
+  // een meegeleverd lettertype komt pas binnen bij het eerste gebruik: dan opnieuw meten
+  const [fontsRev, setFontsRev] = useState(0);
+  useEffect(() => {
+    const again = () => setFontsRev((n) => n + 1);
+    document.fonts.addEventListener('loadingdone', again);
+    return () => document.fonts.removeEventListener('loadingdone', again);
+  }, []);
   const undo = useRef<{ info: TextInfo; sel: [number, number] }[]>([]);
   const redo = useRef<{ info: TextInfo; sel: [number, number] }[]>([]);
   const key = te ? `${te.docId}:${te.layerId ?? 'new'}:${te.info.x}:${te.info.y}` : '';
@@ -187,7 +194,7 @@ export function TextBox({ doc, size }: { doc: DocSession; size: [number, number]
     const host = ref.current;
     if (!host || !live || !shownInfo || composing.current) return;
     const mark = !focus && live.sel[1] > live.sel[0] ? live.sel : null;
-    const sig = JSON.stringify([key, shownInfo, mark]);
+    const sig = JSON.stringify([key, shownInfo, mark, fontsRev]);
     const fresh = sig !== shown.current;
     if (fresh) {
       build(host, shownInfo, lines, mark);
