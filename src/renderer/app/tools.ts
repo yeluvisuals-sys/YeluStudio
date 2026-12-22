@@ -46,7 +46,7 @@ export const TOOL_GROUPS: ToolGroup[] = [
       { id: 'wand', nl: 'Toverstaf', en: 'Magic Wand Tool', icon: 'wand' },
     ],
   },
-  { id: 'eyedropper', action: 'tool.eyedropper', tools: [{ id: 'eyedropper', nl: 'Pipet', en: 'Eyedropper Tool', icon: 'eyedropper' }] },
+  { id: 'eyedropper', action: 'tool.eyedropper', tools: [{ id: 'eyedropper', nl: 'Pipet', en: 'Eyedropper Tool', icon: 'eyedropper' }, { id: 'measure', nl: 'Meetlat', en: 'Ruler Tool', icon: 'ruler' }, { id: 'note', nl: 'Notitie', en: 'Note Tool', icon: 'note' }] },
   {
     id: 'retouch',
     action: 'tool.retouch',

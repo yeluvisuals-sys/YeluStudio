@@ -1,5 +1,5 @@
 // Het canvas: tekenen via de videokaart, linialen, hulplijnen en alle muisinteractie.
-import { viewState } from '../app/proof';
+import { viewProgram } from '../app/proof';
 import { useEffect, useRef } from 'react';
 import { useUi, ui, setUi, toast, activeDoc } from '../app/store';
 import { bgWorking, fgWorking } from '../app/actions';
@@ -36,6 +36,9 @@ import { textLayerAt } from '../doc/textOps';
 import { recordWand } from '../app/automation';
 import { TextBox } from './TextBox';
 import { FilterMarks } from './FilterMarks';
+import { NoteMarks } from './NoteMarks';
+import { addNote, addSampler } from '../doc/marks';
+import { snap45 } from '../../core/measure';
 import { ShapeHandles } from './ShapeHandles';
 import type { GroupLayer } from '../../core/document';
 import { boardsOf } from '../doc/artboards';
@@ -55,7 +58,7 @@ const QUICK_MSG = 'In het snelmasker werken penseel, potlood, gum, verloop en em
 const TEST_READBACK = new URLSearchParams(location.search).has('readback');
 
 interface Drag {
-  kind: 'pan' | 'rotate' | 'zoom' | 'paint' | 'guide' | 'marquee' | 'lasso' | 'gradient' | 'pen' | 'quick' | 'patch' | 'plane' | 'xform' | 'shape' | 'textbox' | 'selmove';
+  kind: 'pan' | 'rotate' | 'zoom' | 'paint' | 'guide' | 'marquee' | 'lasso' | 'gradient' | 'pen' | 'quick' | 'patch' | 'plane' | 'xform' | 'shape' | 'textbox' | 'selmove' | 'measure';
   /** loopt nog: is er in de bestaande selectie geklikt? */
   probe?: Promise<void> | null;
   startShift?: boolean;
@@ -71,6 +74,8 @@ interface Drag {
   startY: number;
   view: DocSession['view'];
   guide?: { axis: 'h' | 'v'; index: number; fromRuler: boolean };
+  /** meetlat: welk uiteinde versleept wordt */
+  end?: 'a' | 'b';
   lastDoc?: [number, number];
   /** hoek van het kloonvlak */
   corner?: number;
@@ -98,6 +103,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
   const cloneSrc = useUi((s) => s.cloneSlots);
   const cloneAt = useUi((s) => s.cloneSlot);
   const clonePlane = useUi((s) => s.clonePlane);
+  const measured = useUi((s) => s.measure);
   const cloneOpts = useUi((s) => s.clone);
   const penRef = useRef<{ doc: DocSession; pen: PenController } | null>(null);
   if (!penRef.current || penRef.current.doc !== doc) penRef.current = { doc, pen: new PenController(doc) };
@@ -127,7 +133,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
           st.offscreen?.destroy();
           st.offscreen = gpu.device.createTexture({ size: [Math.round(w * st.dpr), Math.round(h * st.dpr)], format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
         }
-        complete = doc.compositor.render(st.offscreen, viewState(doc), doc.program, { view: doc.view, width: w, height: h, dpr: st.dpr, clip: ui().clipWarn, chan: ui().viewChannel }, 'view', ants());
+        complete = doc.compositor.render(st.offscreen, doc.state, viewProgram(doc), { view: doc.view, width: w, height: h, dpr: st.dpr, clip: ui().clipWarn, chan: ui().viewChannel }, 'view', ants());
         const tex = st.offscreen;
         gpu.readTexture(tex, 4).then((buf) => {
           const c = gpuCanvas.current;
@@ -139,7 +145,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
           w.__yeluSettled = complete && !state.current.needs && !state.current.raf;
         });
       } else if (st.ctx) {
-        complete = doc.compositor.render(st.ctx.getCurrentTexture(), viewState(doc), doc.program, { view: doc.view, width: w, height: h, dpr: st.dpr, clip: ui().clipWarn, chan: ui().viewChannel }, 'view', ants());
+        complete = doc.compositor.render(st.ctx.getCurrentTexture(), doc.state, viewProgram(doc), { view: doc.view, width: w, height: h, dpr: st.dpr, clip: ui().clipWarn, chan: ui().viewChannel }, 'view', ants());
       }
     } catch (e) {
       console.error(e);
@@ -380,6 +386,40 @@ export function CanvasView({ doc }: { doc: DocSession }) {
           g.strokeRect(ax - 2.5, ay - 2.5, 5, 5);
         }
       }
+    }
+    // vaste meetpunten en de meetlat
+    s.samplers?.forEach((q, i) => {
+      const [x, y] = docToScreen(v, w, h, q.x, q.y).map((n) => Math.round(n) + 0.5);
+      for (const [col, lw] of [['rgba(0,0,0,0.7)', 3], ['#fff', 1]] as const) {
+        g.strokeStyle = col;
+        g.lineWidth = lw;
+        g.beginPath();
+        g.arc(x, y, 6, 0, Math.PI * 2);
+        g.moveTo(x - 10, y); g.lineTo(x - 3, y); g.moveTo(x + 3, y); g.lineTo(x + 10, y);
+        g.moveTo(x, y - 10); g.lineTo(x, y - 3); g.moveTo(x, y + 3); g.lineTo(x, y + 10);
+        g.stroke();
+      }
+      g.font = LABEL_FONT;
+      g.lineWidth = 3;
+      g.strokeStyle = 'rgba(0,0,0,0.7)';
+      g.strokeText(String(i + 1), x + 8, y + 16);
+      g.fillStyle = '#fff';
+      g.fillText(String(i + 1), x + 8, y + 16);
+      g.lineWidth = 1;
+    });
+    const ms = ui().measure;
+    if (ms && ms.docId === doc.id && ui().tool === 'measure') {
+      const a = docToScreen(v, w, h, ms.a[0], ms.a[1]), b = docToScreen(v, w, h, ms.b[0], ms.b[1]);
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = (-(b[1] - a[1]) / len) * 6, ny = ((b[0] - a[0]) / len) * 6;
+      for (const [col, lw] of [['rgba(0,0,0,0.7)', 3], ['#fff', 1]] as const) {
+        g.strokeStyle = col;
+        g.lineWidth = lw;
+        g.beginPath();
+        g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]);
+        for (const q of [a, b]) { g.moveTo(q[0] - nx, q[1] - ny); g.lineTo(q[0] + nx, q[1] + ny); }
+        g.stroke();
+      }
+      g.lineWidth = 1;
     }
     // actief pad: met punten en handgrepen als de pen gekozen is
     const t = ui().tool;
@@ -647,7 +687,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
 
   const symmetry = useUi((s) => s.symmetry);
   const brushDyn = useUi((s) => (isBrushTool(s.tool) ? s[BRUSH_KEY[s.tool]] : null));
-  useEffect(request, [symmetry, brushDyn, rev, doc, showRulers, showGuides, grid, brushSize, tool, cloneSrc, cloneAt, clonePlane, cloneOpts, clipWarn, xform, proofKey]);
+  useEffect(request, [symmetry, brushDyn, rev, doc, showRulers, showGuides, grid, brushSize, tool, cloneSrc, cloneAt, clonePlane, cloneOpts, clipWarn, xform, proofKey, measured]);
 
   // ---------- invoer ----------
   const local = (e: { clientX: number; clientY: number }): [number, number] => {
@@ -781,6 +821,24 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     }
     if (t === 'zoom') {
       st.drag = { kind: 'zoom', startX: p[0], startY: p[1], view: doc.view };
+      return;
+    }
+    if (t === 'measure') {
+      const m = ui().measure, [w, h] = st.size, at = toDoc(p);
+      const hit = m?.docId === doc.id ? (['b', 'a'] as const).find((k) => { const q = docToScreen(doc.view, w, h, m[k][0], m[k][1]); return Math.hypot(q[0] - p[0], q[1] - p[1]) < 9; }) : undefined;
+      if (!hit) setUi({ measure: { docId: doc.id, a: at, b: at } });
+      st.drag = { kind: 'measure', startX: p[0], startY: p[1], view: doc.view, end: hit ?? 'b' };
+      request();
+      return;
+    }
+    if (t === 'note') {
+      if (ui().noteOpen) return setUi({ noteOpen: null });
+      const [x, y] = toDoc(p), id = addNote(doc, x, y, ui().noteColor);
+      if (id) setUi({ noteOpen: id });
+      return;
+    }
+    if (t === 'eyedropper' && e.shiftKey) {
+      addSampler(doc, Math.floor(toDoc(p)[0]) + 0.5, Math.floor(toDoc(p)[1]) + 0.5);
       return;
     }
     if (t === 'eyedropper' || ((t === 'brush' || t === 'eraser') && e.altKey)) {
@@ -1098,6 +1156,9 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     } else if (d?.kind === 'shape') {
       st.modifiers = { shift: e.shiftKey, alt: e.altKey };
       request();
+    } else if (d?.kind === 'measure') {
+      const m = ui().measure!, end = d.end!, other = m[end === 'a' ? 'b' : 'a'], q = toDoc(p);
+      setUi({ measure: { ...m, [end]: e.shiftKey ? snap45(other, q) : q } });
     } else if (d?.kind === 'gradient') {
       st.modifiers = { shift: e.shiftKey, alt: false };
       request();
@@ -1167,6 +1228,13 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       const [dx, dy] = selOffset(d, p);
       if (!d.moved) deselect(doc);
       else if (dx || dy) void runTask('Selectie verplaatsen', () => moveSelection(doc, dx, dy), false);
+      request();
+      return;
+    }
+    if (d.kind === 'measure') {
+      // een klik zonder slepen wist de lijn
+      const m = ui().measure;
+      if (m && Math.hypot(m.a[0] - m.b[0], m.a[1] - m.b[1]) * doc.view.zoom < 3) setUi({ measure: null });
       request();
       return;
     }
@@ -1515,6 +1583,14 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       <canvas ref={overlay} className="overlay-canvas" />
       <TextBox doc={doc} size={state.current.size} />
       <FilterMarks
+        doc={doc}
+        size={state.current.size}
+        toDoc={(e) => {
+          const r = overlay.current!.getBoundingClientRect();
+          return toDoc([e.clientX - r.left, e.clientY - r.top]);
+        }}
+      />
+      <NoteMarks
         doc={doc}
         size={state.current.size}
         toDoc={(e) => {

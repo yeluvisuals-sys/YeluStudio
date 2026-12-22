@@ -139,6 +139,8 @@ export type ToolId =
   | 'polyShape'
   | 'customShape'
   | 'vtext'
+  | 'measure'
+  | 'note'
   | 'marquee' | 'ellipse' | 'lasso' | 'polylasso' | 'wand' | 'gradient' | 'bucket' | 'clone' | 'heal' | 'spot' | 'histbrush' | 'dodge' | 'burn' | 'brush' | 'eraser' | 'pen' | 'direct' | 'eyedropper' | 'hand' | 'zoom' | 'rotate';
 
 export interface SelectSettings {
@@ -168,7 +170,7 @@ export interface ProofSettings {
   bpc: boolean;
 }
 
-export type DialogId = null | 'imageSize' | 'artboard' | 'exportMany' | 'applyImage' | 'calculations' | 'canvasSize' | 'grid' | 'social' | 'gallery' | 'tether' | 'portrait' | 'lensBlur' | 'sky' | 'reflection' | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange' | 'freqSep' | 'makePath' | 'raw' | 'crop' | 'geometry' | 'liquify' | 'filter' | 'layerStyle' | 'batch' | 'recordAction' | 'merge' | 'panorama' | 'genFill' | 'genExpand' | 'puppet' | 'caScale' | 'proof' | 'print' | 'glare' | 'fringe' | 'spell' | 'textSelect' | 'prompt';
+export type DialogId = null | 'imageSize' | 'artboard' | 'exportMany' | 'applyImage' | 'calculations' | 'canvasSize' | 'grid' | 'social' | 'gallery' | 'tether' | 'portrait' | 'lensBlur' | 'sky' | 'reflection' | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange' | 'freqSep' | 'makePath' | 'raw' | 'crop' | 'geometry' | 'liquify' | 'filter' | 'layerStyle' | 'batch' | 'recordAction' | 'merge' | 'panorama' | 'genFill' | 'genExpand' | 'puppet' | 'caScale' | 'proof' | 'print' | 'glare' | 'fringe' | 'spell' | 'textSelect' | 'prompt' | 'inkProfile' | 'pages' | 'workspace' | 'series' | 'sheet';
 
 export interface ConfirmRequest {
   title: string;
@@ -246,6 +248,14 @@ interface UiState {
   /** magnetisch uitlijnen */
   snap: boolean;
   showGrid: boolean;
+  /** notities ook tonen als een ander gereedschap gekozen is */
+  showNotes: boolean;
+  /** de notitie waarvan de tekst openstaat */
+  noteOpen: string | null;
+  noteColor: string;
+  /** de lijn van de meetlat */
+  measure: { docId: string; a: [number, number]; b: [number, number] } | null;
+  swatches: import('../../core/swatches').Swatch[];
   /** afstand tussen de rasterlijnen in documentpixels */
   gridSize: number;
   /** uitlijnen op de gekozen lagen of op het document */
@@ -269,6 +279,8 @@ interface UiState {
   toasts: Toast[];
   task: Task | null;
   dialog: DialogId;
+  /** bestand met bladzijden dat op een keuze wacht */
+  pagesJob: import('./pages').PagesJob | null;
   /** eigen verzamelingen, zie library.ts */
   adjustPresets: AdjustPreset[];
   patterns: PatternRef[];
@@ -359,11 +371,17 @@ export const useUi = create<UiState>(() => ({
   showRulers: true,
   snap: true,
   showGrid: false,
+  showNotes: true,
+  noteOpen: null,
+  noteColor: '#ffd54a',
+  measure: null,
+  swatches: [],
   gridSize: 100,
   alignToDoc: false,
   layerFilter: { text: '', kind: '' },
   historySource: null,
   clipWarn: false,
+  pagesJob: null,
   proof: { on: false, gamut: false, profile: null, name: 'Gestreken papier (FOGRA39)', intent: 'relative', bpc: true },
   viewChannel: 0,
   proofRev: 0,
@@ -396,7 +414,14 @@ export const useUi = create<UiState>(() => ({
 export const ui = () => useUi.getState();
 
 /** Brug naar de panelen rechts (wordt ingevuld zodra de panelen klaar zijn). */
-export const panels = { show: (_id: string) => {} };
+export const panels = {
+  show: (_id: string) => {},
+  /** open of dicht (menu Venster) */
+  toggle: (_id: string) => {},
+  isOpen: (_id: string): boolean => false,
+  workspace: (_id: string) => {},
+  snapshot: (): { layout: unknown; width: number } | null => null,
+};
 export const setUi = (p: Partial<UiState>) => useUi.setState(p);
 
 export function activeDoc(): DocSession | null {

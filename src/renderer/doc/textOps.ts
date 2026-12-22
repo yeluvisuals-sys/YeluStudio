@@ -216,16 +216,22 @@ export function carryTransform(t: SmartObject['transform'], from: SmartObject['b
 
 /** Nieuwe tekstlaag boven de actieve laag. Geeft de id terug, of null als de tekst leeg is. */
 export async function addTextLayer(d: DocSession, info: TextInfo): Promise<string | null> {
+  const l = await makeTextLayer(d, info);
+  if (!l) return null;
+  const cur = d.history.current;
+  const { parentId, index } = d.activeContext();
+  d.commit({ ...cur, layers: insertLayer(cur.layers, parentId, index, l), activeLayerId: l.id, editMask: false }, 'Tekst toevoegen');
+  return l.id;
+}
+
+/** Een losse tekstlaag, nog niet in het document. */
+export async function makeTextLayer(d: DocSession, info: TextInfo): Promise<PixelLayer | null> {
   await loadTextFonts(info);
   const src = textSource(d, info);
   if (!src) return null;
   const smart: SmartObject = { ...src, transform: null, filters: [] };
   const tiles = await renderSmart(d, smart);
-  const l: PixelLayer = { ...newPixelLayer(textLayerName(info.content), tiles), smart, text: { ...info } };
-  const cur = d.history.current;
-  const { parentId, index } = d.activeContext();
-  d.commit({ ...cur, layers: insertLayer(cur.layers, parentId, index, l), activeLayerId: l.id, editMask: false }, 'Tekst toevoegen');
-  return l.id;
+  return { ...newPixelLayer(textLayerName(info.content), tiles), smart, text: { ...info } };
 }
 
 /** De gewijzigde laag voor deze tekst; null als er niets van overblijft. */

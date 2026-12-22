@@ -1,5 +1,5 @@
 // Hoofdproces van YeluStudio: venster, bestandsdialogen, beeldmotor en sessie-opslag.
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, nativeTheme, shell } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, nativeTheme, screen, shell } from 'electron';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import fs from 'node:fs';
@@ -12,7 +12,7 @@ import { Library } from './library';
 import { PresetStore, findSidecar } from './presets';
 import { askLlm, cancelPrompt, llmState, stopLlm, warmLlm } from './llm';
 import { listModels, downloadModel, cancelDownload, removeModel, modelInfo } from './models';
-import { DEFAULT_PREFS, ENGINE_OPS, LIBRARIES, RAW_DEFAULTS, RAW_EXT, isRawPath, type Prefs, type EncodeOptions, type PrintLayout, type RawSettings, type RawPreset, type SpaceId } from '../shared/api';
+import { PAGE_EXT, PICTURE_EXT, DEFAULT_PREFS, ENGINE_OPS, LIBRARIES, RAW_DEFAULTS, RAW_EXT, isRawPath, type Prefs, type EncodeOptions, type PrintLayout, type RawSettings, type RawPreset, type SpaceId } from '../shared/api';
 
 // inpakken en wegschrijven van tegels op alle rekenkernen (standaard maar vier tegelijk)
 process.env.UV_THREADPOOL_SIZE ??= String(Math.min(16, Math.max(4, os.cpus().length)));
@@ -37,7 +37,9 @@ let sessions: SessionStore;
 let win: BrowserWindow | null = null;
 let closeConfirmed = false;
 
-const IMAGE_EXT = ['jpg', 'jpeg', 'png', 'tif', 'tiff', 'webp', 'psd', 'psb', ...RAW_EXT];
+const IMAGE_EXT = [...PICTURE_EXT, 'psd', 'psb', ...PAGE_EXT, ...RAW_EXT];
+/** wat in de bibliotheek en bij tethered fotograferen meetelt als foto */
+const PHOTO_EXT = [...PICTURE_EXT, ...RAW_EXT];
 
 // Prestatietest: YeluStudio.exe --bench <uitvoer.json> [foto]
 const benchIdx = process.argv.indexOf('--bench');
@@ -84,6 +86,14 @@ function toArrayBuffer(b: Buffer): ArrayBuffer {
   return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
 }
 
+/** Het tweede venster komt op een ander scherm als er een is, anders naast het midden. */
+function secondBounds(): Electron.BrowserWindowConstructorOptions {
+  const here = screen.getDisplayMatching(win!.getBounds()), other = screen.getAllDisplays().find((d) => d.id !== here.id);
+  const a = (other ?? here).workArea, k = other ? 1 : 0.7;
+  const w = Math.round(a.width * k), h = Math.round(a.height * k);
+  return { x: a.x + a.width - w, y: a.y + Math.round((a.height - h) / 2), width: w, height: h, minWidth: 480, minHeight: 320, backgroundColor: '#1b1b1b', autoHideMenuBar: true, title: 'YeluStudio, tweede venster', webPreferences: { sandbox: false, contextIsolation: true, nodeIntegration: false, spellcheck: false } };
+}
+
 function createWindow() {
   nativeTheme.themeSource = 'dark';
   win = new BrowserWindow({
@@ -105,7 +115,8 @@ function createWindow() {
     },
   });
   win.once('ready-to-show', () => win?.show());
-  win.webContents.setWindowOpenHandler(({ url }) => {
+  win.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    if (url === 'about:blank' && frameName === 'yelu-tweede') return { action: 'allow', overrideBrowserWindowOptions: secondBounds() };
     if (url.startsWith('https://')) shell.openExternal(url);
     return { action: 'deny' };
   });
@@ -188,13 +199,13 @@ if (process.argv.includes('--self-test')) {
       .map((e) => path.join(folder, e.name))
       .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   });
-  const library = new Library(app.getPath('userData'), engine, IMAGE_EXT.filter((e) => e !== 'psd' && e !== 'psb').map((e) => e.toLowerCase()));
+  const library = new Library(app.getPath('userData'), engine, PHOTO_EXT);
   handle('libLoad', () => library.load());
   handle('libSave', (d: any) => library.save(d));
   handle('libScan', (folder: string) => library.scan(folder));
   handle('libThumb', (p: string, size?: number) => library.thumb(p, size));
   handle('libCull', (p: string) => library.cull(p));
-  const tether = new TetherWatch(IMAGE_EXT.filter((e) => e !== 'psd' && e !== 'psb').map((e) => e.toLowerCase()), (p) => win?.webContents.send('tether-file', p));
+  const tether = new TetherWatch(PHOTO_EXT, (p) => win?.webContents.send('tether-file', p));
   handle('tetherStart', (dir: string) => tether.start(dir));
   handle('tetherStop', () => tether.stop());
   handle('showInFolder', (p: string) => shell.showItemInFolder(p));
@@ -230,7 +241,7 @@ if (process.argv.includes('--self-test')) {
     const r = await dialog.showSaveDialog(win!, opts);
     return r.canceled ? null : r.filePath;
   });
-  handle('decodeImage', async (p: string, target: string) => {
+  handle('decodeImage', async (p: string, target: string, pick?: { page?: number; dpi?: number; scale?: number }) => {
     const prefs = readPrefs();
     if (isRawPath(p)) {
       // RAW als gewone afbeelding (bv. plaatsen): ontwikkeld met de standaardinstellingen.
@@ -259,7 +270,7 @@ if (process.argv.includes('--self-test')) {
         await engine.request({ op: 'psd_close' });
       }
     }
-    const { head, payload } = await engine.request({ op: 'decode', path: p, target, fallback: prefs.defaultSpace });
+    const { head, payload } = await engine.request({ op: 'decode', path: p, target, fallback: prefs.defaultSpace, ...pick });
     const recent = [p, ...prefs.recentFiles.filter((f) => f !== p)].slice(0, 10);
     writePrefs({ ...prefs, recentFiles: recent });
     return { path: p, name: path.basename(p), info: head.info, pixels: toArrayBuffer(payload) };
@@ -286,7 +297,7 @@ if (process.argv.includes('--self-test')) {
       // een bestand dat in de Verkenner gekopieerd is
       if (it.types.includes('text/uri-list')) {
         const url = (await text(await it.getType('text/uri-list'))).split(/\r?\n/).find((u) => u.startsWith('file:'));
-        if (url && /\.(jpe?g|png|tiff?|webp)$/i.test(url)) return decode(fileURLToPath(url));
+        if (url && PICTURE_EXT.includes(url.split('.').pop()!.toLowerCase())) return decode(fileURLToPath(url));
       }
       if (it.types.includes('image/png')) {
         const file = path.join(os.tmpdir(), `yelu-plakken-${process.pid}-${Date.now()}.png`);
@@ -302,7 +313,7 @@ if (process.argv.includes('--self-test')) {
   });
   handle('encodeImage', async (opts: EncodeOptions, pixels: ArrayBuffer) => {
     const { head } = await engine.request({ op: 'encode', options: opts }, Buffer.from(pixels));
-    return head.info;
+    return { ...head.info, ...head.ink };
   });
   handle('printImage', async (opts: Omit<EncodeOptions, 'path'>, pixels: ArrayBuffer, layout: PrintLayout) => {
     const base = path.join(os.tmpdir(), `yelu-afdruk-${Date.now()}`);
@@ -370,6 +381,21 @@ if (process.argv.includes('--self-test')) {
     const p = r.filePaths[0];
     if (fs.statSync(p).size > 64 * 1024 * 1024) throw new Error('Dit LUT-bestand is groter dan 64 MB.');
     return { name: path.basename(p, path.extname(p)), text: fs.readFileSync(p, 'utf8') };
+  });
+  handle('openListDialog', async () => {
+    const r = await dialog.showOpenDialog(win!, { title: 'Lijst openen (.csv of .txt)', properties: ['openFile'], filters: [{ name: 'Lijst', extensions: ['csv', 'txt', 'tsv'] }] });
+    if (r.canceled || !r.filePaths[0]) return null;
+    const p = r.filePaths[0];
+    if (fs.statSync(p).size > 8 * 1024 * 1024) throw new Error('Deze lijst is groter dan 8 MB.');
+    const b = fs.readFileSync(p);
+    let text: string;
+    try {
+      text = new TextDecoder(b[0] === 0xff && b[1] === 0xfe ? 'utf-16le' : 'utf-8', { fatal: true }).decode(b);
+    } catch {
+      // oudere Excel-bestanden: Windows-tekens
+      text = new TextDecoder('windows-1252').decode(b);
+    }
+    return { dir: path.dirname(p), name: path.basename(p), text };
   });
   handle('rawPreview', async (p: string) => {
     try {

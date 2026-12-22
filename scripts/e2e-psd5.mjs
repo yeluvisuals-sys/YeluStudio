@@ -74,7 +74,7 @@ try {
     const d = window.__yelu.activeDoc();
     d.setLayerProps(d.activeLayer.id, { name: 'Groep Donker', opacity: 0.9 }, 'props');
   });
-  // 4. een aanpassingslaag bovenaan (gaat niet als laag mee in de PSD)
+  // 4. een aanpassingslaag bovenaan (gaat als bewerkbare laag mee in de PSD)
   await ev(() => {
     const d = window.__yelu.activeDoc();
     d.setUiState({ activeLayerId: d.state.layers[0].id, editMask: false });
@@ -124,7 +124,7 @@ try {
   const head = fs.readFileSync(out).subarray(0, 26);
   ok(head.toString('latin1', 0, 4) === '8BPS' && head.readUInt16BE(22) === 16, 'bestand begint als PSD, 16 bit per kanaal');
   const toasts = await ev(() => [...document.querySelectorAll('.toast')].map((t) => t.textContent));
-  ok(toasts.some((t) => /aanpassingslaag/.test(t)), 'melding dat de aanpassingslaag alleen in het samengevoegde beeld zit');
+  ok(!toasts.some((t) => /niet als aparte laag/.test(t)), 'geen melding: alles gaat als aparte laag mee');
 
   // ---------- opnieuw openen ----------
   const t1 = Date.now();
@@ -136,7 +136,8 @@ try {
   console.log(`     geopend in ${tOpen.toFixed(1)} s; lagen na: ` + JSON.stringify(after));
   const st = await ev(() => ({ w: window.__yelu.activeDoc().state.width, h: window.__yelu.activeDoc().state.height, space: window.__yelu.activeDoc().state.space }));
   ok(st.w === W && st.h === H, `zelfde afmetingen (${st.w}×${st.h}, ${st.space})`);
-  ok(!after.some((l) => l.kind === 'adjust') && after.length === 3, 'drie lagen terug (de aanpassingslaag zit alleen in het samengevoegde beeld)');
+  ok(after[0]?.kind === 'adjust' && after.length === 4, 'vier lagen terug, de aanpassingslaag bovenaan');
+  await ev(() => { const d = window.__yelu.activeDoc(); d.setLayerProps(d.state.layers[0].id, { visible: false }, 'verberg'); });
   const g = after.find((l) => l.kind === 'group');
   ok(g && g.name === 'Groep Donker' && Math.abs(g.opacity - 0.9) < 0.01, 'groep met naam en dekking terug');
   const dk = g?.children?.[0];

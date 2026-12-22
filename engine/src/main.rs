@@ -26,12 +26,14 @@ mod depth;
 mod export;
 mod face;
 mod filter;
+mod formats;
 mod genfill;
 mod liquify;
 mod merge;
 mod ops;
 mod pano;
 mod psd;
+mod psdmeta;
 mod raw;
 mod resize;
 mod retouch;
@@ -180,7 +182,13 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
                 .ok_or_else(|| anyhow!("pad ontbreekt"))?;
             let target = cmd["target"].as_str().unwrap_or("auto");
             let fallback = color::Space::parse(cmd["fallback"].as_str().unwrap_or("srgb"))?;
-            let (info, px) = codecs::decode_f16(Path::new(path), target, fallback)?;
+            let pick = formats::Pick { page: cmd["page"].as_u64().map(|p| p as usize), dpi: cmd["dpi"].as_f64().unwrap_or(0.0) as f32, scale: cmd["scale"].as_f64().unwrap_or(0.0) as f32 };
+            let (info, px) = if pick.page.is_some() || pick.scale > 0.0 || formats::wants(Path::new(path)) {
+                let r = formats::decode(Path::new(path), target, fallback, pick)?;
+                (r.info, codecs::f32_to_f16_bytes(&r.px))
+            } else {
+                codecs::decode_f16(Path::new(path), target, fallback)?
+            };
             Ok((json!({"ok": true, "info": info}), px))
         }
         "raw_open" => {
@@ -511,6 +519,34 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             *PSD_OUT.lock().map_err(|_| anyhow!("PSD bezet"))? = Some(wr);
             Ok((json!({"ok": true}), vec![]))
         }
+        "psd_smart_source" => {
+            // de bron van een slim object: gaat als PNG (16 bit) met de volgende laag mee
+            let (w, h) = dims(&cmd)?;
+            let px = f16_to_pixels(&payload)?;
+            if px.len() != w * h {
+                return Err(anyhow!("ongeldige gegevens van het slim object"));
+            }
+            let space = color::Space::parse(cmd["space"].as_str().unwrap_or("srgb"))?;
+            let png = codecs::png16(space, w, h, &px)?;
+            let mut slot = PSD_OUT.lock().map_err(|_| anyhow!("PSD bezet"))?;
+            slot.as_mut().ok_or_else(|| anyhow!("geen PSD gestart"))?.smart = Some(png);
+            Ok((json!({"ok": true}), vec![]))
+        }
+        "psd_pattern_add" => {
+            let (w, h) = dims(&cmd)?;
+            if payload.len() != w * h * 4 {
+                return Err(anyhow!("ongeldig patroon"));
+            }
+            let mut slot = PSD_OUT.lock().map_err(|_| anyhow!("PSD bezet"))?;
+            slot.as_mut().ok_or_else(|| anyhow!("geen PSD gestart"))?.patterns.push(psdmeta::PatternIn {
+                id: cmd["id"].as_str().unwrap_or("").to_string(),
+                name: cmd["name"].as_str().unwrap_or("Patroon").to_string(),
+                w: w as u32,
+                h: h as u32,
+                px: payload.to_vec(),
+            });
+            Ok((json!({"ok": true}), vec![]))
+        }
         "psd_layer" => {
             let mut slot = PSD_OUT.lock().map_err(|_| anyhow!("PSD bezet"))?;
             let wr = slot.as_mut().ok_or_else(|| anyhow!("geen PSD gestart"))?;
@@ -549,14 +585,21 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             } else {
                 None
             };
-            wr.layer(&cmd, x, y, w, h, &px, mask)?;
+            let smart = wr.smart.take();
+            wr.layer(&cmd, x, y, w, h, &px, mask, smart)?;
             Ok((json!({"ok": true}), vec![]))
         }
         "psd_group_begin" => {
             let mut slot = PSD_OUT.lock().map_err(|_| anyhow!("PSD bezet"))?;
+            let m = &cmd["mask"];
+            let data = f16_to_mono(&payload);
+            let mask = m.is_object().then(|| {
+                let side = |k: &str| m[k].as_u64().unwrap_or(0) as usize;
+                (m["x"].as_i64().unwrap_or(0), m["y"].as_i64().unwrap_or(0), side("w"), side("h"), &data[..], num(m, "fill", 1.0) as f32)
+            });
             slot.as_mut()
                 .ok_or_else(|| anyhow!("geen PSD gestart"))?
-                .begin_group(&cmd);
+                .begin_group(&cmd, mask)?;
             Ok((json!({"ok": true}), vec![]))
         }
         "psd_group_end" => {
@@ -577,9 +620,9 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
                 .ok_or_else(|| anyhow!("pad ontbreekt"))?;
             let layers = wr.layers;
             let comp = f16_to_pixels(&payload)?;
-            let bytes = wr.finish(path, &comp)?;
+            let (bytes, warnings) = wr.finish(path, &comp, &cmd["doc"])?;
             Ok((
-                json!({"ok": true, "bytes": bytes, "layers": layers}),
+                json!({"ok": true, "bytes": bytes, "layers": layers, "warnings": warnings}),
                 vec![],
             ))
         }
@@ -608,6 +651,17 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
                 json!({"ok": true, "x": x, "y": y, "w": w, "h": h}),
                 pixels_to_f16(&px),
             ))
+        }
+        "psd_smart_pixels" => {
+            let slot = PSD_IN.lock().map_err(|_| anyhow!("PSD bezet"))?;
+            let rd = slot.as_ref().ok_or_else(|| anyhow!("geen PSD geopend"))?;
+            let (w, h, px) = rd.smart_pixels(cmd["index"].as_u64().unwrap_or(0) as usize)?;
+            Ok((json!({"ok": true, "w": w, "h": h}), pixels_to_f16(&px)))
+        }
+        "psd_pattern" => {
+            let slot = PSD_IN.lock().map_err(|_| anyhow!("PSD bezet"))?;
+            let rd = slot.as_ref().ok_or_else(|| anyhow!("geen PSD geopend"))?;
+            Ok((json!({"ok": true}), rd.pattern(cmd["id"].as_str().unwrap_or(""))?))
         }
         "psd_layer_mask" => {
             let slot = PSD_IN.lock().map_err(|_| anyhow!("PSD bezet"))?;
@@ -649,6 +703,21 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
                 *slot = None;
             }
             Ok((json!({"ok": true}), vec![]))
+        }
+        "file_pages" => {
+            let path = cmd["path"].as_str().ok_or_else(|| anyhow!("pad ontbreekt"))?;
+            Ok((json!({"ok": true, "file": formats::pages(Path::new(path))?}), vec![]))
+        }
+        "cmyk_tables" => {
+            let space = color::Space::parse(cmd["space"].as_str().unwrap_or("srgb"))?;
+            let n = cmd["n"].as_u64().unwrap_or(33).clamp(2, 65) as usize;
+            let m = cmd["m"].as_u64().unwrap_or(17).clamp(2, 25) as usize;
+            let t = formats::cmyk_tables(space, &proof::load(cmd["cmykProfile"].as_str())?, n, m)?;
+            Ok((json!({"ok": true, "n": n, "m": m}), t.iter().flat_map(|v| v.to_le_bytes()).collect()))
+        }
+        "encode" if formats::wants_encode(&cmd["options"]) => {
+            let (info, extra) = formats::encode(&cmd["options"], f16_to_pixels(&payload)?)?;
+            Ok((json!({"ok": true, "info": info, "ink": extra}), vec![]))
         }
         "encode" => {
             let opts: codecs::EncodeOptions = serde_json::from_value(cmd["options"].clone())?;

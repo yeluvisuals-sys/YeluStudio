@@ -16,7 +16,7 @@ import type { VectorPath } from '../../core/path';
 import { ADJUST_INFO, isFill, type Adjustment, type PatternRef } from '../../core/adjust';
 import {
   allTileKeys, type DocState, type Selection, type Layer, type Locks, type PixelLayer, type GroupLayer, type Rgba, type SmartObject, type TileRef,
-  newDocument, newPixelLayer, newGroup, newAdjustLayer, newId, find, updateLayer, removeLayer, insertLayer, moveLayer,
+  type AdjustLayer, newDocument, newPixelLayer, newGroup, newAdjustLayer, newId, find, updateLayer, removeLayer, insertLayer, moveLayer,
   type MaskTileRef, tileIds, tileKey, tilesX, tilesY, solidTiles, flatList, mapLayer, locksOf, lockViolation, SMART_MSG } from '../../core/document';
 import { convertColor } from '../../core/color';
 import { fitView, type View } from '../../core/viewport';
@@ -179,9 +179,12 @@ export class DocSession {
     api: YeluApi,
     opts: { title: string; width: number; height: number; space: SpaceId },
     build: (h: {
+      session: DocSession;
+      /** pixels als bron van een slim object, met hun eigen maten */
+      source: (px: Uint8Array, w: number, h: number) => PixelLayer;
       pixels: (name: string, px: Uint8Array, w: number, h: number, x: number, y: number) => PixelLayer;
       mask: (data: Uint16Array, R: { x: number; y: number; w: number; h: number }) => Record<string, import('../../core/document').MaskTileRef>;
-    }) => Promise<Layer[]>,
+    }) => Promise<{ layers: Layer[]; /** hulplijnen, paden, resolutie */ extra?: Partial<DocState> }>,
     label: string,
   ) {
     const id = newId('s');
@@ -189,12 +192,14 @@ export class DocSession {
     const base = newDocument({ ...opts, background: null });
     const s = new DocSession(gpu, api, id, base, label);
     try {
-      const layers = await build({
+      const { layers, extra } = await build({
+        session: s,
+        source: (px, w, h) => s.importPixels('', px, w, h, 0, 0, { width: w, height: h }),
         pixels: (name, px, w, h, x, y) => s.importPixels(name, px, w, h, x, y),
         mask: (data, R) => scatterMask(s, data, R),
       });
       if (!layers.length) throw new Error('het bestand bevat geen lagen');
-      s.history.reset({ ...base, layers, activeLayerId: firstPixel(layers) ?? layers[0].id }, label);
+      s.history.reset({ ...base, ...extra, layers, activeLayerId: firstPixel(layers) ?? layers[0].id }, label);
     } catch (e) {
       await s.close();
       throw e;
@@ -379,7 +384,13 @@ export class DocSession {
   beforeView = false;
 
   get program() {
-    const st = this.previewLayers ? { ...this.state, layers: this.previewLayers } : this.state;
+    return this.programUnder(null);
+  }
+
+  /** Het beeld met daarbovenop een aanpassing die alleen voor de weergave dient (drukproef, grijswaarden). */
+  programUnder(top: AdjustLayer | null) {
+    const layers = this.previewLayers ?? this.state.layers;
+    const st = top || this.previewLayers ? { ...this.state, layers: top ? [top, ...layers] : layers } : this.state;
     return compile(st, { maskView: this.maskViewLayer, selectionView: this.selectionView, before: this.beforeView, fx: this.fx });
   }
 

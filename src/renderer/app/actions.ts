@@ -37,6 +37,11 @@ import { FILTER_BY_ID } from './filters';
 import { applySpec } from './displace';
 import { openSmartContent, saveSmartContent } from '../doc/smartContent';
 import { commitTextEdit } from '../components/textTool';
+import { setMode } from './inks';
+import { toggleSecond } from './secondView';
+import { currentWorkspace } from './workspaces';
+import { askPages } from './pages';
+import { inkCurves } from '../../core/adjust';
 import { combineShapes, layerToPath, pathToShape, textToShape, toPathShape } from '../doc/shapeOps';
 import { SHAPE_PATH } from '../doc/shapePoints';
 import { startPerspective } from '../components/perspectiveTool';
@@ -80,7 +85,8 @@ async function openPaths(paths: string[]) {
         addDoc(r.doc);
         if (r.info.converted) toast(`Het kleurprofiel "${r.info.profile ?? 'sRGB'}" is omgezet naar ${spaceName(r.info.space)}.`, 'info', 7000);
         if (r.notes.length)
-          toast(`Niet als bewerkbare laag overgenomen: ${r.notes.join(', ')}. Het samengevoegde beeld uit de PSD staat verborgen bovenaan.`, 'warning', 12000);
+          toast(`Niet of anders overgenomen: ${r.notes.join(', ')}. Het samengevoegde beeld uit de PSD staat verborgen bovenaan, om te vergelijken.`, 'warning', 12000);
+        if (r.soft.length) toast(`Ziet er hetzelfde uit, maar is niet volledig bewerkbaar: ${r.soft.join(', ')}.`, 'info', 10000);
       }
       continue;
     }
@@ -97,11 +103,12 @@ async function openPaths(paths: string[]) {
       });
       continue;
     }
+    if (await askPages(p)) continue;
     const d = await runTask(`${p.split(/[\\/]/).pop()} openen`, async () => {
       const img = await api().decodeImage(p, 'auto');
       const s = await DocSession.fromImage(gpu, api(), img);
       if (img.info.converted)
-        toast(`Het kleurprofiel "${img.info.embeddedProfile}" is omgezet naar ${spaceName(img.info.space)}.`, 'info', 7000);
+        toast(`Het kleurprofiel "${img.info.embeddedProfile ?? 'CMYK (geen profiel in het bestand)'}" is omgezet naar ${spaceName(img.info.space)}.`, 'info', 7000);
       else if (!img.info.embeddedProfile) toast('Geen kleurprofiel in het bestand: sRGB aangenomen.', 'info');
       return s;
     }, false);
@@ -196,6 +203,7 @@ export async function saveAsPsd(): Promise<boolean> {
   if (!r) return false;
   const mb = (r.bytes / 1048576).toFixed(r.bytes > 1048576 * 10 ? 0 : 1);
   toast(`Opgeslagen als PSD: ${target.split(/[\\/]/).pop()} (${r.layers} lagen, ${mb} MB)`);
+  if (r.soft.length) toast(`Minder bewerkbaar in de PSD: ${r.soft.join(', ')}. Het .yelu-project houdt alles bewerkbaar.`, 'info', 10000);
   if (r.notes.length) toast(`Alleen in het samengevoegde beeld van de PSD, niet als aparte laag: ${r.notes.join(', ')}. Bewaar ook het .yelu-project om alles bewerkbaar te houden.`, 'warning', 12000);
   return true;
 }
@@ -230,6 +238,8 @@ export async function quitApp() {
 
 function newAdjust(d: DocSession, type: AdjustType) {
   const a = defaultAdjustment(type);
+  if (a.type === 'modelCurves' && d.state.mode === 'lab') Object.assign(a, inkCurves('lab'));
+  else if (a.type === 'modelCurves' && d.state.inkProfile) a.profile = d.state.inkProfile;
   if (a.type === 'fillColor') a.color = ui().fg;
   if (a.type === 'fillGradient') a.stops = a.stops.map((s) => ({ ...s, hex: ui().fg }));
   d.addAdjustment(a);
@@ -262,7 +272,7 @@ function requireDoc(fn: (d: DocSession) => unknown) {
   };
 }
 
-function viewSize(): [number, number] {
+export function viewSize(): [number, number] {
   const el = document.querySelector('.canvas-host') as HTMLElement | null;
   return el ? [el.clientWidth, el.clientHeight] : [1000, 700];
 }
@@ -293,6 +303,8 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   'file.place': requireDoc(() => placeImage()),
   'file.placeLinked': requireDoc(() => placeLinkedFile()),
   'file.exportBoards': requireDoc((d) => (boardsOf(d.state.layers).length ? setUi({ dialog: 'exportMany', exportMany: 'boards' }) : toast('Dit document heeft geen tekengebieden. Maak er een via Laag > Tekengebied.', 'info'))),
+  'file.series': requireDoc(() => setUi({ dialog: 'series' })),
+  'file.sheet': () => setUi({ dialog: 'sheet' }),
   'file.exportComps': requireDoc((d) => (d.state.comps?.length ? setUi({ dialog: 'exportMany', exportMany: 'comps' }) : (panels.show('comps'), toast('Dit document heeft nog geen composities. Bewaar er een met + in het paneel.', 'info')))),
   'view.brushes': () => panels.show('brushes'),
   'view.cloneSource': () => panels.show('cloneSource'),
@@ -445,6 +457,11 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     setUi({ proof: { ...p, on: g || p.on, gamut: g } });
     if (g) toast('Gamutwaarschuwing aan: grijs is niet drukbaar met dit profiel.');
   },
+  'image.modeRgb': requireDoc((d) => setMode(d, 'rgb')),
+  'image.modeGray': requireDoc((d) => setMode(d, 'gray')),
+  'image.modeCmyk': requireDoc((d) => setMode(d, 'cmyk')),
+  'image.modeLab': requireDoc((d) => setMode(d, 'lab')),
+  'image.inkProfile': requireDoc(() => setUi({ dialog: 'inkProfile' })),
   'view.proofSetup': () => setUi({ dialog: 'proof' }),
   'view.chan0': () => setUi({ viewChannel: 0 }),
   'view.chan1': () => setUi({ viewChannel: 1 }),
@@ -467,6 +484,10 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   'layer.lock': requireDoc((d) => d.toggleLock('all')),
   'view.snap': () => setUi({ snap: !ui().snap }),
   'view.grid': () => setUi({ showGrid: !ui().showGrid }),
+  'view.notes': () => setUi({ showNotes: !ui().showNotes }),
+  'window.second': () => toggleSecond(),
+  'window.saveWorkspace': () => setUi({ dialog: 'workspace' }),
+  'window.resetWorkspace': () => panels.workspace(currentWorkspace()),
   'view.gridSize': () => setUi({ dialog: 'grid' }),
   'tool.history': () => groupKey('histbrush'),
   'select.save': requireDoc((d) => {
@@ -773,6 +794,8 @@ export async function runAsync(id: string) {
 
 export function run(id: string) {
   if (id.startsWith('filter.open:')) return openFilter(id.slice('filter.open:'.length));
+  if (id.startsWith('panel:')) return panels.toggle(id.slice(6));
+  if (id.startsWith('workspace:')) return panels.workspace(id.slice(10));
   const fn = ACTIONS_IMPL[id];
   if (!fn) return;
   try {
@@ -818,12 +841,13 @@ export async function exportWithPreset(d: DocSession, preset: ExportPreset, path
     const out = await prepareExport(api(), px, st.width, st.height, st.space, preset);
     p(0.85);
     if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
-    const res = await api().encodeImage({ ...encodeOptionsFor(preset, path, out.width, out.height, st.space, d.sourcePath), ppi: st.ppi ?? 300 }, out.pixels);
+    const res = await api().encodeImage({ ...encodeOptionsFor(preset, path, out.width, out.height, st.space, d.sourcePath, st), ppi: st.ppi ?? 300 }, out.pixels);
     p(1);
     return { ...res, w: out.width, h: out.height };
   });
   if (!r) return null;
   toast(`Geëxporteerd: ${r.path.split(/[\\/]/).pop()} (${r.w} × ${r.h} px, ${(r.bytes / 1e6).toFixed(1)} MB)`);
+  if (r.inkMax) toast(`Inktdekking: hoogstens ${Math.round(r.inkMax)} %, gemiddeld ${Math.round(r.inkMean ?? 0)} %. ${r.inkMax > 330 ? 'Veel drukkers willen hoogstens 300 tot 330 %: vraag het na.' : ''}`, r.inkMax > 330 ? 'warning' : 'info', 9000);
   for (const w of r.warnings) toast(w, 'warning', 9000);
   return r;
 }
@@ -955,7 +979,7 @@ export async function runBatch(o: BatchOptions): Promise<BatchResult> {
             }
             const path = await freePath(dir, safeName(baseName(file) + (pr.suffix ?? '')), FORMAT_EXT[pr.format], taken);
             const out = await prepareExport(api(), px, st.width, st.height, st.space, pr);
-            await api().encodeImage({ ...encodeOptionsFor(pr, path, out.width, out.height, st.space, file), ppi: st.ppi ?? 300 }, out.pixels);
+            await api().encodeImage({ ...encodeOptionsFor(pr, path, out.width, out.height, st.space, file, st), ppi: st.ppi ?? 300 }, out.pixels);
             res.written.push(path);
           }
         }

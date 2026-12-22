@@ -53,7 +53,12 @@ export async function saveSmartContent(c: DocSession, parent: DocSession, onProg
 export async function replaceContent(parent: DocSession, id: string, px: Uint16Array, w: number, h: number, label: string, extra: Partial<SmartObject>, onProgress?: (f: number) => void, signal?: AbortSignal) {
   const before = find(parent.history.current.layers, id)?.layer;
   if (!before || before.kind !== 'pixel' || !before.smart) throw new Error('Het slim object bestaat niet meer in het andere document.');
-  const old = before.smart;
+  const { smart, tiles } = await newContent(parent, before.smart, px, w, h, extra, onProgress, signal);
+  parent.commit(updateLayer(parent.history.current, id, { smart, tiles } as Partial<PixelLayer>), label);
+}
+
+/** Een slim object met andere pixels erin, nog niet vastgelegd in het document. */
+export async function newContent(parent: DocSession, old: SmartObject, px: Uint16Array, w: number, h: number, extra: Partial<SmartObject>, onProgress?: (f: number) => void, signal?: AbortSignal): Promise<{ smart: SmartObject; tiles: Record<string, TileRef> }> {
   const x0 = Math.floor(old.bounds.x), y0 = Math.floor(old.bounds.y);
   const R = { x: Math.floor(x0 / TILE) * TILE, y: Math.floor(y0 / TILE) * TILE, w: 0, h: 0 };
   R.w = Math.ceil((x0 + w) / TILE) * TILE - R.x;
@@ -67,6 +72,5 @@ export async function replaceContent(parent: DocSession, id: string, px: Uint16A
   let transform = old.transform;
   if (!same && transform && 'quad' in transform) transform = { ...transform, quad: resizeQuad(transform.quad as [number, number][], w / ow, h / oh) as never };
   const smart: SmartObject = { ...old, ...extra, tiles, bounds: same ? old.bounds : { x: x0, y: y0, w, h }, transform };
-  const out = await renderSmart(parent, smart, onProgress, signal);
-  parent.commit(updateLayer(parent.history.current, id, { smart, tiles: out } as Partial<PixelLayer>), label);
+  return { smart, tiles: await renderSmart(parent, smart, onProgress, signal) };
 }

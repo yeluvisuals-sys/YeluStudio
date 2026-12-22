@@ -306,6 +306,10 @@ export interface DocState {
   /** resolutie voor afdrukken (pixels per inch); ontbreekt = 300 */
   ppi?: number;
   space: SpaceId;
+  /** kleurmodus voor weergave en export; ontbreekt = RGB. De pixels blijven RGB in de werkruimte. */
+  mode?: import('./inks').ColorMode;
+  /** CMYK-profiel van dit document (pad); ontbreekt = ingebouwd (FOGRA39) */
+  inkProfile?: string;
   layers: Layer[]; // bovenste eerst, zoals in het lagenpaneel
   activeLayerId: string | null;
   /** extra geselecteerde lagen naast de actieve (Ctrl/Shift-klik in het lagenpaneel) */
@@ -327,8 +331,20 @@ export interface DocState {
   channels?: AlphaChannel[];
   /** laagcomposities: bewaarde versies van zichtbaarheid, plaats en uiterlijk */
   comps?: import('./comps').LayerComp[];
+  /** vaste kleurmeetpunten (hoogstens vier) */
+  samplers?: { x: number; y: number }[];
+  /** notities op de foto; komen niet in een export */
+  notes?: DocNote[];
   /** tekenstijlen en alineastijlen */
   textStyles?: TextPreset[];
+}
+
+export interface DocNote {
+  id: string;
+  x: number;
+  y: number;
+  text: string;
+  color: string;
 }
 
 export interface AlphaChannel {

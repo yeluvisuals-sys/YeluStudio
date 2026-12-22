@@ -1,50 +1,64 @@
 // Drukproef instellen en afdrukken.
 import { useEffect, useState } from 'react';
+import { DEFAULT_INK_NAME } from '../../core/inks';
+import { setMode } from '../app/inks';
 import { activeDoc, runTask, setUi, toast, ui, useUi } from '../app/store';
 import { Floating } from './SelectionDialogs';
 
 const api = () => window.yelu;
 
+/** Keuzelijst van drukprofielen: ingebouwd, uit Windows, of een eigen .icc-bestand. */
+export function InkSelect({ value, name, cmykOnly, onPick }: { value: string | null; name?: string; cmykOnly?: boolean; onPick: (path: string | null, name: string) => void }) {
+  const [list, setList] = useState<{ path: string; name: string; colorSpace: string }[]>([]);
+  useEffect(() => {
+    api().engineCall('proof_profiles', {}, new ArrayBuffer(0)).then((r) => setList((r.head.profiles as typeof list) ?? [])).catch(() => {});
+  }, []);
+  const show = cmykOnly ? list.filter((x) => x.colorSpace === 'cmyk') : list;
+  const pick = async (v: string) => {
+    if (v !== '?') return onPick(v || null, v ? (show.find((x) => x.path === v)?.name ?? v) : DEFAULT_INK_NAME);
+    const f = await api().openIccDialog();
+    if (f) onPick(f, f.split(/[\\/]/).pop() ?? f);
+  };
+  return (
+    <select value={value ?? ''} onChange={(e) => void pick(e.target.value)}>
+      <option value="">Gestreken papier, CMYK (FOGRA39-benadering, ingebouwd)</option>
+      {show.map((x) => <option key={x.path} value={x.path}>{x.name} ({x.colorSpace.toUpperCase()})</option>)}
+      {value && !show.some((x) => x.path === value) && <option value={value}>{name ?? value.split(/[\\/]/).pop()}</option>}
+      <option value="?">Ander profiel kiezen…</option>
+    </select>
+  );
+}
+
+/** Het CMYK-profiel van het document; de modus wordt meteen CMYK. */
+export function InkProfileDialog() {
+  const d = activeDoc();
+  const [p, setP] = useState<string | null>(d?.state.inkProfile ?? null);
+  if (!d) return null;
+  const close = () => setUi({ dialog: null });
+  return (
+    <Floating title="CMYK-profiel" en="CMYK Profile" onClose={close}>
+      <div className="form">
+        <label title="Destination Profile">Profiel van de drukker<InkSelect cmykOnly value={p} onPick={(v) => setP(v)} /></label>
+        <p className="hint">Vraag je drukker om hun ICC-profiel. Het bepaalt hoe het document eruitziet in CMYK en welke inkten er in het bestand komen.</p>
+        <footer>
+          <button type="button" onClick={close}>Annuleren</button>
+          <button className="primary" onClick={() => { close(); setMode(d, 'cmyk', p ?? undefined); }}>Gebruiken</button>
+        </footer>
+      </div>
+    </Floating>
+  );
+}
+
 export function ProofDialog() {
   const p = useUi((s) => s.proof);
-  const [list, setList] = useState<{ path: string; name: string; colorSpace: string }[]>([]);
-  const d = activeDoc();
-  useEffect(() => {
-    if (!d) return;
-    d.api
-      .engineCall('proof_profiles', {}, new ArrayBuffer(0))
-      .then((r) => setList((r.head.profiles as typeof list) ?? []))
-      .catch(() => {});
-  }, []);
   const set = (x: Partial<typeof p>) => setUi({ proof: { ...ui().proof, ...x } });
-  const pickFile = async () => {
-    const f = await api().openIccDialog();
-    if (f) set({ profile: f, name: f.split(/[\\/]/).pop() ?? f, on: true });
-  };
   const close = () => setUi({ dialog: null });
   return (
     <Floating title="Drukproef instellen" en="Proof Setup" onClose={close}>
       <div className="form">
         <label title="Proof profile">
           Profiel
-          <select
-            value={p.profile ?? ''}
-            onChange={(e) => {
-              const v = e.target.value;
-              if (v === '?') return void pickFile();
-              const it = list.find((x) => x.path === v);
-              set({ profile: v || null, name: v ? (it?.name ?? v) : 'Gestreken papier (FOGRA39)', on: true });
-            }}
-          >
-            <option value="">Gestreken papier, CMYK (FOGRA39-benadering, ingebouwd)</option>
-            {list.map((x) => (
-              <option key={x.path} value={x.path}>
-                {x.name} ({x.colorSpace.toUpperCase()})
-              </option>
-            ))}
-            {p.profile && !list.some((x) => x.path === p.profile) && <option value={p.profile}>{p.name}</option>}
-            <option value="?">Ander profiel kiezen…</option>
-          </select>
+          <InkSelect value={p.profile} name={p.name} onPick={(profile, name) => set({ profile, name, on: true })} />
         </label>
         <label title="Rendering Intent">
           Weergave-intentie

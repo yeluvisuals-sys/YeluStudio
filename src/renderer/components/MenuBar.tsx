@@ -1,13 +1,15 @@
 // Menubalk (eigen ontwerp, in de titelbalk van het venster).
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { useUi, activeDoc, setUi } from '../app/store';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { BUILTINS, PANEL_NAMES, currentWorkspace, ownWorkspaces } from '../app/workspaces';
+import { secondOpen } from '../app/secondView';
+import { useUi, activeDoc, panels, setUi } from '../app/store';
 import { run, openFiles } from '../app/actions';
 import { ACTION_BY_ID, prettyChord } from '../../core/keymap';
 import { Icon, Logo } from './icons';
 import { FILTERS, FILTER_GROUPS } from '../app/filters';
 import { ADJUST_INFO, ADJUST_MENU, FILL_TYPES, type AdjustType } from '../../core/adjust';
 
-type Item = { id: string; nl?: string; en?: string; check?: () => boolean } | 'sep' | { recent: true } | { sub: string; en: string; items: Item[] };
+type Item = { id: string; nl?: string; en?: string; check?: () => boolean } | 'sep' | { recent: true } | { dyn: () => Item[] } | { sub: string; en: string; items: Item[] };
 
 const EXTRA: Record<string, { nl: string; en: string }> = {
   'layer.addMaskHide': { nl: 'Laagmasker toevoegen (alles verbergen)', en: 'Add Layer Mask: Hide All' },
@@ -25,7 +27,7 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
   {
     nl: 'Bestand',
     en: 'File',
-    items: [{ id: 'file.new' }, { id: 'file.open' }, { id: 'file.openProject' }, { recent: true }, { id: 'view.library' }, { id: 'file.tether' }, 'sep', { id: 'file.place' }, { id: 'file.placeLinked' }, 'sep', { id: 'file.save' }, { id: 'file.saveAs' }, { id: 'file.savePsd' }, { id: 'file.export' }, { id: 'file.print' }, 'sep', { sub: 'Automatisch', en: 'Automate', items: [{ id: 'file.batch' }, { id: 'file.exportBoards' }, { id: 'file.exportComps' }, 'sep', { id: 'file.mergeHdr' }, { id: 'file.panorama' }, { id: 'file.stack' }, { id: 'file.focusStack' }, 'sep', { id: 'file.script' }] }, 'sep', { id: 'file.close' }, { id: 'file.quit' }],
+    items: [{ id: 'file.new' }, { id: 'file.open' }, { id: 'file.openProject' }, { recent: true }, { id: 'view.library' }, { id: 'file.tether' }, 'sep', { id: 'file.place' }, { id: 'file.placeLinked' }, 'sep', { id: 'file.save' }, { id: 'file.saveAs' }, { id: 'file.savePsd' }, { id: 'file.export' }, { id: 'file.print' }, 'sep', { sub: 'Automatisch', en: 'Automate', items: [{ id: 'file.batch' }, { id: 'file.series' }, { id: 'file.sheet' }, { id: 'file.exportBoards' }, { id: 'file.exportComps' }, 'sep', { id: 'file.mergeHdr' }, { id: 'file.panorama' }, { id: 'file.stack' }, { id: 'file.focusStack' }, 'sep', { id: 'file.script' }] }, 'sep', { id: 'file.close' }, { id: 'file.quit' }],
   },
   {
     nl: 'Bewerken',
@@ -35,7 +37,7 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
   {
     nl: 'Afbeelding',
     en: 'Image',
-    items: [{ id: 'image.convert' }, 'sep', { id: 'image.autoTone' }, { id: 'image.autoContrast' }, { id: 'image.autoColor' }, { id: 'adjust.matchColor', nl: 'Kleur afstemmen op andere foto…', en: 'Match Color' }, 'sep', { id: 'image.size' }, { id: 'image.canvas' }, 'sep', { id: 'image.applyImage' }, { id: 'image.calculations' }, 'sep', { id: 'image.crop' }, { id: 'image.straighten' }, { id: 'image.geometry' }, 'sep', { id: 'image.genExpand' }, { id: 'image.upscale2' }, { id: 'image.upscale4' }, 'sep', { id: 'image.social' }, { sub: 'Portret', en: 'Portrait', items: [{ id: 'image.portrait' }, { id: 'layer.freqSep' }] }, { sub: 'Vastgoed', en: 'Real Estate', items: [{ id: 'image.windowPull' }, { id: 'image.dusk' }] }],
+    items: [{ sub: 'Modus', en: 'Mode', items: [...(['Rgb', 'Gray', 'Cmyk', 'Lab'].map((m) => ({ id: 'image.mode' + m, check: () => (activeDoc()?.state.mode ?? 'rgb') === m.toLowerCase() }))), 'sep' as const, { id: 'image.inkProfile' }] }, { id: 'image.convert' }, 'sep', { id: 'image.autoTone' }, { id: 'image.autoContrast' }, { id: 'image.autoColor' }, { id: 'adjust.matchColor', nl: 'Kleur afstemmen op andere foto…', en: 'Match Color' }, 'sep', { id: 'image.size' }, { id: 'image.canvas' }, 'sep', { id: 'image.applyImage' }, { id: 'image.calculations' }, 'sep', { id: 'image.crop' }, { id: 'image.straighten' }, { id: 'image.geometry' }, 'sep', { id: 'image.genExpand' }, { id: 'image.upscale2' }, { id: 'image.upscale4' }, 'sep', { id: 'image.social' }, { sub: 'Portret', en: 'Portrait', items: [{ id: 'image.portrait' }, { id: 'layer.freqSep' }] }, { sub: 'Vastgoed', en: 'Real Estate', items: [{ id: 'image.windowPull' }, { id: 'image.dusk' }] }],
   },
   {
     nl: 'Laag',
@@ -100,6 +102,24 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
       { id: 'view.snap', check: () => useUi.getState().snap },
       { id: 'view.grid', check: () => useUi.getState().showGrid },
       { id: 'view.gridSize' },
+      { id: 'view.notes', check: () => useUi.getState().showNotes },
+    ],
+  },
+  {
+    nl: 'Venster',
+    en: 'Window',
+    items: [
+      {
+        sub: 'Werkruimte',
+        en: 'Workspace',
+        items: [
+          ...BUILTINS.map((b): Item => ({ id: `workspace:${b.id}`, nl: b.nl, en: b.en, check: () => currentWorkspace() === b.id })),
+          { dyn: () => { const own = ownWorkspaces(); return own.length ? ['sep', ...own.map((w): Item => ({ id: `workspace:${w.id}`, nl: w.name, en: 'Workspace', check: () => currentWorkspace() === w.id }))] : []; } },
+          'sep', { id: 'window.resetWorkspace' }, { id: 'window.saveWorkspace' },
+        ],
+      },
+      { id: 'window.second', check: secondOpen }, 'sep',
+      ...PANEL_NAMES.map((p): Item => ({ id: `panel:${p.id}`, nl: p.nl, en: p.en, check: () => panels.isOpen(p.id) })),
     ],
   },
   { nl: 'Help', en: 'Help', items: [{ id: 'help.about' }] },
@@ -194,6 +214,7 @@ export function MenuBar() {
             <MenuList className="menu-pop">
               {m.items.map(function item(it: Item, j: number): React.ReactElement {
                 if (it === 'sep') return <div key={j} className="menu-sep" />;
+                if ('dyn' in it) return <Fragment key={j}>{it.dyn().map(item)}</Fragment>;
                 if ('sub' in it) {
                   return (
                     <SubMenu key={j} nl={it.sub} en={it.en}>{it.items.map(item)}</SubMenu>

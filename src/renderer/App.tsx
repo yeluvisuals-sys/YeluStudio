@@ -6,6 +6,7 @@ import { FILTERS } from './app/filters';
 import { useEffect, useRef, useState } from 'react';
 import { DockviewReact, themeDark, type DockviewReadyEvent, type IDockviewPanelProps, type DockviewApi } from 'dockview-react';
 import { useUi, setUi, ui, toast, activeDoc, panels } from './app/store';
+import { viewProgram } from './app/proof';
 import { run, openFiles, quitApp, saveDoc, exportDoc, exportWithPreset, closeDoc, runBatch, playActionOnActive } from './app/actions';
 import { BUILTIN_EXPORT_PRESETS } from './app/exportPresets';
 import { RAW_DEFAULTS } from '../shared/api';
@@ -34,46 +35,36 @@ import { ActionsPanel } from './panels/ActionsPanel';
 import { BrushesPanel } from './panels/BrushesPanel';
 import { ClonePanel } from './panels/ClonePanel';
 import { CompsPanel } from './panels/CompsPanel';
+import { NavigatorPanel } from './panels/NavigatorPanel';
+import { InfoPanel } from './panels/InfoPanel';
+import { SwatchesPanel } from './panels/SwatchesPanel';
+import { applyBuiltin, BUILTINS, currentWorkspace, ownWorkspaces, PANEL_NAMES, PANEL_TITLES, setCurrent } from './app/workspaces';
 import { checkLinks } from './doc/linkOps';
 
-const PANELS: Record<string, React.FunctionComponent<IDockviewPanelProps>> = {
+const BODY: Record<string, () => React.ReactElement> = {
   layers: () => <LayersPanel />,
   properties: () => <PropertiesPanel />,
   paths: () => <PathsPanel />,
   channels: () => <ChannelsPanel />,
   histogram: () => <HistogramPanel />,
+  navigator: () => <NavigatorPanel />,
+  info: () => <InfoPanel />,
+  swatches: () => <SwatchesPanel />,
+  brushes: () => <BrushesPanel />,
+  cloneSource: () => <ClonePanel />,
+  history: () => <HistoryPanel />,
+  comps: () => <CompsPanel />,
+  actions: () => <ActionsPanel />,
 };
-const TITLES: Record<string, string> = { layers: 'Lagen', properties: 'Eigenschappen', paths: 'Paden', channels: 'Kanalen', histogram: 'Histogram' };
+const PANELS: Record<string, React.FunctionComponent<IDockviewPanelProps>> = Object.fromEntries(Object.entries(BODY).map(([id, f]) => [id, () => f()]));
 const LAYOUT_KEY = 'yelu.layout.v2';
 
 /** Panelen die als knop in de smalle strook naast de panelen zitten en uitklappen (zoals de pictogrammen in Photoshop). */
-const FLYOUTS = [
-  { id: 'brushes', nl: 'Penselen', en: 'Brushes', icon: Icon.brush, body: () => <BrushesPanel /> },
-  { id: 'cloneSource', nl: 'Kloonbron', en: 'Clone Source', icon: Icon.stamp, body: () => <ClonePanel /> },
-  { id: 'history', nl: 'Geschiedenis', en: 'History', icon: Icon.history, body: () => <HistoryPanel /> },
-  { id: 'comps', nl: 'Composities', en: 'Layer Comps', icon: Icon.comps, body: () => <CompsPanel /> },
-  { id: 'actions', nl: 'Acties', en: 'Actions', icon: Icon.actions, body: () => <ActionsPanel /> },
-] as const;
-type FlyoutId = (typeof FLYOUTS)[number]['id'];
+const STRIP = ['navigator', 'info', 'swatches', 'brushes', 'cloneSource', 'history', 'comps', 'actions'];
+const STRIP_ICON: Record<string, keyof typeof Icon> = { navigator: 'zoom', info: 'info', swatches: 'swatches', brushes: 'brush', cloneSource: 'stamp', history: 'history', comps: 'comps', actions: 'actions' };
+const FLYOUTS = PANEL_NAMES.filter((p) => STRIP.includes(p.id)).map((p) => ({ ...p, icon: Icon[STRIP_ICON[p.id]], body: BODY[p.id] }));
 
-function defaultLayout(api: DockviewApi) {
-  api.clear();
-  // bovenaan altijd zichtbaar: het histogram (klein), dan eigenschappen, onderaan lagen en paden
-  api.addPanel({ id: 'histogram', component: 'histogram', title: TITLES.histogram });
-  api.addPanel({ id: 'properties', component: 'properties', title: TITLES.properties, position: { referencePanel: 'histogram', direction: 'below' } });
-  api.addPanel({ id: 'layers', component: 'layers', title: TITLES.layers, position: { referencePanel: 'properties', direction: 'below' } });
-  api.addPanel({ id: 'paths', component: 'paths', title: TITLES.paths, position: { referencePanel: 'layers', direction: 'within' } });
-  api.addPanel({ id: 'channels', component: 'channels', title: TITLES.channels, position: { referencePanel: 'layers', direction: 'within' } });
-  api.getPanel('layers')?.api.setActive();
-  api.getPanel('properties')?.api.setActive();
-  const total = api.height || 800;
-  // op een laag scherm krijgt het lagenpaneel meer plaats
-  const low = total < 800, top = low ? 110 : 150;
-  api.getPanel('histogram')?.group.api.setSize({ height: top });
-  api.getPanel('layers')?.group.api.setSize({ height: Math.round((total - top) * (low ? 0.6 : 0.5)) });
-}
-
-function FlyoutStrip({ open, setOpen }: { open: FlyoutId | null; setOpen: (id: FlyoutId | null) => void }) {
+function FlyoutStrip({ open, setOpen }: { open: string | null; setOpen: (id: string | null) => void }) {
   return (
     <div className="flyout-strip" role="toolbar" aria-label="Panelen">
       {FLYOUTS.map((f) => (
@@ -93,7 +84,7 @@ function FlyoutStrip({ open, setOpen }: { open: FlyoutId | null; setOpen: (id: F
   );
 }
 
-function Flyout({ id, close }: { id: FlyoutId; close: () => void }) {
+function Flyout({ id, close, pin }: { id: string; close: () => void; pin: () => void }) {
   const f = FLYOUTS.find((x) => x.id === id)!;
   useEffect(() => {
     const key = (e: KeyboardEvent) => e.key === 'Escape' && !isTyping(e) && close();
@@ -104,6 +95,8 @@ function Flyout({ id, close }: { id: FlyoutId; close: () => void }) {
     <div className={'flyout flyout-' + id} role="dialog" aria-label={f.nl}>
       <div className="flyout-head">
         <span title={f.en}>{f.nl}</span>
+        <span className="grow" />
+        <button className="icon-btn" title="Vastzetten bij de andere panelen (Dock)" onClick={pin}><Icon.pin size={14} /></button>
         <button className="icon-btn" title="Sluiten (Esc)" onClick={close}>×</button>
       </div>
       <div className="flyout-body">{f.body()}</div>
@@ -114,28 +107,55 @@ function Flyout({ id, close }: { id: FlyoutId; close: () => void }) {
 function RightDock() {
   const apiRef = useRef<DockviewApi | null>(null);
   const [width, setWidth] = useState(() => Number(localStorage.getItem('yelu.dockWidth')) || 320);
-  const [flyout, setFlyout] = useState<FlyoutId | null>(null);
+  const [flyout, setFlyout] = useState<string | null>(null);
+  const open = useRef<string | null>(null);
+  open.current = flyout;
+  const widthNow = useRef(width);
+  widthNow.current = width;
+  /** In het dok zetten: bij de panelen waar het hoort, of onderaan. */
+  const dock = (api: DockviewApi, id: string) => {
+    const there = api.getPanel(id);
+    if (there) return there.api.setActive();
+    const near = ['paths', 'channels', 'layers', 'comps', 'actions', 'history'].includes(id) ? ['layers', 'channels', 'paths'] : ['histogram', 'navigator', 'info', 'swatches', 'properties'];
+    const ref = [...near, ...api.panels.map((p) => p.id)].find((x) => api.getPanel(x));
+    api.addPanel({ id, component: id, title: PANEL_TITLES[id], ...(ref && { position: { referencePanel: ref, direction: 'within' as const } }) });
+    api.getPanel(id)?.api.setActive();
+  };
   const onReady = (e: DockviewReadyEvent) => {
     apiRef.current = e.api;
     panels.show = (id) => {
-      if (FLYOUTS.some((f) => f.id === id)) setFlyout(id as FlyoutId);
-      else e.api.getPanel(id)?.api.setActive();
+      if (STRIP.includes(id) && !e.api.getPanel(id)) setFlyout(id);
+      else dock(e.api, id);
+    };
+    panels.isOpen = (id) => !!e.api.getPanel(id) || open.current === id;
+    panels.toggle = (id) => {
+      const p = e.api.getPanel(id);
+      if (p) e.api.removePanel(p);
+      else if (open.current === id) setFlyout(null);
+      else panels.show(id);
+    };
+    panels.snapshot = () => ({ layout: e.api.toJSON(), width: widthNow.current });
+    panels.workspace = (id) => {
+      const own = ownWorkspaces().find((w) => w.id === id), b = BUILTINS.find((x) => x.id === id) ?? BUILTINS[0];
+      setFlyout(null);
+      try {
+        if (own) e.api.fromJSON(own.layout as Parameters<DockviewApi['fromJSON']>[0]);
+        else applyBuiltin(e.api, b);
+      } catch {
+        applyBuiltin(e.api, b);
+      }
+      setWidth(own?.width || b.width);
+      setCurrent(own ? own.id : b.id);
     };
     try {
       const saved = localStorage.getItem(LAYOUT_KEY);
       if (saved) e.api.fromJSON(JSON.parse(saved));
-      else defaultLayout(e.api);
+      else applyBuiltin(e.api, BUILTINS[0]);
     } catch {
-      defaultLayout(e.api);
+      applyBuiltin(e.api, BUILTINS[0]);
     }
-    // Een gesloten paneel komt terug bij de volgende start; dubbelklik op de rand zet alles terug.
-    for (const id of Object.keys(PANELS))
-      if (!e.api.getPanel(id)) {
-        const ref = id === 'histogram' && e.api.getPanel('properties') ? 'properties' : 'layers';
-        const nextTo = e.api.getPanel(ref) ? { referencePanel: ref, direction: 'within' as const } : undefined;
-        e.api.addPanel({ id, component: id, title: TITLES[id], position: nextTo });
-        e.api.getPanel('layers')?.api.setActive();
-      }
+    // zonder lagen of eigenschappen kun je niet werken: die staan er na een nieuwe start altijd
+    for (const id of ['layers', 'properties']) if (!e.api.getPanel(id)) dock(e.api, id);
     e.api.onDidLayoutChange(() => {
       try {
         localStorage.setItem(LAYOUT_KEY, JSON.stringify(e.api.toJSON()));
@@ -159,15 +179,15 @@ function RightDock() {
   return (
     <>
       <div className="flyout-anchor">
-        {flyout && <Flyout id={flyout} close={() => setFlyout(null)} />}
+        {flyout && <Flyout id={flyout} close={() => setFlyout(null)} pin={() => { setFlyout(null); if (apiRef.current) dock(apiRef.current, flyout); }} />}
         <FlyoutStrip open={flyout} setOpen={setFlyout} />
       </div>
       <div className="right-dock" style={{ width }}>
         <div
           className="dock-resizer"
           onPointerDown={startResize}
-          onDoubleClick={() => apiRef.current && defaultLayout(apiRef.current)}
-          title="Sleep om de breedte te wijzigen. Dubbelklik om de panelen te herstellen (Reset Panels)."
+          onDoubleClick={() => panels.workspace(currentWorkspace())}
+          title="Sleep om de breedte te wijzigen. Dubbelklik om de werkruimte te herstellen (Reset Workspace)."
         />
         <DockviewReact components={PANELS} onReady={onReady} theme={{ ...themeDark, className: 'dockview-theme-dark yelu-dock' }} />
       </div>
@@ -344,9 +364,16 @@ export function App() {
   ui, setUi, activeDoc, run, openFiles, saveDoc, exportDoc, exportWithPreset, closeDoc, compile,
   builtinExportPresets: () => structuredClone(BUILTIN_EXPORT_PRESETS),
   runBatch, playActionOnActive,
+  savePsd: (d: any, p: string) => import('./app/psd').then((m) => m.savePsd(d, p, () => undefined)),
+  /** kleur zoals ze op het canvas komt, dus met de weergave van de kleurmodus */
+  viewPixel: (x: number, y: number) => { const d = activeDoc()!; return d.compositor.samplePixel(viewProgram(d), x, y); },
+  secondProbe: (x: number, y: number) => import('./app/secondView').then((m) => m.secondProbe(x, y)),
+  marks: () => import('./doc/marks'),
   automation: () => import('./app/automation'),
   textOps: () => import('./doc/textOps'),
   layerOps: () => import('./doc/layerOps'),
+  shapeOps: () => import('./doc/shapeOps'),
+  filterOps: () => import('./doc/filterOps'),
   transform: () => activeTransform(),
   runScript: (name: string, code: string) => import('./app/scripts').then((m) => m.runScript(name, code)),
   rawDefaults: () => structuredClone(RAW_DEFAULTS),

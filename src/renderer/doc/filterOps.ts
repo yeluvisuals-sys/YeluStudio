@@ -189,6 +189,12 @@ export async function convertToSmart(d: DocSession, signal?: AbortSignal) {
   const l = activePixelLayer(d);
   if (l.smart) return;
   if (l.raw) throw new Error('Een RAW-laag blijft al altijd aan te passen in het RAW-venster. Rasteren of dupliceren kan wel.');
+  const smart = await asSmart(d, l, signal);
+  d.commit(updateLayer(d.history.current, l.id, { smart } as Partial<PixelLayer>), 'Omzetten naar slim object');
+}
+
+/** De laag als bron van een slim object, met de exacte begrenzing van de inhoud. */
+export async function asSmart(d: DocSession, l: PixelLayer, signal?: AbortSignal): Promise<SmartObject> {
   const st = d.history.current;
   const R = regionAround(st, Object.keys(l.tiles), 0);
   if (!R) throw new Error('Deze laag is leeg.');
@@ -206,8 +212,7 @@ export async function convertToSmart(d: DocSession, signal?: AbortSignal) {
       }
   }
   if (x1 < x0) throw new Error('Deze laag is leeg.');
-  const smart: SmartObject = { tiles: l.tiles, bounds: { x: R.x + x0, y: R.y + y0, w: x1 - x0 + 1, h: y1 - y0 + 1 }, transform: null, filters: [] };
-  d.commit(updateLayer(st, l.id, { smart } as Partial<PixelLayer>), 'Omzetten naar slim object');
+  return { tiles: l.tiles, bounds: { x: R.x + x0, y: R.y + y0, w: x1 - x0 + 1, h: y1 - y0 + 1 }, transform: null, filters: [] };
 }
 
 /** Maakt van een slim object weer een gewone laag (de huidige pixels blijven, de bron verdwijnt). */
