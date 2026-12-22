@@ -11,6 +11,7 @@ import { renderSmart, runTransform } from './filterOps';
 import { cover } from './retouchOps';
 import { inverseTable, mapBoard, mapFilterMasks, mapVector } from './layerOps';
 import { textSource } from './textOps';
+import { loadTextFonts } from './fonts';
 import { shapeSource } from './shapeOps';
 
 const sizeOf = (c: CropStep) => ({ width: c.w, height: c.h });
@@ -137,6 +138,7 @@ async function cropSmart(d: DocSession, l: PixelLayer, c: CropStep, signal?: Abo
     // tekst en vormen schuiven of schalen gewoon mee en blijven scherp
     const text: TextInfo | undefined = l.text && c.scale ? scaleText(l.text, k, f) : l.text && { ...l.text, x: l.text.x - c.x, y: l.text.y - c.y, ...(l.text.path ? { path: { ...l.text.path, sp: mapSubPath(l.text.path.sp, f) } } : {}) };
     const shape: ShapeInfo | undefined = l.shape && { ...l.shape, a: f(l.shape.a), b: f(l.shape.b), ...(c.scale ? { strokeWidth: l.shape.strokeWidth * k, radius: l.shape.radius * k } : {}) };
+    if (text) await loadTextFonts(text);
     const src = text ? textSource(d, text, size) : shapeSource(d, shape!, size);
     if (src) {
       const smart: SmartObject = { ...s, ...src };

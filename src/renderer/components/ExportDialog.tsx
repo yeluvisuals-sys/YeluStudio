@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { activeDoc, setUi, toast, ui, useUi } from '../app/store';
 import { exportWithPreset, spaceName } from '../app/actions';
 import { BUILTIN_EXPORT_PRESETS, DEFAULT_WATERMARK, FORMAT_EXT, exportFileName, newPresetId, planSize } from '../app/exportPresets';
-import { FONTS } from '../doc/textOps';
+import { FontPicker } from './FontPicker';
 import { Modal } from './Dialogs';
 import type { ExportPreset, ExportSize, SpaceId, Watermark, WatermarkPos } from '../../shared/api';
 
@@ -251,8 +251,7 @@ export function ExportDialog() {
                   <label title="Text">Tekst<input value={wm.text} onChange={(e) => setWm({ text: e.target.value })} /></label>
                   <div className="row2">
                     <label title="Font">Lettertype
-                      <input list="wm-fonts" value={wm.font} onChange={(e) => setWm({ font: e.target.value })} />
-                      <datalist id="wm-fonts">{FONTS.map((f) => <option key={f} value={f} />)}</datalist>
+                      <FontPicker value={wm.font} onPick={(font) => setWm({ font })} />
                     </label>
                     <label title="Color">Kleur<input type="color" value={wm.color} onChange={(e) => setWm({ color: e.target.value })} /></label>
                   </div>

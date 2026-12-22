@@ -19,7 +19,8 @@ import { WARP_STYLES, type WarpStyle } from '../../core/warps';
 import { PlaneController } from './perspectiveTool';
 import { activeTransform, cancelTransform, commitTransform } from './transformTool';
 import { cancelTextEdit, commitTextEdit } from './textTool';
-import { FONTS, updateTextLayer } from '../doc/textOps';
+import { updateTextLayer } from '../doc/textOps';
+import { FontPicker } from './FontPicker';
 import { CUSTOM_SHAPES, updateShapeLayer } from '../doc/shapeOps';
 import { SHAPE_TOOLS } from '../app/tools';
 import type { ShapeStyle } from '../../core/document';
@@ -472,23 +473,14 @@ function TextOptions() {
       )}
       <label className="opt" title="Lettertype (Font Family)">
         <span>Lettertype</span>
-        <input
-          key={cur.font}
-          className="opt-font"
-          list="yelu-fonts"
-          defaultValue={cur.font}
-          onBlur={(e) => e.currentTarget.value.trim() && e.currentTarget.value !== cur.font && set({ font: e.currentTarget.value.trim() })}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') e.currentTarget.blur();
-            e.stopPropagation();
+        <FontPicker
+          value={cur.font}
+          onPick={(font) => {
+            set({ font });
+            // meteen verder kunnen typen
+            if (te) setTimeout(() => document.querySelector<HTMLElement>('.text-box')?.focus(), 0);
           }}
-          onChange={(e) => FONTS.includes(e.currentTarget.value) && set({ font: e.currentTarget.value })}
         />
-        <datalist id="yelu-fonts">
-          {FONTS.map((f) => (
-            <option key={f} value={f} />
-          ))}
-        </datalist>
       </label>
       <button className={cur.bold ? 'active' : ''} title="Vet (Bold)" style={{ fontWeight: 700 }} onClick={() => set({ bold: !cur.bold })}>
         B

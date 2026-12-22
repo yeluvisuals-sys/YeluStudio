@@ -12,6 +12,7 @@ out = [
     "Gegevens: de spectrale camerakromming in craft-develop is afgeleid van rawtoaces-data",
     "(Academy Software Foundation, Apache-2.0; CIE 1931 kleurafstemmingsfuncties CC-BY-4.0).",
     "Logo-letters naar TeX Gyre Heros (GUST Font License).",
+    "Meegeleverde lettertypes: uit Google Fonts, ongewijzigd (SIL Open Font License of Apache-2.0, teksten hieronder).",
     "Magnetische lasso en snelle selectie: photocraft-algo (MIT OR Apache-2.0); de naam en het merk",
     "ArtCraft/PhotoCraft worden niet gebruikt.",
     "Drukproef-profiel: craft-coated-fogra39.icc uit craft-libs/crates/cms (MIT OR Apache-2.0), gegenereerd",
@@ -103,6 +104,10 @@ for f, owner in [('LICENSE-llama.cpp.txt', 'llama.cpp (llama-server.exe)'), ('LI
 # AI-model voor generatief vullen (niet meegeleverd, met toestemming gedownload): de licentie moet mee
 fp = os.path.join(root, 'models', 'licences', 'LICENSE-CreativeML-OpenRAIL-M.txt')
 add('Stable Diffusion 1.5 Inpainting (gedownload model voor generatief vullen)', 'CreativeML OpenRAIL-M', open(fp, encoding='utf-8').read().strip())
+# Meegeleverde lettertypes (scripts/fetch-fonts.py), ongewijzigd en elk met de eigen licentietekst
+fonts = os.path.join(root, 'src', 'renderer', 'public', 'fonts')
+for f in json.load(open(os.path.join(root, 'src', 'renderer', 'doc', 'fontList.json'), encoding='utf-8')):
+    add(f"Lettertype {f['name']}", f['license'], open(os.path.join(fonts, f['licenseFile']), encoding='utf-8').read().strip())
 for t, (name, owners) in groups.items():
     out += ["", f"---- {name}: " + ', '.join(owners) + " ----", t]
 path = os.path.join(root, 'build', 'THIRD-PARTY-NOTICES.txt')

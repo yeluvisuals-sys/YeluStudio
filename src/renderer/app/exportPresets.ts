@@ -1,6 +1,7 @@
 // Exportvoorinstellingen (web, Instagram, druk, klant) met grootte, verscherpen en watermerk.
 // De samengevoegde afbeelding gaat naar de beeldmotor (bijsnijden, schalen, verscherpen), daarna
 // komt het watermerk erop en wordt het bestand gecodeerd in het gekozen kleurprofiel.
+import { loadFont } from '../doc/fonts';
 import type { EncodeOptions, ExportPreset, ExportSize, SpaceId, Watermark, YeluApi } from '../../shared/api';
 import { fromHalf, toHalf } from '../../core/half';
 
@@ -167,6 +168,7 @@ async function renderWatermark(api: YeluApi, wm: Watermark, W: number, H: number
     if (!text) return null;
     const size = Math.max(6, Math.round((wm.size / 100) * short));
     const font = `${wm.bold ? 'bold ' : ''}${size}px "${wm.font}", Helvetica, Arial, sans-serif`;
+    await loadFont(font);
     const probe = new OffscreenCanvas(1, 1).getContext('2d')!;
     probe.font = font;
     const m = probe.measureText(text);
