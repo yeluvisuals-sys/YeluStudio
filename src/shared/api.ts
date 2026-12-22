@@ -160,7 +160,7 @@ export interface RecordedAction {
   steps: ActionStep[];
 }
 
-export const LIBRARIES = ['adjustPresets', 'patterns', 'styles'] as const;
+export const LIBRARIES = ['adjustPresets', 'patterns', 'styles', 'brushes'] as const;
 export type LibraryName = (typeof LIBRARIES)[number];
 
 export interface Prefs {
@@ -635,6 +635,14 @@ export interface YeluApi {
   /** eigen verzamelingen (voorinstellingen van aanpassingen, patronen), elk als los bestand bij de instellingen */
   getLibrary(name: LibraryName): Promise<unknown[]>;
   setLibrary(name: LibraryName, items: unknown[]): Promise<void>;
+  /** grijswaarden van eigen penseelpunten, ingepakt naast de verzamelingen */
+  saveTip(id: string, px: ArrayBuffer): Promise<void>;
+  loadTip(id: string): Promise<ArrayBuffer | null>;
+  removeTips(ids: string[]): Promise<void>;
+  /** penselen kiezen (.abr van Photoshop of een eigen set) */
+  openBrushFiles(): Promise<{ name: string; ext: string; data: ArrayBuffer }[]>;
+  /** eigen set bewaren als bestand; geeft het pad of null bij annuleren */
+  saveBrushFile(name: string, text: string): Promise<string | null>;
   getPrefs(): Promise<Prefs>;
   setPrefs(p: Partial<Prefs>): Promise<Prefs>;
   onCloseRequest(cb: () => void): void;

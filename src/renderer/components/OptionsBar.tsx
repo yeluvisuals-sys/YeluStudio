@@ -5,6 +5,11 @@ import { useRef, useState } from 'react';
 // Optiebalk boven het canvas: instellingen van het gekozen gereedschap.
 import { useUi, setUi, ui, activeDoc, BRUSH_KEY, isBrushTool, type GradientStop } from '../app/store';
 import { run } from '../app/actions';
+import { definePattern } from '../app/library';
+import { PatternGrid } from '../panels/AdjustEditors';
+import { SampleSelect } from '../panels/ClonePanel';
+import { tipTool } from '../app/brushes';
+import { BrushThumb } from '../panels/BrushesPanel';
 import type { BrushSettings } from '../gpu/brush';
 import { GRADIENT_TYPES, type GradientType } from '../gpu/maskops';
 import { SELECT_MODES } from '../../core/selection';
@@ -578,6 +583,29 @@ function TransformOptions() {
   );
 }
 
+/** Patroon kiezen in een uitklapper onder de optiebalk. */
+function PatternStampOptions() {
+  const p = useUi((s) => s.patternStamp);
+  const [open, setOpen] = useState<DOMRect | null>(null);
+  const set = (v: Partial<typeof p>) => setUi({ patternStamp: { ...p, ...v } });
+  return (
+    <>
+      <button className={open ? 'active' : ''} title="Patroon (Pattern)" onClick={(e) => setOpen(open ? null : e.currentTarget.getBoundingClientRect())}>{p.pattern.name} ▾</button>
+      {open && (
+        <div className="opt-pop" style={{ left: open.left, top: open.bottom + 4 }} role="dialog" aria-label="Patroon kiezen">
+          <PatternGrid cur={p.pattern} onPick={(pattern) => { set({ pattern }); setOpen(null); }} />
+          <button onClick={() => { const d = activeDoc(); if (d) void runTask('Patroon maken', async () => { set({ pattern: await definePattern(d) }); setOpen(null); }); }}>Nieuw uit selectie of foto</button>
+        </div>
+      )}
+      <Num label="Schaal" en="Scale" value={Math.round(p.scale * 100)} min={5} max={400} unit="%" onChange={(v) => set({ scale: v / 100 })} />
+      <label className="opt" title="Uitgelijnd (Aligned): het patroon ligt vast op de foto; uit = het begint bij elke streek opnieuw">
+        <input type="checkbox" checked={p.aligned} onChange={(e) => set({ aligned: e.target.checked })} />
+        <span>Uitgelijnd</span>
+      </label>
+    </>
+  );
+}
+
 export function OptionsBar() {
   const tool = useUi((s) => s.tool);
   const all = {
@@ -596,12 +624,19 @@ export function OptionsBar() {
     fxStrength: useUi((s) => s.fxStrength),
     clone: useUi((s) => s.clone),
     tone: useUi((s) => s.tone),
-    cloneSrc: useUi((s) => s.cloneSrc),
+    slot: useUi((s) => s.cloneSlots[s.cloneSlot]),
+    mixBrush: useUi((s) => s.mixBrush),
+    removeBrush: useUi((s) => s.removeBrush),
+    mixer: useUi((s) => s.mixer),
+    smudgeOpts: useUi((s) => s.smudgeOpts),
+    healSample: useUi((s) => s.healSample),
+    patternStamp: useUi((s) => s.patternStamp),
   };
   useUi((s) => s.rev);
   const xform = useUi((s) => s.xform);
   const snap = useUi((s) => s.snap);
   const alignToDoc = useUi((s) => s.alignToDoc);
+  const docs = useUi((s) => s.docs);
   const doc = activeDoc();
   if (xform && activeTransform()) return <TransformOptions />;
 
@@ -614,6 +649,7 @@ export function OptionsBar() {
     const isTone = tool === 'dodge' || tool === 'burn';
     const isSponge = tool === 'sponge';
     const isPencil = tool === 'pencil';
+    const isMixer = tool === 'mixer';
     const isFx = tool === 'blur' || tool === 'sharpen' || tool === 'smudge';
     const sp = all.sponge;
     const rp = all.replace;
@@ -623,8 +659,13 @@ export function OptionsBar() {
     return (
       <div className="options-bar">
         <span className="opt-title">{TOOL_BY_ID[tool].nl}</span>
+        {tipTool(tool) && (
+          <button className="brush-btn" title={`Penselen: ${b.tip?.name ?? 'Rond'} (Brushes), F5`} onClick={() => run('view.brushes')}>
+            <BrushThumb tip={b.tip} hardness={b.hardness} dyn={b.dyn} size={24} />
+          </button>
+        )}
         <Num label="Grootte" en="Size" value={b.size} min={1} max={2500} unit="px" onChange={(v) => set({ size: v })} />
-        {!isPencil && <Num label="Hardheid" en="Hardness" value={Math.round(b.hardness * 100)} min={0} max={100} unit="%" onChange={(v) => set({ hardness: v / 100 })} />}
+        {!isPencil && !b.tip && <Num label="Hardheid" en="Hardness" value={Math.round(b.hardness * 100)} min={0} max={100} unit="%" onChange={(v) => set({ hardness: v / 100 })} />}
         {isSponge && (
           <>
             <label className="opt" title="Modus (Mode)">
@@ -661,8 +702,8 @@ export function OptionsBar() {
           </>
         )}
         {isFx && <Num label="Sterkte" en="Strength" value={Math.round(all.fxStrength * 100)} min={1} max={100} unit="%" onChange={(v) => setUi({ fxStrength: v / 100 })} />}
-        {!isTone && !isSponge && !isFx && <Num label="Dekking" en="Opacity" value={Math.round(b.opacity * 100)} min={1} max={100} unit="%" onChange={(v) => set({ opacity: v / 100 })} />}
-        {!isTone && !isSponge && !isFx && tool !== 'heal' && tool !== 'spot' && <Num label="Stroom" en="Flow" value={Math.round(b.flow * 100)} min={1} max={100} unit="%" onChange={(v) => set({ flow: v / 100 })} />}
+        {!isTone && !isSponge && !isFx && !isMixer && tool !== 'remove' && <Num label="Dekking" en="Opacity" value={Math.round(b.opacity * 100)} min={1} max={100} unit="%" onChange={(v) => set({ opacity: v / 100 })} />}
+        {!isTone && !isSponge && !isFx && tool !== 'heal' && tool !== 'spot' && tool !== 'remove' && <Num label="Stroom" en="Flow" value={Math.round(b.flow * 100)} min={1} max={100} unit="%" onChange={(v) => set({ flow: v / 100 })} />}
         {isTone && (
           <>
             <label className="opt" title="Bereik (Range)">
@@ -683,13 +724,31 @@ export function OptionsBar() {
               <input type="checkbox" checked={c.aligned} onChange={(e) => setUi({ clone: { ...c, aligned: e.target.checked } })} />
               <span>Uitgelijnd</span>
             </label>
-            <label className="opt" title="Alle lagen bemonsteren (Sample All Layers)">
-              <input type="checkbox" checked={c.allLayers} onChange={(e) => setUi({ clone: { ...c, allLayers: e.target.checked } })} />
-              <span>Alle lagen</span>
-            </label>
-            <span className="opt-note" title={tool === 'heal' ? 'Kleur en licht passen zich aan de omgeving aan zodra je de muis loslaat.' : undefined}>{all.cloneSrc && all.cloneSrc.docId === doc?.id ? 'Bron gekozen (Alt+klik: andere bron).' : 'Alt+klik om de bron te kiezen.'}</span>
+            <SampleSelect value={c.sample} onChange={(sample) => setUi({ clone: { ...c, sample } })} />
+            <button title="Vijf bronnen, schaal, hoek, spiegelen en perspectief (Clone Source)" onClick={() => run('view.cloneSource')}>Kloonbron…</button>
+            <span className="opt-note" title={tool === 'heal' ? 'Kleur en licht passen zich aan de omgeving aan zodra je de muis loslaat.' : undefined}>{all.slot.docId && docs.some((d) => d.id === all.slot.docId) ? 'Bron gekozen (Alt+klik: andere bron).' : 'Alt+klik om de bron te kiezen.'}</span>
           </>
         )}
+        {(tool === 'spot' || tool === 'remove') && <SampleSelect value={all.healSample} onChange={(v) => setUi({ healSample: v })} />}
+        {isMixer && (
+          <>
+            {([['wet', 'Nat', 'Wet: hoeveel verf het penseel van het doek opneemt'], ['load', 'Lading', 'Load: weinig verf droogt snel op'], ['mix', 'Mengen', 'Mix: verf van het doek tegenover je eigen kleur']] as const).map(([k, nl, en]) => (
+              <Num key={k} label={nl} en={en} value={Math.round(all.mixer[k] * 100)} min={k === 'load' ? 1 : 0} max={100} unit="%" onChange={(v) => setUi({ mixer: { ...all.mixer, [k]: v / 100 } })} />
+            ))}
+            <SampleSelect value={all.mixer.sample ?? 'layer'} onChange={(v) => setUi({ mixer: { ...all.mixer, sample: v } })} />
+          </>
+        )}
+        {tool === 'smudge' && (
+          <>
+            <SampleSelect value={all.smudgeOpts.sample} onChange={(v) => setUi({ smudgeOpts: { ...all.smudgeOpts, sample: v } })} />
+            <label className="opt" title="De streek begint met de voorgrondkleur (Finger Painting)">
+              <input type="checkbox" checked={all.smudgeOpts.finger} onChange={(e) => setUi({ smudgeOpts: { ...all.smudgeOpts, finger: e.target.checked } })} />
+              <span>Vingerverven</span>
+            </label>
+          </>
+        )}
+        {tool === 'patternstamp' && <PatternStampOptions />}
+        {tool === 'remove' && <span className="opt-note">Schilder over wat weg moet, of trek er een lus rond. De AI vult het lokaal op.</span>}
         {tool === 'histbrush' && doc && <span className="opt-note">Schildert "{sourceEntry(doc).label}" terug. Een andere bron kies je in Geschiedenis, met het penseeltje voor een stap.</span>}
         {tool === 'spot' && <span className="opt-note">Schilder over een vlekje; na het loslaten wordt het weggewerkt met de omgeving.</span>}
         {tool === 'colorreplace' && <span className="opt-note">De kleur waar je begint, krijgt de voorgrondkleur; licht en schaduw blijven.</span>}
@@ -698,7 +757,7 @@ export function OptionsBar() {
         {tool === 'sharpen' && <span className="opt-note">Maakt details scherper waar je schildert; niet te vaak over dezelfde plek.</span>}
         {tool === 'smudge' && <span className="opt-note">Sleept kleur mee in de richting van je streek, zoals met een natte vinger in verf.</span>}
         {isPencil && <span className="opt-note">Harde pixels zonder vloeiende rand. Shift+klik: rechte lijn.</span>}
-        {!isStamp && !isTone && !isSponge && !isFx && tool !== 'spot' && tool !== 'histbrush' && tool !== 'colorreplace' && tool !== 'bgeraser' && doc?.activeLayer?.mask && (
+        {!isStamp && !isMixer && tool !== 'patternstamp' && tool !== 'remove' && !isTone && !isSponge && !isFx && tool !== 'spot' && tool !== 'histbrush' && tool !== 'colorreplace' && tool !== 'bgeraser' && doc?.activeLayer?.mask && (
           <span className="opt-note" title="Schilderen op laag of masker (Ctrl+\)">
             Je schildert op het <b>{target}</b>.
           </span>

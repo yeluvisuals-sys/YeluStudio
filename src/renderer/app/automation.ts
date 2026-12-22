@@ -107,8 +107,10 @@ DocSession.onStroke = (d, s) => {
   const lines = s.lines.filter((l) => l.length).map((l) => l.map(([x, y]) => [+(x / W).toFixed(5), +(y / H).toFixed(5)] as [number, number]));
   if (!lines.length) return;
   const extra = structuredClone(s.extra) as Record<string, any>;
-  if (extra.clone) extra.clone.offset = [extra.clone.offset[0] / W, extra.clone.offset[1] / H];
-  recordStep({ type: 'stroke', nl: s.label, settings: structuredClone(s.settings) as any, mode: s.mode, color: rgbToHex(convertColor(s.color, d.state.space, 'srgb')), extra, lines, diag: Math.hypot(W, H) });
+  scaleClone(extra, 1 / W, 1 / H);
+  const settings = structuredClone(s.settings);
+  if (settings.sym) settings.sym = { ...settings.sym, cx: settings.sym.cx / W, cy: settings.sym.cy / H };
+  recordStep({ type: 'stroke', nl: s.label, settings: settings as any, mode: s.mode, color: rgbToHex(convertColor(s.color, d.state.space, 'srgb')), extra, lines, diag: Math.hypot(W, H) });
 };
 
 /** De gebruiker klikt met de toverstaf. */
@@ -116,12 +118,29 @@ export function recordWand(d: DocSession, x: number, y: number, settings: WandSe
   recordStep({ type: 'wand', nl: `Toverstaf${mode !== 'replace' ? ` (${MODE_NL[mode] ?? mode})` : ''}`, x: +(x / d.state.width).toFixed(5), y: +(y / d.state.height).toFixed(5), settings: { ...settings }, mode });
 }
 
+/** Punten in de instellingen van een streek omrekenen (verhouding tot de foto <-> pixels). */
+function scaleClone(extra: Record<string, any>, kx: number, ky: number) {
+  const at = (p: [number, number]): [number, number] => [p[0] * kx, p[1] * ky];
+  if (extra.clone) extra.clone = { ...extra.clone, src: at(extra.clone.src), dst: at(extra.clone.dst), quad: extra.clone.quad?.map(at) ?? null };
+  if (extra.pattern) extra.pattern = { ...extra.pattern, origin: at(extra.pattern.origin) };
+}
+
 async function playStroke(d: DocSession, s: Extract<ActionStep, { type: 'stroke' }>) {
   const why = d.canPaint();
   if (why) throw new Error(why);
   const W = d.state.width, H = d.state.height;
   const extra = structuredClone(s.extra) as any;
-  if (extra.clone) extra.clone.offset = [extra.clone.offset[0] * W, extra.clone.offset[1] * H];
+  if (extra.clone?.offset) {
+    // acties van voor versie 0.13: alleen een verschuiving
+    const { offset, allLayers, heal } = extra.clone;
+    extra.clone = { src: offset, dst: [0, 0], scale: 1, angle: 0, flipX: false, flipY: false, sample: allLayers ? 'all' : 'layer', heal };
+  }
+  if (extra.spot === true) extra.spot = { sample: 'layer' };
+  scaleClone(extra, W, H);
+  if (extra.remove) {
+    const { prepareRemove } = await import('./removeBrush');
+    if (!(await prepareRemove())) throw new Error('het AI-model voor het verwijderpenseel ontbreekt');
+  }
   const first = s.lines[0][0];
   for (const k of ['replace', 'bgErase']) {
     if (!extra[k]) continue;
@@ -130,13 +149,15 @@ async function playStroke(d: DocSession, s: Extract<ActionStep, { type: 'stroke'
     extra[k].sample = [c[0], c[1], c[2]];
   }
   const settings = { ...s.settings, size: Math.max(1, (s.settings.size * Math.hypot(W, H)) / s.diag) } as BrushSettings;
+  if (settings.sym) settings.sym = { ...settings.sym, cx: settings.sym.cx * W, cy: settings.sym.cy * H };
   d.beginStroke(settings, s.mode, convertColor(hexToRgb(s.color), 'srgb', d.state.space), extra);
   if (!d.painting) throw new Error('op deze laag kun je niet schilderen');
   for (const [i, line] of s.lines.entries()) {
     if (i) await d.liftStroke();
     for (const p of line) await d.strokeTo(p[0] * W, p[1] * H);
   }
-  await d.endStroke();
+  if (extra.remove) await (await import('./removeBrush')).applyRemove(d, extra.remove.sample);
+  else await d.endStroke();
 }
 const MODE_NL: Record<string, string> = { add: 'toevoegen', subtract: 'aftrekken', intersect: 'doorsnede' };
 

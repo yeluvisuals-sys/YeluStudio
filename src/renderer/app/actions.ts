@@ -9,6 +9,7 @@ import { BRUSH_KEY, activeDoc, confirmDialog, isBrushTool, panels, runTask, setU
 import { ADJUST_INFO, defaultAdjustment, lutFromCube, type AdjustType } from '../../core/adjust';
 import { autoLayer } from '../doc/autoColor';
 import { definePattern } from './library';
+import { defineBrush } from './brushes';
 import type { AutoKind } from '../../core/adjustColor';
 import { toHalf } from '../../core/half';
 import { DocSession } from '../doc/session';
@@ -289,6 +290,8 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   'file.placeLinked': requireDoc(() => placeLinkedFile()),
   'file.exportBoards': requireDoc((d) => (boardsOf(d.state.layers).length ? setUi({ dialog: 'exportMany', exportMany: 'boards' }) : toast('Dit document heeft geen tekengebieden. Maak er een via Laag > Tekengebied.', 'info'))),
   'file.exportComps': requireDoc((d) => (d.state.comps?.length ? setUi({ dialog: 'exportMany', exportMany: 'comps' }) : (panels.show('comps'), toast('Dit document heeft nog geen composities. Bewaar er een met + in het paneel.', 'info')))),
+  'view.brushes': () => panels.show('brushes'),
+  'view.cloneSource': () => panels.show('cloneSource'),
   'view.comps': () => panels.show('comps'),
   'image.applyImage': requireDoc((d) => {
     const l = d.activeLayer;
@@ -558,6 +561,7 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   'image.autoTone': auto('tone'),
   'image.autoContrast': auto('contrast'),
   'image.autoColor': auto('color'),
+  'edit.defineBrush': requireDoc((d) => runTask('Penseel maken', () => defineBrush(d))),
   'edit.definePattern': requireDoc((d) => runTask('Patroon maken', () => definePattern(d))),
   'adjust.lut': requireDoc(async (d) => {
     const lut = await loadCube();

@@ -2174,3 +2174,31 @@ button.link { all: unset; cursor: pointer; color: var(--accent, #4a90e2); font-s
 .calc-preview { align-self: center; max-width: 100%; max-height: 200px; background: #000; border: 1px solid var(--line); }
 .export-many ul { list-style: none; margin: 0; padding: 0; max-height: 240px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
 .export-many li .check { display: flex; gap: 8px; align-items: center; }
+
+/* fase 10, blok 4: penselen */
+.flyout-brushes { width: 324px; height: calc(100% - 12px); }
+.brushes-panel { height: 100%; display: flex; flex-direction: column; min-height: 0; }
+.brush-preview { flex: none; display: block; margin: 8px auto 2px; background: #1f1f1f; border: 1px solid var(--line); border-radius: 4px; }
+.brush-for { flex: none; padding: 2px 13px 4px; color: var(--text-dim); font-size: 11px; }
+.brush-for b { color: var(--text); font-weight: 600; }
+.brush-list { flex: 1 1 210px; min-height: 90px; overflow-y: auto; padding: 0 12px; border-top: 1px solid var(--line); }
+.brush-group-head { display: flex; align-items: center; gap: 2px; padding: 6px 0 2px; color: var(--text-dim); font-size: 11px; position: sticky; top: 0; background: var(--bg-2); }
+.brush-group-head span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.brush-group-head input { flex: 1; min-width: 0; }
+.brush-grid, .tip-grid { display: flex; flex-wrap: wrap; gap: 3px; }
+.tip-grid { max-height: 108px; overflow-y: auto; margin-bottom: 4px; }
+.brush-grid button, .tip-grid button { padding: 1px; line-height: 0; background: #1f1f1f; border: 1px solid var(--line); border-radius: 4px; }
+.brush-grid button:hover, .tip-grid button:hover { border-color: var(--text-dim); }
+.brush-grid button.on, .tip-grid button.on { border-color: var(--accent); background: var(--accent-bg); }
+.brush-actions { flex: none; align-items: center; padding: 6px 12px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); margin: 0; }
+.brush-actions input { flex: 1; min-width: 0; }
+.brush-settings { flex: 1 1 300px; min-height: 120px; overflow-y: auto; padding: 2px 12px 10px; }
+.brush-settings summary { padding: 6px 0; cursor: pointer; font-weight: 600; }
+.brush-settings summary .dot { display: inline-block; width: 6px; height: 6px; margin-left: 7px; border-radius: 50%; background: var(--accent); vertical-align: middle; }
+.brush-settings .hint { color: var(--text-dim); font-size: 11px; }
+.brush-sect { display: flex; flex-direction: column; gap: 3px; padding: 0 0 8px; }
+.brush-btn { padding: 1px 3px; line-height: 0; background: #1f1f1f; border: 1px solid var(--line); border-radius: 4px; }
+.opt-pop { position: fixed; z-index: 60; width: 270px; max-height: 60vh; overflow-y: auto; padding: 8px; background: var(--bg-2); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 6px 18px rgba(0,0,0,.45); }
+fieldset.plain { border: 0; margin: 0; padding: 0; min-width: 0; }
+fieldset.plain:disabled { opacity: 0.45; }
+.clone-panel .hint { color: var(--text-dim); margin: 6px 0; }

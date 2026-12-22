@@ -500,7 +500,7 @@ export class Compositor {
   }
 
   /** Voor opslaan, meten en miniaturen: wacht tot alle kaarten er zijn. */
-  private async prepareGuides(p: Program, signal?: AbortSignal) {
+  async prepareGuides(p: Program, signal?: AbortSignal) {
     for (let i = 0; i < p.ops.length; i++) {
       const op = p.ops[i];
       if (op.k !== 'adjust' || !guideSpec(op.l.adjust)) continue;

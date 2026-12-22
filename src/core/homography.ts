@@ -19,13 +19,13 @@ export function squareToQuad(q: Pt[]): number[] | null {
 
 export const corners = (b: Box): Pt[] => [[b.x, b.y], [b.x + b.w, b.y], [b.x + b.w, b.y + b.h], [b.x, b.y + b.h]];
 
-const apply = (m: number[], [x, y]: Pt): Pt => {
+export const applyH = (m: number[], [x, y]: Pt): Pt => {
   const w = m[6] * x + m[7] * y + m[8];
   return [(m[0] * x + m[1] * y + m[2]) / w, (m[3] * x + m[4] * y + m[5]) / w];
 };
 
 /** Omgekeerde matrix, op een factor na (dat maakt projectief niet uit). */
-function invert(m: number[]): number[] {
+export function invertH(m: number[]): number[] {
   const [a, b, c, d, e, f, g, h, i] = m;
   return [e * i - f * h, c * h - b * i, b * f - c * e, f * g - d * i, a * i - c * g, c * d - a * f, d * h - e * g, b * g - a * h, a * e - b * d];
 }
@@ -36,8 +36,8 @@ export function quadToQuad(from: Pt[], to: Pt[]): ((p: Pt) => Pt) | null {
   if (t) return (p) => [p[0] + t[0], p[1] + t[1]];
   const a = squareToQuad(from), b = squareToQuad(to);
   if (!a || !b) return null;
-  const ia = invert(a);
-  return (p) => apply(b, apply(ia, p));
+  const ia = invertH(a);
+  return (p) => applyH(b, applyH(ia, p));
 }
 
 /** De verschuiving als alle punten evenveel opschuiven, anders null. */
@@ -45,4 +45,11 @@ export function translation(from: Pt[], to: Pt[]): Pt | null {
   if (from.length !== to.length || !from.length) return null;
   const dx = to[0][0] - from[0][0], dy = to[0][1] - from[0][1];
   return from.every((p, i) => Math.abs(to[i][0] - p[0] - dx) < 1e-6 && Math.abs(to[i][1] - p[1] - dy) < 1e-6) ? [dx, dy] : null;
+}
+
+/** Matrixproduct a·b (eerst b, dan a). */
+export function mulH(a: number[], b: number[]): number[] {
+  const o = new Array<number>(9);
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) o[r * 3 + c] = a[r * 3] * b[c] + a[r * 3 + 1] * b[3 + c] + a[r * 3 + 2] * b[6 + c];
+  return o;
 }

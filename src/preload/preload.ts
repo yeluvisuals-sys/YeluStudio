@@ -79,6 +79,11 @@ const api: YeluApi = {
   rawSidecar: invoke('rawSidecar') as YeluApi['rawSidecar'],
   getLibrary: invoke('getLibrary') as YeluApi['getLibrary'],
   setLibrary: invoke('setLibrary') as YeluApi['setLibrary'],
+  saveTip: invoke('saveTip') as YeluApi['saveTip'],
+  loadTip: invoke('loadTip') as YeluApi['loadTip'],
+  removeTips: invoke('removeTips') as YeluApi['removeTips'],
+  openBrushFiles: invoke('openBrushFiles') as YeluApi['openBrushFiles'],
+  saveBrushFile: invoke('saveBrushFile') as YeluApi['saveBrushFile'],
   getPrefs: invoke('getPrefs') as YeluApi['getPrefs'],
   setPrefs: invoke('setPrefs') as YeluApi['setPrefs'],
   onCloseRequest: (cb) => {

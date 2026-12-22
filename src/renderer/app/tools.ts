@@ -52,6 +52,7 @@ export const TOOL_GROUPS: ToolGroup[] = [
     action: 'tool.retouch',
     tools: [
       { id: 'spot', nl: 'Snel retoucheerpenseel', en: 'Spot Healing Brush Tool', icon: 'spot' },
+      { id: 'remove', nl: 'Verwijderpenseel (AI)', en: 'Remove Tool', icon: 'removeBrush' },
       { id: 'heal', nl: 'Retoucheerpenseel', en: 'Healing Brush Tool', icon: 'heal' },
       { id: 'patch', nl: 'Patch', en: 'Patch Tool', icon: 'patch' },
       { id: 'camove', nl: 'Inhoudbewust verplaatsen', en: 'Content-Aware Move Tool', icon: 'caMove' },
@@ -65,9 +66,10 @@ export const TOOL_GROUPS: ToolGroup[] = [
       { id: 'brush', nl: 'Penseel', en: 'Brush Tool', icon: 'brush' },
       { id: 'pencil', nl: 'Potlood', en: 'Pencil Tool', icon: 'pencil' },
       { id: 'colorreplace', nl: 'Kleur vervangen', en: 'Color Replacement Tool', icon: 'colorReplace' },
+      { id: 'mixer', nl: 'Mengpenseel', en: 'Mixer Brush Tool', icon: 'mixer' },
     ],
   },
-  { id: 'stamp', action: 'tool.stamp', tools: [{ id: 'clone', nl: 'Kloonstempel', en: 'Clone Stamp Tool', icon: 'stamp' }] },
+  { id: 'stamp', action: 'tool.stamp', tools: [{ id: 'clone', nl: 'Kloonstempel', en: 'Clone Stamp Tool', icon: 'stamp' }, { id: 'patternstamp', nl: 'Patroonstempel', en: 'Pattern Stamp Tool', icon: 'patternStamp' }] },
   { id: 'histbrush', action: 'tool.history', tools: [{ id: 'histbrush', nl: 'Historiepenseel', en: 'History Brush Tool', icon: 'histBrush' }] },
   {
     id: 'eraser',

@@ -3,12 +3,13 @@
 // ongewijzigd bestaan voor ongedaan maken.
 import { Gpu, MASK_FORMAT, TILE } from './gpu';
 import type { TileStore } from './tiles';
-import type { CloneSource } from './clone';
+import type { StrokeSource } from './clone';
 import { toHalf } from '../../core/half';
+import { NO_DYN, applySymmetry, dabsAt, rng, type BrushDyn, type Dab, type Symmetry, type TipRef } from '../../core/brushDabs';
 import { TILE as DOC_TILE, tileKey, type MaskTileRef, type TileRef } from '../../core/document';
 
 /** grootte van de instellingen voor het toepassen van een streek (struct A in APPLY_WGSL) */
-const APPLY_BYTES = 112;
+const APPLY_BYTES = 128;
 
 export interface BrushSettings {
   size: number; // diameter in documentpixels
@@ -20,6 +21,12 @@ export interface BrushSettings {
   smoothing?: number;
   /** potlood: harde rand zonder vloeiende overgang */
   aliased?: boolean;
+  /** eigen vorm van de penseelpunt (anders rond) */
+  tip?: TipRef | null;
+  /** hoek, variatie, spreiding, textuur ... */
+  dyn?: Partial<BrushDyn>;
+  /** gespiegeld schilderen */
+  sym?: Symmetry | null;
 }
 
 export type StrokeTarget = (
@@ -31,7 +38,9 @@ export type StrokeTarget = (
       color: [number, number, number];
       erase: boolean;
       /** kloonstempel / retoucheerpenseel: pixels uit deze bron */
-      clone?: CloneSource;
+      clone?: StrokeSource;
+      /** beeld waarin geretoucheerd wordt als dat niet (alleen) de laag zelf is */
+      under?: StrokeSource;
       /** snel retoucheren: tijdens de streek een grijze voorvertoning, daarna het resultaat */
       spot?: boolean;
       /** tegenhouden / doordrukken; range 0 = schaduwen, 1 = middentonen, 2 = hooglichten */
@@ -65,6 +74,14 @@ export class Stroke {
   private leftover = 0;
   private dabBuf: GPUBuffer | null = null;
   private applyBase: ArrayBuffer;
+  private dyn: BrushDyn;
+  private rnd = rng(20261222);
+  private dir = 0;
+  /** eerste punt dat nog wacht op een richting (punt die de streek volgt) */
+  private waiting: [number, number] | null = null;
+  /** berekende stempels van het volgende punt, zodat eerst de juiste tegels geladen worden */
+  private planned: Dab[] | null = null;
+  private grain: GPUTexture | null = null;
 
   constructor(
     private gpu: Gpu,
@@ -74,6 +91,7 @@ export class Stroke {
     private docW: number,
     private docH: number,
   ) {
+    this.dyn = { ...NO_DYN, ...settings.dyn };
     const a = new ArrayBuffer(APPLY_BYTES);
     this.applyBase = a;
     const f = new Float32Array(a);
@@ -105,6 +123,15 @@ export class Stroke {
       f.set([target.value, 0, 0, 1], 0);
       u[4] = 2;
     }
+    if (this.dyn.wetEdges) f[25] = 1;
+    const tx = this.dyn.texture;
+    if (tx) {
+      this.grain = gpu.tips.pattern(tx.pattern);
+      f[26] = 1 / Math.max(0.01, tx.scale);
+      f[27] = tx.depth;
+      f[30] = (tx.mode === 'multiply' ? 1 : 2) + (tx.invert ? 2 : 0);
+      f[31] = Math.max(0, Math.log2(1 / Math.max(0.01, tx.scale)));
+    }
     f[6] = target.kind === 'pixel' && target.spot ? settings.opacity * 0.5 : settings.opacity;
   }
 
@@ -115,19 +142,41 @@ export class Stroke {
     return out;
   }
 
-  /** Tegel-id's die tijdens de streek nodig zijn (originelen moeten geladen zijn). */
+  /** Laadt de penseelpunt; geeft false als die niet (meer) bestaat, dan wordt er rond geschilderd. */
+  async ready(): Promise<boolean> {
+    const t = this.settings.tip;
+    return !t || this.gpu.tips.ensure(t);
+  }
+
+  /** Tegel-id's die voor de stempels tot aan (x, y) nodig zijn (originelen moeten geladen zijn). */
   origIdsAround(x: number, y: number): string[] {
-    const r = this.settings.size / 2 + 2;
-    const ids: string[] = [];
-    const keys = this.keysIn(x - r, y - r, x + r, y + r);
+    this.planned = this.dabsTo(x, y);
+    const ids = new Set<string>();
+    const keys = new Set<string>();
+    for (const d of this.planned) for (const k of this.keysOf(d)) keys.add(k);
     for (const k of keys) {
+      if (this.tiles.has(k)) continue;
       const o = this.target.tiles[k];
-      if (typeof o === 'string') ids.push(o);
+      if (typeof o === 'string') ids.add(o);
       const sr = this.target.sel?.[k];
-      if (typeof sr === 'string') ids.push(sr);
+      if (typeof sr === 'string') ids.add(sr);
     }
-    if (this.target.kind === 'pixel' && this.target.clone) ids.push(...this.target.clone.neededIds(keys));
-    return ids;
+    this.fresh = [...keys].filter((k) => !this.tiles.has(k));
+    return [...ids];
+  }
+
+  private fresh: string[] = [];
+  /** Laadt de bronpixels voor de tegels die er bij dit punt bijkomen. */
+  async prepareSource() {
+    if (this.target.kind !== 'pixel' || !this.fresh.length) return;
+    await this.target.clone?.prepare(this.fresh);
+    await this.target.under?.prepare(this.fresh);
+  }
+
+  private keysOf(d: Dab): string[] {
+    // een gedraaide vierkante punt steekt tot in de hoeken uit
+    const r = (this.settings.tip ? d.r * 1.42 : d.r) + 1.5;
+    return this.keysIn(d.x - r, d.y - r, d.x + r, d.y + r);
   }
 
   private keysIn(x0: number, y0: number, x1: number, y1: number): string[] {
@@ -140,49 +189,75 @@ export class Stroke {
     return out;
   }
 
-  /** Voegt een stuk streek toe; geeft de gewijzigde tegelsleutels terug. */
   /** Penseel optillen: het volgende punt begint een nieuw stuk zonder verbindingslijn. */
   lift() {
     this.last = null;
     this.leftover = 0;
+    this.waiting = null;
   }
 
-  addPoint(x: number, y: number): string[] {
+  /** Eén klik met een punt die de streek volgt: er kwam geen richting meer. Geeft het punt dat nog gezet moet worden. */
+  settle(): [number, number] | null {
+    const w = this.waiting;
+    if (!w) return null;
+    this.waiting = null;
+    this.last = null;
+    this.dyn = { ...this.dyn, followDirection: false };
+    return w;
+  }
+
+  /** De stempels tussen het vorige punt en (x, y), met variatie en symmetrie. */
+  private dabsTo(x: number, y: number): Dab[] {
     const st = this.settings;
     const step = Math.max(0.5, st.size * st.spacing);
-    const dabs: [number, number][] = [];
+    const dabs: Dab[] = [];
+    const put = (px: number, py: number) => dabsAt(px, py, this.dir, st.size, st.flow, this.dyn, this.rnd, dabs);
     if (!this.last) {
-      dabs.push([x, y]);
+      if (this.dyn.followDirection) this.waiting = [x, y];
+      else put(x, y);
       this.last = [x, y];
     } else {
       const [lx, ly] = this.last;
       const dist = Math.hypot(x - lx, y - ly);
+      if (dist > 0) this.dir = Math.atan2(y - ly, x - lx);
+      if (this.waiting) {
+        if (dist < 1) return [];
+        put(...this.waiting);
+        this.waiting = null;
+      }
       let t = step - this.leftover;
       while (t <= dist) {
-        dabs.push([lx + ((x - lx) * t) / dist, ly + ((y - ly) * t) / dist]);
+        put(lx + ((x - lx) * t) / dist, ly + ((y - ly) * t) / dist);
         t += step;
       }
       this.leftover = dist - (t - step);
       this.last = [x, y];
     }
-    if (!dabs.length) return [];
-    return this.paint(dabs);
+    return applySymmetry(dabs, st.sym);
   }
 
-  private paint(dabs: [number, number][]): string[] {
+  /** Voegt een stuk streek toe; geeft de gewijzigde tegelsleutels terug. */
+  addPoint(x: number, y: number): string[] {
+    const dabs = this.planned ?? this.dabsTo(x, y);
+    this.planned = null;
+    return dabs.length ? this.paint(dabs) : [];
+  }
+
+  private paint(dabs: Dab[]): string[] {
     const st = this.settings;
-    const r = st.size / 2;
     const d = this.gpu.device;
+    const N = 8;
     const byTile = new Map<string, number[]>();
-    for (const [x, y] of dabs) {
-      for (const k of this.keysIn(x - r - 1, y - r - 1, x + r + 1, y + r + 1)) {
+    for (const b of dabs) {
+      for (const k of this.keysOf(b)) {
         const [tx, ty] = k.split(',').map(Number);
         let list = byTile.get(k);
         if (!list) byTile.set(k, (list = []));
-        list.push(x - tx * DOC_TILE, y - ty * DOC_TILE, r, st.aliased ? 2 : st.hardness, st.flow);
+        list.push(b.x - tx * DOC_TILE, b.y - ty * DOC_TILE, b.r, st.aliased ? 2 : st.hardness, b.flow, b.angle, b.round, (b.fx ? 1 : 0) + (b.fy ? 2 : 0));
       }
     }
     const total = [...byTile.values()].reduce((s, l) => s + l.length, 0);
+    if (!total) return [];
     const bytes = total * 4;
     if (!this.dabBuf || this.dabBuf.size < bytes) {
       this.dabBuf?.destroy();
@@ -193,20 +268,29 @@ export class Stroke {
     const ranges: [string, number, number][] = [];
     for (const [k, list] of byTile) {
       all.set(list, off);
-      ranges.push([k, off / 5, list.length / 5]);
+      ranges.push([k, off / N, list.length / N]);
       off += list.length;
     }
     d.queue.writeBuffer(this.dabBuf, 0, all);
     const sizeU = d.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    d.queue.writeBuffer(sizeU, 0, new Float32Array([TILE, TILE, 0, 0]));
+    const tip = st.tip ? this.gpu.tips.get(st.tip.id) : undefined;
+    d.queue.writeBuffer(sizeU, 0, new Float32Array([TILE, TILE, tip ? tip.width : 0, tip ? tip.height : 0]));
     const enc = d.createCommandEncoder();
     const changed: string[] = [];
+    const bind = d.createBindGroup({
+      layout: this.gpu.dabPipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: sizeU } },
+        { binding: 1, resource: (tip ?? this.gpu.dummyMask).createView() },
+        { binding: 2, resource: this.gpu.tipSampler },
+      ],
+    });
     for (const [k, first, count] of ranges) {
       const t = this.tileFor(k);
       if (!t) continue;
       const rp = enc.beginRenderPass({ colorAttachments: [{ view: t.stroke.createView(), loadOp: 'load', storeOp: 'store' }] });
       rp.setPipeline(this.gpu.dabPipeline);
-      rp.setBindGroup(0, d.createBindGroup({ layout: this.gpu.dabPipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: sizeU } }] }));
+      rp.setBindGroup(0, bind);
       rp.setVertexBuffer(0, this.dabBuf);
       rp.draw(6, count, 0, first);
       rp.end();
@@ -259,6 +343,10 @@ export class Stroke {
     const data = this.applyBase.slice(0);
     new Uint32Array(data)[5] = hasOrig;
     new Float32Array(data).set(solid, 8);
+    if (this.grain) {
+      const [tx, ty] = t.key.split(',').map(Number);
+      new Float32Array(data).set([tx * DOC_TILE, ty * DOC_TILE], 28);
+    }
     // selectie: zonder selectie overal 1, anders de waarde van de selectietegel (ontbreekt = 0)
     let selView = this.gpu.dummyMask.createView();
     const sel = this.target.sel;
@@ -280,6 +368,8 @@ export class Stroke {
         { binding: 2, resource: t.stroke.createView() },
         { binding: 3, resource: selView },
         { binding: 4, resource: (t.src ?? this.gpu.dummyColor).createView() },
+        { binding: 5, resource: (this.grain ?? this.gpu.dummyMask).createView() },
+        { binding: 6, resource: this.gpu.repeatSampler },
       ],
     });
     const rp = enc.beginRenderPass({ colorAttachments: [{ view: t.newTex.createView({ baseMipLevel: 0, mipLevelCount: 1 }), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] });
@@ -362,7 +452,9 @@ export class Stroke {
         const w = Math.min(DOC_TILE, W - x0), h = Math.min(DOC_TILE, H - y0);
         const s = new Uint16Array(await this.gpu.readTexture(t.src!, 8, w, h));
         let o: Uint16Array | null = null;
-        if (typeof t.orig === 'string') o = new Uint16Array(await this.gpu.readTexture(this.store.get(t.orig)!, 8, w, h));
+        const under = this.target.kind === 'pixel' ? this.target.under?.shifted(t.key) : null;
+        if (under) o = new Uint16Array(await this.gpu.readTexture(under, 8, w, h));
+        else if (typeof t.orig === 'string') o = new Uint16Array(await this.gpu.readTexture(this.store.get(t.orig)!, 8, w, h));
         for (let y = 0; y < h; y++) {
           const row = (y0 + y) * W + x0;
           src.set(s.subarray(y * w * 4, (y + 1) * w * 4), row * 4);
@@ -380,7 +472,10 @@ export class Stroke {
   end() {
     for (const t of this.tiles.values()) t.stroke.destroy();
     this.dabBuf?.destroy();
-    if (this.target.kind === 'pixel') this.target.clone?.destroy();
+    if (this.target.kind === 'pixel') {
+      this.target.clone?.destroy();
+      this.target.under?.destroy();
+    }
   }
 
   /** Streek afbreken: nieuwe tegels weggooien. */
@@ -419,6 +514,8 @@ export async function invertMaskTiles(gpu: Gpu, store: TileStore, ids: string[])
         { binding: 2, resource: gpu.dummyMask.createView() },
         { binding: 3, resource: gpu.dummyMask.createView() },
         { binding: 4, resource: gpu.dummyColor.createView() },
+        { binding: 5, resource: gpu.dummyMask.createView() },
+        { binding: 6, resource: gpu.repeatSampler },
       ],
     });
     const rp = enc.beginRenderPass({ colorAttachments: [{ view: tex.createView({ baseMipLevel: 0, mipLevelCount: 1 }), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] });
