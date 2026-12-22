@@ -69,9 +69,10 @@ await suite('tekst10', async ({ win, ev, change, run, open }) => {
   // opnieuw typen kan
   await ev(() => window.__yelu.setUi({ tool: 'text' }));
   await win.mouse.click(...(await docToPage(win, arc.b.x + arc.b.w / 2, arc.b.y + arc.b.h / 2)));
-  await win.waitForSelector('.text-box');
+  await win.waitForFunction(() => document.querySelector('.text-box')?.contains(document.activeElement));
   await win.keyboard.press('End');
   await win.keyboard.type('!');
+  await win.waitForFunction(() => document.querySelector('.text-box')?.textContent.includes('!') || document.querySelector('.text-box textarea')?.value.includes('!'));
   await change(() => win.locator('.options-bar button:has-text("Toepassen")').click());
   ok((await L()).text.content.includes('!') && (await L()).text.warp?.style === 'arc', 'gebogen tekst verder getypt');
   // naar vorm, en terug
