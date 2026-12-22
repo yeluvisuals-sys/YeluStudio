@@ -196,7 +196,7 @@ function PatternThumb({ p }: { p: PatternRef }) {
     g.fillStyle = '#c8c8c8';
     g.fillRect(0, 0, 44, 44);
     // kleine patronen herhaald, grote passend verkleind
-    const k = Math.min(1, 44 / Math.min(w, h));
+    const k = Math.min(1, (p.data ? 44 : 22) / Math.min(w, h));
     for (let y = 0; y < 44; y += h * k) for (let x = 0; x < 44; x += w * k) g.drawImage(src, x, y, w * k, h * k);
   }, [p]);
   return <canvas ref={ref} width={44} height={44} />;

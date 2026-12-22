@@ -235,7 +235,7 @@ terugschrijven naar Lightroom, video, ondertekende installer en automatische upd
 Goedgekeurd op 22 december 2026, in zeven blokken met na elk blok een testversie:
 
 1. Dagelijkse basis: beeld- en canvasgrootte, kopiëren en plakken, selectie transformeren, snelmasker, lagen vergrendelen, uitlijnen en zoeken, magnetische hulplijnen en raster, historiepenseel (gebouwd, versie 0.10.0)
-2. Kleur
+2. Kleur: nieuwe aanpassingslagen, vullagen, automatisch toon/contrast/kleur, kleur afstemmen, patronen en eigen voorinstellingen (gebouwd, versie 0.11.0)
 3. Lagen en maskers
 4. Penselen en retoucheren
 5. Tekst, vormen en filters
