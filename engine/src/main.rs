@@ -20,6 +20,7 @@ mod ai;
 mod clip;
 mod color;
 mod denoise;
+mod depth;
 mod export;
 mod filter;
 mod genfill;
@@ -829,6 +830,18 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             Ok((json!({"ok": true}), vec![]))
         }
         "ai_text" => Ok((json!({"ok": true}), ai::text_select(cmd)?)),
+        "ai_depth" => Ok((json!({"ok": true}), depth::depth_map(cmd)?)),
+        "depth_blur" => {
+            let (w, h) = dims(cmd)?;
+            let n = w * h;
+            if payload.len() != n * 10 {
+                return Err(anyhow!("ongeldige gegevens voor lensvervaging"));
+            }
+            let d = f16_to_mono(&payload[..n * 2]);
+            let px = f16_to_pixels(&payload[n * 2..])?;
+            let out = depth::depth_blur(&px, &d, w, h, num(cmd, "focus", 1.0) as f32, num(cmd, "range", 0.1) as f32, num(cmd, "radius", 10.0) as f32);
+            Ok((json!({"ok": true}), pixels_to_f16(&out)))
+        }
         "ai_inpaint" => {
             let (w, h) = dims(cmd)?;
             let n = w * h;

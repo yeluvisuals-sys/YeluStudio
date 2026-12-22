@@ -165,6 +165,18 @@ pub fn run(
     })
 }
 
+/// Naam en vorm van de eerste invoer (−1 = vrij), voor modellen die in meerdere vormen bestaan.
+pub fn first_input(model: &Path) -> Result<(String, Vec<i64>)> {
+    with_session(model, |s| {
+        let i = s.inputs.first().ok_or_else(|| anyhow!("model zonder invoer"))?;
+        let shape = match &i.input_type {
+            ort::value::ValueType::Tensor { shape, .. } => shape.iter().copied().collect(),
+            _ => vec![],
+        };
+        Ok((i.name.clone(), shape))
+    })
+}
+
 /// Namen en vormen van de in- en uitvoer van een model (voor controle en tests).
 pub fn describe(model: &Path) -> Result<serde_json::Value> {
     with_session(model, |s| {
@@ -191,7 +203,7 @@ fn sigmoid(x: f32) -> f32 {
 
 /// Verkleint (of vergroot) een 8-bit RGBA-beeld naar `dw`×`dh` door blokken te middelen
 /// (geen kartels bij sterk verkleinen) en normaliseert per kanaal: (v/255 − mean) / std.
-fn to_tensor(
+pub(crate) fn to_tensor(
     px: &[[u8; 4]],
     w: usize,
     h: usize,
@@ -471,8 +483,8 @@ fn refine_to_region(
     out
 }
 
-const IMAGENET_MEAN: [f32; 3] = [0.485, 0.456, 0.406];
-const IMAGENET_STD: [f32; 3] = [0.229, 0.224, 0.225];
+pub(crate) const IMAGENET_MEAN: [f32; 3] = [0.485, 0.456, 0.406];
+pub(crate) const IMAGENET_STD: [f32; 3] = [0.229, 0.224, 0.225];
 
 // ---------------------------------------------------------------------------------------------
 // Selecteren met een klik: Segment Anything 2.1 (Apache-2.0)
@@ -780,7 +792,25 @@ pub fn text_select(cmd: &serde_json::Value) -> Result<Vec<u8>> {
     let tok = crate::cliptok::ClipTok::load(&dir.join("tokenizer.json"))?;
     let ids = tok.encode(&prompt);
     let n = ids.len() as i64;
-    let input = crate::smart::with_image(key, |w, h, px| to_tensor(px, w, h, S, S, IMAGENET_MEAN, IMAGENET_STD))?;
+    // optioneel alleen een uitsnede (bv. het gezicht), voor kleine dingen zoals ogen en tanden
+    let crop: Option<[usize; 4]> = cmd["crop"].as_array().and_then(|a| {
+        let v: Vec<usize> = a.iter().filter_map(|x| x.as_u64().map(|x| x as usize)).collect();
+        (v.len() == 4 && v[2] > 0 && v[3] > 0).then(|| [v[0], v[1], v[2], v[3]])
+    });
+    let cut = |w: usize, h: usize, px: &[[u8; 4]]| -> (usize, usize, usize, usize, Vec<[u8; 4]>) {
+        let [cx, cy, cw, ch] = crop.unwrap_or([0, 0, w, h]);
+        let (cx, cy) = (cx.min(w - 1), cy.min(h - 1));
+        let (cw, ch) = (cw.min(w - cx), ch.min(h - cy));
+        let mut v = Vec::with_capacity(cw * ch);
+        for y in cy..cy + ch {
+            v.extend_from_slice(&px[y * w + cx..y * w + cx + cw]);
+        }
+        (cx, cy, cw, ch, v)
+    };
+    let input = crate::smart::with_image(key, |w, h, px| {
+        let (_, _, cw, ch, v) = cut(w, h, px);
+        to_tensor(&v, cw, ch, S, S, IMAGENET_MEAN, IMAGENET_STD)
+    })?;
     let out = run(
         &dir.join("model_fp16.onnx"),
         vec![
@@ -794,13 +824,25 @@ pub fn text_select(cmd: &serde_json::Value) -> Result<Vec<u8>> {
         return Err(anyhow!("onverwachte uitvoer van het tekstmodel"));
     }
     // kans → zachte overgang rond de drempel
-    let prob: Vec<f32> = logits.iter().map(|&v| ((sigmoid(v) - thr) / 0.15 + 0.5).clamp(0.0, 1.0)).collect();
-    if prob.iter().filter(|&&v| v > 0.5).count() < S * S / 2000 {
+    // relatief: drempel op 50 % van de hoogste kans (voor kleine delen waar het model onzeker is)
+    let top = logits.iter().map(|&v| sigmoid(v)).fold(0f32, f32::max);
+    let (thr, soft) = if cmd["relative"].as_bool().unwrap_or(false) && top >= 0.1 { (top * 0.5, top * 0.2) } else { (thr, 0.15) };
+    let prob: Vec<f32> = logits.iter().map(|&v| ((sigmoid(v) - thr) / soft + 0.5).clamp(0.0, 1.0)).collect();
+    let min = cmd["min_px"].as_u64().map(|v| v as usize).unwrap_or(S * S / 2000);
+    if prob.iter().filter(|&&v| v > 0.5).count() < min {
         return Ok(vec![0u8; 16]);
     }
     crate::smart::with_image(key, |w, h, px| {
-        let radius = ((w.max(h) as f32 / S as f32) * 0.75).round() as usize;
-        refine_to_region(&prob, S, S, w, h, px, tile, radius)
+        let (cx, cy, cw, ch, v) = cut(w, h, px);
+        let radius = ((cw.max(ch) as f32 / S as f32) * 0.75).round() as usize;
+        let mut out = refine_to_region(&prob, S, S, cw, ch, &v, tile, radius);
+        if out.len() > 16 && (cx > 0 || cy > 0) {
+            let x = u32::from_le_bytes(out[0..4].try_into().unwrap()) + cx as u32;
+            let y = u32::from_le_bytes(out[4..8].try_into().unwrap()) + cy as u32;
+            out[0..4].copy_from_slice(&x.to_le_bytes());
+            out[4..8].copy_from_slice(&y.to_le_bytes());
+        }
+        out
     })
 }
 

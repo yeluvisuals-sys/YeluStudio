@@ -32,7 +32,7 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
   {
     nl: 'Afbeelding',
     en: 'Image',
-    items: [{ id: 'image.convert' }, 'sep', { id: 'image.geometry' }, 'sep', { id: 'image.genExpand' }, { id: 'image.upscale2' }, { id: 'image.upscale4' }, 'sep', { sub: 'Vastgoed', en: 'Real Estate', items: [{ id: 'image.windowPull' }, { id: 'image.dusk' }] }],
+    items: [{ id: 'image.convert' }, 'sep', { id: 'image.geometry' }, 'sep', { id: 'image.genExpand' }, { id: 'image.upscale2' }, { id: 'image.upscale4' }, 'sep', { sub: 'Portret', en: 'Portrait', items: [{ id: 'image.portrait' }, { id: 'layer.freqSep' }] }, { sub: 'Vastgoed', en: 'Real Estate', items: [{ id: 'image.windowPull' }, { id: 'image.dusk' }] }],
   },
   {
     nl: 'Laag',
@@ -54,7 +54,7 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
     en: 'Filter',
     items: [
       { id: 'filter.last' }, 'sep',
-      { id: 'filter.liquify' }, { id: 'filter.aiDenoise' }, 'sep',
+      { id: 'filter.liquify' }, { id: 'filter.lensBlur' }, { id: 'filter.aiDenoise' }, 'sep',
       ...FILTER_GROUPS.map((g) => ({ sub: g, en: g, items: FILTERS.filter((f) => f.group === g).map((f) => ({ id: `filter.open:${f.id}`, nl: `${f.nl}${f.params.length ? '…' : ''}`, en: f.en })) })),
     ],
   },

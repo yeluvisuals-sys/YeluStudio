@@ -31,7 +31,7 @@ export interface FloatSource {
 const isSolid = (r: MaskTileRef | undefined): r is { solid: number } => typeof r === 'object';
 
 let HALF: Float32Array | null = null;
-function halfTable() {
+export function halfTable() {
   if (!HALF) {
     HALF = new Float32Array(65536);
     for (let i = 0; i < 65536; i++) HALF[i] = fromHalf(i);

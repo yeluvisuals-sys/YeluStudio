@@ -3,17 +3,17 @@
 import type { AiModelInfo } from '../../shared/api';
 import type { SelectMode } from '../../core/selection';
 import type { Selection } from '../../core/document';
-import { TILE, find, insertLayer, newAdjustLayer, newGroup, type MaskTileRef } from '../../core/document';
+import { TILE, find, insertLayer, newAdjustLayer, newGroup, newId, type MaskTileRef } from '../../core/document';
 import { fromHalf, toHalf } from '../../core/half';
 import { convertColor } from '../../core/color';
-import { renderSmart } from '../doc/filterOps';
+import { activePixelLayer, filteredLayer, renderSmart } from '../doc/filterOps';
 import { invertMaskTiles } from '../gpu/brush';
 import type { DocSession } from '../doc/session';
 import { confirmDialog, runTask, setUi, toast, ui } from './store';
 import { prepareImage } from '../doc/smartSelect';
 import { combine, modifiedSelection, setSelection } from '../doc/selectionOps';
 import { gatherMask, scatterMask } from '../doc/region';
-import { aiRemoveObject } from '../doc/retouchOps';
+import { aiRemoveObject, selectionBounds } from '../doc/retouchOps';
 
 const api = () => window.yelu;
 const mb = (b: number) => `${Math.round(b / 1e6)} MB`;
@@ -72,7 +72,7 @@ function download(m: AiModelInfo) {
 }
 
 /** Stuurt een AI-opdracht die het beeld van het document nodig heeft; stuurt het beeld opnieuw als de beeldmotor het kwijt is. */
-async function withImage(d: DocSession, op: 'ai_select' | 'ai_subject' | 'ai_sky' | 'ai_text', params: Record<string, unknown>, progress?: (f: number) => void, signal?: AbortSignal): Promise<ArrayBuffer> {
+async function withImage(d: DocSession, op: 'ai_select' | 'ai_subject' | 'ai_sky' | 'ai_text' | 'ai_depth', params: Record<string, unknown>, progress?: (f: number) => void, signal?: AbortSignal): Promise<ArrayBuffer> {
   let key = await prepareImage(d, progress, signal);
   try {
     return await d.api.engineOp(op, { ...params, key, tile: TILE }, new ArrayBuffer(0));
@@ -158,10 +158,10 @@ export const translatePrompt = (p: string) =>
     .filter(Boolean)
     .join(' ');
 
-async function textShape(d: DocSession, prompt: string, threshold: number, progress: (f: number) => void, signal: AbortSignal): Promise<Selection | null> {
+async function textShape(d: DocSession, prompt: string, threshold: number, progress: (f: number) => void, signal: AbortSignal, minPx?: number, crop?: [number, number, number, number], relative = false): Promise<Selection | null> {
   const dir = await ensureModel('clipseg');
   if (!dir) return null;
-  const res = await withImage(d, 'ai_text', { model: dir, prompt: translatePrompt(prompt), threshold }, (f) => progress(f * 0.5), signal);
+  const res = await withImage(d, 'ai_text', { model: dir, prompt: translatePrompt(prompt), threshold, min_px: minPx, crop, relative }, (f) => progress(f * 0.5), signal);
   if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
   return toShape(d, res);
 }
@@ -452,6 +452,79 @@ export async function dayToDusk(d: DocSession) {
     insertGroup(d, newGroup('Dag naar avond', layers), sky.id, 'Dag naar avond');
     progress(1);
     toast('Avondsfeer gemaakt als groep met aparte lagen: lucht, donkerder, koeler en raamlicht. Pas elke laag aan of zet ze uit.', 'info');
+  });
+}
+
+// ---------- dieptekaart ----------
+
+/** Dieptekaart van de zichtbare foto als maskertegels (1 = dichtbij), of null zonder model. */
+export async function depthTiles(d: DocSession, progress: (f: number) => void, signal: AbortSignal): Promise<Record<string, MaskTileRef> | null> {
+  const dir = await ensureModel('depth-anything-v2-small');
+  if (!dir) return null;
+  const res = await withImage(d, 'ai_depth', { model: dir }, progress, signal);
+  if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
+  const [x, y, w, h] = new Uint32Array(res, 0, 4);
+  return scatterMask(d, new Uint16Array(res, 16, w * h), { x, y, w, h }) as Record<string, MaskTileRef>;
+}
+
+// ---------- portretretouche ----------
+
+/** Probeert een paar omschrijvingen na elkaar tot er iets gevonden wordt (kleine dingen zoals ogen). */
+async function firstShape(d: DocSession, prompts: string[], threshold: number, progress: (f: number) => void, signal: AbortSignal, crop?: [number, number, number, number]) {
+  for (let i = 0; i < prompts.length; i++) {
+    const s = await textShape(d, prompts[i], threshold, (f) => progress((i + f) / prompts.length), signal, 8, crop, !!crop);
+    if (s) return s;
+  }
+  return null;
+}
+
+export interface PortraitOptions {
+  /** 0..1: hoe sterk de huid gladder wordt (dekking van de gladde laag) */
+  smooth: number;
+  eyes: boolean;
+  teeth: boolean;
+}
+
+/**
+ * Afbeelding > Portretretouche: zoekt huid, ogen en tanden (lokaal AI-model) en maakt een groep
+ * met aparte lagen: een gladgemaakte kopie met huidmasker, ogen ophelderen en tanden witten.
+ * Alles blijft aanpasbaar: dekking, maskers en instellingen.
+ */
+export async function portraitRetouch(d: DocSession, o: PortraitOptions) {
+  const src = activePixelLayer(d);
+  if (!(await ensureModel('clipseg'))) return;
+  await runTask('Portretretouche', async (progress, signal) => {
+    const skin = await firstShape(d, ['face', 'human face'], 0.3, (f) => progress(f * 0.3), signal);
+    if (!skin) return toast('Er is geen huid gevonden. Portretretouche werkt op foto\'s met mensen.', 'warning');
+    const st = d.history.current;
+    const r = Math.max(3, Math.round(Math.max(st.width, st.height) / 350));
+    const patch = await filteredLayer(d, src, { filter: 'surfaceBlur', radius: r, threshold: 20 } as never, 'Huid gladmaken', (f) => progress(0.3 + f * 0.4), signal);
+    const smooth = { ...src, ...patch, id: newId('l'), name: 'Huid gladmaken', opacity: Math.max(0, Math.min(1, o.smooth)), visible: true, mask: { tiles: skin.tiles, fill: 0, enabled: true } };
+    const layers: unknown[] = [smooth];
+    // ogen en tanden zijn klein: zoek ze in een uitsnede rond de huid (het gezicht)
+    const b = await selectionBounds(d, skin, signal);
+    const pad = b ? Math.round(Math.max(b.w, b.h) * 0.1) : 0;
+    const crop: [number, number, number, number] | undefined = b ? [Math.max(0, b.x - pad), Math.max(0, b.y - pad), Math.min(st.width, b.x + b.w + pad) - Math.max(0, b.x - pad), Math.min(st.height, b.y + b.h + pad) - Math.max(0, b.y - pad)] : undefined;
+    let found = 'huid';
+    if (o.eyes) {
+      const eyes = await firstShape(d, ['eyes', 'eyelashes'], 0.25, (f) => progress(0.7 + f * 0.15), signal, crop);
+      if (eyes) {
+        layers.unshift({ ...newAdjustLayer('Ogen ophelderen', { type: 'exposure', exposure: 0.4, offset: 0, gamma: 1.05 }), mask: { tiles: eyes.tiles, fill: 0, enabled: true } });
+        found += ', ogen';
+      }
+    }
+    if (o.teeth) {
+      const teeth = await firstShape(d, ['teeth', 'mouth'], 0.25, (f) => progress(0.85 + f * 0.15), signal, crop);
+      if (teeth) {
+        const sat = Array(8).fill(0), lum = Array(8).fill(0);
+        sat[1] = -40; sat[2] = -70; lum[1] = 10; lum[2] = 15;
+        layers.unshift({ ...newAdjustLayer('Tanden witten', { type: 'hsl', master: { hue: 0, sat: -10, lum: 5 }, hue: Array(8).fill(0), sat, lum }), mask: { tiles: teeth.tiles, fill: 0, enabled: true } });
+        found += ', tanden';
+      }
+    }
+    insertGroup(d, newGroup('Portretretouche', layers as never), smooth.id, 'Portretretouche');
+    progress(1);
+    toast(`Portretretouche gemaakt (${found}). Elke laag heeft een eigen masker; schilder erop om bij te werken, of pas de dekking aan.`, 'info');
   });
 }
 

@@ -476,6 +476,12 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     if (paintCheck(d)) setUi({ dialog: 'glare' });
   }),
   'edit.caScale': requireDoc(() => setUi({ dialog: 'caScale' })),
+  'filter.lensBlur': requireDoc((d) => {
+    if (paintCheck(d)) setUi({ dialog: 'lensBlur' });
+  }),
+  'image.portrait': requireDoc((d) => {
+    if (paintCheck(d)) setUi({ dialog: 'portrait' });
+  }),
   'filter.liquify': requireDoc((d) => {
     const l = d.activeLayer;
     if (!l || l.kind !== 'pixel' || !Object.keys(l.tiles).length) return toast('Uitvloeien werkt op een pixellaag met inhoud. Kies eerst zo\'n laag.', 'warning');

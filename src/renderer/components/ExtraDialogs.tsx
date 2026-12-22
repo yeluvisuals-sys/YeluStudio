@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { activeDoc, runTask, setUi, toast } from '../app/store';
 import { reduceGlare } from '../doc/retouchOps';
-import { selectByText, translatePrompt } from '../app/ai';
+import { portraitRetouch, selectByText, translatePrompt } from '../app/ai';
 import { Floating, Slider } from './SelectionDialogs';
 
 export function GlareDialog() {
@@ -74,6 +74,41 @@ export function TextSelectDialog() {
         <footer>
           <button type="button" onClick={close}>Annuleren</button>
           <button className="primary" disabled={!prompt.trim()} onClick={apply}>Selecteren</button>
+        </footer>
+      </div>
+    </Floating>
+  );
+}
+
+export function PortraitDialog() {
+  const d = activeDoc();
+  const [smooth, setSmooth] = useState(60);
+  const [eyes, setEyes] = useState(true);
+  const [teeth, setTeeth] = useState(true);
+  if (!d) return null;
+  const close = () => setUi({ dialog: null });
+  const apply = async () => {
+    setUi({ dialog: null });
+    try {
+      await portraitRetouch(d, { smooth: smooth / 100, eyes, teeth });
+    } catch (e) {
+      toast(String((e as Error)?.message ?? e), 'error');
+    }
+  };
+  return (
+    <Floating title="Portretretouche" en="Portrait Retouch" onClose={close}>
+      <div className="form">
+        <Slider label="Huid gladmaken" en="Skin Smoothing" value={smooth} min={0} max={100} unit="%" onChange={setSmooth} />
+        <label title="Brighten Eyes">
+          <input type="checkbox" checked={eyes} onChange={(e) => setEyes(e.target.checked)} /> Ogen ophelderen
+        </label>
+        <label title="Whiten Teeth">
+          <input type="checkbox" checked={teeth} onChange={(e) => setTeeth(e.target.checked)} /> Tanden witten
+        </label>
+        <p className="hint">Het lokale AI-model zoekt huid, ogen en tanden. Je krijgt een groep met aparte lagen en maskers; poriën en structuur blijven zichtbaar. Voor fijnere controle: Laag &gt; Frequentiescheiding.</p>
+        <footer>
+          <button type="button" onClick={close}>Annuleren</button>
+          <button className="primary" onClick={apply}>Toepassen</button>
         </footer>
       </div>
     </Floating>
