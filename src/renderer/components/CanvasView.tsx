@@ -8,6 +8,13 @@ import { docToScreen, screenToDoc, zoomAt, clampZoom } from '../../core/viewport
 import { convertColor, hexToRgb, rgbToHex } from '../../core/color';
 import { ellipsePoly, rectPoly, type Pt, type SelectMode } from '../../core/selection';
 import { selectShape, deselect, moveSelection, magicWand, bucketFill, magicErase, applyGradient } from '../doc/selectionOps';
+import { applyH, squareToQuad } from '../../core/homography';
+import { cloneMatrix } from '../../core/cloneMap';
+import { convex, setCloneSlot } from '../app/cloneSource';
+import { prepareRemove, removeBusy, removeReady, removeStroke } from '../app/removeBrush';
+import { SYMMETRY_TOOLS, symmetryFor, tipTool } from '../app/brushes';
+import { symmetryAxes } from '../../core/brushDabs';
+import { tipOutline } from '../../core/brushPresets';
 import { compile } from '../gpu/compositor';
 import { SELECTION_TOOLS, SHAPE_TOOLS, TOOL_BY_ID } from '../app/tools';
 import { addShapeLayer, dragShape, shapePath, SHAPE_NAMES } from '../doc/shapeOps';
@@ -46,7 +53,7 @@ const QUICK_MSG = 'In het snelmasker werken penseel, potlood, gum, verloop en em
 const TEST_READBACK = new URLSearchParams(location.search).has('readback');
 
 interface Drag {
-  kind: 'pan' | 'rotate' | 'zoom' | 'paint' | 'guide' | 'marquee' | 'lasso' | 'gradient' | 'pen' | 'quick' | 'patch' | 'xform' | 'shape' | 'textbox' | 'selmove';
+  kind: 'pan' | 'rotate' | 'zoom' | 'paint' | 'guide' | 'marquee' | 'lasso' | 'gradient' | 'pen' | 'quick' | 'patch' | 'plane' | 'xform' | 'shape' | 'textbox' | 'selmove';
   /** loopt nog: is er in de bestaande selectie geklikt? */
   probe?: Promise<void> | null;
   startShift?: boolean;
@@ -63,13 +70,15 @@ interface Drag {
   view: DocSession['view'];
   guide?: { axis: 'h' | 'v'; index: number; fromRuler: boolean };
   lastDoc?: [number, number];
+  /** hoek van het kloonvlak */
+  corner?: number;
 }
 
 export function CanvasView({ doc }: { doc: DocSession }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const gpuCanvas = useRef<HTMLCanvasElement>(null);
   const overlay = useRef<HTMLCanvasElement>(null);
-  const state = useRef({ needs: true, raf: 0, ctx: null as GPUCanvasContext | null, offscreen: null as GPUTexture | null, size: [1, 1] as [number, number], dpr: 1, mouse: null as [number, number] | null, space: false, drag: null as Drag | null, lastPaint: null as [number, number] | null, guideHover: null as { axis: 'h' | 'v'; index: number } | null, poly: null as { points: Pt[]; mode: SelectMode } | null, antsPhase: 0, modifiers: { shift: false, alt: false }, cloneOffset: null as [number, number] | null, string: null as PulledString | null, rawPaint: null as [number, number] | null, down: false, upAt: null as [number, number] | null, pending: null as [number, number][] | null, mag: null as MagneticLasso | null, patchShape: null as { sel: Selection | null | undefined; poly: Pt[] } | null, snapTo: null as SnapTargets | null, snapLine: { x: null, y: null } as { x: number | null; y: number | null }, nudge: null as { dx: number; dy: number; busy: boolean } | null });
+  const state = useRef({ needs: true, raf: 0, ctx: null as GPUCanvasContext | null, offscreen: null as GPUTexture | null, size: [1, 1] as [number, number], dpr: 1, mouse: null as [number, number] | null, space: false, drag: null as Drag | null, lastPaint: null as [number, number] | null, guideHover: null as { axis: 'h' | 'v'; index: number } | null, poly: null as { points: Pt[]; mode: SelectMode } | null, antsPhase: 0, modifiers: { shift: false, alt: false }, cloneAnchor: null as [number, number] | null, string: null as PulledString | null, rawPaint: null as [number, number] | null, down: false, upAt: null as [number, number] | null, pending: null as [number, number][] | null, mag: null as MagneticLasso | null, patchShape: null as { sel: Selection | null | undefined; poly: Pt[] } | null, snapTo: null as SnapTargets | null, snapLine: { x: null, y: null } as { x: number | null; y: number | null }, nudge: null as { dx: number; dy: number; busy: boolean } | null });
   const gpu = useUi((s) => s.gpu)!;
   const rev = useUi((s) => s.rev);
   const tool = useUi((s) => s.tool);
@@ -84,7 +93,10 @@ export function CanvasView({ doc }: { doc: DocSession }) {
   const grid = useUi((s) => (s.showGrid ? s.gridSize : 0));
   const picking = useUi((s) => !!s.pickHandler);
   const brushSize = useUi((s) => (isBrushTool(s.tool) ? s[BRUSH_KEY[s.tool]].size : s.tool === 'quicksel' ? s.quickSel.size : s.brush.size));
-  const cloneSrc = useUi((s) => s.cloneSrc);
+  const cloneSrc = useUi((s) => s.cloneSlots);
+  const cloneAt = useUi((s) => s.cloneSlot);
+  const clonePlane = useUi((s) => s.clonePlane);
+  const cloneOpts = useUi((s) => s.clone);
   const penRef = useRef<{ doc: DocSession; pen: PenController } | null>(null);
   if (!penRef.current || penRef.current.doc !== doc) penRef.current = { doc, pen: new PenController(doc) };
   const pen = penRef.current.pen;
@@ -372,18 +384,68 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     if (isPenToolId(t)) pen.draw(g, (q) => docToScreen(v, w, h, q[0], q[1]), st.mouse && !st.space ? st.mouse : null, t === 'pen');
     else if (doc.activePath) pen.drawLine(g, (q) => docToScreen(v, w, h, q[0], q[1]));
     // penseelcursor
+    // assen van het gespiegeld schilderen
+    const sym = SYMMETRY_TOOLS.includes(t) ? symmetryFor(doc) : null;
+    if (sym) {
+      const [cx, cy] = docToScreen(v, w, h, sym.cx, sym.cy);
+      const far = w + h;
+      for (const [col, lw] of [['rgba(0,0,0,0.55)', 3], ['rgba(120,190,255,0.95)', 1]] as const) {
+        g.strokeStyle = col;
+        g.lineWidth = lw;
+        g.beginPath();
+        for (const a of symmetryAxes(sym)) {
+          const dx = Math.cos(a.angle + v.rotation) * far, dy = Math.sin(a.angle + v.rotation) * far;
+          g.moveTo(a.half ? cx : cx - dx, a.half ? cy : cy - dy);
+          g.lineTo(cx + dx, cy + dy);
+        }
+        g.moveTo(cx + 5, cy);
+        g.arc(cx, cy, 5, 0, Math.PI * 2);
+        g.stroke();
+      }
+      g.lineWidth = 1;
+    }
     // bronpunt van kloonstempel/retoucheerpenseel: een kruisje
-    const cs = ui().cloneSrc;
-    if ((t === 'clone' || t === 'heal') && cs && cs.docId === doc.id && !st.space) {
+    const stampTool = t === 'clone' || t === 'heal';
+    const plane = stampTool && ui().clone.perspective && ui().clonePlane?.docId === doc.id ? ui().clonePlane!.quad : null;
+    if (plane?.length) {
+      const q = plane.map((p) => docToScreen(v, w, h, p[0], p[1]));
+      if (q.length < 4 && st.mouse) q.push([st.mouse[0], st.mouse[1]]);
+      for (const [col, lw] of [['rgba(0,0,0,0.6)', 3], ['rgba(120,190,255,0.95)', 1]] as const) {
+        g.strokeStyle = col;
+        g.lineWidth = lw;
+        g.beginPath();
+        q.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
+        g.closePath();
+        const H = plane.length === 4 ? squareToQuad(plane) : null;
+        // raster in het vlak, zodat je ziet of het perspectief klopt
+        if (H) for (let i = 1; i < 6; i++) for (const [a, b] of [[[i / 6, 0], [i / 6, 1]], [[0, i / 6], [1, i / 6]]] as [Pt, Pt][]) {
+          const A = applyH(H, a), B = applyH(H, b);
+          g.moveTo(...docToScreen(v, w, h, A[0], A[1]));
+          g.lineTo(...docToScreen(v, w, h, B[0], B[1]));
+        }
+        g.globalAlpha = lw === 3 ? 0.35 : 0.8;
+        g.stroke();
+        g.globalAlpha = 1;
+      }
+      g.lineWidth = 1;
+      for (const [x, y] of plane.map((p) => docToScreen(v, w, h, p[0], p[1]))) {
+        g.fillStyle = '#fff';
+        g.strokeStyle = '#1b6fc2';
+        g.fillRect(x - 4, y - 4, 8, 8);
+        g.strokeRect(x - 4.5, y - 4.5, 9, 9);
+      }
+    }
+    const cs = ui().cloneSlots[ui().cloneSlot];
+    if (stampTool && cs.docId === doc.id && !st.space) {
       let src: [number, number] | null = null;
-      const off = st.drag?.kind === 'paint' ? st.cloneOffset : ui().clone.aligned ? cs.offset : null;
-      if (off && st.mouse) {
-        const m = toDoc(st.mouse);
-        src = [m[0] + off[0], m[1] + off[1]];
-      } else if (!off) src = cs.point;
+      const anchor = st.drag?.kind === 'paint' ? st.cloneAnchor : ui().clone.aligned ? cs.anchor : null;
+      if (anchor && st.mouse) {
+        const m = cloneMatrix({ src: cs.point, dst: anchor, scale: cs.scale, angle: cs.angle, flipX: cs.flipX, flipY: cs.flipY, quad: plane?.length === 4 ? plane : null });
+        src = m && applyH(m, toDoc(st.mouse));
+      } else if (!anchor) src = cs.point;
       if (src) {
         const [sx, sy] = docToScreen(v, w, h, src[0], src[1]);
-        const r = Math.max(4, (brushSize / 2) * v.zoom);
+        const r = Math.max(4, ((brushSize / 2) * v.zoom) / (plane ? 1 : cs.scale));
         for (const [col, lw] of [['rgba(0,0,0,0.7)', 3], ['rgba(255,255,255,0.9)', 1]] as const) {
           g.strokeStyle = col;
           g.lineWidth = lw;
@@ -434,14 +496,23 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     }
     if ((isBrushTool(t) || t === 'quicksel') && st.mouse && !st.space) {
       const r = (brushSize / 2) * v.zoom;
-      g.strokeStyle = 'rgba(0,0,0,0.7)';
-      g.beginPath();
-      g.arc(st.mouse[0], st.mouse[1], Math.max(r, 1.5), 0, Math.PI * 2);
-      g.stroke();
-      g.strokeStyle = 'rgba(255,255,255,0.8)';
-      g.beginPath();
-      g.arc(st.mouse[0], st.mouse[1], Math.max(r - 1, 0.5), 0, Math.PI * 2);
-      g.stroke();
+      const bs = tipTool(t) ? ui()[BRUSH_KEY[t]] : null;
+      const round = bs?.dyn?.roundness ?? 1;
+      const turn = v.rotation - ((bs?.dyn?.angle ?? 0) * Math.PI) / 180;
+      const line = bs?.tip && r > 5 ? tipOutline(bs.tip) : null;
+      for (const [col, inset] of [['rgba(0,0,0,0.7)', 0], ['rgba(255,255,255,0.8)', 1]] as const) {
+        g.strokeStyle = col;
+        g.beginPath();
+        if (line) {
+          const c = Math.cos(turn), s = Math.sin(turn), k = r - inset;
+          for (let i = 0; i < line.length; i += 4) {
+            const x0 = line[i] * k, y0 = line[i + 1] * k * round, x1 = line[i + 2] * k, y1 = line[i + 3] * k * round;
+            g.moveTo(st.mouse[0] + x0 * c - y0 * s, st.mouse[1] + x0 * s + y0 * c);
+            g.lineTo(st.mouse[0] + x1 * c - y1 * s, st.mouse[1] + x1 * s + y1 * c);
+          }
+        } else g.ellipse(st.mouse[0], st.mouse[1], Math.max(r - inset, inset ? 0.5 : 1.5), Math.max(r * round - inset, inset ? 0.5 : 1.5), turn, 0, Math.PI * 2);
+        g.stroke();
+      }
     }
     const xf = activeTransform();
     if (xf && xf.doc === doc) xf.draw(g, (q) => docToScreen(v, w, h, q[0], q[1]));
@@ -572,7 +643,9 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     };
   }, [doc]);
 
-  useEffect(request, [rev, doc, showRulers, showGuides, grid, brushSize, tool, cloneSrc, clipWarn, xform, proofKey]);
+  const symmetry = useUi((s) => s.symmetry);
+  const brushDyn = useUi((s) => (isBrushTool(s.tool) ? s[BRUSH_KEY[s.tool]] : null));
+  useEffect(request, [symmetry, brushDyn, rev, doc, showRulers, showGuides, grid, brushSize, tool, cloneSrc, cloneAt, clonePlane, cloneOpts, clipWarn, xform, proofKey]);
 
   // ---------- invoer ----------
   const local = (e: { clientX: number; clientY: number }): [number, number] => {
@@ -853,9 +926,25 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       st.drag = { kind: 'gradient', startX: p[0], startY: p[1], view: doc.view, docStart: dp };
       return;
     }
+    if ((t === 'clone' || t === 'heal') && ui().clone.perspective) {
+      // vlak voor klonen in perspectief: vier hoeken klikken, of een hoek verslepen
+      const cp = ui().clonePlane?.docId === doc.id ? ui().clonePlane! : { docId: doc.id, quad: [] };
+      const at = cp.quad.findIndex((q) => { const [x, y] = docToScreen(doc.view, st.size[0], st.size[1], q[0], q[1]); return Math.hypot(x - p[0], y - p[1]) < 9; });
+      if (cp.quad.length === 4 && at >= 0) {
+        st.drag = { kind: 'plane', startX: p[0], startY: p[1], view: doc.view, corner: at };
+        return;
+      }
+      if (cp.quad.length < 4) {
+        const quad = [...cp.quad, toDoc(p)] as [number, number][];
+        if (quad.length === 4 && !convex(quad)) return toast('Deze vier hoeken vormen geen vlak. Klik ze in volgorde rond het vlak aan.', 'warning');
+        setUi({ clonePlane: { docId: doc.id, quad } });
+        if (quad.length === 4) toast('Het vlak staat klaar. Kies met Alt+klik een bron in het vlak en schilder.', 'info');
+        return;
+      }
+    }
     if ((t === 'clone' || t === 'heal') && e.altKey) {
       // Alt+klik: bron kiezen
-      setUi({ cloneSrc: { docId: doc.id, point: toDoc(p), offset: null } });
+      setCloneSlot({ docId: doc.id, point: toDoc(p), anchor: null });
       request();
       return;
     }
@@ -865,7 +954,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
         toast(why, 'warning');
         return;
       }
-      const retouch = t === 'clone' || t === 'heal' || t === 'spot' || t === 'dodge' || t === 'burn' || t === 'sponge' || t === 'colorreplace' || t === 'bgeraser' || t === 'blur' || t === 'sharpen' || t === 'smudge' || t === 'histbrush';
+      const retouch = t === 'clone' || t === 'heal' || t === 'spot' || t === 'dodge' || t === 'burn' || t === 'sponge' || t === 'colorreplace' || t === 'bgeraser' || t === 'blur' || t === 'sharpen' || t === 'smudge' || t === 'histbrush' || t === 'mixer' || t === 'patternstamp' || t === 'remove';
       if (retouch && doc.state.quickMask) return toast(QUICK_MSG, 'warning');
       if (retouch && doc.state.editMask) {
         toast(`${TOOL_BY_ID[t].nl} werkt op de pixels van een laag, niet op een masker. Klik op de laagminiatuur.`, 'warning');
@@ -876,29 +965,44 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       let extra: Parameters<DocSession['beginStroke']>[3] = {};
       let replay: [number, number][] = [];
       if (t === 'clone' || t === 'heal') {
-        const cs = ui().cloneSrc;
-        if (!cs || cs.docId !== doc.id) {
+        const cs = ui().cloneSlots[ui().cloneSlot];
+        if (!cs.docId || !ui().docs.some((x) => x.id === cs.docId)) {
           toast('Kies eerst de bron: Alt+klik op de plek die je wilt kopiëren.', 'warning');
           return;
         }
-        const aligned = ui().clone.aligned;
-        const offset: [number, number] = aligned && cs.offset ? cs.offset : [cs.point[0] - dp[0], cs.point[1] - dp[1]];
-        if (aligned && !cs.offset) setUi({ cloneSrc: { ...cs, offset } });
-        st.cloneOffset = offset;
-        extra = { clone: { offset, allLayers: ui().clone.allLayers, heal: t === 'heal' } };
+        const c = ui().clone;
+        const anchor: [number, number] = c.aligned && cs.anchor ? cs.anchor : [dp[0], dp[1]];
+        if (c.aligned && !cs.anchor) setCloneSlot({ anchor });
+        st.cloneAnchor = anchor;
+        const quad = c.perspective ? ui().clonePlane!.quad : null;
+        if (quad && cs.docId !== doc.id) return toast('Klonen in perspectief kan alleen binnen dezelfde foto.', 'warning');
+        extra = { clone: { src: cs.point, dst: anchor, scale: cs.scale, angle: cs.angle, flipX: cs.flipX, flipY: cs.flipY, quad, sample: c.sample, skipAdjust: c.skipAdjust, heal: t === 'heal', ...(cs.docId !== doc.id ? { docId: cs.docId } : {}) } };
+      } else if (t === 'patternstamp') {
+        const ps = ui().patternStamp;
+        extra = { pattern: { pattern: ps.pattern, scale: ps.scale, origin: ps.aligned ? [0, 0] : [dp[0], dp[1]] } };
+      } else if (t === 'mixer') {
+        extra = { mixer: { ...ui().mixer } };
+      } else if (t === 'remove') {
+        if (removeBusy()) return;
+        if (!removeReady()) {
+          // eerst het model (eenmalig); daarna opnieuw schilderen
+          void prepareRemove();
+          return;
+        }
+        extra = { remove: { sample: ui().healSample } };
       } else if (t === 'histbrush') {
         const src = historySource(doc);
         if (typeof src === 'string') return toast(src, 'warning');
         extra = { history: src.tiles, label: 'Historiepenseel' };
       } else if (t === 'spot') {
-        extra = { spot: true };
+        extra = { spot: { sample: ui().healSample } };
       } else if (t === 'dodge' || t === 'burn') {
         extra = { tone: { mode: t, exposure: ui().tone.exposure, range: ui().tone.range } };
       } else if (t === 'blur' || t === 'sharpen') {
         settings = { ...settings, opacity: ui().fxStrength };
         extra = { filter: { kind: t, amount: 1.2 }, label: t === 'blur' ? 'Vervagen' : 'Verscherpen' };
       } else if (t === 'smudge') {
-        extra = { smudge: { strength: ui().fxStrength }, label: 'Natte vinger' };
+        extra = { smudge: { strength: ui().fxStrength, ...ui().smudgeOpts }, label: 'Natte vinger' };
       } else if (t === 'sponge') {
         const sp = ui().sponge;
         extra = { sponge: { saturate: sp.mode === 'saturate', strength: sp.strength }, label: sp.mode === 'saturate' ? 'Spons (verzadigen)' : 'Spons (ontzadigen)' };
@@ -920,12 +1024,15 @@ export function CanvasView({ doc }: { doc: DocSession }) {
         }
       }
       if (t === 'pencil') extra = { label: 'Potlood' };
+      const sym = SYMMETRY_TOOLS.includes(t) ? symmetryFor(doc) : null;
+      if (sym) settings = { ...settings, sym };
       doc.beginStroke(settings, t === 'eraser' ? 'erase' : 'paint', fgWorking(), extra);
       if (!st.down) {
         // muis al losgelaten terwijl de kleur bemonsterd werd: de streek meteen afmaken
         doc.strokeTo(dp[0], dp[1]);
         for (const q of replay) doc.strokeTo(q[0], q[1]);
-        doc.endStroke();
+        if (t === 'remove') void removeStroke(doc);
+        else doc.endStroke();
         return;
       }
       // vloeiing: tot 120 schermpixels "touwtje" bij 100 %
@@ -996,6 +1103,9 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       if (Math.hypot(p[0] - d.startX, p[1] - d.startY) > 2) d.moved = true;
       st.modifiers = { shift: e.shiftKey && !d.startShift, alt: e.altKey && !d.startAlt };
       request();
+    } else if (d?.kind === 'plane') {
+      const quad = ui().clonePlane!.quad.map((q, i) => (i === d.corner ? toDoc(p) : q)) as [number, number][];
+      if (convex(quad)) setUi({ clonePlane: { docId: doc.id, quad } });
     } else if (d?.kind === 'patch') {
       request();
     } else if (d?.kind === 'quick') {
@@ -1080,7 +1190,8 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       }
       st.string = null;
       st.rawPaint = null;
-      doc.endStroke();
+      if (ui().tool === 'remove' && doc.painting) void removeStroke(doc);
+      else doc.endStroke();
     }
     else if (d.kind === 'pen') pen.up(6 / doc.view.zoom);
     else if (d.kind === 'shape') {

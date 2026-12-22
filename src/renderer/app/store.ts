@@ -11,6 +11,9 @@ import type { ModifyKind, WandSettings } from '../doc/selectionOps';
 import type { MagneticSettings } from '../doc/smartSelect';
 import type { ShapeStyle, TextInfo, TextStyle } from '../../core/document';
 import type { MoveMode, PatchMode } from '../doc/retouchOps';
+import type { CloneSample } from '../../core/cloneMap';
+import type { MixerSettings } from '../gpu/smudge';
+import { builtinPattern } from '../../core/pattern';
 import type { TransformInfo } from '../components/transformTool';
 import type { GradientType } from '../gpu/maskops';
 import type { GradientStop } from '../../core/gradient';
@@ -45,6 +48,9 @@ export const BRUSH_KEY = {
   blur: 'fxBrush',
   sharpen: 'fxBrush',
   smudge: 'fxBrush',
+  mixer: 'mixBrush',
+  patternstamp: 'stamp',
+  remove: 'removeBrush',
   histbrush: 'histBrush',
 } as const;
 export type BrushTool = keyof typeof BRUSH_KEY;
@@ -53,8 +59,25 @@ export const isBrushTool = (t: string): t is BrushTool => t in BRUSH_KEY;
 export interface CloneSettings {
   /** uitgelijnd: de afstand tussen bron en penseel blijft gelijk over streken heen */
   aligned: boolean;
-  allLayers: boolean;
+  sample: CloneSample;
+  /** aanpassingslagen niet meenemen bij het bemonsteren */
+  skipAdjust: boolean;
+  /** klonen binnen het getekende vlak */
+  perspective: boolean;
 }
+
+/** Eén van de vijf bronnen van de kloonstempel en het retoucheerpenseel. */
+export interface CloneSlot {
+  docId: string | null;
+  point: [number, number];
+  /** plek waar het bronpunt terechtkwam (uitgelijnd klonen) */
+  anchor: [number, number] | null;
+  scale: number;
+  angle: number;
+  flipX: boolean;
+  flipY: boolean;
+}
+export const EMPTY_SLOT: CloneSlot = { docId: null, point: [0, 0], anchor: null, scale: 1, angle: 0, flipX: false, flipY: false };
 
 export interface ToneSettings {
   range: 0 | 1 | 2; // schaduwen, middentonen, hooglichten
@@ -84,6 +107,9 @@ export interface BgEraseSettings {
 }
 
 export type ToolId =
+  | 'mixer'
+  | 'patternstamp'
+  | 'remove'
   | 'blur'
   | 'sharpen'
   | 'smudge'
@@ -169,6 +195,14 @@ interface UiState {
   sponge: SpongeSettings;
   fxBrush: BrushSettings;
   histBrush: BrushSettings;
+  mixBrush: BrushSettings;
+  removeBrush: BrushSettings;
+  mixer: MixerSettings;
+  /** natte vinger: begint met de voorgrondkleur; waaruit bemonsterd wordt */
+  smudgeOpts: { finger: boolean; sample: CloneSample };
+  /** snel retoucheerpenseel en verwijderpenseel */
+  healSample: CloneSample;
+  patternStamp: { pattern: PatternRef; scale: number; aligned: boolean };
   /** sterkte van vervagen/verscherpen/natte vinger, 0..1 */
   fxStrength: number;
   replace: ReplaceSettings;
@@ -184,8 +218,11 @@ interface UiState {
   /** tekst die nu in het tekstvak op het canvas bewerkt wordt */
   textEdit: { docId: string; layerId: string | null; info: TextInfo; sel: [number, number] } | null;
   clone: CloneSettings;
-  /** bronpunt van kloonstempel/retoucheerpenseel (Alt+klik), per document */
-  cloneSrc: { docId: string; point: [number, number]; offset: [number, number] | null } | null;
+  /** bronnen van kloonstempel/retoucheerpenseel (Alt+klik) */
+  cloneSlots: CloneSlot[];
+  cloneSlot: number;
+  /** vlak voor klonen in perspectief; tijdens het tekenen minder dan vier hoeken */
+  clonePlane: { docId: string; quad: [number, number][] } | null;
   tone: ToneSettings;
   select: SelectSettings;
   wand: WandSettings;
@@ -233,6 +270,10 @@ interface UiState {
   /** eigen verzamelingen, zie library.ts */
   adjustPresets: AdjustPreset[];
   patterns: PatternRef[];
+  /** eigen penselen */
+  brushes: import('../../core/brushPresets').BrushPreset[];
+  /** gespiegeld schilderen; midden null = midden van het document */
+  symmetry: { type: import('../../core/brushDabs').SymmetryType | null; n: number; center: { docId: string; x: number; y: number } | null };
   /** eigen bewaarde laagstijlen */
   styles: import('../doc/stylePresets').StylePreset[];
   /** toestand van gekoppelde bestanden, per document en pad; null = niet gevonden */
@@ -289,8 +330,16 @@ export const useUi = create<UiState>(() => ({
   textStyle: { font: 'Arial', size: 120, bold: false, italic: false, color: '#ffffff', align: 'left', leading: 1.2, tracking: 0 },
   textEdit: null,
   shapeStyle: { fill: '#ffffff', stroke: null, strokeWidth: 6, radius: 0, sides: 5, star: false, starDepth: 0.5, custom: 'heart', arrow: false, fillFromFg: true },
-  clone: { aligned: true, allLayers: false },
-  cloneSrc: null,
+  mixBrush: { size: 80, hardness: 0.5, opacity: 1, flow: 1, spacing: 0.1, smoothing: 0.1 },
+  removeBrush: { size: 60, hardness: 0.9, opacity: 1, flow: 1, spacing: 0.1, smoothing: 0 },
+  mixer: { wet: 0.5, load: 0.5, mix: 0.5, sample: 'layer' },
+  smudgeOpts: { finger: false, sample: 'layer' },
+  healSample: 'layer',
+  patternStamp: { pattern: builtinPattern('canvas'), scale: 1, aligned: true },
+  clone: { aligned: true, sample: 'layer', skipAdjust: false, perspective: false },
+  cloneSlots: [EMPTY_SLOT, EMPTY_SLOT, EMPTY_SLOT, EMPTY_SLOT, EMPTY_SLOT],
+  cloneSlot: 0,
+  clonePlane: null,
   tone: { range: 1, exposure: 0.3 },
   select: { mode: 'replace', antiAlias: true },
   wand: { tolerance: 32, contiguous: true, antiAlias: true, allLayers: false },
@@ -324,6 +373,8 @@ export const useUi = create<UiState>(() => ({
   dialog: null,
   adjustPresets: [],
   patterns: [],
+  brushes: [],
+  symmetry: { type: null, n: 6, center: null },
   styles: [],
   links: {},
   exportMany: 'boards',

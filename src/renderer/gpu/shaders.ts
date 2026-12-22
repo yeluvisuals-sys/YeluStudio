@@ -264,21 +264,41 @@ fn encodeTrc(k: vec4f, x: f32) -> f32 {
 
 // Penseel: zachte ronde stempels in een streekbuffer (r16float), opgeteld als "over".
 export const DAB_WGSL = /* wgsl */ `
-struct S { size: vec2f, _p: vec2f };
+struct S { size: vec2f, tip: vec2f }; // tip: afmetingen van de penseelpunt (0 = rond)
 @group(0) @binding(0) var<uniform> s: S;
-struct I { @location(0) center: vec2f, @location(1) radius: f32, @location(2) hardness: f32, @location(3) flow: f32 };
-struct O { @builtin(position) pos: vec4f, @location(0) local: vec2f, @location(1) hf: vec2f };
+@group(0) @binding(1) var tipTex: texture_2d<f32>;
+@group(0) @binding(2) var tipSmp: sampler;
+// shape: hoek, rondheid, spiegeling (1 = horizontaal, 2 = verticaal, 3 = allebei)
+struct I { @location(0) center: vec2f, @location(1) radius: f32, @location(2) hardness: f32, @location(3) flow: f32, @location(4) shape: vec3f };
+struct O { @builtin(position) pos: vec4f, @location(0) local: vec2f, @location(1) hf: vec2f, @location(2) @interpolate(flat) lod: f32 };
 @vertex fn vs(@builtin(vertex_index) vi: u32, d: I) -> O {
   let c = array<vec2f, 6>(vec2f(-1,-1), vec2f(1,-1), vec2f(-1,1), vec2f(-1,1), vec2f(1,-1), vec2f(1,1));
-  let r = d.radius + 1.0;
-  let p = d.center + c[vi] * r;
+  var half = vec2f(max(d.radius, 0.5));
+  if (s.tip.x > 0.0) { half = half * s.tip / max(s.tip.x, s.tip.y); }
+  half.y = max(half.y * d.shape.y, 0.35);
+  let q = c[vi] * (vec2f(d.radius, half.y * d.radius / max(d.radius, 0.5)) + 1.0);
+  let q2 = c[vi] * (half + 1.0);
+  var off = select(q2, q, s.tip.x == 0.0);
   var o: O;
+  o.local = off / half;
+  let ca = cos(d.shape.x); let sa = sin(d.shape.x);
+  off = vec2f(off.x * ca - off.y * sa, off.x * sa + off.y * ca);
+  let p = d.center + off;
   o.pos = vec4f(p.x / s.size.x * 2.0 - 1.0, 1.0 - p.y / s.size.y * 2.0, 0.0, 1.0);
-  o.local = c[vi] * r / max(d.radius, 0.5);
+  let f = u32(d.shape.z);
+  if ((f & 1u) != 0u) { o.local.x = -o.local.x; }
+  if ((f & 2u) != 0u) { o.local.y = -o.local.y; }
   o.hf = vec2f(d.hardness, d.flow);
+  o.lod = max(0.0, log2(max(s.tip.x, s.tip.y) / max(2.0 * d.radius, 1.0)));
   return o;
 }
 @fragment fn fs(i: O) -> @location(0) vec4f {
+  if (s.tip.x > 0.0) {
+    if (abs(i.local.x) > 1.0 || abs(i.local.y) > 1.0) { return vec4f(0.0, 0.0, 0.0, 1.0); }
+    var t = textureSampleLevel(tipTex, tipSmp, i.local * 0.5 + 0.5, i.lod).r;
+    if (i.hf.x > 1.5) { t = step(0.5, t); }
+    return vec4f(t * i.hf.y, 0.0, 0.0, 1.0);
+  }
   let dist = length(i.local);
   if (i.hf.x > 1.5) {
     // potlood: harde rand zonder vloeiende overgang (pixel in of uit)
@@ -295,7 +315,7 @@ struct O { @builtin(position) pos: vec4f, @location(0) local: vec2f, @location(1
 
 // Streekbuffer toepassen op een tegel: verven, gummen of maskerwaarde zetten.
 export const APPLY_WGSL = /* wgsl */ `
-struct A { color: vec4f, mode: u32, hasOrig: u32, opacity: f32, hasSel: u32, solid: vec4f, selSolid: f32, exposure: f32, range: f32, tol: f32, sample: vec4f, protect: vec4f, lockAlpha: f32, _a: f32, _b: f32, _c: f32 };
+struct A { color: vec4f, mode: u32, hasOrig: u32, opacity: f32, hasSel: u32, solid: vec4f, selSolid: f32, exposure: f32, range: f32, tol: f32, sample: vec4f, protect: vec4f, lockAlpha: f32, wet: f32, texK: f32, texDepth: f32, texOrg: vec2f, texMode: f32, texLod: f32 };
 fn lumOf(c: vec3f) -> f32 { return dot(c, vec3f(0.3, 0.59, 0.11)); }
 fn clipColor(c: vec3f) -> vec3f {
   let l = lumOf(c); let n = min(c.r, min(c.g, c.b)); let x = max(c.r, max(c.g, c.b));
@@ -321,13 +341,28 @@ fn likeness(c: vec3f, smp: vec3f, tol: f32) -> f32 {
 @group(0) @binding(2) var stroke: texture_2d<f32>;
 @group(0) @binding(3) var sel: texture_2d<f32>;
 @group(0) @binding(4) var src: texture_2d<f32>; // kloonbron, al verschoven naar deze tegel
+@group(0) @binding(5) var grain: texture_2d<f32>; // textuur van het penseel
+@group(0) @binding(6) var rep: sampler;
+// streek met de textuur van het penseel en de aquarelrand erin verwerkt
+fn strokeAt(p: vec2i) -> f32 {
+  var k = clamp(textureLoad(stroke, p, 0).r, 0.0, 1.0);
+  if (a.wet > 0.5) { k = min(k * 1.6, 1.0) * (1.0 - 0.55 * smoothstep(0.55, 1.0, k)); }
+  if (a.texMode > 0.5) {
+    let uv = (vec2f(p) + 0.5 + a.texOrg) * a.texK / vec2f(textureDimensions(grain, 0));
+    var t = textureSampleLevel(grain, rep, uv, a.texLod).r;
+    if (a.texMode > 2.5) { t = 1.0 - t; }
+    let m = i32(a.texMode + 0.5) % 2;
+    if (m == 1) { k = k * mix(1.0, t, a.texDepth); } else { k = max(0.0, k - (1.0 - t) * a.texDepth); }
+  }
+  return k;
+}
 @fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let p = vec2i(pos.xy);
   var o = a.solid;
   if (a.hasOrig == 1u) { o = textureLoad(orig, p, 0); }
   var sv = a.selSolid;
   if (a.hasSel == 1u) { sv = textureLoad(sel, p, 0).r; }
-  let k = clamp(textureLoad(stroke, p, 0).r, 0.0, 1.0) * a.opacity * clamp(sv, 0.0, 1.0);
+  let k = strokeAt(p) * a.opacity * clamp(sv, 0.0, 1.0);
   let lockA = a.lockAlpha > 0.5;
   if (a.mode == 0u) { // verven
     if (lockA) { return vec4f(mix(o.rgb, a.color.rgb, k), o.a); }
@@ -587,3 +622,37 @@ fn px(q: vec2f) -> vec4f {
   return vec4f(o.rgb / o.a, o.a);
 }
 `;
+
+// Kloonbron met schaal, draaiing of perspectief: bicubisch uit een samengesteld stuk van de bron.
+export const WARP_WGSL = /* wgsl */ `
+struct U { r0: vec4f, r1: vec4f, r2: vec4f, org: vec2f, k: f32, _p: f32, size: vec2f, doc: vec2f };
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var tex: texture_2d<f32>;
+fn at(p: vec2i, m: vec2i) -> vec4f {
+  let c = textureLoad(tex, clamp(p, vec2i(0), m), 0);
+  return vec4f(c.rgb * c.a, c.a);
+}
+fn w4(t: f32) -> vec4f {
+  let a = t + 1.0; let b = t; let c = 1.0 - t; let d = 2.0 - t;
+  return vec4f(((-0.5 * a + 2.5) * a - 4.0) * a + 2.0, (1.5 * b - 2.5) * b * b + 1.0, (1.5 * c - 2.5) * c * c + 1.0, ((-0.5 * d + 2.5) * d - 4.0) * d + 2.0);
+}
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  let p = vec3f(pos.xy, 1.0);
+  let w = dot(u.r2.xyz, p);
+  if (w * u.r2.w <= 0.0) { return vec4f(0.0); }
+  let s = vec2f(dot(u.r0.xyz, p), dot(u.r1.xyz, p)) / w;
+  if (s.x < 0.0 || s.y < 0.0 || s.x > u.doc.x || s.y > u.doc.y) { return vec4f(0.0); }
+  let q = (s - u.org) * u.k - 0.5;
+  let i = vec2i(floor(q)); let f = fract(q);
+  // niet voorbij de rand van het document lezen
+  let m = min(vec2i(u.size), vec2i(ceil((u.doc - u.org) * u.k))) - 1;
+  let lo = max(vec2i(0), vec2i(floor(-u.org * u.k)));
+  let wx = w4(f.x); let wy = w4(f.y);
+  var o = vec4f(0.0);
+  for (var y = 0; y < 4; y++) {
+    for (var x = 0; x < 4; x++) { o += at(max(i + vec2i(x - 1, y - 1), lo), m) * wx[x] * wy[y]; }
+  }
+  o.a = clamp(o.a, 0.0, 1.0);
+  if (o.a <= 0.0005) { return vec4f(0.0); }
+  return vec4f(max(o.rgb, vec3f(0.0)) / o.a, o.a);
+}`;

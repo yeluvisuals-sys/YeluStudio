@@ -6,9 +6,18 @@ import type { TileStore } from './tiles';
 import { tilesNeeded, type Compositor, type Program } from './compositor';
 import { parseKey, tileKey, type TileRef } from '../../core/document';
 
+/** Wat een streek nodig heeft van een bron: kloonbron, gefilterde laag, patroon ... */
+export interface StrokeSource {
+  /** Laadt alles wat voor deze doeltegels nodig is. */
+  prepare(destKeys: string[]): Promise<void>;
+  /** De bronpixels van een doeltegel, of null als nog niet alles geladen is. */
+  shifted(destKey: string): GPUTexture | null;
+  destroy(): void;
+}
+
 export type CloneSampling = { kind: 'layer'; tiles: Record<string, TileRef> } | { kind: 'all'; program: Program };
 
-export class CloneSource {
+export class CloneSource implements StrokeSource {
   /** brontegels (sleutel -> textuur, of null = transparant) */
   private srcTiles = new Map<string, GPUTexture | null>();
   private owned: GPUTexture[] = [];
@@ -43,8 +52,14 @@ export class CloneSource {
     return out;
   }
 
+  async prepare(destKeys: string[]) {
+    if (this.sampling.kind === 'all') await this.compositor.prepareGuides(this.sampling.program);
+    const need = this.neededIds(destKeys).filter((id) => !this.store.get(id));
+    if (need.length) await this.store.ensure(need);
+  }
+
   /** Tegel-id's die geladen moeten zijn voor deze doeltegels. */
-  neededIds(destKeys: string[]): string[] {
+  private neededIds(destKeys: string[]): string[] {
     const ids = new Set<string>();
     for (const dk of destKeys)
       for (const k of this.sourceKeys(dk)) {

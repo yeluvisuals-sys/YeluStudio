@@ -4,12 +4,16 @@ import { TileStore } from '../gpu/tiles';
 import { Compositor, compile } from '../gpu/compositor';
 import { FxStore } from './layerStyles';
 import { Stroke, invertMaskTiles, type BrushSettings } from '../gpu/brush';
-import { CloneSource } from '../gpu/clone';
-import { SmudgeStroke } from '../gpu/smudge';
+import { CloneSource, type StrokeSource } from '../gpu/clone';
+import { WarpSource } from '../gpu/warpSource';
+import { PatternSource } from '../gpu/patternSource';
+import { cloneMatrix, pureShift, type CloneSample, type CloneSpec } from '../../core/cloneMap';
+import { sampledState, samplingFor } from './sampling';
+import { SmudgeStroke, type MixerSettings } from '../gpu/smudge';
 import { gatherColor, regionAround, scatterMask, wholeDoc } from './region';
 import { History } from '../../core/history';
 import type { VectorPath } from '../../core/path';
-import { ADJUST_INFO, isFill, type Adjustment } from '../../core/adjust';
+import { ADJUST_INFO, isFill, type Adjustment, type PatternRef } from '../../core/adjust';
 import {
   allTileKeys, type DocState, type Selection, type Layer, type Locks, type PixelLayer, type GroupLayer, type Rgba, type SmartObject, type TileRef,
   newDocument, newPixelLayer, newGroup, newAdjustLayer, newId, find, updateLayer, removeLayer, insertLayer, moveLayer,
@@ -622,10 +626,14 @@ export class DocSession {
     mode: 'paint' | 'erase',
     fgWorking: [number, number, number],
     extra: {
-      /** kloonstempel/retoucheerpenseel: bron = doel + offset; heal = retoucheren na de streek */
-      clone?: { offset: [number, number]; allLayers: boolean; heal: boolean };
+      /** kloonstempel/retoucheerpenseel; heal = retoucheren na de streek; docId = bron in een ander open document */
+      clone?: CloneSpec & { sample: CloneSample; skipAdjust?: boolean; heal: boolean; docId?: string };
       /** snel retoucheerpenseel: geen bron, de beeldmotor zoekt zelf een passend stuk */
-      spot?: boolean;
+      spot?: { sample: CloneSample };
+      /** verwijderpenseel: de streek is alleen een masker, zie takeStrokeMask */
+      remove?: { sample: CloneSample };
+      /** patroonstempel */
+      pattern?: { pattern: PatternRef; scale: number; origin: [number, number] };
       tone?: { mode: 'dodge' | 'burn'; exposure: number; range: 0 | 1 | 2 };
       sponge?: { saturate: boolean; strength: number };
       replace?: { sample: [number, number, number]; tol: number; mode: 0 | 1 | 2 | 3 };
@@ -635,7 +643,9 @@ export class DocSession {
       /** historiepenseel: de tegels van deze laag in een eerdere stap */
       history?: Record<string, TileRef>;
       /** natte vinger: kleur meeslepen (sterkte 0..1) */
-      smudge?: { strength: number };
+      smudge?: { strength: number; sample?: CloneSample; finger?: boolean };
+      /** mengpenseel */
+      mixer?: MixerSettings;
       /** naam in de geschiedenis (anders afgeleid van het soort streek) */
       label?: string;
     } = {},
@@ -657,27 +667,46 @@ export class DocSession {
         this.onError?.(SMART_MSG);
         return;
       }
-      if (extra.smudge) {
-        this.stroke = new SmudgeStroke(this.gpu, this.tiles, pl.tiles, st.selection?.tiles ?? null, settings, extra.smudge.strength, st.width, st.height);
-        this.strokeLabel = extra.label ?? 'Natte vinger';
+      const from = (smp: CloneSample, skip = false) => new CloneSource(this.gpu, this.tiles, this.compositor, samplingFor(this, smp, skip), st.width, st.height, [0, 0]);
+      const wet = extra.smudge ?? extra.mixer;
+      if (wet) {
+        const smp = wet.sample ?? 'layer';
+        this.stroke = new SmudgeStroke(this.gpu, this.tiles, pl.tiles, st.selection?.tiles ?? null, settings, extra.smudge?.strength ?? 0, st.width, st.height, {
+          paint: extra.mixer || extra.smudge?.finger ? fgWorking : null,
+          mixer: extra.mixer,
+          under: smp === 'layer' ? null : from(smp),
+          lockAlpha: !!locksOf(st.layers, pl.id).alpha,
+        });
+        this.strokeLabel = extra.label ?? (extra.mixer ? 'Mengpenseel' : 'Natte vinger');
         this.strokeHeal = false;
-        this.strokeSpot = false;
+        this.strokeSpot = null;
         this.working = st;
         return;
       }
-      const clone = extra.filter
-        ? new CloneSource(this.gpu, this.tiles, this.compositor, { kind: 'layer', tiles: pl.tiles }, st.width, st.height, [0, 0], extra.filter)
-        : extra.clone
-        ? new CloneSource(this.gpu, this.tiles, this.compositor, extra.clone.allLayers ? { kind: 'all', program: compile(st, { fx: this.fx }) } : { kind: 'layer', tiles: pl.tiles }, st.width, st.height, extra.clone.offset)
-        : extra.history
-          ? new CloneSource(this.gpu, this.tiles, this.compositor, { kind: 'layer', tiles: extra.history }, st.width, st.height, [0, 0])
-        : extra.spot
-          ? new CloneSource(this.gpu, this.tiles, this.compositor, { kind: 'layer', tiles: pl.tiles }, st.width, st.height, [0, 0])
-          : undefined;
-      this.stroke = new Stroke(this.gpu, this.tiles, { kind: 'pixel', tiles: pl.tiles, lockAlpha: !!locksOf(st.layers, pl.id).alpha, color: fgWorking, erase: mode === 'erase', clone, spot: extra.spot, tone: extra.tone, sponge: extra.sponge, replace: extra.replace, bgErase: extra.bgErase, sel: st.selection?.tiles ?? null }, settings, st.width, st.height);
-      this.strokeLabel = extra.label ? extra.label : extra.spot ? 'Snel retoucheren' : extra.clone ? (extra.clone.heal ? 'Retoucheerpenseel' : 'Kloonstempel') : extra.tone ? (extra.tone.mode === 'dodge' ? 'Tegenhouden' : 'Doordrukken') : mode === 'erase' ? 'Gum' : 'Penseel';
+      let clone: StrokeSource | undefined;
+      let under: StrokeSource | undefined;
+      const spot = extra.spot ?? extra.remove;
+      if (extra.filter) clone = new CloneSource(this.gpu, this.tiles, this.compositor, { kind: 'layer', tiles: pl.tiles }, st.width, st.height, [0, 0], extra.filter);
+      else if (extra.clone) {
+        const c = extra.clone;
+        const other = c.docId && c.docId !== this.id ? DocSession.byId?.(c.docId) : this;
+        if (!other) return void this.onError?.('Het document met de kloonbron is niet meer open. Kies een nieuwe bron met Alt+klik.');
+        const o = other.history.current;
+        if (o.space !== st.space) return void this.onError?.('De kloonbron staat in een document met een ander kleurprofiel. Zet beide documenten eerst in hetzelfde profiel.');
+        const sampling = samplingFor(other, c.sample, c.skipAdjust);
+        const shift = pureShift(c), m = shift ? null : cloneMatrix(c);
+        if (shift) clone = new CloneSource(this.gpu, other.tiles, other.compositor, sampling, o.width, o.height, shift);
+        else if (m) clone = new WarpSource(this.gpu, other.tiles, other.compositor, sampling, o.width, o.height, m, c.dst);
+        else return void this.onError?.('Het vlak voor klonen in perspectief is platgedrukt. Teken het opnieuw.');
+        // op een aparte laag: het retoucheren kijkt naar het beeld eronder
+        if (c.heal && c.sample !== 'layer') under = from(c.sample, c.skipAdjust);
+      } else if (extra.history) clone = new CloneSource(this.gpu, this.tiles, this.compositor, { kind: 'layer', tiles: extra.history }, st.width, st.height, [0, 0]);
+      else if (extra.pattern) clone = new PatternSource(this.gpu, extra.pattern.pattern, st.space, extra.pattern.scale, extra.pattern.origin);
+      else if (spot) clone = new CloneSource(this.gpu, this.tiles, this.compositor, { kind: 'layer', tiles: pl.tiles }, st.width, st.height, [0, 0]);
+      this.stroke = new Stroke(this.gpu, this.tiles, { kind: 'pixel', tiles: pl.tiles, lockAlpha: !!locksOf(st.layers, pl.id).alpha, color: fgWorking, erase: mode === 'erase', clone, under, spot: !!spot, tone: extra.tone, sponge: extra.sponge, replace: extra.replace, bgErase: extra.bgErase, sel: st.selection?.tiles ?? null }, settings, st.width, st.height);
+      this.strokeLabel = extra.label ? extra.label : extra.remove ? 'Verwijderpenseel' : extra.spot ? 'Snel retoucheren' : extra.clone ? (extra.clone.heal ? 'Retoucheerpenseel' : 'Kloonstempel') : extra.pattern ? 'Patroonstempel' : extra.tone ? (extra.tone.mode === 'dodge' ? 'Tegenhouden' : 'Doordrukken') : mode === 'erase' ? 'Gum' : 'Penseel';
       this.strokeHeal = !!extra.clone?.heal;
-      this.strokeSpot = !!extra.spot;
+      this.strokeSpot = extra.spot ? extra.spot.sample : null;
     }
     this.working = st;
   }
@@ -704,8 +733,11 @@ export class DocSession {
 
   private async strokeStep(x: number, y: number) {
     if (!this.stroke) return;
+    if (this.stroke instanceof Stroke && !(await this.stroke.ready())) this.onError?.('Deze penseelpunt is niet meer te vinden; er wordt met een ronde punt geschilderd.');
+    if (!this.stroke) return;
     const need = this.stroke.origIdsAround(x, y).filter((id) => !this.tiles.get(id));
     if (need.length) await this.tiles.ensure(need);
+    if (this.stroke instanceof Stroke) await this.stroke.prepareSource();
     if (!this.stroke) return;
     if (this.stroke instanceof SmudgeStroke) {
       await this.stroke.prepare(x, y);
@@ -736,12 +768,44 @@ export class DocSession {
   }
 
   private strokeHeal = false;
-  private strokeSpot = false;
+  private strokeSpot: CloneSample | null = null;
+  /** zoekt een ander open document (kloonbron uit een andere foto) */
+  static byId: ((id: string) => DocSession | undefined) | null = null;
   /** meldt een fout aan de gebruiker (wordt door de app ingesteld) */
   onError: ((msg: string) => void) | null = null;
 
+  /** Pixels (RGBA half floats) van de laag zelf, of van het beeld waaruit bemonsterd wordt. */
+  async sampleRegion(sample: CloneSample, l: PixelLayer, R: { x: number; y: number; w: number; h: number }): Promise<Uint16Array> {
+    if (sample === 'layer') return gatherColor(this, l.tiles, R);
+    const st = this.history.current;
+    await this.fx.ensure(st.layers);
+    return new Uint16Array(await this.compositor.readComposite(st, compile(sampledState(st, sample, false), { fx: this.fx }), undefined, undefined, R));
+  }
+
+  /** Beëindigt de streek zonder iets te veranderen en geeft waar geschilderd is (verwijderpenseel). */
+  takeStrokeMask(): Promise<{ mask: Uint16Array; R: { x: number; y: number; w: number; h: number } } | null> {
+    const rec = this.strokeRec;
+    this.strokeRec = null;
+    if (rec && this.stroke) DocSession.onStroke?.(this, { ...rec, label: this.strokeLabel });
+    const p = this.strokeChain.then(async () => {
+      const s = this.stroke;
+      if (!(s instanceof Stroke)) return null;
+      const R = regionAround(this.history.current, s.keys, 0);
+      const mask = R && (await s.coverage(R));
+      s.cancel();
+      this.stroke = null;
+      this.working = null;
+      this.emit();
+      return R && mask ? { mask, R } : null;
+    });
+    this.strokeChain = p.then(() => undefined, (e) => console.error(e));
+    return p;
+  }
+
   private async finishStroke() {
     if (!this.stroke) return;
+    const w = this.stroke instanceof Stroke ? this.stroke.settle() : null;
+    if (w) await this.strokeStep(w[0], w[1]);
     if (this.strokeHeal) {
       this.strokeHeal = false;
       try {
@@ -752,13 +816,14 @@ export class DocSession {
       }
     }
     if (this.strokeSpot) {
-      this.strokeSpot = false;
+      const smp = this.strokeSpot;
+      this.strokeSpot = null;
       try {
         const st = this.history.current;
         const pl = this.activeLayer as PixelLayer;
         const R = regionAround(st, this.stroke.keys, TILE)!;
         const mask = await (this.stroke as Stroke).coverage(R);
-        const dest = await gatherColor(this, pl.tiles, R);
+        const dest = await this.sampleRegion(smp, pl, R);
         const payload = new Uint16Array(mask.length + dest.length);
         payload.set(mask, 0);
         payload.set(dest, mask.length);

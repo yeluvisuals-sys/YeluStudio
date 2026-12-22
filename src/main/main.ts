@@ -1,6 +1,7 @@
 // Hoofdproces van YeluStudio: venster, bestandsdialogen, beeldmotor en sessie-opslag.
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, nativeTheme, shell } from 'electron';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import fs from 'node:fs';
 import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -482,6 +483,44 @@ if (process.argv.includes('--self-test')) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file + '.tmp', JSON.stringify(items));
     fs.renameSync(file + '.tmp', file);
+  });
+  const tipFile = (id: string) => {
+    if (!/^[a-z0-9-]{4,60}$/i.test(id)) throw new Error('onbekende penseelpunt');
+    return path.join(app.getPath('userData'), 'bibliotheek', 'penseelpunten', id + '.gz');
+  };
+  handle('saveTip', async (id: string, px: ArrayBuffer) => {
+    const file = tipFile(id);
+    await fs.promises.mkdir(path.dirname(file), { recursive: true });
+    await fs.promises.writeFile(file, zlib.gzipSync(new Uint8Array(px)));
+  });
+  handle('loadTip', async (id: string) => {
+    try {
+      const b = zlib.gunzipSync(await fs.promises.readFile(tipFile(id)));
+      return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
+    } catch {
+      return null;
+    }
+  });
+  handle('removeTips', async (ids: string[]) => {
+    for (const id of ids) await fs.promises.rm(tipFile(id), { force: true });
+  });
+  handle('openBrushFiles', async () => {
+    const r = await dialog.showOpenDialog(win!, { title: 'Penselen laden', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Penselen (.abr, .yelupenseel)', extensions: ['abr', 'yelupenseel'] }] });
+    if (r.canceled) return [];
+    return Promise.all(
+      r.filePaths.map(async (f) => {
+        if ((await fs.promises.stat(f)).size > 1024 ** 3) throw new Error(`${path.basename(f)} is groter dan 1 GB.`);
+        const b = await fs.promises.readFile(f);
+        const ext = path.extname(f);
+        return { name: path.basename(f, ext), ext: ext.slice(1).toLowerCase(), data: b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) };
+      }),
+    );
+  });
+  handle('saveBrushFile', async (name: string, text: string) => {
+    const r = await dialog.showSaveDialog(win!, { title: 'Penseelset bewaren', defaultPath: name.replace(/[\\/:*?"<>|]/g, '-') + '.yelupenseel', filters: [{ name: 'Penseelset van YeluStudio', extensions: ['yelupenseel'] }] });
+    if (r.canceled || !r.filePath) return null;
+    await fs.promises.writeFile(r.filePath, text, 'utf8');
+    return r.filePath;
   });
   handle('getPrefs', () => readPrefs());
   handle('aiModels', () => listModels());

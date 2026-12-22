@@ -31,6 +31,8 @@ import { PathsPanel } from './panels/PathsPanel';
 import { ChannelsPanel } from './panels/ChannelsPanel';
 import { HistogramPanel } from './panels/HistogramPanel';
 import { ActionsPanel } from './panels/ActionsPanel';
+import { BrushesPanel } from './panels/BrushesPanel';
+import { ClonePanel } from './panels/ClonePanel';
 import { CompsPanel } from './panels/CompsPanel';
 import { checkLinks } from './doc/linkOps';
 
@@ -46,6 +48,8 @@ const LAYOUT_KEY = 'yelu.layout.v2';
 
 /** Panelen die als knop in de smalle strook naast de panelen zitten en uitklappen (zoals de pictogrammen in Photoshop). */
 const FLYOUTS = [
+  { id: 'brushes', nl: 'Penselen', en: 'Brushes', icon: Icon.brush, body: () => <BrushesPanel /> },
+  { id: 'cloneSource', nl: 'Kloonbron', en: 'Clone Source', icon: Icon.stamp, body: () => <ClonePanel /> },
   { id: 'history', nl: 'Geschiedenis', en: 'History', icon: Icon.history, body: () => <HistoryPanel /> },
   { id: 'comps', nl: 'Composities', en: 'Layer Comps', icon: Icon.comps, body: () => <CompsPanel /> },
   { id: 'actions', nl: 'Acties', en: 'Actions', icon: Icon.actions, body: () => <ActionsPanel /> },
@@ -235,6 +239,7 @@ export function App() {
         g.device.lost.then((info) => {
           if (info.reason !== 'destroyed') setUi({ gpuError: `De verbinding met de videokaart is verbroken (${info.message}). Je werk is automatisch bewaard; start YeluStudio opnieuw om het te herstellen.` });
         });
+        g.tips.loader = async (id) => { const b = await window.yelu.loadTip(id); return b && new Uint8Array(b); };
         setUi({ gpu: g });
       } catch (e: any) {
         setUi({ gpuError: String(e?.message ?? e) });

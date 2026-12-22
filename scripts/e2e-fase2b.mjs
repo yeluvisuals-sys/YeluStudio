@@ -204,7 +204,7 @@ ok((await ev(() => window.__yelu.ui().tool)) === 'clone', 'S kiest de kloonstemp
 await ev(() => window.__yelu.setUi({ stamp: { size: 40, hardness: 1, opacity: 1, flow: 1, spacing: 0.1, smoothing: 0 } }));
 const srcPx = await compositePixel(win, 1000, 1700);
 await clickDoc(1000, 1700, ['Alt']);
-ok(!!(await ev(() => window.__yelu.ui().cloneSrc)), 'Alt+klik kiest de bron');
+ok(!!(await ev(() => window.__yelu.ui().cloneSlots[0].docId)), 'Alt+klik kiest de bron');
 await dragDoc(win, [[2000, 1124], [2002, 1124]], { steps: 2 });
 await waitLabel('Kloonstempel');
 const cl = await compositePixel(win, 2000, 1124);

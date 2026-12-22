@@ -1,6 +1,7 @@
 // Retoucheren met de beeldmotor: rode ogen, inhoudbewust vullen, patch en inhoudbewust verplaatsen.
 // Alles werkt op de pixels van de actieve laag en maakt nieuwe tegels (ongedaan maken blijft werken).
 import type { DocSession } from './session';
+import type { CloneSample } from '../../core/cloneMap';
 import { TILE, assertNotSmart, parseKey, updateLayer, type MaskTileRef, type PixelLayer, type Selection, type TileRef } from '../../core/document';
 import { fromHalf, toHalf } from '../../core/half';
 import { engine, gatherColor, gatherMask, regionKeys, scatterColor, scatterMask, type Region } from './region';
@@ -305,4 +306,44 @@ export async function aiRemoveObject(d: DocSession, modelDir: string, onProgress
   const res = await engine(d, 'ai_inpaint', { w: R.w, h: R.h, model: modelDir }, joinPayload(mask, px), signal);
   abort(signal);
   commitTiles(d, l, scatterColor(d, res, R, touched(mask, R)), 'Object verwijderen (AI)');
+}
+
+/** Zoals Object verwijderen, maar met een geschilderd masker `m` (0..1) over gebied `R0`; kan ook op een lege laag. */
+export async function aiRemoveMask(d: DocSession, modelDir: string, m: Float32Array, R0: Region, sample: CloneSample, onProgress?: (f: number) => void, signal?: AbortSignal) {
+  const l = pixelLayer(d);
+  const st = d.history.current;
+  let x0 = Infinity, y0 = Infinity, x1 = -1, y1 = -1;
+  for (let y = 0; y < R0.h; y++) for (let x = 0; x < R0.w; x++) if (m[y * R0.w + x] > 0.004) {
+    if (x < x0) x0 = x;
+    if (x > x1) x1 = x;
+    if (y < y0) y0 = y;
+    y1 = y;
+  }
+  if (x1 < 0) return;
+  const b = { x: R0.x + x0, y: R0.y + y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+  const pad = Math.max(48, Math.round(0.6 * Math.max(b.w, b.h)));
+  const R = cover(st, { x: b.x - pad, y: b.y - pad, w: b.w + 2 * pad, h: b.h + 2 * pad })!;
+  const sel = st.selection ? await gatherMask(d, st.selection.tiles, 0, R, signal) : null;
+  const mask = new Uint16Array(R.w * R.h);
+  for (let y = b.y; y < b.y + b.h; y++) for (let x = b.x; x < b.x + b.w; x++) {
+    const v = m[(y - R0.y) * R0.w + x - R0.x], i = (y - R.y) * R.w + x - R.x;
+    if (v > 0) mask[i] = toHalf(sel ? v * fromHalf(sel[i]) : v);
+  }
+  const px = await d.sampleRegion(sample, l, R);
+  onProgress?.(0.25);
+  const res = await engine(d, 'ai_inpaint', { w: R.w, h: R.h, model: modelDir }, joinPayload(mask, px), signal);
+  abort(signal);
+  let out = res;
+  if (sample !== 'layer') {
+    // alleen het opgevulde stuk komt op deze laag
+    out = await gatherColor(d, l.tiles, R, signal);
+    for (let i = 0; i < mask.length; i++) {
+      const k = fromHalf(mask[i]);
+      if (k <= 0) continue;
+      const a0 = fromHalf(out[i * 4 + 3]), a = k + a0 * (1 - k);
+      for (let c = 0; c < 3; c++) out[i * 4 + c] = toHalf((fromHalf(res[i * 4 + c]) * k + fromHalf(out[i * 4 + c]) * a0 * (1 - k)) / a);
+      out[i * 4 + 3] = toHalf(a);
+    }
+  }
+  commitTiles(d, l, scatterColor(d, out, R, touched(mask, R)), 'Verwijderpenseel');
 }
