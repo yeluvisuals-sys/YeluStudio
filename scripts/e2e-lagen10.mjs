@@ -51,7 +51,8 @@ await suite('lagen10', async ({ win, ev, change, run, open }) => {
   const n = await ev(() => window.__yelu.activeDoc().history.index);
   await select(1);
   for (let i = 0; i < 3; i++) { await key('ArrowRight'); await win.waitForTimeout(150); }
-  await win.waitForTimeout(500);
+  await win.waitForFunction((n) => window.__yelu.activeDoc().history.index > n, n);
+  await win.waitForTimeout(1500); // de laatste pijltjes worden bij dezelfde stap gevoegd
   ok((await bounds(1))[0] === 333 && (await ev(() => window.__yelu.activeDoc().history.index)) === n + 1, `pijltjes schuiven per pixel, als één stap (${await bounds(1)}, stappen ${await ev(() => window.__yelu.activeDoc().history.index)} na ${n})`);
   await run('edit.undo');
   // masker gaat mee
