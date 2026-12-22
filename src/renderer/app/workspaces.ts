@@ -67,5 +67,10 @@ export function applyBuiltin(api: DockviewApi, b: Builtin) {
     above = first;
   }
   const total = api.height || 800;
-  for (const g of b.groups.slice(0, -1)) api.getPanel(g.panels[0])?.group.api.setSize({ height: Math.round(total * g.share) });
+  // op een laag scherm houden de lagen genoeg plaats om de lijst zelf te zien
+  const hasLayers = b.groups.at(-1)?.panels.includes('layers');
+  const above_ = b.groups.slice(0, -1);
+  const shares = above_.reduce((n, g) => n + g.share, 0);
+  const room = hasLayers ? Math.min(total * shares, Math.max(total - 340, total * 0.4)) : total * shares;
+  for (const g of above_) api.getPanel(g.panels[0])?.group.api.setSize({ height: Math.round((room * g.share) / shares) });
 }

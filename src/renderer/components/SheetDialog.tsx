@@ -87,7 +87,7 @@ export function SheetDialog() {
             {num('marginMm', 'Rand (mm)', 'Margin', 0, 100)}
             {num('gapMm', 'Tussenruimte (mm)', 'Spacing', 0, 50)}
             {num('dpi', 'Resolutie (dpi)', 'Resolution', 72, 600)}
-            {num('captionPt', 'Bestandsnaam (pt, 0 = geen)', 'Use Filename as Caption', 0, 40, 0.5)}
+            {num('captionPt', 'Naam (pt, 0 = geen)', 'Use Filename as Caption', 0, 40, 0.5)}
             <label title="Title">Titel bovenaan<input value={v.title} placeholder="Geen" onChange={(e) => set({ title: e.target.value })} /></label>
             <label title="Background">Kleur van het blad<input type="color" value={v.background} onChange={(e) => set({ background: e.target.value })} /></label>
           </div>
@@ -99,7 +99,7 @@ export function SheetDialog() {
                 {L.cells.map((c, i) => (
                   <g key={i} opacity={!files.length || i < files.length ? 1 : 0.25}>
                     <rect x={c.x} y={v.fill ? c.y : c.y + (c.h - Math.min(c.h, (c.w * 2) / 3)) / 2} width={c.w} height={v.fill ? c.h : Math.min(c.h, (c.w * 2) / 3)} fill="#7f8ea3" />
-                    {L.caption.size > 0 && <rect x={c.x + c.w * 0.2} y={c.y + c.h + L.caption.dy} width={c.w * 0.6} height={L.caption.size * 0.7} fill={light ? '#999' : '#bbb'} />}
+                    {L.caption.size > 0 && <rect x={c.x + c.w * 0.2} y={(v.fill ? c.y + c.h : c.y + (c.h + Math.min(c.h, (c.w * 2) / 3)) / 2) + L.caption.dy} width={c.w * 0.6} height={L.caption.size * 0.7} fill={light ? '#999' : '#bbb'} />}
                   </g>
                 ))}
               </svg>

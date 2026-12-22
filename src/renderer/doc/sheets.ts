@@ -38,10 +38,12 @@ export async function buildSheet(gpu: Gpu, api: Api, o: SheetOptions, page: numb
       if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
       onProgress(i / files.length);
       const cell = L.cells[i];
+      let under = cell.y + cell.h;
       try {
         const d = await open(file, signal);
         try {
           const st = d.history.current, f = fitCell(st.width, st.height, cell, o.fill);
+          under = f.at.y + f.at.h;
           let px = await d.compositePixels(undefined, signal);
           if (st.space !== o.space) px = await api.convertPixels(st.space, o.space, px);
           const out = await engine(d, 'export_prep', { w: st.width, h: st.height, cropX: f.crop.x, cropY: f.crop.y, cropW: f.crop.w, cropH: f.crop.h, outW: f.at.w, outH: f.at.h, sharpen: 1, medium: 'print' }, new Uint16Array(px), signal);
@@ -54,7 +56,7 @@ export async function buildSheet(gpu: Gpu, api: Api, o: SheetOptions, page: numb
         failed.push({ file, error: String(e?.message ?? e) });
         continue;
       }
-      if (L.caption.size > 0) layers.push(...(await caption(h.session, nameOf(file), style, cell.x + cell.w / 2, cell.y + cell.h + L.caption.dy, cell.w)));
+      if (L.caption.size > 0) layers.push(...(await caption(h.session, nameOf(file), style, cell.x + cell.w / 2, under + L.caption.dy, cell.w)));
     }
     if (L.title.size > 0 && o.title.trim()) layers.push(...(await caption(h.session, `${o.title.trim()}${pages > 1 ? ` (${page + 1}/${pages})` : ''}`, { ...style, size: L.title.size, bold: true }, L.w / 2, L.title.y, L.w)));
     const back = newDocument({ ...opts, background: [bg[0], bg[1], bg[2], 1] }).layers[0];
