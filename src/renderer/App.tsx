@@ -6,6 +6,7 @@ import { FILTERS } from './app/filters';
 import { useEffect, useRef, useState } from 'react';
 import { DockviewReact, themeDark, type DockviewReadyEvent, type IDockviewPanelProps, type DockviewApi } from 'dockview-react';
 import { useUi, setUi, ui, toast, activeDoc, panels } from './app/store';
+import { viewProgram } from './app/proof';
 import { run, openFiles, quitApp, saveDoc, exportDoc, exportWithPreset, closeDoc, runBatch, playActionOnActive } from './app/actions';
 import { BUILTIN_EXPORT_PRESETS } from './app/exportPresets';
 import { RAW_DEFAULTS } from '../shared/api';
@@ -344,9 +345,14 @@ export function App() {
   ui, setUi, activeDoc, run, openFiles, saveDoc, exportDoc, exportWithPreset, closeDoc, compile,
   builtinExportPresets: () => structuredClone(BUILTIN_EXPORT_PRESETS),
   runBatch, playActionOnActive,
+  savePsd: (d: any, p: string) => import('./app/psd').then((m) => m.savePsd(d, p, () => undefined)),
+  /** kleur zoals ze op het canvas komt, dus met de weergave van de kleurmodus */
+  viewPixel: (x: number, y: number) => { const d = activeDoc()!; return d.compositor.samplePixel(viewProgram(d), x, y); },
   automation: () => import('./app/automation'),
   textOps: () => import('./doc/textOps'),
   layerOps: () => import('./doc/layerOps'),
+  shapeOps: () => import('./doc/shapeOps'),
+  filterOps: () => import('./doc/filterOps'),
   transform: () => activeTransform(),
   runScript: (name: string, code: string) => import('./app/scripts').then((m) => m.runScript(name, code)),
   rawDefaults: () => structuredClone(RAW_DEFAULTS),

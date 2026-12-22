@@ -56,11 +56,15 @@ export function ExportManyDialog() {
   const presets = [PNG, ...BUILTIN_EXPORT_PRESETS, ...own];
   const items: { id: string; name: string }[] = !doc ? [] : what === 'comps' ? (doc.state.comps ?? []) : boardsOf(doc.state.layers);
   const [off, setOff] = useState<Set<string>>(new Set());
+  const [one, setOne] = useState(true);
   const [pid, setPid] = useState(() => localStorage.getItem(PRESET_KEY) ?? 'png');
   if (!doc) return null;
   const preset = presets.find((p) => p.id === pid) ?? PNG;
   const todo = items.filter((i) => !off.has(i.id));
   const close = () => setUi({ dialog: null });
+  // PDF en TIFF kunnen alles als bladzijden in één bestand zetten
+  const canOne = (preset.format === 'pdf' || preset.format === 'tiff') && todo.length > 1;
+  const single = one && canOne;
   const go = async () => {
     const dir = await window.yelu.openFolderDialog('Map voor de bestanden');
     if (!dir) return;
@@ -70,6 +74,7 @@ export function ExportManyDialog() {
     const taken = new Set<string>();
     const n = await runTask('Exporteren', async (progress, signal) => {
       const st = doc.history.current;
+      let path = '';
       for (const [i, it] of todo.entries()) {
         progress(i / todo.length);
         const board = what === 'boards' ? boardsOf(st.layers).find((b) => b.id === it.id)! : null;
@@ -78,12 +83,14 @@ export function ExportManyDialog() {
         const { w, h } = board?.artboard ?? { w: st.width, h: st.height };
         const out = await prepareExport(window.yelu, px, w, h, st.space, preset);
         if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
-        const path = await freePath(dir, `${base}_${safeName(it.name)}${preset.suffix}`, FORMAT_EXT[preset.format], taken);
-        await window.yelu.encodeImage({ ...encodeOptionsFor(preset, path, out.width, out.height, st.space, doc.sourcePath), ppi: st.ppi ?? 300 }, out.pixels);
+        if (!single || !i) path = await freePath(dir, single ? `${base}${preset.suffix}` : `${base}_${safeName(it.name)}${preset.suffix}`, FORMAT_EXT[preset.format], taken);
+        const o = encodeOptionsFor(preset, path, out.width, out.height, st.space, doc.sourcePath, st);
+        // 32-bit TIFF met meer bladzijden bestaat niet: dan 16-bit
+        await window.yelu.encodeImage({ ...o, ppi: st.ppi ?? 300, ...(single && { bitDepth: o.bitDepth === 8 ? 8 : 16, paged: true, first: !i, more: i < todo.length - 1 }) }, out.pixels);
       }
       return todo.length;
     });
-    if (n) toast(`${n} ${n === 1 ? 'bestand' : 'bestanden'} geëxporteerd naar ${dir}.`);
+    if (n) toast(single ? `Eén bestand met ${n} bladzijden geëxporteerd naar ${dir}.` : `${n} ${n === 1 ? 'bestand' : 'bestanden'} geëxporteerd naar ${dir}.`);
   };
   return (
     <Floating title={what === 'comps' ? 'Laagcomposities exporteren' : 'Tekengebieden exporteren'} en={what === 'comps' ? 'Layer Comps to Files' : 'Artboards to Files'} onClose={close}>
@@ -99,7 +106,8 @@ export function ExportManyDialog() {
           Voorinstelling
           <select value={preset.id} onChange={(e) => setPid(e.target.value)}>{presets.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
         </label>
-        <p className="hint">Elk onderdeel wordt een eigen bestand. Bestaande bestanden worden niet overschreven.</p>
+        {canOne && <label className="check" title="Multi-Page File"><input type="checkbox" checked={one} onChange={(e) => setOne(e.target.checked)} />Alles als bladzijden in één {preset.format === 'pdf' ? 'PDF' : 'TIFF'}</label>}
+        <p className="hint">{single ? 'Elk onderdeel wordt een bladzijde.' : 'Elk onderdeel wordt een eigen bestand.'} Bestaande bestanden worden niet overschreven.</p>
         <footer>
           <button type="button" onClick={close}>Annuleren</button>
           <button type="button" className="primary" disabled={!todo.length || !!ui().task} onClick={go}>Map kiezen en exporteren</button>

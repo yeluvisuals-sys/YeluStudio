@@ -306,6 +306,10 @@ export interface DocState {
   /** resolutie voor afdrukken (pixels per inch); ontbreekt = 300 */
   ppi?: number;
   space: SpaceId;
+  /** kleurmodus voor weergave en export; ontbreekt = RGB. De pixels blijven RGB in de werkruimte. */
+  mode?: import('./inks').ColorMode;
+  /** CMYK-profiel van dit document (pad); ontbreekt = ingebouwd (FOGRA39) */
+  inkProfile?: string;
   layers: Layer[]; // bovenste eerst, zoals in het lagenpaneel
   activeLayerId: string | null;
   /** extra geselecteerde lagen naast de actieve (Ctrl/Shift-klik in het lagenpaneel) */

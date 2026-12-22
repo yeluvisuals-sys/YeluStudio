@@ -196,6 +196,15 @@ fn white() -> [f32; 3] {
     [1.0, 1.0, 1.0]
 }
 
+/// PNG met 16 bit en het profiel van de werkruimte, in het geheugen.
+pub fn png16(space: Space, w: usize, h: usize, px: &[[f32; 4]]) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut enc = image::codecs::png::PngEncoder::new(&mut out);
+    let _ = enc.set_icc_profile(color::icc_bytes(space)?);
+    enc.write_image(&to_u16_bytes(px, true), w as u32, h as u32, image::ExtendedColorType::Rgba16)?;
+    Ok(out)
+}
+
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct EncodeInfo {

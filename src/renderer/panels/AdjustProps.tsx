@@ -28,12 +28,16 @@ const CH_COLOR: Record<Channel, string> = { rgb: '#d8d8d8', r: '#ff5d5d', g: '#5
 /** Kleurverloop van elk kanaal: van de tegenkleur naar de kanaalkleur (zoals de assen in Lightroom Classic). */
 const CH_RAMP: Record<Channel, [string, string]> = { rgb: ['#000000', '#ffffff'], r: ['#00ffff', '#ff0000'], g: ['#ff00ff', '#00ff00'], b: ['#ffff00', '#0000ff'] };
 
-function ChannelSelect({ value, onChange }: { value: Channel; onChange: (c: Channel) => void }) {
+/** Een kanaal van de curve-editor: naam, kleur van de lijn en het verloop langs de assen. */
+export interface CurveChannel { id: string; nl: string; en: string; color: string; ramp: [string, string] }
+const RGB_CURVES: CurveChannel[] = CHANNELS.map((c) => ({ ...c, color: CH_COLOR[c.id], ramp: CH_RAMP[c.id] }));
+
+function ChannelSelect<T extends string>({ value, onChange, list = CHANNELS as { id: T; nl: string; en: string }[] }: { value: T; onChange: (c: T) => void; list?: { id: T; nl: string; en: string; color?: string }[] }) {
   return (
     <div className="adj-row channel-row" role="radiogroup" aria-label="Kanaal" title="Kanaal (Channel)">
       <span>Kanaal</span>
       <div className="channel-chips">
-        {CHANNELS.map((c) => (
+        {list.map((c) => (
           <button
             key={c.id}
             type="button"
@@ -43,7 +47,7 @@ function ChannelSelect({ value, onChange }: { value: Channel; onChange: (c: Chan
             title={`${c.nl} (${c.en})`}
             onClick={() => onChange(c.id)}
           >
-            <i style={{ background: c.id === 'rgb' ? 'linear-gradient(135deg,#ff5d5d,#5dd35d,#6a8dff)' : CH_COLOR[c.id] }} />
+            <i style={{ background: c.id === 'rgb' ? 'linear-gradient(135deg,#ff5d5d,#5dd35d,#6a8dff)' : (c.color ?? CH_COLOR[c.id as Channel]) }} />
             {c.nl}
           </button>
         ))}
@@ -57,12 +61,14 @@ function ChannelSelect({ value, onChange }: { value: Channel; onChange: (c: Chan
 const SZ = 236;
 
 function CurvesEditor({ a, set }: { a: Of<'curves'>; set: (a: Adjustment) => void }) {
-  return <CurveBox curves={a.curves} onChange={(curves) => set({ ...a, curves })} onGestureEnd={() => gesture++} />;
+  return <CurveBox curves={a.curves} onChange={(curves) => set({ ...a, curves: curves as Record<Channel, Pt[]> })} onGestureEnd={() => gesture++} />;
 }
 
-/** Curve-editor met kanalen (RGB, rood, groen, blauw); punten van 0…1. Ook gebruikt in het RAW-venster. */
-export function CurveBox({ curves, onChange, onGestureEnd }: { curves: Record<Channel, Pt[]>; onChange: (c: Record<Channel, Pt[]>) => void; onGestureEnd?: () => void }) {
-  const [ch, setCh] = useState<Channel>('rgb');
+/** Curve-editor met kanalen (standaard RGB, rood, groen, blauw); punten van 0…1. Ook gebruikt in het RAW-venster. */
+export function CurveBox<K extends string>({ curves, onChange, onGestureEnd, channels = RGB_CURVES, unit = 255 }: { curves: Record<K, Pt[]>; onChange: (c: Record<K, Pt[]>) => void; onGestureEnd?: () => void; channels?: CurveChannel[]; unit?: number }) {
+  const [ch, setCh] = useState<K>(channels[0].id as K);
+  const def = channels.find((c) => c.id === ch)!;
+  const tint = def.id !== 'rgb' && def.id !== 'all' && def.id !== 'l';
   const [sel, setSel] = useState<number | null>(null);
   const svg = useRef<SVGSVGElement>(null);
   const pts = curves[ch];
@@ -122,11 +128,11 @@ export function CurveBox({ curves, onChange, onGestureEnd }: { curves: Record<Ch
     d += `${k ? 'L' : 'M'}${(x * SZ).toFixed(1)} ${((1 - clamp(f(x))) * SZ).toFixed(1)}`;
   }
   const isIdent = (q: Pt[]) => q.length === 2 && q[0][0] === 0 && q[0][1] === 0 && q[1][0] === 1 && q[1][1] === 1;
-  const others = CHANNELS.filter((c) => c.id !== ch && c.id !== 'rgb' && !isIdent(curves[c.id]));
+  const others = channels.filter((c, i) => c.id !== ch && (i > 0 || c.id === 'l') && !isIdent(curves[c.id as K]));
   return (
     <>
-      <ChannelSelect value={ch} onChange={(c) => { setCh(c); setSel(null); }} />
-      <div className={'curve-wrap ch-' + ch} style={{ ['--ramp-lo' as any]: CH_RAMP[ch][0], ['--ramp-hi' as any]: CH_RAMP[ch][1] }}>
+      <ChannelSelect list={channels as (CurveChannel & { id: K })[]} value={ch} onChange={(c) => { setCh(c); setSel(null); }} />
+      <div className={'curve-wrap ch-' + ch} style={{ ['--ramp-lo' as any]: def.ramp[0], ['--ramp-hi' as any]: def.ramp[1] }}>
       <div className="curve-ramp-v" title="Uitvoer (Output)" />
       <svg
         ref={svg}
@@ -143,12 +149,12 @@ export function CurveBox({ curves, onChange, onGestureEnd }: { curves: Record<Ch
           }
         }}
       >
-        {ch !== 'rgb' && (
+        {tint && (
           <>
             <defs>
               <linearGradient id={'cv-tint-' + ch} x1="0" y1="1" x2="1" y2="0">
-                <stop offset="0" stopColor={CH_RAMP[ch][0]} stopOpacity={0.1} />
-                <stop offset="1" stopColor={CH_RAMP[ch][1]} stopOpacity={0.14} />
+                <stop offset="0" stopColor={def.ramp[0]} stopOpacity={0.1} />
+                <stop offset="1" stopColor={def.ramp[1]} stopOpacity={0.14} />
               </linearGradient>
             </defs>
             <rect x={0} y={0} width={SZ} height={SZ} fill={`url(#cv-tint-${ch})`} pointerEvents="none" />
@@ -162,12 +168,12 @@ export function CurveBox({ curves, onChange, onGestureEnd }: { curves: Record<Ch
         ))}
         <line className="diag" x1={0} y1={SZ} x2={SZ} y2={0} />
         {others.map((c) => {
-          const g = curveFn(curves[c.id]);
+          const g = curveFn(curves[c.id as K]);
           let p = '';
           for (let k = 0; k <= 64; k++) p += `${k ? 'L' : 'M'}${((k / 64) * SZ).toFixed(1)} ${((1 - clamp(g(k / 64))) * SZ).toFixed(1)}`;
-          return <path key={c.id} d={p} stroke={CH_COLOR[c.id]} strokeOpacity={0.4} fill="none" />;
+          return <path key={c.id} d={p} stroke={c.color} strokeOpacity={0.4} fill="none" />;
         })}
-        <path d={d} stroke={CH_COLOR[ch]} strokeWidth={1.6} fill="none" />
+        <path d={d} stroke={def.color} strokeWidth={1.6} fill="none" />
         {pts.map((p, i) => (
           <rect
             key={i}
@@ -186,8 +192,8 @@ export function CurveBox({ curves, onChange, onGestureEnd }: { curves: Record<Ch
       <p className="hint">Klik op de lijn om een punt te zetten en sleep het. Sleep een punt uit het vak of druk op Delete om het weg te halen.</p>
       {sel != null && pts[sel] && (
         <div className="adj-io">
-          <span title="Input">Invoer {Math.round(pts[sel][0] * 255)}</span>
-          <span title="Output">Uitvoer {Math.round(pts[sel][1] * 255)}</span>
+          <span title="Input">Invoer {Math.round(pts[sel][0] * unit)}{unit === 100 ? ' %' : ''}</span>
+          <span title="Output">Uitvoer {Math.round(pts[sel][1] * unit)}{unit === 100 ? ' %' : ''}</span>
         </div>
       )}
     </>
@@ -414,7 +420,7 @@ export function AdjustProps({ doc, layer }: { doc: DocSession; layer: AdjustLaye
           >
             Ander LUT-bestand…
           </button>
-        ) : a.type === 'invert' || a.type === 'matchColor' ? null : (
+        ) : a.type === 'invert' || a.type === 'matchColor' || a.type === 'modelCurves' ? null : (
           <button title="Reset" onClick={() => doc.setAdjust(layer.id, defaultAdjustment(a.type), null)}>
             Standaard
           </button>

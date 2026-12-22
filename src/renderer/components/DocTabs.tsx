@@ -1,4 +1,5 @@
 // Tabbladen van de open documenten en statusbalk onderaan.
+import { inkName, MODE_NAMES } from '../app/inks';
 import { useEffect, useState } from 'react';
 import { useUi, setUi, useActiveDoc } from '../app/store';
 import { closeDoc, spaceName } from '../app/actions';
@@ -69,6 +70,7 @@ export function StatusBar() {
         {st.width} × {st.height} px ({((st.width * st.height) / 1e6).toFixed(1)} MP)
       </span>
       <span title="Werkruimte (Working Space)">{spaceName(st.space)}</span>
+      {st.mode && st.mode !== 'rgb' && <span title="Kleurmodus: hoe je het document ziet en exporteert (Color Mode)">{MODE_NAMES[st.mode].nl}{st.mode === 'cmyk' ? `, ${inkName(st.inkProfile)}` : ''}</span>}
       <span title="Intern rekent YeluStudio met 16-bit kommagetallen (16-bit float)">16-bit float</span>
       <span title="Positie van de muis (Cursor Position)">{cursor ? `x ${Math.floor(cursor[0])}  y ${Math.floor(cursor[1])}` : 'x –  y –'}</span>
       <span title="Geheugen op de videokaart voor de beeldtegels (GPU Memory)">Videogeheugen {fmtBytes(gpuBytes)}</span>

@@ -1,6 +1,7 @@
 // Instellingen van de aanpassings- en vullagen uit fase 10, en de eigen voorinstellingen per soort.
 import { useEffect, useRef, useState } from 'react';
-import { defaultAdjustment, type Adjustment, type FillShape, type PatternRef } from '../../core/adjust';
+import { defaultAdjustment, inkCurves, type Adjustment, type FillShape, type PatternRef } from '../../core/adjust';
+import { INK_CURVES, inkTable } from '../../core/inks';
 import { SELECTIVE_RANGES, SELECTIVE_RANGES_EN } from '../../core/adjustColor';
 import { BUILTIN_PATTERNS, builtinPattern, patternPixels } from '../../core/pattern';
 import type { AdjustLayer } from '../../core/document';
@@ -11,6 +12,7 @@ import { runTask, toast, ui, useUi } from '../app/store';
 import { StopsEditor } from '../components/OptionsBar';
 import { Icon } from '../components/icons';
 import { NumSlider } from './NumSlider';
+import { CurveBox } from './AdjustProps';
 
 type Of<T extends Adjustment['type']> = Extract<Adjustment, { type: T }>;
 type Set = (a: Adjustment) => void;
@@ -21,6 +23,28 @@ function Check({ label, en, value, onChange }: { label: string; en: string; valu
     <label className="adj-check" title={en}>
       <input type="checkbox" checked={value} onChange={(e) => onChange(e.target.checked)} /> {label}
     </label>
+  );
+}
+
+/** Curven per inkt (CMYK) of per Lab-kanaal. */
+function ModelCurves({ a, set, doc }: Props<'modelCurves'> & { doc: DocSession }) {
+  const channels = INK_CURVES[a.model];
+  useUi((s) => s.proofRev);
+  const ready = a.model === 'lab' || !!inkTable(doc.state.space, a.profile);
+  return (
+    <>
+      <label className="adj-row" title="Color Model">
+        <span>Werken in</span>
+        <select value={a.model} onChange={(e) => set(inkCurves(e.target.value as 'cmyk' | 'lab', e.target.value === 'cmyk' ? doc.state.inkProfile : undefined))}>
+          <option value="cmyk">CMYK (inkten)</option>
+          <option value="lab">Lab (helderheid en kleur)</option>
+        </select>
+      </label>
+      {!ready && <p className="hint">De inkttabel wordt geladen…</p>}
+      <CurveBox key={a.model} channels={channels} unit={a.model === 'cmyk' ? 100 : 255} curves={a.curves} onChange={(curves) => set({ ...a, curves })} />
+      <button title="Reset" onClick={() => set(inkCurves(a.model, a.profile))}>Standaard</button>
+      <p className="hint">{a.model === 'cmyk' ? 'Lijn omhoog = meer inkt, dus donkerder. De omrekening gebeurt met het CMYK-profiel van het document.' : 'Helderheid staat los van kleur: met L maak je de foto lichter zonder dat kleuren verschuiven. Maak a en b steiler voor meer kleur.'}</p>
+    </>
   );
 }
 
@@ -264,6 +288,7 @@ export function AdjustEditor({ doc, layer, set }: { doc: DocSession; layer: Adju
     case 'channelMixer': return <ChannelMixer key={layer.id} a={a} set={set} />;
     case 'selectiveColor': return <SelectiveColor key={layer.id} a={a} set={set} />;
     case 'matchColor': return <MatchColor a={a} set={set} doc={doc} id={layer.id} />;
+    case 'modelCurves': return <ModelCurves a={a} set={set} doc={doc} />;
     case 'invert': return <p className="hint">Maakt een negatief van alles eronder. Er valt niets in te stellen; met de dekking verzwak je het effect.</p>;
     case 'posterize': return <NumSlider label="Niveaus" en="Levels" min={2} max={255} value={a.levels} def={4} onChange={(v) => set({ ...a, levels: Math.round(v) })} />;
     case 'threshold': return <NumSlider label="Grens" en="Threshold Level" min={1} max={255} value={Math.round(a.level * 255)} def={128} track="linear-gradient(to right, #000, #fff)" onChange={(v) => set({ ...a, level: v / 255 })} />;

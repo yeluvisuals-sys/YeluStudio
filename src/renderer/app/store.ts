@@ -168,7 +168,7 @@ export interface ProofSettings {
   bpc: boolean;
 }
 
-export type DialogId = null | 'imageSize' | 'artboard' | 'exportMany' | 'applyImage' | 'calculations' | 'canvasSize' | 'grid' | 'social' | 'gallery' | 'tether' | 'portrait' | 'lensBlur' | 'sky' | 'reflection' | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange' | 'freqSep' | 'makePath' | 'raw' | 'crop' | 'geometry' | 'liquify' | 'filter' | 'layerStyle' | 'batch' | 'recordAction' | 'merge' | 'panorama' | 'genFill' | 'genExpand' | 'puppet' | 'caScale' | 'proof' | 'print' | 'glare' | 'fringe' | 'spell' | 'textSelect' | 'prompt';
+export type DialogId = null | 'imageSize' | 'artboard' | 'exportMany' | 'applyImage' | 'calculations' | 'canvasSize' | 'grid' | 'social' | 'gallery' | 'tether' | 'portrait' | 'lensBlur' | 'sky' | 'reflection' | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange' | 'freqSep' | 'makePath' | 'raw' | 'crop' | 'geometry' | 'liquify' | 'filter' | 'layerStyle' | 'batch' | 'recordAction' | 'merge' | 'panorama' | 'genFill' | 'genExpand' | 'puppet' | 'caScale' | 'proof' | 'print' | 'glare' | 'fringe' | 'spell' | 'textSelect' | 'prompt' | 'inkProfile' | 'pages';
 
 export interface ConfirmRequest {
   title: string;
@@ -269,6 +269,8 @@ interface UiState {
   toasts: Toast[];
   task: Task | null;
   dialog: DialogId;
+  /** bestand met bladzijden dat op een keuze wacht */
+  pagesJob: import('./pages').PagesJob | null;
   /** eigen verzamelingen, zie library.ts */
   adjustPresets: AdjustPreset[];
   patterns: PatternRef[];
@@ -364,6 +366,7 @@ export const useUi = create<UiState>(() => ({
   layerFilter: { text: '', kind: '' },
   historySource: null,
   clipWarn: false,
+  pagesJob: null,
   proof: { on: false, gamut: false, profile: null, name: 'Gestreken papier (FOGRA39)', intent: 'relative', bpc: true },
   viewChannel: 0,
   proofRev: 0,

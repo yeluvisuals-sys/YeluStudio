@@ -2,7 +2,8 @@
 import { version } from '../../../package.json';
 import { LiquifyDialog } from './LiquifyDialog';
 import { CaScaleDialog, PuppetDialog } from './PuppetDialog';
-import { PrintDialog, ProofDialog } from './PrintDialogs';
+import { PrintDialog, ProofDialog, InkProfileDialog } from './PrintDialogs';
+import { PagesDialog } from './PagesDialog';
 import { SOCIAL_FORMATS } from '../app/social';
 import { SocialDialog } from './SocialDialog';
 import { ApplyImageDialog, CalculationsDialog } from './ApplyImageDialog';
@@ -511,6 +512,8 @@ export function Dialogs() {
       {d === 'puppet' && <PuppetDialog />}
       {d === 'caScale' && <CaScaleDialog />}
       {d === 'proof' && <ProofDialog />}
+      {d === 'inkProfile' && <InkProfileDialog />}
+      {d === 'pages' && <PagesDialog />}
       {d === 'print' && <PrintDialog />}
       {d === 'glare' && <GlareDialog />}
       {d === 'spell' && <SpellDialog />}

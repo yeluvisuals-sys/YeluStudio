@@ -1,5 +1,5 @@
 // Het canvas: tekenen via de videokaart, linialen, hulplijnen en alle muisinteractie.
-import { viewState } from '../app/proof';
+import { viewProgram } from '../app/proof';
 import { useEffect, useRef } from 'react';
 import { useUi, ui, setUi, toast, activeDoc } from '../app/store';
 import { bgWorking, fgWorking } from '../app/actions';
@@ -127,7 +127,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
           st.offscreen?.destroy();
           st.offscreen = gpu.device.createTexture({ size: [Math.round(w * st.dpr), Math.round(h * st.dpr)], format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
         }
-        complete = doc.compositor.render(st.offscreen, viewState(doc), doc.program, { view: doc.view, width: w, height: h, dpr: st.dpr, clip: ui().clipWarn, chan: ui().viewChannel }, 'view', ants());
+        complete = doc.compositor.render(st.offscreen, doc.state, viewProgram(doc), { view: doc.view, width: w, height: h, dpr: st.dpr, clip: ui().clipWarn, chan: ui().viewChannel }, 'view', ants());
         const tex = st.offscreen;
         gpu.readTexture(tex, 4).then((buf) => {
           const c = gpuCanvas.current;
@@ -139,7 +139,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
           w.__yeluSettled = complete && !state.current.needs && !state.current.raf;
         });
       } else if (st.ctx) {
-        complete = doc.compositor.render(st.ctx.getCurrentTexture(), viewState(doc), doc.program, { view: doc.view, width: w, height: h, dpr: st.dpr, clip: ui().clipWarn, chan: ui().viewChannel }, 'view', ants());
+        complete = doc.compositor.render(st.ctx.getCurrentTexture(), doc.state, viewProgram(doc), { view: doc.view, width: w, height: h, dpr: st.dpr, clip: ui().clipWarn, chan: ui().viewChannel }, 'view', ants());
       }
     } catch (e) {
       console.error(e);

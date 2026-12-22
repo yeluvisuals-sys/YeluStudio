@@ -12,7 +12,7 @@ import { Library } from './library';
 import { PresetStore, findSidecar } from './presets';
 import { askLlm, cancelPrompt, llmState, stopLlm, warmLlm } from './llm';
 import { listModels, downloadModel, cancelDownload, removeModel, modelInfo } from './models';
-import { DEFAULT_PREFS, ENGINE_OPS, LIBRARIES, RAW_DEFAULTS, RAW_EXT, isRawPath, type Prefs, type EncodeOptions, type PrintLayout, type RawSettings, type RawPreset, type SpaceId } from '../shared/api';
+import { PAGE_EXT, PICTURE_EXT, DEFAULT_PREFS, ENGINE_OPS, LIBRARIES, RAW_DEFAULTS, RAW_EXT, isRawPath, type Prefs, type EncodeOptions, type PrintLayout, type RawSettings, type RawPreset, type SpaceId } from '../shared/api';
 
 // inpakken en wegschrijven van tegels op alle rekenkernen (standaard maar vier tegelijk)
 process.env.UV_THREADPOOL_SIZE ??= String(Math.min(16, Math.max(4, os.cpus().length)));
@@ -37,7 +37,9 @@ let sessions: SessionStore;
 let win: BrowserWindow | null = null;
 let closeConfirmed = false;
 
-const IMAGE_EXT = ['jpg', 'jpeg', 'png', 'tif', 'tiff', 'webp', 'psd', 'psb', ...RAW_EXT];
+const IMAGE_EXT = [...PICTURE_EXT, 'psd', 'psb', ...PAGE_EXT, ...RAW_EXT];
+/** wat in de bibliotheek en bij tethered fotograferen meetelt als foto */
+const PHOTO_EXT = [...PICTURE_EXT, ...RAW_EXT];
 
 // Prestatietest: YeluStudio.exe --bench <uitvoer.json> [foto]
 const benchIdx = process.argv.indexOf('--bench');
@@ -188,13 +190,13 @@ if (process.argv.includes('--self-test')) {
       .map((e) => path.join(folder, e.name))
       .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   });
-  const library = new Library(app.getPath('userData'), engine, IMAGE_EXT.filter((e) => e !== 'psd' && e !== 'psb').map((e) => e.toLowerCase()));
+  const library = new Library(app.getPath('userData'), engine, PHOTO_EXT);
   handle('libLoad', () => library.load());
   handle('libSave', (d: any) => library.save(d));
   handle('libScan', (folder: string) => library.scan(folder));
   handle('libThumb', (p: string, size?: number) => library.thumb(p, size));
   handle('libCull', (p: string) => library.cull(p));
-  const tether = new TetherWatch(IMAGE_EXT.filter((e) => e !== 'psd' && e !== 'psb').map((e) => e.toLowerCase()), (p) => win?.webContents.send('tether-file', p));
+  const tether = new TetherWatch(PHOTO_EXT, (p) => win?.webContents.send('tether-file', p));
   handle('tetherStart', (dir: string) => tether.start(dir));
   handle('tetherStop', () => tether.stop());
   handle('showInFolder', (p: string) => shell.showItemInFolder(p));
@@ -230,7 +232,7 @@ if (process.argv.includes('--self-test')) {
     const r = await dialog.showSaveDialog(win!, opts);
     return r.canceled ? null : r.filePath;
   });
-  handle('decodeImage', async (p: string, target: string) => {
+  handle('decodeImage', async (p: string, target: string, pick?: { page?: number; dpi?: number; scale?: number }) => {
     const prefs = readPrefs();
     if (isRawPath(p)) {
       // RAW als gewone afbeelding (bv. plaatsen): ontwikkeld met de standaardinstellingen.
@@ -259,7 +261,7 @@ if (process.argv.includes('--self-test')) {
         await engine.request({ op: 'psd_close' });
       }
     }
-    const { head, payload } = await engine.request({ op: 'decode', path: p, target, fallback: prefs.defaultSpace });
+    const { head, payload } = await engine.request({ op: 'decode', path: p, target, fallback: prefs.defaultSpace, ...pick });
     const recent = [p, ...prefs.recentFiles.filter((f) => f !== p)].slice(0, 10);
     writePrefs({ ...prefs, recentFiles: recent });
     return { path: p, name: path.basename(p), info: head.info, pixels: toArrayBuffer(payload) };
@@ -286,7 +288,7 @@ if (process.argv.includes('--self-test')) {
       // een bestand dat in de Verkenner gekopieerd is
       if (it.types.includes('text/uri-list')) {
         const url = (await text(await it.getType('text/uri-list'))).split(/\r?\n/).find((u) => u.startsWith('file:'));
-        if (url && /\.(jpe?g|png|tiff?|webp)$/i.test(url)) return decode(fileURLToPath(url));
+        if (url && PICTURE_EXT.includes(url.split('.').pop()!.toLowerCase())) return decode(fileURLToPath(url));
       }
       if (it.types.includes('image/png')) {
         const file = path.join(os.tmpdir(), `yelu-plakken-${process.pid}-${Date.now()}.png`);
@@ -302,7 +304,7 @@ if (process.argv.includes('--self-test')) {
   });
   handle('encodeImage', async (opts: EncodeOptions, pixels: ArrayBuffer) => {
     const { head } = await engine.request({ op: 'encode', options: opts }, Buffer.from(pixels));
-    return head.info;
+    return { ...head.info, ...head.ink };
   });
   handle('printImage', async (opts: Omit<EncodeOptions, 'path'>, pixels: ArrayBuffer, layout: PrintLayout) => {
     const base = path.join(os.tmpdir(), `yelu-afdruk-${Date.now()}`);

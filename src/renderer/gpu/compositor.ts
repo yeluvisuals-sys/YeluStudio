@@ -6,6 +6,7 @@ import { MaskOps } from './maskops';
 import type { Selection } from '../../core/document';
 import { BLEND_BY_ID } from '../../core/blend';
 import { TILE as DOC_TILE, newPixelLayer, type Artboard, type Rgba, type AdjustLayer, type DocState, type GroupLayer, type Layer, type Mask, type PixelLayer, tileKey, tilesX, tilesY, parseKey } from '../../core/document';
+import { inkRev } from '../../core/inks';
 import { buildLut, guideSpec, isFill, isSeparable, LUT_N, usesLut, type Adjustment } from '../../core/adjust';
 import { gradientRamp, RAMP_N } from '../../core/gradient';
 import { patternPixels } from '../../core/pattern';
@@ -109,7 +110,7 @@ function emitLayer(l: Layer, ops: Op[], over?: { mode: number; opacity: number; 
   if (l.kind === 'adjust') {
     const mode = over?.mode ?? modeCode(l.blend);
     const opacity = (over?.opacity ?? l.opacity) * fill;
-    const lutKey = `${emitSpace}:${adjustHash(l.adjust)}`;
+    const lutKey = `${emitSpace}:${adjustHash(l.adjust)}${l.adjust.type === 'modelCurves' && l.adjust.model === 'cmyk' ? ':' + inkRev() : ''}`;
     ops.push({ k: 'adjust', l, space: emitSpace, lutKey, mode, opacity, mask, x, clipped, sig: `${lutKey}:${mode}:${opacity}:${clipped ? 1 : 0}${usesLut(l.adjust) ? '' : ':' + emitSize}` });
     return;
   }

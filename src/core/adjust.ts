@@ -5,6 +5,7 @@
 // behalve Belichting, die in lineair licht rekent.
 import { decode, encode, SPACES } from './color';
 import type { SpaceId } from '../shared/api';
+import { modelCurvesFn, INK_CURVES, type InkModel } from './inks';
 import type { GradientStop } from './gradient';
 import { brightnessContrastFn, channelMixerFn, matchColorFn, photoFilterFn, selectiveColorFn, vibranceFn, type LabStats } from './adjustColor';
 
@@ -27,6 +28,7 @@ export type Adjustment =
   | { type: 'colorBalance'; shadows: [number, number, number]; midtones: [number, number, number]; highlights: [number, number, number]; preserveLum: boolean }
   | { type: 'blackWhite'; weights: [number, number, number, number, number, number]; tint: boolean; tintHue: number; tintSat: number }
   | { type: 'lut'; name: string; size: number; /** base64 van half floats, RGB, r het snelst */ data: string }
+  | { type: 'modelCurves'; model: InkModel; /** per inkt (all, c, m, y, k) of Lab-kanaal (l, a, b) */ curves: Record<string, Pt[]>; /** pad van het CMYK-profiel; leeg = ingebouwd */ profile?: string }
   | { type: 'brightnessContrast'; brightness: number; contrast: number }
   | { type: 'vibrance'; vibrance: number; saturation: number }
   | { type: 'photoFilter'; color: string; density: number; preserveLum: boolean }
@@ -66,6 +68,7 @@ export const ADJUST_INFO: Record<AdjustType, { nl: string; en: string }> = {
   colorBalance: { nl: 'Kleurbalans', en: 'Color Balance' },
   blackWhite: { nl: 'Zwart-wit', en: 'Black & White' },
   lut: { nl: 'Kleur opzoeken (3D-LUT)', en: 'Color Lookup (3D LUT)' },
+  modelCurves: { nl: 'Curven in CMYK of Lab', en: 'Curves (CMYK/Lab channels)' },
   brightnessContrast: { nl: 'Helderheid/contrast', en: 'Brightness/Contrast' },
   vibrance: { nl: 'Levendigheid', en: 'Vibrance' },
   photoFilter: { nl: 'Fotofilter', en: 'Photo Filter' },
@@ -87,7 +90,7 @@ export const ADJUST_INFO: Record<AdjustType, { nl: string; en: string }> = {
 
 /** Volgorde in de menu's; een streepje scheidt de groepen. */
 export const ADJUST_MENU: (AdjustType | '-')[] = [
-  'brightnessContrast', 'levels', 'curves', 'exposure', 'shadowsHighlights', '-',
+  'brightnessContrast', 'levels', 'curves', 'modelCurves', 'exposure', 'shadowsHighlights', '-',
   'vibrance', 'hsl', 'colorBalance', 'blackWhite', 'photoFilter', 'channelMixer', 'selectiveColor', 'matchColor', 'lut', '-',
   'invert', 'posterize', 'threshold', 'gradientMap', '-',
   'clarity', 'dehaze', 'grain',
@@ -121,10 +124,17 @@ const ident = (): Pt[] => [
 ];
 const lv = (): Levels => ({ inBlack: 0, inWhite: 1, gamma: 1, outBlack: 0, outWhite: 1 });
 
+/** Rechte curven voor CMYK of Lab. */
+export const inkCurves = (model: InkModel, profile?: string): Extract<Adjustment, { type: 'modelCurves' }> => ({
+  type: 'modelCurves', model, curves: Object.fromEntries(INK_CURVES[model].map((c) => [c.id, ident()])), ...(profile && { profile }),
+});
+
 export function defaultAdjustment(type: AdjustType): Adjustment {
   switch (type) {
     case 'curves':
       return { type, curves: { rgb: ident(), r: ident(), g: ident(), b: ident() } };
+    case 'modelCurves':
+      return inkCurves('cmyk');
     case 'levels':
       return { type, levels: { rgb: lv(), r: lv(), g: lv(), b: lv() } };
     case 'exposure':
@@ -431,6 +441,10 @@ export function adjustFn(a: Adjustment, space: SpaceId): (c: [number, number, nu
     case 'brightnessContrast': {
       const f = brightnessContrastFn(a);
       return (c) => [f(c[0]), f(c[1]), f(c[2])];
+    }
+    case 'modelCurves': {
+      const fns = Object.fromEntries(INK_CURVES[a.model].map((c) => [c.id, curveFn(a.curves[c.id] ?? ident())]));
+      return modelCurvesFn(a.model, fns, space, a.profile);
     }
     case 'vibrance':
       return vibranceFn(a);
