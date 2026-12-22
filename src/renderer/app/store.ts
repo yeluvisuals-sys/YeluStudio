@@ -142,7 +142,7 @@ export interface ProofSettings {
   bpc: boolean;
 }
 
-export type DialogId = null | 'social' | 'gallery' | 'portrait' | 'lensBlur' | 'sky' | 'reflection' | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange' | 'freqSep' | 'makePath' | 'raw' | 'geometry' | 'liquify' | 'filter' | 'layerStyle' | 'batch' | 'recordAction' | 'merge' | 'panorama' | 'genFill' | 'genExpand' | 'puppet' | 'caScale' | 'proof' | 'print' | 'glare' | 'textSelect';
+export type DialogId = null | 'social' | 'gallery' | 'tether' | 'portrait' | 'lensBlur' | 'sky' | 'reflection' | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange' | 'freqSep' | 'makePath' | 'raw' | 'geometry' | 'liquify' | 'filter' | 'layerStyle' | 'batch' | 'recordAction' | 'merge' | 'panorama' | 'genFill' | 'genExpand' | 'puppet' | 'caScale' | 'proof' | 'print' | 'glare' | 'textSelect';
 
 export interface ConfirmRequest {
   title: string;
@@ -222,6 +222,8 @@ interface UiState {
   view: 'edit' | 'library';
   /** bestanden die het batchvenster meekrijgt (uit de bibliotheek) */
   batchFiles?: string[];
+  /** tethered fotograferen: bewaakte map en teller */
+  tether?: { dir: string; count: number; last: string | null; raw: { mode: 'default' | 'sidecar' | 'preset'; presetId?: string }; closePrev: boolean } | null;
   /** het filter in het venster Filter; met filterId: een bestaand slim filter aanpassen */
   /** venster Laagstijl: welke laag en welk effect eerst */
   styleDialog: { layerId?: string; focus?: import('../doc/layerStyles').FxKey } | null;

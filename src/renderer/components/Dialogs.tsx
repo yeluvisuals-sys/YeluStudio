@@ -5,6 +5,7 @@ import { PrintDialog, ProofDialog } from './PrintDialogs';
 import { SOCIAL_FORMATS } from '../app/social';
 import { SocialDialog } from './SocialDialog';
 import { GalleryDialog } from './GalleryDialog';
+import { TetherDialog } from './TetherDialog';
 import { GlareDialog, PortraitDialog, ReflectionDialog, SkyDialog, TextSelectDialog } from './ExtraDialogs';
 import { LensBlurDialog } from './LensBlurDialog';
 import { GeometryDialog } from './GeometryDialog';
@@ -490,6 +491,7 @@ export function Dialogs() {
       {d === 'lensBlur' && <LensBlurDialog />}
       {d === 'social' && <SocialDialog />}
       {d === 'gallery' && <GalleryDialog />}
+      {d === 'tether' && <TetherDialog />}
       {d === 'sky' && <SkyDialog />}
       {d === 'reflection' && <ReflectionDialog />}
       {d === 'textSelect' && <TextSelectDialog />}

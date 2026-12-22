@@ -235,6 +235,7 @@ export function App() {
       if (files.length) openFiles(files);
     })();
     window.yelu.onCloseRequest(() => quitApp());
+    window.yelu.onTetherFile((p) => void import('./app/tether').then((m) => m.onTetherFile(p)));
     window.yelu.onOpenFiles((files) => {
       if (ui().gpu) openFiles(files);
     });

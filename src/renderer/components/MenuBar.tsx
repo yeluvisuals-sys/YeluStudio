@@ -22,7 +22,7 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
   {
     nl: 'Bestand',
     en: 'File',
-    items: [{ id: 'file.new' }, { id: 'file.open' }, { id: 'file.openProject' }, { recent: true }, { id: 'view.library' }, 'sep', { id: 'file.place' }, 'sep', { id: 'file.save' }, { id: 'file.saveAs' }, { id: 'file.savePsd' }, { id: 'file.export' }, { id: 'file.print' }, 'sep', { sub: 'Automatisch', en: 'Automate', items: [{ id: 'file.batch' }, 'sep', { id: 'file.mergeHdr' }, { id: 'file.panorama' }, { id: 'file.stack' }, { id: 'file.focusStack' }, 'sep', { id: 'file.script' }] }, 'sep', { id: 'file.close' }, { id: 'file.quit' }],
+    items: [{ id: 'file.new' }, { id: 'file.open' }, { id: 'file.openProject' }, { recent: true }, { id: 'view.library' }, { id: 'file.tether' }, 'sep', { id: 'file.place' }, 'sep', { id: 'file.save' }, { id: 'file.saveAs' }, { id: 'file.savePsd' }, { id: 'file.export' }, { id: 'file.print' }, 'sep', { sub: 'Automatisch', en: 'Automate', items: [{ id: 'file.batch' }, 'sep', { id: 'file.mergeHdr' }, { id: 'file.panorama' }, { id: 'file.stack' }, { id: 'file.focusStack' }, 'sep', { id: 'file.script' }] }, 'sep', { id: 'file.close' }, { id: 'file.quit' }],
   },
   {
     nl: 'Bewerken',
@@ -178,7 +178,20 @@ export function MenuBar() {
         </div>
       ))}
       <div className="menubar-drag" />
+      <TetherBadge />
       <ViewSwitch />
+    </div>
+  );
+}
+
+/** Zichtbaar zolang tethered fotograferen loopt, met stopknop. */
+function TetherBadge() {
+  const t = useUi((s) => s.tether);
+  if (!t) return null;
+  return (
+    <div className="tether-badge" title={`Tethered fotograferen: ${t.dir}`}>
+      <span className="dot" /> Tethering · {t.count} {t.count === 1 ? 'opname' : 'opnamen'}{t.last ? ` · ${t.last}` : ''}
+      <button onClick={() => void import('../app/tether').then((m) => m.tetherStop())} title="Stop tethering">Stoppen</button>
     </div>
   );
 }

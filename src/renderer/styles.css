@@ -1947,3 +1947,6 @@ button.link { all: unset; cursor: pointer; color: var(--accent, #4a90e2); font-s
 .print-preview img {
   position: absolute;
 }
+.tether-badge { display: flex; align-items: center; gap: 8px; margin-right: 12px; font-size: 12px; color: #ddd; background: #2b3a2e; border: 1px solid #3e5a44; border-radius: 4px; padding: 2px 4px 2px 8px; }
+.tether-badge .dot { width: 8px; height: 8px; border-radius: 50%; background: #5fd17a; }
+.tether-badge button { font-size: 11px; padding: 1px 8px; }

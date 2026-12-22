@@ -585,6 +585,10 @@ export interface YeluApi {
   libScan(folder: string): Promise<{ path: string; size: number; mtime: number }[]>;
   libThumb(path: string, size?: number): Promise<LibraryThumb>;
   libCull(path: string): Promise<CullInfo>;
+  /** tethered fotograferen: map bewaken op nieuwe opnamen */
+  tetherStart(dir: string): Promise<void>;
+  tetherStop(): Promise<void>;
+  onTetherFile(cb: (path: string) => void): void;
   showInFolder(path: string): Promise<void>;
   onOpenFiles(cb: (files: string[]) => void): void;
   /** einde van de prestatietest (--bench) */

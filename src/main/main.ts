@@ -6,6 +6,7 @@ import os from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { Engine } from './engine';
 import { SessionStore } from './sessions';
+import { TetherWatch } from './tether';
 import { Library } from './library';
 import { PresetStore, findSidecar } from './presets';
 import { listModels, downloadModel, cancelDownload, removeModel, modelInfo } from './models';
@@ -185,6 +186,9 @@ if (process.argv.includes('--self-test')) {
   handle('libScan', (folder: string) => library.scan(folder));
   handle('libThumb', (p: string, size?: number) => library.thumb(p, size));
   handle('libCull', (p: string) => library.cull(p));
+  const tether = new TetherWatch(IMAGE_EXT.filter((e) => e !== 'psd' && e !== 'psb').map((e) => e.toLowerCase()), (p) => win?.webContents.send('tether-file', p));
+  handle('tetherStart', (dir: string) => tether.start(dir));
+  handle('tetherStop', () => tether.stop());
   handle('showInFolder', (p: string) => shell.showItemInFolder(p));
   handle('pathExists', (p: string) => fs.existsSync(p));
   handle('makeDir', (p: string) => {

@@ -15,6 +15,11 @@ const api: YeluApi = {
   libScan: invoke('libScan') as YeluApi['libScan'],
   libThumb: invoke('libThumb') as YeluApi['libThumb'],
   libCull: invoke('libCull') as YeluApi['libCull'],
+  tetherStart: invoke('tetherStart') as YeluApi['tetherStart'],
+  tetherStop: invoke('tetherStop') as YeluApi['tetherStop'],
+  onTetherFile: (cb: (p: string) => void) => {
+    ipcRenderer.on('tether-file', (_e, p: string) => cb(p));
+  },
   showInFolder: invoke('showInFolder') as YeluApi['showInFolder'],
   makeDir: invoke('makeDir') as YeluApi['makeDir'],
   writeText: invoke('writeText') as YeluApi['writeText'],

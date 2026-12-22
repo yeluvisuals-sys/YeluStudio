@@ -476,6 +476,7 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     if (paintCheck(d)) setUi({ dialog: 'glare' });
   }),
   'edit.caScale': requireDoc(() => setUi({ dialog: 'caScale' })),
+  'file.tether': () => (ui().tether ? void import('./tether').then((m) => m.tetherStop()) : setUi({ dialog: 'tether' })),
   'file.script': () => void import('./scripts').then((m) => m.runScriptFile()),
   'image.social': requireDoc(() => setUi({ dialog: 'social' })),
   'filter.reflection': requireDoc(() => setUi({ dialog: 'reflection' })),
@@ -657,7 +658,7 @@ export async function playActionOnActive(actionId: string) {
 }
 
 /** Opent een bestand voor de batch zonder venster: RAW met de gekozen instellingen. */
-async function openForBatch(p: string, raw: BatchOptions['raw'], rawPresetSettings: Record<string, unknown> | null, signal: AbortSignal) {
+export async function openForBatch(p: string, raw: BatchOptions['raw'], rawPresetSettings: Record<string, unknown> | null, signal: AbortSignal) {
   const gpu = ui().gpu;
   if (!gpu) throw new Error('geen videokaart');
   if (isRawPath(p)) {
@@ -679,7 +680,7 @@ async function openForBatch(p: string, raw: BatchOptions['raw'], rawPresetSettin
 }
 
 /** Sluit een document zonder te vragen (batch: alles is al weggeschreven). */
-async function discardDoc(d: DocSession) {
+export async function discardDoc(d: DocSession) {
   const docs = ui().docs.filter((x) => x !== d);
   setUi({ docs, activeId: ui().activeId === d.id ? (docs[docs.length - 1]?.id ?? null) : ui().activeId });
   await d.close();
