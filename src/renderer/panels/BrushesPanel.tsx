@@ -220,6 +220,7 @@ export function BrushesPanel() {
           <NumSlider label="Grootte" en="Size" min={1} max={2500} value={b.size} def={60} unit="px" onChange={(v) => setBrush({ size: v })} />
           {!b.tip && !b.aliased && <NumSlider label="Hardheid" en="Hardness" min={0} max={100} value={Math.round(b.hardness * 100)} def={80} unit="%" onChange={(v) => setBrush({ hardness: v / 100 })} />}
           <NumSlider label="Tussenruimte" en="Spacing" min={1} max={1000} value={Math.round(b.spacing * 100)} def={10} unit="%" onChange={(v) => setBrush({ spacing: v / 100 })} />
+          <NumSlider label="Vloeiing" en="Smoothing: vlakt een bibberende hand uit" min={0} max={100} value={Math.round((b.smoothing ?? 0) * 100)} def={10} unit="%" onChange={(v) => setBrush({ smoothing: v / 100 })} />
           <NumSlider label="Hoek" en="Angle" min={-180} max={180} value={dyn.angle} def={0} unit="°" onChange={(v) => setDyn({ angle: v })} />
           <NumSlider label="Rondheid" en="Roundness" min={1} max={100} value={Math.round(dyn.roundness * 100)} def={100} unit="%" onChange={(v) => setDyn({ roundness: v / 100 })} />
           <Check label="Draait mee met de streek" en="Angle Control: Direction" value={dyn.followDirection} onChange={(v) => setDyn({ followDirection: v })} />

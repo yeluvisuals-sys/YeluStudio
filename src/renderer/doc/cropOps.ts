@@ -150,7 +150,9 @@ async function cropSmart(d: DocSession, l: PixelLayer, c: CropStep, signal?: Abo
       ? { quad: t.quad.map(f) }
       : 'mesh' in t
         ? { mesh: t.mesh.map(f) }
-        : { pins: t.pins.map((p) => [p[0], p[1], ...f([p[2], p[3]]), ...p.slice(4)]) };
+        : 'planes' in t
+          ? { planes: t.planes.map((x) => ({ p: x.p, q: x.q.map(f) })) }
+          : { pins: t.pins.map((p) => [p[0], p[1], ...f([p[2], p[3]]), ...p.slice(4)]) };
   const smart: SmartObject = { ...s, transform };
   return { smart, tiles: await renderSmart(d, smart, undefined, signal, size) };
 }

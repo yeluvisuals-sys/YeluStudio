@@ -819,6 +819,18 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
                 pixels_to_f16(&retouch::content_fill(cmd, &mask, &px, w, h)),
             ))
         }
+        "defringe" => {
+            let (w, h) = dims(cmd)?;
+            let n = w * h;
+            if payload.len() != n * 10 {
+                return Err(anyhow!("ongeldige gegevens"));
+            }
+            let mask = f16_to_mono(&payload[..n * 2]);
+            let px = f16_to_pixels(&payload[n * 2..])?;
+            let matte = cmd["matte"].as_f64().map(|v| v as f32);
+            let out = ops::defringe(&mask, &px, w, h, num(cmd, "width", 3.0) as f32, num(cmd, "amount", 1.0) as f32, matte);
+            Ok((json!({"ok": true}), pixels_to_f16(&out)))
+        }
         "deglare" => {
             let (w, h) = dims(cmd)?;
             let n = w * h;

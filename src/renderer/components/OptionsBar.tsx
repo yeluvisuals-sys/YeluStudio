@@ -15,6 +15,8 @@ import { GRADIENT_TYPES, type GradientType } from '../gpu/maskops';
 import { SELECT_MODES } from '../../core/selection';
 import { SELECTION_TOOLS, TOOL_BY_ID } from '../app/tools';
 import { isPenToolId } from './penTool';
+import { WARP_STYLES, type WarpStyle } from '../../core/warps';
+import { PlaneController } from './perspectiveTool';
 import { activeTransform, cancelTransform, commitTransform } from './transformTool';
 import { cancelTextEdit, commitTextEdit } from './textTool';
 import { FONTS, updateTextLayer } from '../doc/textOps';
@@ -539,11 +541,39 @@ const ALIGN_BTN: [string, keyof typeof Icon][] = [
   ['distribute.gapsH', 'distH'], ['distribute.gapsV', 'distV'],
 ];
 
+function PerspectiveOptions({ c, info }: { c: PlaneController; info: { phase: 'layout' | 'warp'; n: number } }) {
+  const warp = info.phase === 'warp';
+  return (
+    <div className="options-bar">
+      <span className="opt-title">Vervormen in perspectief</span>
+      <div className="seg">
+        <button className={warp ? '' : 'active'} title="Vlakken tekenen op muren en gevels (Layout)" onClick={() => c.setPhase('layout')}>1. Vlakken</button>
+        <button className={warp ? 'active' : ''} disabled={!info.n} title="De hoeken verslepen (Warp)" onClick={() => c.setPhase('warp')}>2. Vervormen</button>
+      </div>
+      {warp ? (
+        <>
+          <button title="Bijna verticale randen helemaal recht zetten (Automatically straighten near vertical lines)" onClick={() => c.straighten('v')}>Verticaal recht</button>
+          <button title="Bijna horizontale randen helemaal recht zetten (Automatically level near horizontal lines)" onClick={() => c.straighten('h')}>Horizontaal recht</button>
+          <button title="Beide tegelijk (Automatically warp to horizontal and vertical)" onClick={() => { c.straighten('v'); c.straighten('h'); }}>Allebei</button>
+          <button title="Alle hoeken terug naar waar ze lagen (Reset)" onClick={() => c.reset()}>Terugzetten</button>
+        </>
+      ) : (
+        <button disabled={!info.n} title="Het laatst aangeraakte vlak wissen (Delete)" onClick={() => c.erase()}>Vlak wissen</button>
+      )}
+      <span className="opt-note">{warp ? 'Sleep de hoeken. Shift+klik op een rand zet die rand recht.' : info.n ? 'Zet de hoeken op de gevel. Sleep vanaf een rand om er een vlak aan vast te maken.' : 'Sleep een vlak over een muur of gevel.'}</span>
+      <button className="primary" title={warp ? 'Toepassen (Commit), Enter' : 'Naar het vervormen, Enter'} disabled={!info.n} onClick={() => c.confirm() || void commitTransform()}>{warp ? '✓ Toepassen' : 'Verder'}</button>
+      <button title="Annuleren (Cancel), Esc" onClick={() => cancelTransform()}>✕ Annuleren</button>
+    </div>
+  );
+}
+
 function TransformOptions() {
   const x = useUi((s) => s.xform)!;
   const c = activeTransform();
   if (!c) return null;
   const set = (n: Parameters<typeof c.setNumbers>[0]) => c.setNumbers(n);
+  if (x.planes && c instanceof PlaneController) return <PerspectiveOptions c={c} info={x.planes} />;
+  const wp = x.preset;
   return (
     <div className="options-bar">
       <span className="opt-title">{c.src.selectionOnly ? 'Selectie transformeren' : x.warp ? 'Verdraaien' : c.src.many ? 'Samen transformeren' : 'Vrije transformatie'}</span>
@@ -562,6 +592,25 @@ function TransformOptions() {
       <button className={x.warp ? 'active' : ''} disabled={!!c.src.many} title="Wisselen tussen vrije transformatie en verdraaien (Switch between free transform and warp modes)" onClick={() => c.toggleWarp()}>
         Verdraaien
       </button>
+      {x.warp && (
+        <>
+          <label className="opt" title="Vaste vervorming (Warp preset). Daarna kun je nog zelf aan de punten slepen.">
+            <span>Vorm</span>
+            <select value={wp?.style ?? ''} onChange={(e) => c.setPreset(e.target.value ? { bend: 0.5, h: 0, v: 0, vertical: false, ...wp, style: e.target.value as WarpStyle } : null)}>
+              <option value="" title="Custom">Zelf slepen</option>
+              {WARP_STYLES.map(([id, nl, en]) => <option key={id} value={id} title={en}>{nl}</option>)}
+            </select>
+          </label>
+          {wp && (
+            <>
+              <Num label="Buiging" en="Bend" value={Math.round(wp.bend * 100)} min={-100} max={100} unit="%" onChange={(v) => c.setPreset({ ...wp, bend: v / 100 })} />
+              <Num label="Breedte" en="Horizontal Distortion: links of rechts groter" value={Math.round(wp.h * 100)} min={-100} max={100} unit="%" onChange={(v) => c.setPreset({ ...wp, h: v / 100 })} />
+              <Num label="Hoogte" en="Vertical Distortion: boven of onder groter" value={Math.round(wp.v * 100)} min={-100} max={100} unit="%" onChange={(v) => c.setPreset({ ...wp, v: v / 100 })} />
+              <button className={wp.vertical ? 'active' : ''} title="De buiging van boven naar onder laten lopen (Change the warp orientation)" onClick={() => c.setPreset({ ...wp, vertical: !wp.vertical })}>Rechtop</button>
+            </>
+          )}
+        </>
+      )}
       <label className="opt" title="Interpolatie (Interpolation)">
         <span>Interpolatie</span>
         <select
@@ -576,7 +625,7 @@ function TransformOptions() {
           <option value="bicubic" title="Bicubic">Bicubisch (vloeiend)</option>
         </select>
       </label>
-      <span className="opt-note">Shift = vrij schalen · Alt = vanuit het midden · Ctrl = vervormen · Ctrl+Alt+Shift = perspectief</span>
+      <span className="opt-note">{x.warp ? 'Sleep aan de punten, of pak het beeld ergens vast.' : 'Shift = vrij schalen · Alt = vanuit het midden · Ctrl = vervormen · Ctrl+Alt+Shift = perspectief'}</span>
       <button className="primary" title="Transformatie toepassen (Commit Transform), Enter" onClick={() => void commitTransform()}>✓ Toepassen</button>
       <button title="Transformatie annuleren (Cancel Transform), Esc" onClick={() => cancelTransform()}>✕ Annuleren</button>
     </div>
@@ -717,7 +766,7 @@ export function OptionsBar() {
             <Num label="Belichting" en="Exposure" value={Math.round(tn.exposure * 100)} min={1} max={100} unit="%" onChange={(v) => setUi({ tone: { ...tn, exposure: v / 100 } })} />
           </>
         )}
-        <Num label="Vloeiing" en="Smoothing" value={Math.round((b.smoothing ?? 0) * 100)} min={0} max={100} unit="%" onChange={(v) => set({ smoothing: v / 100 })} />
+        {!isMixer && tool !== 'patternstamp' && <Num label="Vloeiing" en="Smoothing" value={Math.round((b.smoothing ?? 0) * 100)} min={0} max={100} unit="%" onChange={(v) => set({ smoothing: v / 100 })} />}
         {isStamp && (
           <>
             <label className="opt" title="Uitgelijnd (Aligned)">

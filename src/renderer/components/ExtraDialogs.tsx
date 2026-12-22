@@ -1,7 +1,8 @@
 // Schittering verminderen, selecteren met tekst en vastgoedhulpen.
 import { useEffect, useRef, useState } from 'react';
 import { activeDoc, runTask, setUi, toast } from '../app/store';
-import { reduceGlare } from '../doc/retouchOps';
+import { commitDefringe, defringe, fringeSource, reduceGlare, type FringeParams, type FringeSource } from '../doc/retouchOps';
+import { find, mapLayer, type Layer, type TileRef } from '../../core/document';
 import { portraitRetouch, replaceSky, selectByText, translatePrompt } from '../app/ai';
 import { SKY_PRESETS, renderSky } from '../doc/skies';
 import { addReflection } from '../doc/reflection';
@@ -31,6 +32,94 @@ export function GlareDialog() {
         <footer>
           <button type="button" onClick={close}>Annuleren</button>
           <button className="primary" onClick={apply}>Toepassen</button>
+        </footer>
+      </div>
+    </Floating>
+  );
+}
+
+/** Kleurranden wegwerken: de gloed van de oude achtergrond langs een uitgeknipte rand. */
+export function FringeDialog() {
+  const d = activeDoc();
+  const [src, setSrc] = useState<FringeSource | null>(null);
+  const [p, setP] = useState<FringeParams>({ width: 3, amount: 1, matte: 'none' });
+  const [show, setShow] = useState(true);
+  const [note, setNote] = useState('');
+  const out = useRef<Record<string, TileRef> | null>(null);
+  const job = useRef<Promise<void>>(Promise.resolve());
+  const drop = () => {
+    if (!d || !out.current) return;
+    d.tiles.release(Object.values(out.current).filter((t): t is string => typeof t === 'string'));
+    out.current = null;
+  };
+  const paint = (on: boolean) => {
+    if (!d) return;
+    const l = src && find(d.history.current.layers, src.layerId)?.layer;
+    d.previewLayers = on && out.current && l?.kind === 'pixel' ? mapLayer(d.history.current.layers, l.id, (x) => ({ ...x, tiles: { ...l.tiles, ...out.current } }) as Layer) : null;
+    d.emit();
+  };
+  useEffect(() => {
+    if (!d) return;
+    runTask('Kleurranden voorbereiden', (_, signal) => fringeSource(d, signal)).then((s) => (s ? setSrc(s) : setUi({ dialog: null })));
+    return () => {
+      d.previewLayers = null;
+      drop();
+      d.emit();
+    };
+  }, []);
+  useEffect(() => {
+    if (!d || !src) return;
+    const ctl = new AbortController();
+    const t = setTimeout(() => {
+      setNote('Voorvertoning wordt berekend…');
+      job.current = defringe(d, src, p, ctl.signal).then(
+        (tiles) => {
+          if (ctl.signal.aborted) return d.tiles.release(Object.values(tiles).filter((x): x is string => typeof x === 'string'));
+          const old = out.current;
+          out.current = tiles;
+          paint(show);
+          if (old) d.tiles.release(Object.values(old).filter((x): x is string => typeof x === 'string'));
+          setNote('');
+        },
+        (e) => void (e?.name !== 'AbortError' && setNote(`Niet gelukt: ${e?.message ?? e}`)),
+      );
+    }, 150);
+    return () => {
+      clearTimeout(t);
+      ctl.abort();
+    };
+  }, [src, p]);
+  useEffect(() => paint(show), [show]);
+  if (!d) return null;
+  const close = () => setUi({ dialog: null });
+  const apply = async () => {
+    await new Promise((r) => setTimeout(r, 170));
+    await job.current;
+    const tiles = out.current;
+    if (!tiles || !src) return;
+    out.current = null;
+    d.previewLayers = null;
+    commitDefringe(d, src.layerId, tiles);
+    close();
+  };
+  return (
+    <Floating title="Kleurranden wegwerken" en="Decontaminate Colors / Defringe / Remove Matte" onClose={close}>
+      <div className="form">
+        <label title="Soort rand (Matting)">
+          Soort rand
+          <select value={p.matte} onChange={(e) => setP({ ...p, matte: e.target.value as FringeParams['matte'] })}>
+            <option value="none" title="Decontaminate Colors / Defringe">Kleur van de oude achtergrond</option>
+            <option value="black" title="Remove Black Matte">Donkere waas (was zwart)</option>
+            <option value="white" title="Remove White Matte">Lichte waas (was wit)</option>
+          </select>
+        </label>
+        {p.matte === 'none' && <Slider label="Breedte" en="Width" value={p.width} min={1} max={100} unit="px" onChange={(v) => setP({ ...p, width: v })} />}
+        <Slider label="Sterkte" en="Amount" value={Math.round(p.amount * 100)} min={0} max={100} unit="%" onChange={(v) => setP({ ...p, amount: v / 100 })} />
+        <label className="check" title="Voor en na vergelijken (Preview)"><input type="checkbox" checked={show} onChange={(e) => setShow(e.target.checked)} /> Voorvertoning</label>
+        <p className="hint">{note || 'De kleur langs de rand komt van verder binnenin. De vorm van de rand en het masker blijven zoals ze zijn.'}</p>
+        <footer>
+          <button type="button" onClick={close}>Annuleren</button>
+          <button className="primary" disabled={!src} onClick={() => void apply()}>Toepassen</button>
         </footer>
       </div>
     </Floating>

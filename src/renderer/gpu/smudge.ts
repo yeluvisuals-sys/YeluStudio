@@ -214,8 +214,11 @@ export class SmudgeStroke {
     const left = mx ? Math.exp(-this.path / Math.max(1, st.size * 40 * mx.load * mx.load)) : 1;
     this.path += Math.max(1, st.size * Math.min(st.spacing, 0.1));
     // zonder nat doek telt alleen de eigen kleur; is die op, dan blijft het opgenomen mengsel over
-    const own = mx ? (wetness > 0 ? (1 - mx.mix) * left : 1) : 0;
-    const give = mx ? (wetness > 0 ? own + (1 - own) * Math.min(1, wetness * 2) : left) : 0;
+    const fluid = Math.min(1, wetness * 2);
+    const share = mx ? (wetness > 0 ? (1 - mx.mix * fluid) * left : 1) : 0;
+    const give = mx ? (wetness > 0 ? share + (1 - share) * fluid : left) : 0;
+    // elke plek krijgt zoveel stempels over zich als er in één penseelbreedte passen: het aandeel eigen verf daarover verdelen
+    const own = share >= 1 ? 1 : 1 - Math.pow(1 - share, 1 / Math.max(1, st.size / Math.max(1, st.size * Math.min(st.spacing, 0.1))));
     const V = [0, 0, 0, 0];
     for (const key of this.keysIn(cx - R, cy - R, cx + R, cy + R)) {
       const t = this.tiles.get(key);

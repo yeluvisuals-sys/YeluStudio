@@ -11,7 +11,7 @@ import { GalleryDialog } from './GalleryDialog';
 import { TetherDialog } from './TetherDialog';
 import { PromptDialog } from './PromptDialog';
 import { runGpuTest, setGpu } from '../app/aiBench';
-import { GlareDialog, PortraitDialog, ReflectionDialog, SkyDialog, TextSelectDialog } from './ExtraDialogs';
+import { FringeDialog, GlareDialog, PortraitDialog, ReflectionDialog, SkyDialog, TextSelectDialog } from './ExtraDialogs';
 import { LensBlurDialog } from './LensBlurDialog';
 import { CropDialog } from './CropDialog';
 import { GeometryDialog } from './GeometryDialog';
@@ -511,6 +511,7 @@ export function Dialogs() {
       {d === 'proof' && <ProofDialog />}
       {d === 'print' && <PrintDialog />}
       {d === 'glare' && <GlareDialog />}
+      {d === 'fringe' && <FringeDialog />}
       {d === 'portrait' && <PortraitDialog />}
       {d === 'lensBlur' && <LensBlurDialog />}
       {d === 'social' && <SocialDialog />}

@@ -11,6 +11,7 @@ import { cover, type Rect } from './retouchOps';
 import { union } from '../../core/snap';
 import { assertMovable, editLayers, inverseTable, mapBoard, mapFilterMasks, mapSmart, mapVector, moveLayers } from './layerOps';
 import { opaqueBounds } from './clipOps';
+import type { WarpPlane } from '../../core/warps';
 import { corners, quadToQuad, translation, type Pt } from '../../core/homography';
 
 export type { Pt };
@@ -130,6 +131,11 @@ async function moveMask(d: DocSession, m: Mask | null, src: FloatSource, map: Tr
   const prev = src.smart?.transform;
   if (!prev) return { ...m, tiles: await warpMask(d, m.tiles, m.fill, src.bounds, map, signal) };
   // slim object dat al getransformeerd was: alleen het verschil telt voor het masker
+  if ('planes' in map) {
+    // vervormen in perspectief op een vlak kader: de vlakken zoals ze in de foto getekend zijn
+    const f = 'quad' in prev ? quadToQuad(corners(src.bounds), prev.quad as Pt[]) : null;
+    return f ? { ...m, tiles: await warpMask(d, m.tiles, m.fill, null, { planes: map.planes.map((x) => ({ p: x.p.map(f), q: x.q })) }, signal) } : m;
+  }
   const pts = (x: TransformMap) => ('quad' in x ? x.quad : 'mesh' in x ? x.mesh : null);
   const a = pts(prev as TransformMap), b = pts(map);
   if (!a || !b || a.length !== b.length) return m;
@@ -253,7 +259,7 @@ export async function previewBitmap(d: DocSession, src: FloatSource, maxSide = 1
   return { bitmap, scale };
 }
 
-export type TransformMap = { quad: Pt[] } | { mesh: Pt[] } | { pins: number[][] };
+export type TransformMap = { quad: Pt[] } | { mesh: Pt[] } | { pins: number[][] } | { planes: WarpPlane[] };
 
 async function runEngine(d: DocSession, src: Uint16Array, R: Region, bounds: Rect, map: TransformMap, interp: string): Promise<{ rect: Region; px: Uint16Array } | null> {
   const st = d.history.current;

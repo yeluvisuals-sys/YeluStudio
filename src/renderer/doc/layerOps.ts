@@ -61,6 +61,7 @@ export async function shiftMask(d: DocSession, tiles: Record<string, MaskTileRef
 /** Alle punten van de transformatie van een slim object door `f`. */
 export function mapSmart(s: SmartObject, f: (p: [number, number]) => [number, number]): SmartObject {
   const b = s.bounds, t = s.transform ?? { quad: [[b.x, b.y], [b.x + b.w, b.y], [b.x + b.w, b.y + b.h], [b.x, b.y + b.h]] as [number, number][] };
+  if ('planes' in t) return { ...s, transform: { planes: t.planes.map((x) => ({ p: x.p, q: x.q.map(f) })) } };
   return { ...s, transform: 'quad' in t ? { quad: t.quad.map(f) } : 'mesh' in t ? { mesh: t.mesh.map(f) } : { pins: t.pins.map((p) => [p[0], p[1], ...f([p[2], p[3]]), ...p.slice(4)]) } };
 }
 

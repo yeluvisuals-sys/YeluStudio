@@ -95,7 +95,7 @@ export interface SmartObject {
   /** exacte begrenzing van de bron (documentpixels) */
   bounds: { x: number; y: number; w: number; h: number };
   /** vierhoek (projectief) of 4×4 Bézier-raster, in documentcoördinaten; null = onveranderd */
-  transform: { quad: [number, number][] } | { mesh: [number, number][] } | { pins: number[][] } | null;
+  transform: { quad: [number, number][] } | { mesh: [number, number][] } | { pins: number[][] } | { planes: { p: [number, number][]; q: [number, number][] }[] } | null;
   filters: SmartFilter[];
   /** gekoppeld aan een bestand op de schijf (de tegels zijn een kopie van de laatste keer) */
   linked?: { path: string; mtime: number; size: number };

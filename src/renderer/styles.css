@@ -357,6 +357,11 @@ kbd {
 .opt input[type='range'] {
   width: 90px;
 }
+/* laptopscherm: smallere schuifjes, zodat alles in de balk past */
+@media (max-width: 1700px) {
+  .options-bar .opt input[type='range'] { width: 60px; }
+  .options-bar { gap: 12px; }
+}
 .opt .unit,
 .opt-note {
   color: var(--text-dim);

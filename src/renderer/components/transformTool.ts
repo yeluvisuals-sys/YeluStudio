@@ -4,11 +4,17 @@ import type { DocSession } from '../doc/session';
 import { applyTransform, beginSelectionTransform, beginTransform, previewBitmap, type FloatSource, type Pt, type TransformMap } from '../doc/transformOps';
 import { runTask, setUi, toast } from '../app/store';
 import { squareToQuad } from '../../core/homography';
+import { inPoly, presetMesh, type WarpPreset } from '../../core/warps';
+import { applyH } from '../../core/homography';
 import { snapBox, snapPoint, type SnapTargets } from '../../core/snap';
 
 export { squareToQuad };
 
-type Handle =
+export type Handle =
+  | { kind: 'vertex'; k: number }
+  | { kind: 'side'; plane: number; k: number }
+  | { kind: 'plane'; k: number }
+  | { kind: 'draw' }
   | { kind: 'corner'; k: number }
   | { kind: 'edge'; k: number }
   | { kind: 'move' }
@@ -16,7 +22,7 @@ type Handle =
   | { kind: 'mesh'; k: number }
   | { kind: 'meshPull'; s: number; t: number };
 
-interface Mods {
+export interface Mods {
   shift: boolean;
   alt: boolean;
   ctrl: boolean;
@@ -32,6 +38,10 @@ export interface TransformInfo {
   h: number; // %
   angle: number; // graden
   interp: string;
+  /** gekozen vaste vervorming; null = zelf verdraaid */
+  preset: WarpPreset | null;
+  /** vervormen in perspectief: vlakken tekenen of vervormen */
+  planes?: { phase: 'layout' | 'warp'; n: number };
 }
 
 const sub = (a: Pt, b: Pt): Pt => [a[0] - b[0], a[1] - b[1]];
@@ -47,7 +57,8 @@ export class TransformController {
   quad: Pt[];
   mesh: Pt[] | null = null;
   interp = 'bicubic';
-  private drag: { h: Handle; start: Pt; quad: Pt[]; mesh: Pt[] | null } | null = null;
+  preset: WarpPreset | null = null;
+  protected drag: { h: Handle; start: Pt; quad: Pt[]; mesh: Pt[] | null } | null = null;
   private hm: number[] | null = null;
 
   constructor(readonly doc: DocSession, readonly src: FloatSource, readonly bitmap: ImageBitmap, readonly scale: number, readonly label: string) {
@@ -81,7 +92,7 @@ export class TransformController {
     return [(m[0] * s + m[1] * t + m[2]) / w, (m[3] * s + m[4] * t + m[5]) / w];
   }
 
-  private changed() {
+  protected changed() {
     this.hm = null;
     setUi({ xform: this.info() });
   }
@@ -96,7 +107,7 @@ export class TransformController {
     const q = this.quad, b = this.src.bounds;
     const u = sub(q[1], q[0]), v = sub(q[3], q[0]);
     const c = this.center();
-    return { warp: this.warp, x: Math.round(c[0]), y: Math.round(c[1]), w: (len(u) / b.w) * 100 * Math.sign(u[0] * v[1] - u[1] * v[0] || 1), h: (len(v) / b.h) * 100, angle: (Math.atan2(u[1], u[0]) * 180) / Math.PI, interp: this.interp };
+    return { warp: this.warp, x: Math.round(c[0]), y: Math.round(c[1]), w: (len(u) / b.w) * 100 * Math.sign(u[0] * v[1] - u[1] * v[0] || 1), h: (len(v) / b.h) * 100, angle: (Math.atan2(u[1], u[0]) * 180) / Math.PI, interp: this.interp, preset: this.preset };
   }
 
   map(): TransformMap {
@@ -126,7 +137,29 @@ export class TransformController {
       for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) m.push(this.at(i / 3, j / 3));
       this.mesh = m;
     }
+    this.preset = null;
     this.changed();
+  }
+
+  /** Vaste vervorming (Warp preset) op het huidige kader; null = terug naar het vlakke raster. */
+  setPreset(p: WarpPreset | null) {
+    if (!this.mesh) return;
+    const [a, b, , d] = this.quad;
+    const hm = squareToQuad(this.quad);
+    const pts = p ? presetMesh(p, len(sub(b, a)), len(sub(d, a))) : Array.from({ length: 16 }, (_, k): Pt => [(k % 4) / 3, Math.floor(k / 4) / 3]);
+    this.mesh = pts.map((q) => (hm ? applyH(hm, q) : add(add(a, mul(sub(b, a), q[0])), mul(sub(d, a), q[1]))));
+    this.preset = p;
+    this.changed();
+  }
+
+  /** Enter: true als het gereedschap zelf nog een stap te doen heeft. */
+  confirm(): boolean {
+    return false;
+  }
+
+  /** Wissen: true als er iets te wissen was. */
+  erase(): boolean {
+    return false;
   }
 
   /** Een affiene bewerking rond het midden op alle punten. */
@@ -216,7 +249,7 @@ export class TransformController {
     const q = this.quad;
     for (let k = 0; k < 4; k++) if (near(q[k])) return { kind: 'corner', k };
     for (let k = 0; k < 4; k++) if (near(mul(add(q[k], q[(k + 1) % 4]), 0.5))) return { kind: 'edge', k };
-    if (insideQuad(q.map(ts), sp)) return { kind: 'move' };
+    if (inPoly(q.map(ts), sp)) return { kind: 'move' };
     return { kind: 'rotate' };
   }
 
@@ -286,6 +319,7 @@ export class TransformController {
       const corners: Record<number, number[]> = { 0: [1, 4], 3: [2, 7], 12: [8, 13], 15: [11, 14] };
       for (const k of corners[h.k] ?? []) mesh[k] = add(g.mesh![k], d);
       this.mesh = mesh;
+      this.preset = null;
       return this.changed();
     }
     if (h.kind === 'meshPull') {
@@ -296,8 +330,10 @@ export class TransformController {
         const w = (bs[k % 4] * bt[Math.floor(k / 4)]) / norm;
         return add(p, mul(d, w));
       });
+      this.preset = null;
       return this.changed();
     }
+    if (h.kind !== 'corner' && h.kind !== 'edge') return;
     const u = sub(q0[1], q0[0]), v = sub(q0[3], q0[0]);
     const straight = Math.abs(u[1]) < 1e-6 && Math.abs(v[0]) < 1e-6;
     if (m.snap && !m.ctrl && straight) {
@@ -386,6 +422,9 @@ export class TransformController {
     }
   }
 
+  /** losgelaten zonder te slepen */
+  click(_shiftKey: boolean) {}
+
   up() {
     this.drag = null;
     this.snapped = { x: null, y: null };
@@ -395,7 +434,11 @@ export class TransformController {
 
   draw(g: CanvasRenderingContext2D, ts: (p: Pt) => Pt) {
     // voorbeeld: het verkleinde beeld door een fijn raster van driehoeken
-    const N = this.mesh ? 20 : 12;
+    this.drawImage(g, ts, this.mesh ? 20 : 12);
+    this.drawFrame(g, ts);
+  }
+
+  protected drawImage(g: CanvasRenderingContext2D, ts: (p: Pt) => Pt, N: number, flat = !this.mesh) {
     const bw = this.bitmap.width, bh = this.bitmap.height;
     const P: Pt[][] = [];
     for (let j = 0; j <= N; j++) {
@@ -407,7 +450,7 @@ export class TransformController {
     // van een selectie zie je alleen waar ze komt, niet als wit vlak
     if (this.src.selectionOnly) g.globalAlpha = 0.35;
     const q4 = this.quad.map(ts);
-    const affine = !this.mesh && Math.hypot(q4[0][0] + q4[2][0] - q4[1][0] - q4[3][0], q4[0][1] + q4[2][1] - q4[1][1] - q4[3][1]) < 0.5;
+    const affine = flat && Math.hypot(q4[0][0] + q4[2][0] - q4[1][0] - q4[3][0], q4[0][1] + q4[2][1] - q4[1][1] - q4[3][1]) < 0.5;
     if (affine) {
       // parallellogram: in één keer tekenen, zonder naden tussen driehoeken
       const [o, r, , l] = q4;
@@ -420,7 +463,10 @@ export class TransformController {
         tri(g, this.bitmap, s0, s2, s3, P[j][i], P[j + 1][i + 1], P[j + 1][i]);
       }
     g.restore();
-    // kader of raster
+  }
+
+  /** kader of raster met de grepen */
+  protected drawFrame(g: CanvasRenderingContext2D, ts: (p: Pt) => Pt) {
     const line = (pts: Pt[], close: boolean) => {
       for (const [col, w] of [['rgba(0,0,0,0.6)', 3], ['#4aa8ff', 1]] as const) {
         g.strokeStyle = col;
@@ -490,15 +536,6 @@ function centerOf(q: Pt[], mesh: Pt[] | null): Pt {
   return [(q[0][0] + q[1][0] + q[2][0] + q[3][0]) / 4, (q[0][1] + q[1][1] + q[2][1] + q[3][1]) / 4];
 }
 
-function insideQuad(q: Pt[], p: Pt): boolean {
-  let c = false;
-  for (let i = 0, j = q.length - 1; i < q.length; j = i++) {
-    const [xi, yi] = q[i], [xj, yj] = q[j];
-    if (yi > p[1] !== yj > p[1] && p[0] < ((xj - xi) * (p[1] - yi)) / (yj - yi) + xi) c = !c;
-  }
-  return c;
-}
-
 /** Tekent driehoek (s0,s1,s2) van het beeld op (d0,d1,d2); iets vergroot zodat er geen naden zijn. */
 function tri(g: CanvasRenderingContext2D, img: ImageBitmap, s0: Pt, s1: Pt, s2: Pt, d0: Pt, d1: Pt, d2: Pt) {
   const cx = (d0[0] + d1[0] + d2[0]) / 3, cy = (d0[1] + d1[1] + d2[1]) / 3;
@@ -545,7 +582,7 @@ const notify = () => listeners.forEach((f) => f());
 /** Start vrije transformatie (of verdraaien) van de actieve laag of de selectie. */
 export async function startTransform(d: DocSession, warp = false, label = warp ? 'Verdraaien' : 'Vrije transformatie', selection = false): Promise<TransformController | null> {
   if (active) {
-    if (warp && !active.warp) active.toggleWarp();
+    if (warp && !active.warp && !active.info().planes) active.toggleWarp();
     return active;
   }
   // een vorige transformatie wordt nog toegepast: eerst die afwachten
@@ -566,18 +603,25 @@ export async function startTransform(d: DocSession, warp = false, label = warp ?
       c.quad = [0, 3, 15, 12].map((k) => [prev.mesh[k][0], prev.mesh[k][1]] as Pt);
     }
   }
-  if (res.src.smart) c.startMap = JSON.stringify(c.map());
+  if (res.src.smart) c.startMap = prev && !('quad' in prev) && !('mesh' in prev) ? '' : JSON.stringify(c.map());
   if (warp && !c.warp) {
     if (res.src.many) return void toast('Verdraaien werkt op één laag tegelijk.', 'warning'), null;
     c.toggleWarp();
   }
+  return activate(c);
+}
+
+export function activate<T extends TransformController>(c: T): T {
   active = c;
-  d.previewLayers = res.src.previewLayers;
+  c.doc.previewLayers = c.src.previewLayers;
   setUi({ xform: c.info() });
-  d.emit();
+  c.doc.emit();
   notify();
   return c;
 }
+
+/** Wacht tot de vorige transformatie klaar is. */
+export const transformIdle = () => applying;
 
 export function cancelTransform() {
   const c = active;
@@ -597,7 +641,7 @@ export async function commitTransform() {
   active = null;
   setUi({ xform: null });
   notify();
-  const label = c.warp && !c.src.selectionOnly ? 'Verdraaien' : c.label;
+  const label = c.warp && c.label !== 'Vervormen in perspectief' && !c.src.selectionOnly ? 'Verdraaien' : c.label;
   let done = () => {};
   applying = new Promise<void>((r) => (done = r));
   try {
@@ -616,6 +660,7 @@ export async function commitTransform() {
 export async function quickTransform(d: DocSession, op: 'flipH' | 'flipV' | 'rot90' | 'rot-90' | 'rot180') {
   const names = { flipH: 'Horizontaal spiegelen', flipV: 'Verticaal spiegelen', rot90: '90° rechtsom draaien', 'rot-90': '90° linksom draaien', rot180: '180° draaien' };
   if (active) {
+    if (active.info().planes) return;
     if (op === 'flipH') active.flip('h');
     else if (op === 'flipV') active.flip('v');
     else active.rotate(op === 'rot90' ? 90 : op === 'rot-90' ? -90 : 180);

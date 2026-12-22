@@ -36,6 +36,7 @@ import { SMART_MSG } from '../../core/document';
 import { FILTER_BY_ID } from './filters';
 import { applySpec } from './displace';
 import { openSmartContent, saveSmartContent } from '../doc/smartContent';
+import { startPerspective } from '../components/perspectiveTool';
 import { activeTransform, quickTransform, startTransform } from '../components/transformTool';
 import type { LayerStyle } from '../../core/document';
 import type { BlendIf } from '../../core/blendIf';
@@ -342,6 +343,7 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   }),
   'edit.freeTransform': requireDoc((d) => startTransform(d)),
   'edit.warp': requireDoc((d) => startTransform(d, true)),
+  'edit.perspectiveWarp': requireDoc((d) => startPerspective(d)),
   'edit.flipH': requireDoc((d) => quickTransform(d, 'flipH')),
   'edit.flipV': requireDoc((d) => quickTransform(d, 'flipV')),
   'edit.rot90': requireDoc((d) => quickTransform(d, 'rot90')),
@@ -640,6 +642,9 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     if (!l || l.kind !== 'pixel' || !Object.keys(l.tiles).length) return toast('Marionet verdraaien werkt op een pixellaag met inhoud. Kies eerst zo\'n laag.', 'warning');
     if (d.state.editMask) return toast('Marionet verdraaien werkt op de pixels, niet op een masker. Klik op de laagminiatuur.', 'warning');
     setUi({ dialog: 'puppet' });
+  }),
+  'layer.decontaminate': requireDoc((d) => {
+    if (paintCheck(d)) setUi({ dialog: 'fringe' });
   }),
   'edit.glare': requireDoc((d) => {
     if (!d.state.selection) return toast('Selecteer eerst de schittering of weerspiegeling (bv. met de lasso, met een zachte rand).', 'warning');

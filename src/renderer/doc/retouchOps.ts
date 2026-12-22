@@ -2,9 +2,9 @@
 // Alles werkt op de pixels van de actieve laag en maakt nieuwe tegels (ongedaan maken blijft werken).
 import type { DocSession } from './session';
 import type { CloneSample } from '../../core/cloneMap';
-import { TILE, assertNotSmart, parseKey, updateLayer, type MaskTileRef, type PixelLayer, type Selection, type TileRef } from '../../core/document';
+import { TILE, assertNotSmart, find, parseKey, updateLayer, type MaskTileRef, type PixelLayer, type Selection, type TileRef } from '../../core/document';
 import { fromHalf, toHalf } from '../../core/half';
-import { engine, gatherColor, gatherMask, regionKeys, scatterColor, scatterMask, type Region } from './region';
+import { engine, gatherColor, gatherMask, regionAround, regionKeys, scatterColor, scatterMask, type Region } from './region';
 
 export interface Rect {
   x: number;
@@ -196,6 +196,61 @@ export async function reduceGlare(d: DocSession, detail: number, amount: number,
   const res = await engine(d, 'deglare', { w: R.w, h: R.h, sigma: detail, amount }, joinPayload(mask, px), signal);
   abort(signal);
   commitTiles(d, l, scatterColor(d, res, R, touched(mask, R)), 'Schittering verminderen');
+}
+
+export interface FringeParams {
+  /** hoe ver de waas naar binnen komt, in pixels */
+  width: number;
+  /** 0..1 */
+  amount: number;
+  /** eerst een zwarte of witte achtergrond eruit rekenen in plaats van de randkleur te vervangen */
+  matte: 'none' | 'black' | 'white';
+}
+
+export interface FringeSource {
+  layerId: string;
+  R: Region;
+  mask: Uint16Array;
+  px: Uint16Array;
+}
+
+/** Wat er nodig is om de kleurranden van de actieve laag weg te werken. */
+export async function fringeSource(d: DocSession, signal?: AbortSignal): Promise<FringeSource> {
+  const l = pixelLayer(d);
+  const R = regionAround(d.history.current, Object.keys(l.tiles), 0);
+  if (!R) throw new Error('Deze laag is leeg.');
+  const m = l.mask?.enabled ? l.mask : null;
+  const mask = m ? await gatherMask(d, m.tiles, m.fill, R, signal) : new Uint16Array(R.w * R.h).fill(toHalf(1));
+  const px = await gatherColor(d, l.tiles, R, signal);
+  let open = false;
+  for (let i = 0; i < mask.length && !open; i++) open = fromHalf(mask[i]) * fromHalf(px[i * 4 + 3]) < 0.98;
+  if (!open) throw new Error('Deze laag heeft geen rand: ze is overal dekkend. Knip eerst iets uit, of geef de laag een masker.');
+  return { layerId: l.id, R, mask, px };
+}
+
+/** De nieuwe tegels zonder kleurranden; alleen tegels waarin iets verandert. */
+export async function defringe(d: DocSession, s: FringeSource, p: FringeParams, signal?: AbortSignal): Promise<Record<string, TileRef>> {
+  const { R, px } = s;
+  const res = await engine(d, 'defringe', { w: R.w, h: R.h, width: p.width, amount: p.amount, ...(p.matte === 'none' ? {} : { matte: p.matte === 'white' ? 1 : 0 }) }, joinPayload(s.mask, px), signal);
+  abort(signal);
+  const keys = new Set<string>();
+  for (const k of regionKeys(R)) {
+    const [tx, ty] = parseKey(k);
+    const x0 = tx * TILE - R.x, y0 = ty * TILE - R.y, w = Math.min(TILE, R.w - x0), h = Math.min(TILE, R.h - y0);
+    search: for (let y = 0; y < h; y++) {
+      const a = ((y0 + y) * R.w + x0) * 4;
+      for (let i = a; i < a + w * 4; i++) if (res[i] !== px[i]) {
+        keys.add(k);
+        break search;
+      }
+    }
+  }
+  return Object.fromEntries(Object.entries(scatterColor(d, res, R, keys)).filter(([, v]) => v)) as Record<string, TileRef>;
+}
+
+export function commitDefringe(d: DocSession, layerId: string, tiles: Record<string, TileRef>) {
+  const l = find(d.history.current.layers, layerId)?.layer;
+  if (l?.kind === 'pixel') d.commit(updateLayer(d.history.current, layerId, { tiles: { ...l.tiles, ...tiles } } as Partial<PixelLayer>), 'Kleurranden wegwerken');
 }
 
 export type PatchMode = 'source' | 'destination';

@@ -1176,6 +1176,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       return;
     }
     if (d.kind === 'xform') {
+      if (Math.hypot(p[0] - d.startX, p[1] - d.startY) < 3) activeTransform()?.click(e.shiftKey);
       activeTransform()?.up();
       if (d.moveTool) void commitTransform();
       request();
@@ -1342,7 +1343,8 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     const key = (e: KeyboardEvent) => {
       const xf = activeTransform();
       if (!xf || xf.doc !== doc || isTyping(e)) return;
-      if (e.key === 'Enter') void commitTransform();
+      if (e.key === 'Enter') xf.confirm() || void commitTransform();
+      else if ((e.key === 'Delete' || e.key === 'Backspace') && xf.erase()) request();
       else if (e.key === 'Escape' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey)) cancelTransform();
       else return;
       e.preventDefault();
