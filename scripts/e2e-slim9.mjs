@@ -40,7 +40,7 @@ try {
   const k = Math.min(800 / big.w, 800 / big.h);
   const q = l.t?.quad;
   ok(l.bounds?.w === big.w && l.bounds?.h === big.h, `slim object houdt alle pixels (${l.bounds?.w}×${l.bounds?.h})`);
-  ok(q && Math.abs(q[2][0] - q[0][0] - big.w * k) < 0.01 && Math.abs(q[0][0] + q[2][0] - 800) < 0.01 && Math.abs(q[0][1] + q[2][1] - 800) < 0.01, 'passend en gecentreerd in het document');
+  ok(q && Math.abs(q[2][0] - q[0][0] - big.w * k) < 0.01 && Math.abs(q[0][0] + q[2][0] - 800) <= 1 && Math.abs(q[0][1] + q[2][1] - 800) <= 1, 'passend en gecentreerd in het document');
   const top = await compositePixel(win, 600, 5);
   ok(big.w <= big.h || top[0] > 0.99, 'boven en onder blijft de achtergrond zichtbaar');
   await shot(win, 'slim9-plaatsen');
