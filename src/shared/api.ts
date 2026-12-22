@@ -37,6 +37,8 @@ export interface EncodeOptions {
   /** bronbestand waarvan de EXIF meegaat */
   exifFrom?: string;
   keepGps?: boolean;
+  /** resolutie voor afdrukken (pixels per inch) in het bestand zetten */
+  ppi?: number;
 }
 
 /** Afdrukken: maten in millimeter; x/y = linkerbovenhoek van de foto op het blad. */
@@ -135,6 +137,10 @@ export type ActionStep = (
   | { type: 'geometry'; nl: string; geometry: GeometrySettings }
   | { type: 'raw'; nl: string; settings: RawSettings }
   /** bijsnijden: kader in delen van breedte/hoogte; `auto` = zelf rechtzetten en het voorstel nemen */
+  /** beeldgrootte: percentages, een vaste lange zijde, of vaste maten */
+  | { type: 'resize'; nl: string; percent?: [number, number]; long?: number; size?: [number, number]; interp: string; ppi: number }
+  /** canvasgrootte: rand in pixels (links, boven, rechts, onder) of vaste maten met een ankerpunt (0..1) */
+  | { type: 'canvas'; nl: string; pad?: [number, number, number, number]; size?: [number, number]; anchor: [number, number]; color: string | null }
   | { type: 'crop'; nl: string; angle: number; x: number; y: number; w: number; h: number; ratio: number | null; auto?: 'level' | 'suggest' }
   /** penseelstreek; punten in delen van breedte/hoogte, `diag` = diagonaal van het document bij het opnemen */
   | { type: 'stroke'; nl: string; settings: Record<string, any>; mode: 'paint' | 'erase'; color: string; extra: Record<string, any>; lines: [number, number][][]; diag: number }
@@ -443,7 +449,7 @@ export interface RawRender {
 }
 
 /** Bewerkingen die de beeldmotor op een gebied uitvoert (alleen deze zijn toegestaan). */
-export const ENGINE_OPS = ['mask_blur', 'mask_grow', 'mask_shrink', 'mask_border', 'mask_smooth', 'mask_refine', 'wand', 'color_range', 'blur_rgba', 'heal', 'spot_heal', 'freq_sep', 'oklch', 'img_cache', 'img_has', 'magnetic_snap', 'magnetic_trace', 'quick_select', 'red_eye', 'ca_fill', 'filter', 'liquify_begin', 'liquify_stroke', 'liquify_global', 'liquify_undo', 'liquify_face', 'ai_faces', 'ai_face_mask', 'raw_prefetch', 'raw_ai', 'ai_tags', 'liquify_apply', 'liquify_end', 'transform', 'export_prep', 'merge_begin', 'merge_add', 'merge_add_pixels', 'merge_align', 'merge_run', 'merge_frame', 'merge_mask', 'merge_end', 'pano_prepare', 'pano_render', 'psd_begin', 'psd_layer', 'psd_group_begin', 'psd_group_end', 'psd_finish', 'psd_cancel', 'psd_open', 'psd_layer_pixels', 'psd_layer_mask', 'psd_composite', 'psd_close', 'ai_info', 'ai_unload', 'ai_sam_ready', 'ai_select', 'ai_subject', 'ai_sky', 'ai_inpaint', 'ai_upscale', 'gen_start', 'gen_step', 'gen_finish', 'gen_cancel', 'ai_denoise', 'ai_prob', 'ca_scale', 'tilt', 'proof_lut', 'proof_profiles', 'deglare', 'ai_text', 'ai_config', 'ai_depth', 'depth_blur', 'merge_focus_index', 'merge_focus_mask'] as const;
+export const ENGINE_OPS = ['mask_blur', 'mask_grow', 'mask_shrink', 'mask_border', 'mask_smooth', 'mask_refine', 'wand', 'color_range', 'blur_rgba', 'heal', 'spot_heal', 'freq_sep', 'oklch', 'img_cache', 'img_has', 'magnetic_snap', 'magnetic_trace', 'quick_select', 'red_eye', 'ca_fill', 'filter', 'liquify_begin', 'liquify_stroke', 'liquify_global', 'liquify_undo', 'liquify_face', 'ai_faces', 'ai_face_mask', 'raw_prefetch', 'raw_ai', 'ai_tags', 'liquify_apply', 'liquify_end', 'transform', 'resize', 'export_prep', 'merge_begin', 'merge_add', 'merge_add_pixels', 'merge_align', 'merge_run', 'merge_frame', 'merge_mask', 'merge_end', 'pano_prepare', 'pano_render', 'psd_begin', 'psd_layer', 'psd_group_begin', 'psd_group_end', 'psd_finish', 'psd_cancel', 'psd_open', 'psd_layer_pixels', 'psd_layer_mask', 'psd_composite', 'psd_close', 'ai_info', 'ai_unload', 'ai_sam_ready', 'ai_select', 'ai_subject', 'ai_sky', 'ai_inpaint', 'ai_upscale', 'gen_start', 'gen_step', 'gen_finish', 'gen_cancel', 'ai_denoise', 'ai_prob', 'ca_scale', 'tilt', 'proof_lut', 'proof_profiles', 'deglare', 'ai_text', 'ai_config', 'ai_depth', 'depth_blur', 'merge_focus_index', 'merge_focus_mask'] as const;
 export type EngineOp = (typeof ENGINE_OPS)[number];
 
 /** Voorinstelling voor het RAW-venster; `settings` bevat alleen wat de preset aanpast. */

@@ -19,6 +19,7 @@ import { DocSession } from '../doc/session';
 import { ACTIONS, ACTION_BY_ID, conflicts, effectiveKeymap, eventToChord, prettyChord } from '../../core/keymap';
 import type { SpaceId } from '../../shared/api';
 import { Icon, Logo } from './icons';
+import { CanvasSizeDialog, ImageSizeDialog } from './SizeDialogs';
 import { SelectionDialogs } from './SelectionDialogs';
 import { RawDialog } from './RawDialog';
 import { ExportDialog } from './ExportDialog';
@@ -494,6 +495,8 @@ export function Dialogs() {
       {d === 'prefs' && <PrefsDialog />}
       {d === 'about' && <AboutDialog />}
       {d === 'raw' && <RawDialog />}
+      {d === 'imageSize' && <ImageSizeDialog />}
+      {d === 'canvasSize' && <CanvasSizeDialog />}
       {d === 'crop' && <CropDialog />}
       {d === 'geometry' && <GeometryDialog />}
       {d === 'liquify' && <LiquifyDialog />}

@@ -4,6 +4,7 @@
 import { ensureRawClean } from './rawAi';
 import { autoCrop } from './crop';
 import { cropDocument } from '../doc/cropOps';
+import { canvasTarget, runCanvas, runResize } from './resize';
 import { shrinkToFit } from '../../core/crop';
 import type { PixelLayer } from '../../core/document';
 import type { ActionStep, ExportPreset, GeometrySettings, RawSettings, RecordedAction } from '../../shared/api';
@@ -311,6 +312,10 @@ export async function playStep(d: DocSession, s: ActionStep, runAsync: (id: stri
       }
       return void (await cropDocument(d, { angle: s.angle, ...shrinkToFit(W, H, s.angle, r) }, s.nl, undefined, signal));
     }
+    case 'resize':
+      return void (await runResize(d, s, undefined, signal));
+    case 'canvas':
+      return void (await runCanvas(d, canvasTarget(s, d.state.width, d.state.height), s.color, undefined, signal));
     case 'selectLayer': {
       const list = flatList(d.state.layers);
       const named = list.filter((l) => l.name === s.name);

@@ -33,6 +33,7 @@ mod ops;
 mod pano;
 mod psd;
 mod raw;
+mod resize;
 mod retouch;
 mod smart;
 mod xform;
@@ -741,6 +742,7 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             out.extend_from_slice(&pixels_to_f16(&o.px));
             Ok((json!({"ok": true}), out))
         }
+        "resize" => Ok((json!({"ok": true}), resize::run(cmd, &payload)?)),
         "export_prep" => {
             let (w, h) = dims(cmd)?;
             let px = f16_to_pixels(&payload)?;

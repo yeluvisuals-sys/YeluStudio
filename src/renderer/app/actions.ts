@@ -322,6 +322,8 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   'layer.selectDown': requireDoc((d) => d.selectNeighbour(1)),
   'image.convert': requireDoc(() => setUi({ dialog: 'convert' })),
   'edit.prompt': requireDoc(() => setUi({ dialog: 'prompt' })),
+  'image.size': requireDoc(() => setUi({ dialog: 'imageSize' })),
+  'image.canvas': requireDoc(() => setUi({ dialog: 'canvasSize' })),
   'image.crop': requireDoc(() => setUi({ dialog: 'crop' })),
   'image.straighten': requireDoc((d) => {
     recordStep({ type: 'crop', nl: 'Automatisch rechtzetten', auto: 'level', angle: 0, x: 0, y: 0, w: 1, h: 1, ratio: null });
@@ -647,7 +649,7 @@ export async function exportWithPreset(d: DocSession, preset: ExportPreset, path
     const out = await prepareExport(api(), px, st.width, st.height, st.space, preset);
     p(0.85);
     if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
-    const res = await api().encodeImage(encodeOptionsFor(preset, path, out.width, out.height, st.space, d.sourcePath), out.pixels);
+    const res = await api().encodeImage({ ...encodeOptionsFor(preset, path, out.width, out.height, st.space, d.sourcePath), ppi: st.ppi ?? 300 }, out.pixels);
     p(1);
     return { ...res, w: out.width, h: out.height };
   });
@@ -666,7 +668,7 @@ export async function exportDoc(d: DocSession, opts: EncodeOptions) {
   const r = await runTask('Exporteren', async (p, signal) => {
     const px = await d.compositePixels((f) => p(f * 0.8), signal);
     if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
-    const res = await api().encodeImage(opts, px);
+    const res = await api().encodeImage({ ppi: d.history.current.ppi ?? 300, ...opts }, px);
     p(1);
     return res;
   });
@@ -784,7 +786,7 @@ export async function runBatch(o: BatchOptions): Promise<BatchResult> {
             }
             const path = await freePath(dir, safeName(baseName(file) + (pr.suffix ?? '')), FORMAT_EXT[pr.format], taken);
             const out = await prepareExport(api(), px, st.width, st.height, st.space, pr);
-            await api().encodeImage(encodeOptionsFor(pr, path, out.width, out.height, st.space, file), out.pixels);
+            await api().encodeImage({ ...encodeOptionsFor(pr, path, out.width, out.height, st.space, file), ppi: st.ppi ?? 300 }, out.pixels);
             res.written.push(path);
           }
         }

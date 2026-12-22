@@ -1993,3 +1993,20 @@ button.link { all: unset; cursor: pointer; color: var(--accent, #4a90e2); font-s
 .prompt-turn.undone .prompt-ask, .prompt-turn.undone ul { opacity: 0.5; }
 .prompt-dialog .chips { display: flex; flex-wrap: wrap; gap: 4px; }
 .prompt-dialog .chips button { font-size: 12px; padding: 4px 8px; }
+
+/* ankerpunt in Canvasgrootte */
+.anchor-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 26px);
+  gap: 4px;
+  margin-top: 6px;
+}
+.anchor-grid button {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  min-width: 0;
+}
+.anchor-grid button.active {
+  background: var(--accent);
+}

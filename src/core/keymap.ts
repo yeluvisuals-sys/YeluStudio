@@ -82,6 +82,8 @@ export const ACTIONS: ActionDef[] = [
   { id: 'image.upscale2', nl: 'Opschalen 2× (AI)', en: 'Super Resolution 2× (AI, local)', group: 'Afbeelding', keys: [] },
   { id: 'image.upscale4', nl: 'Opschalen 4× (AI)', en: 'Super Resolution 4× (AI, local)', group: 'Afbeelding', keys: [] },
   { id: 'edit.prompt', nl: 'Bewerken met een opdracht (AI)…', en: 'Edit with a Text Prompt (AI, local)', group: 'Bewerken', keys: ['Ctrl+Alt+P'] },
+  { id: 'image.size', nl: 'Beeldgrootte…', en: 'Image Size', group: 'Afbeelding', keys: ['Ctrl+Alt+I'] },
+  { id: 'image.canvas', nl: 'Canvasgrootte…', en: 'Canvas Size', group: 'Afbeelding', keys: ['Ctrl+Alt+C'] },
   { id: 'image.crop', nl: 'Bijsnijden en rechtzetten…', en: 'Crop and Straighten', group: 'Afbeelding', keys: ['C'] },
   { id: 'image.straighten', nl: 'Automatisch rechtzetten', en: 'Auto Straighten', group: 'Afbeelding', keys: [] },
   { id: 'image.geometry', nl: 'Lens en perspectief…', en: 'Lens Correction / Perspective', group: 'Afbeelding', keys: ['Ctrl+Shift+R'] },

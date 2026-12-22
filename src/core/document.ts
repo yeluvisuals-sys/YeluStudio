@@ -181,6 +181,8 @@ export interface DocState {
   title: string;
   width: number;
   height: number;
+  /** resolutie voor afdrukken (pixels per inch); ontbreekt = 300 */
+  ppi?: number;
   space: SpaceId;
   layers: Layer[]; // bovenste eerst, zoals in het lagenpaneel
   activeLayerId: string | null;
