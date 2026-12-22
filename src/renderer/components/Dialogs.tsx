@@ -4,6 +4,7 @@ import { CaScaleDialog, PuppetDialog } from './PuppetDialog';
 import { PrintDialog, ProofDialog } from './PrintDialogs';
 import { SOCIAL_FORMATS } from '../app/social';
 import { SocialDialog } from './SocialDialog';
+import { GalleryDialog } from './GalleryDialog';
 import { GlareDialog, PortraitDialog, ReflectionDialog, SkyDialog, TextSelectDialog } from './ExtraDialogs';
 import { LensBlurDialog } from './LensBlurDialog';
 import { GeometryDialog } from './GeometryDialog';
@@ -488,6 +489,7 @@ export function Dialogs() {
       {d === 'portrait' && <PortraitDialog />}
       {d === 'lensBlur' && <LensBlurDialog />}
       {d === 'social' && <SocialDialog />}
+      {d === 'gallery' && <GalleryDialog />}
       {d === 'sky' && <SkyDialog />}
       {d === 'reflection' && <ReflectionDialog />}
       {d === 'textSelect' && <TextSelectDialog />}

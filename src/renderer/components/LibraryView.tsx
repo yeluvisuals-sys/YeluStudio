@@ -5,6 +5,7 @@ import type { LibraryData, LibraryInfo, LibraryItem } from '../../shared/api';
 import { runTask, setUi, toast } from '../app/store';
 import { analyzeCull, ISSUE_NL, proposal, type CullResult } from '../app/cull';
 import type { CullInfo } from '../../shared/api';
+import { applyChoice, parseChoice } from '../app/gallery';
 import { openFiles } from '../app/actions';
 
 const api = () => window.yelu;
@@ -205,6 +206,22 @@ export function LibraryView() {
     setItems({ flag: 'reject' }, rj);
     toast(`${pk.length} foto's gekozen en ${rj.length} afgewezen. Foto's die al een vlag hadden bleven ongewijzigd; bestanden worden nooit gewist.`, 'info');
   };
+  // keuzebestand van de klant: vlaggen en opmerkingen zetten (gezocht in alle mappen van de bibliotheek)
+  const readChoice = async () => {
+    try {
+      const f = await api().openTextFile('Keuze van de klant inlezen', 'Keuzebestand', ['json']);
+      if (!f) return;
+      const c = parseChoice(f.text);
+      const all: string[] = [];
+      for (const dir of data.folders) all.push(...(await api().libScan(dir)).map((x) => x.path));
+      const r = applyChoice(data, all, c);
+      update(() => r.data);
+      setFlag('pick');
+      toast(`Keuze${c.client ? ` van ${c.client}` : ''}: ${r.picked} foto's gekozen (trefwoord "klantkeuze"), ${r.notes} ${r.notes === 1 ? 'opmerking' : 'opmerkingen'}.${r.missing.length ? ` Niet gevonden in de bibliotheek: ${r.missing.slice(0, 5).join(', ')}${r.missing.length > 5 ? '…' : ''}.` : ''}`, r.missing.length ? 'warning' : 'info');
+    } catch (e) {
+      toast(String((e as Error)?.message ?? e), 'error');
+    }
+  };
   const fi = focus ? thumbs.get(focus)?.info : undefined;
   const fit = focus ? item(focus) : null;
   const isSrc = (s: Source) => JSON.stringify(s) === JSON.stringify(source);
@@ -258,6 +275,8 @@ export function LibraryView() {
           )}
           <button className="primary" disabled={!targets().length} onClick={() => open()} title="Open in Editor (Enter)">Openen</button>
           <button disabled={!targets().length} onClick={() => setUi({ view: 'edit', batchFiles: targets(), dialog: 'batch' })} title="Export / Batch">Exporteren…</button>
+          <button disabled={!targets().length} onClick={() => setUi({ view: 'edit', batchFiles: targets(), dialog: 'gallery' })} title="Client Gallery">Klantgalerij…</button>
+          <button onClick={() => void readChoice()} title="Import client selection">Klantkeuze inlezen…</button>
         </div>
         <div className="lib-grid" ref={grid} style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${size}px, 1fr))` }}>
           {!data.folders.length && <p className="hint">Voeg een map met foto's toe om te beginnen. De foto's blijven waar ze staan.</p>}
@@ -299,6 +318,9 @@ export function LibraryView() {
             <div className="lib-labels">
               {LABELS.map((l) => <button key={l.id} className={fit.label === l.id ? 'on' : ''} style={{ background: l.color }} title={`${l.nl} (${l.en})${l.key ? ` – ${l.key}` : ''}`} onClick={() => setItems({ label: fit.label === l.id ? null : l.id })} />)}
             </div>
+            <label className="lib-note" title="Note">Opmerking
+              <textarea key={focus} rows={2} defaultValue={fit.note ?? ''} onBlur={(e) => setItems({ note: e.target.value.trim() || undefined })} />
+            </label>
             <label className="lib-kw" title="Keywords, separated by commas">Trefwoorden
               <input key={focus} defaultValue={fit.keywords.join(', ')} onBlur={(e) => setItems({ keywords: e.target.value.split(',').map((s) => s.trim()).filter(Boolean) })} />
             </label>

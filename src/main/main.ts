@@ -190,6 +190,18 @@ if (process.argv.includes('--self-test')) {
   handle('makeDir', (p: string) => {
     fs.mkdirSync(p, { recursive: true });
   });
+  // tekstbestand schrijven (klantgalerij); bestaande bestanden alleen als overwrite
+  handle('writeText', (p: string, text: string, overwrite?: boolean) => {
+    if (!overwrite && fs.existsSync(p)) throw new Error(`${path.basename(p)} bestaat al`);
+    fs.writeFileSync(p, text, 'utf8');
+  });
+  handle('openTextFile', async (title: string, name: string, exts: string[]) => {
+    const r = await dialog.showOpenDialog(win!, { title, properties: ['openFile'], filters: [{ name, extensions: exts }] });
+    const f = r.filePaths[0];
+    if (r.canceled || !f) return null;
+    if (fs.statSync(f).size > 5_000_000) throw new Error('bestand is te groot');
+    return { path: f, text: fs.readFileSync(f, 'utf8') };
+  });
   handle('openProjectDialog', async () => {
     const r = await dialog.showOpenDialog(win!, {
       title: 'Project openen',

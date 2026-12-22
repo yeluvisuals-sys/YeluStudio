@@ -17,6 +17,8 @@ const api: YeluApi = {
   libCull: invoke('libCull') as YeluApi['libCull'],
   showInFolder: invoke('showInFolder') as YeluApi['showInFolder'],
   makeDir: invoke('makeDir') as YeluApi['makeDir'],
+  writeText: invoke('writeText') as YeluApi['writeText'],
+  openTextFile: invoke('openTextFile') as YeluApi['openTextFile'],
   decodeImage: invoke('decodeImage') as YeluApi['decodeImage'],
   saveDialog: invoke('saveDialog') as YeluApi['saveDialog'],
   encodeImage: invoke('encodeImage') as YeluApi['encodeImage'],

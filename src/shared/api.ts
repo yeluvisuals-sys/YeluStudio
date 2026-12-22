@@ -460,6 +460,8 @@ export interface LibraryItem {
   flag: 'pick' | 'reject' | null;
   label: 'red' | 'yellow' | 'green' | 'blue' | 'purple' | null;
   keywords: string[];
+  /** opmerking (bv. van de klant uit de klantgalerij) */
+  note?: string;
 }
 export interface LibraryCollection {
   id: string;
@@ -512,6 +514,10 @@ export interface YeluApi {
   listImages(folder: string): Promise<string[]>;
   pathExists(p: string): Promise<boolean>;
   makeDir(p: string): Promise<void>;
+  /** tekst wegschrijven; weigert een bestaand bestand tenzij overwrite */
+  writeText(p: string, text: string, overwrite?: boolean): Promise<void>;
+  /** een tekstbestand kiezen en inlezen */
+  openTextFile(title: string, name: string, exts: string[]): Promise<{ path: string; text: string } | null>;
   decodeImage(path: string, target: SpaceId | 'auto'): Promise<OpenedImage>;
   saveDialog(opts: { title: string; defaultPath: string; filters: { name: string; extensions: string[] }[] }): Promise<string | null>;
   encodeImage(opts: EncodeOptions, pixels: ArrayBuffer): Promise<EncodeResult>;
