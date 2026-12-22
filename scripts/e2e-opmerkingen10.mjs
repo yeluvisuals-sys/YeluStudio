@@ -29,12 +29,15 @@ await suite('opmerkingen10', async ({ win, ev, change, open }) => {
       const b = await box('.menu-pop');
       const label = await titles.nth(i).innerText();
       await ev(() => { const s = document.querySelector('.menu-scroll'); s.scrollTop = s.scrollHeight; });
-      await win.waitForTimeout(60);
+      // de pijl onderaan verdwijnt zodra het einde in beeld is
+      await win.waitForFunction(() => !document.querySelector('.menu-more.down'), null, { timeout: 5000 });
       const last = await ev(() => { const l = [...document.querySelectorAll('.menu-scroll > *')].at(-1).getBoundingClientRect(); const e = document.elementFromPoint(l.x + 40, l.y + l.height / 2); return { bottom: l.bottom, hit: !!e?.closest('.menu-item') }; });
       if (b.y + b.height > h || last.bottom > h || !last.hit) ok(false, `${name}: menu ${label} loopt van het scherm (${b.y + b.height}, ${JSON.stringify(last)})`);
       const subs = win.locator('.menu-scroll .has-sub');
       for (let k = 0; k < (await subs.count()); k++) {
         await subs.nth(k).hover();
+        await win.mouse.move(...(await subs.nth(k).boundingBox().then((r) => [r.x + 30, r.y + r.height / 2])));
+        await win.waitForSelector('.menu-fixed', { timeout: 5000 });
         const s = await box('.menu-fixed');
         if (!s || s.y < 0 || s.y + s.height > h || s.x + s.width > w) ok(false, `${name}: submenu ${await subs.nth(k).innerText()} loopt van het scherm ${JSON.stringify(s)}`);
       }
