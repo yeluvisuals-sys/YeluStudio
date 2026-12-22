@@ -12,6 +12,8 @@ import { BLEND_BY_ID } from '../../core/blend';
 import { isFill } from '../../core/adjust';
 import { AdjustProps } from './AdjustProps';
 import { SmartProps } from './SmartProps';
+import { ShapeProps } from './ShapeProps';
+import { TextProps } from './TextProps';
 
 function ArtboardProps({ doc, id, board }: { doc: DocSession; id: string; board: Artboard }) {
   const set = (p: Partial<Artboard>) => runTask('Tekengebied aanpassen', (pr, s) => setArtboard(doc, id, p, pr, s));
@@ -61,6 +63,8 @@ export function PropertiesPanel() {
   return (
     <div className="props-panel">
       {l?.kind === 'adjust' && <AdjustProps doc={doc} layer={l} />}
+      <TextProps />
+      {l?.kind === 'pixel' && l.shape && <ShapeProps key={l.id} doc={doc} layer={l} />}
       <section>
         <h3 title="Document">Document</h3>
         <dl>

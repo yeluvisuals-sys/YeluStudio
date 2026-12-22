@@ -2286,3 +2286,17 @@ button.link { all: unset; cursor: pointer; color: var(--accent, #4a90e2); font-s
 fieldset.plain { border: 0; margin: 0; padding: 0; min-width: 0; }
 fieldset.plain:disabled { opacity: 0.45; }
 .clone-panel .hint { color: var(--text-dim); margin: 6px 0; }
+
+/* tekst en vormen (fase 10, blok 5) */
+.text-box .hy::after { content: '-'; }
+.style-row { display: flex; gap: 4px; }
+.style-row select { flex: 1; min-width: 0; }
+.text-props .btn-row button { min-width: 32px; }
+.text-props details { margin-top: 6px; }
+.text-props summary { cursor: pointer; color: var(--text-dim); }
+.feat-list { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; margin-top: 6px; }
+.spell-text { white-space: pre-wrap; user-select: text; }
+.spell-text mark { background: rgba(255, 90, 90, 0.35); color: inherit; border-radius: 2px; }
+.shape-grip { position: absolute; left: 0; top: 0; width: 9px; height: 9px; background: #fff; border: 1px solid #1b6fe0; z-index: 5; cursor: move; touch-action: none; }
+.shape-grip.round { border-radius: 50%; background: #1b6fe0; border-color: #fff; }
+.shape-ghost { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 4; }

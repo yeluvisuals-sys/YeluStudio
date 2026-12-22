@@ -168,7 +168,7 @@ export interface ProofSettings {
   bpc: boolean;
 }
 
-export type DialogId = null | 'imageSize' | 'artboard' | 'exportMany' | 'applyImage' | 'calculations' | 'canvasSize' | 'grid' | 'social' | 'gallery' | 'tether' | 'portrait' | 'lensBlur' | 'sky' | 'reflection' | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange' | 'freqSep' | 'makePath' | 'raw' | 'crop' | 'geometry' | 'liquify' | 'filter' | 'layerStyle' | 'batch' | 'recordAction' | 'merge' | 'panorama' | 'genFill' | 'genExpand' | 'puppet' | 'caScale' | 'proof' | 'print' | 'glare' | 'fringe' | 'textSelect' | 'prompt';
+export type DialogId = null | 'imageSize' | 'artboard' | 'exportMany' | 'applyImage' | 'calculations' | 'canvasSize' | 'grid' | 'social' | 'gallery' | 'tether' | 'portrait' | 'lensBlur' | 'sky' | 'reflection' | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange' | 'freqSep' | 'makePath' | 'raw' | 'crop' | 'geometry' | 'liquify' | 'filter' | 'layerStyle' | 'batch' | 'recordAction' | 'merge' | 'panorama' | 'genFill' | 'genExpand' | 'puppet' | 'caScale' | 'proof' | 'print' | 'glare' | 'fringe' | 'spell' | 'textSelect' | 'prompt';
 
 export interface ConfirmRequest {
   title: string;

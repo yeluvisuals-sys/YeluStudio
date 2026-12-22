@@ -19,15 +19,12 @@ import { WARP_STYLES, type WarpStyle } from '../../core/warps';
 import { PlaneController } from './perspectiveTool';
 import { activeTransform, cancelTransform, commitTransform } from './transformTool';
 import { cancelTextEdit, commitTextEdit } from './textTool';
-import { updateTextLayer } from '../doc/textOps';
+import { useText } from './useText';
 import { FontPicker } from './FontPicker';
 import { CUSTOM_SHAPES, updateShapeLayer } from '../doc/shapeOps';
 import { SHAPE_TOOLS } from '../app/tools';
 import type { ShapeStyle } from '../../core/document';
 import { runTask } from '../app/store';
-import { applyTextPatch, styleTextEdit } from './textTool';
-import { styleAt } from '../../core/textLayout';
-import type { TextInfo, TextStyle } from '../../core/document';
 
 const MODE_ICON: Record<string, string> = { replace: '▭', add: '+', subtract: '−', intersect: '∩' };
 
@@ -375,8 +372,8 @@ function ShapeOptions() {
   const doc = activeDoc();
   const al = doc?.activeLayer;
   // de gekozen laag aanpassen als ze dezelfde soort vorm is als het gereedschap
-  const layer = al && al.kind === 'pixel' && al.shape && al.shape.kind === SHAPE_TOOLS[tool] ? al : null;
-  const kind = SHAPE_TOOLS[tool]!;
+  const layer = al && al.kind === 'pixel' && al.shape && (al.shape.kind === SHAPE_TOOLS[tool] || al.shape.kind === 'path') ? al : null;
+  const kind = layer?.shape!.kind ?? SHAPE_TOOLS[tool]!;
   const cur: ShapeStyle = layer ? layer.shape! : { ...style, fill: style.fill === null ? null : style.fillFromFg ? fg : style.fill };
   const set = (patch: Partial<ShapeStyle>) => {
     const extra = 'fill' in patch && patch.fill ? { fillFromFg: false } : {};
@@ -439,25 +436,7 @@ function ShapeOptions() {
 
 function TextOptions() {
   const tool = useUi((s) => s.tool);
-  const te = useUi((s) => s.textEdit);
-  const def = useUi((s) => s.textStyle);
-  useUi((s) => s.rev);
-  const doc = activeDoc();
-  const al = doc?.activeLayer;
-  const layer = !te && al && al.kind === 'pixel' && al.text ? al : null;
-  const part = !!te && te.sel[1] > te.sel[0];
-  const cur: TextStyle & Partial<TextInfo> = te ? { ...te.info, ...styleAt(te.info, part ? te.sel[0] : Math.max(0, te.sel[0] - 1)) } : layer ? layer.text! : { ...def, color: ui().fg };
-  const set = (patch: Partial<TextInfo>) => {
-    const { content: _c, x: _x, y: _y, vertical: _v, runs: _r, box: _b, path: _p, ...style } = patch;
-    // één woord opmaken verandert de standaard voor nieuwe tekst niet
-    if (Object.keys(style).length && !part) setUi({ textStyle: { ...ui().textStyle, ...style } });
-    if (patch.color && !part) setUi({ fg: patch.color });
-    if (te) styleTextEdit(patch);
-    else if (layer && doc) {
-      const id = layer.id, info = applyTextPatch(layer.text!, patch);
-      void runTask('Tekstopmaak', () => updateTextLayer(doc, id, info, 'Tekstopmaak'), false);
-    }
-  };
+  const { te, layer, part, cur, set } = useText();
   return (
     <div className="options-bar">
       <span className="opt-title">{TOOL_BY_ID[tool]?.nl ?? 'Tekst'}</span>
@@ -491,9 +470,9 @@ function TextOptions() {
       <Field label="Grootte" en="Font Size" value={cur.size} unit="px" digits={0} onCommit={(v) => v >= 1 && v <= 5000 && set({ size: v })} />
       {!cur.vertical && (
         <div className="seg" role="group" aria-label="Uitlijning">
-          {(['left', 'center', 'right'] as const).map((a) => (
-            <button key={a} className={cur.align === a ? 'active' : ''} title={a === 'left' ? 'Links uitlijnen (Left Align Text)' : a === 'center' ? 'Centreren (Center Text)' : 'Rechts uitlijnen (Right Align Text)'} onClick={() => set({ align: a })}>
-              {a === 'left' ? '⯇≡' : a === 'center' ? '≡' : '≡⯈'}
+          {(cur.box ? (['left', 'center', 'right', 'justify'] as const) : (['left', 'center', 'right'] as const)).map((a) => (
+            <button key={a} className={cur.align === a ? 'active' : ''} title={a === 'left' ? 'Links uitlijnen (Left Align Text)' : a === 'center' ? 'Centreren (Center Text)' : a === 'right' ? 'Rechts uitlijnen (Right Align Text)' : 'Uitvullen (Justify)'} onClick={() => set({ align: a })}>
+              {a === 'left' ? '⯇≡' : a === 'center' ? '≡' : a === 'right' ? '≡⯈' : '☰'}
             </button>
           ))}
         </div>
@@ -521,7 +500,7 @@ function TextOptions() {
       {te ? (
         !cur.path && <span className="opt-note">{part ? 'Opmaak geldt voor de geselecteerde tekst.' : 'Selecteer een woord om alleen dat op te maken.'}</span>
       ) : (
-        <span className="opt-note">{layer ? 'Klik op de tekst om ze te bewerken; wijzigingen hier gelden voor de hele tekstlaag.' : 'Klik in de foto en typ, sleep een kader voor een tekstvak of klik op een pad. Klik op bestaande tekst om ze te bewerken. Verplaatsen en schalen: Ctrl+T.'}</span>
+        <span className="opt-note">{layer ? 'Klik op de tekst om ze te bewerken. Meer opmaak: paneel Eigenschappen.' : 'Klik in de foto en typ, sleep een kader voor een tekstvak of klik op een pad. Klik op bestaande tekst om ze te bewerken. Verplaatsen en schalen: Ctrl+T.'}</span>
       )}
     </div>
   );

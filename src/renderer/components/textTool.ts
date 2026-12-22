@@ -1,6 +1,6 @@
 // Tekstgereedschap: klikken opent een tekstvak op het canvas; toepassen maakt of wijzigt de tekstlaag.
 import { mapLayer, type Layer, type TextInfo } from '../../core/document';
-import { nearestOnPath, styleRange } from '../../core/textLayout';
+import { RUN_KEYS, nearestOnPath, styleRange } from '../../core/textLayout';
 import { runTask, setUi, ui } from '../app/store';
 import type { DocSession } from '../doc/session';
 import { addTextLayer, lineHeight, updateTextLayer } from '../doc/textOps';
@@ -50,9 +50,9 @@ export function styleTextEdit(patch: Partial<TextInfo>) {
 }
 
 export function applyTextPatch(info: TextInfo, patch: Partial<TextInfo>, sel: [number, number] = [0, 0]): TextInfo {
-  const { font, size, bold, italic, color, tracking, ...rest } = patch;
-  const run = Object.fromEntries(Object.entries({ font, size, bold, italic, color, tracking }).filter(([, v]) => v !== undefined));
-  const next = { ...info, ...rest };
+  const isRun = (k: string) => (RUN_KEYS as readonly string[]).includes(k);
+  const run = Object.fromEntries(Object.entries(patch).filter(([k]) => isRun(k)));
+  const next: TextInfo = { ...info, ...Object.fromEntries(Object.entries(patch).filter(([k]) => !isRun(k))) };
   return Object.keys(run).length ? styleRange(next, sel[0], sel[1], run) : next;
 }
 

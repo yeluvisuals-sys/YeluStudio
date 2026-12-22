@@ -51,6 +51,10 @@ const TILE_BUDGET = 3 * 1024 ** 3;
 
 /** Begin van het id van het pad dat een vectormasker voorstelt. */
 export const VMASK = 'vmasker:';
+/** Een vormlaag met een eigen pad: haar punten zijn te bewerken als een gewoon pad. */
+export const SHAPE_PATH = 'vorm:';
+/** Ingevuld door shapeOps: punten van een vormlaag lezen en terugzetten. */
+export const shapePoints: { read: (l: Layer) => VectorPath['subpaths'] | null; write: (d: DocSession, l: Layer, subs: VectorPath['subpaths']) => Partial<PixelLayer> | null } = { read: () => null, write: () => null };
 
 /** Zoals bewaard in een project en in de automatische kopie: de toestand met de momentopnames erbij. */
 type StoredState = DocState & { snapshots?: { label: string; time: number; state: DocState }[] };
@@ -337,7 +341,8 @@ export class DocSession {
   }
   get paths(): VectorPath[] {
     const l = this.activeLayer;
-    const own = this.state.paths ?? [];
+    const pts = l && shapePoints.read(l);
+    const own = [...(this.state.paths ?? []), ...(pts ? [{ id: SHAPE_PATH + l!.id, name: `Punten van ${l!.name}`, subpaths: pts }] : [])];
     // het vectormasker van de actieve laag is een pad als elk ander: de pen bewerkt het rechtstreeks
     return l?.vectorMask ? [...own, { id: VMASK + l.id, name: `Vectormasker van ${l.name}`, subpaths: l.vectorMask.subpaths }] : own;
   }
@@ -354,7 +359,12 @@ export class DocSession {
       if (!v) st = updateLayer(st, l.id, { vectorMask: undefined });
       else if (v.subpaths !== l.vectorMask.subpaths) st = updateLayer(st, l.id, { vectorMask: { ...l.vectorMask, subpaths: v.subpaths } });
     }
-    this.commit({ ...st, paths: paths.filter((p) => !p.id.startsWith(VMASK)), activePathId }, label, merge);
+    const now = l && paths.find((p) => p.id === SHAPE_PATH + l.id)?.subpaths;
+    if (l && now && now !== shapePoints.read(l)) {
+      const next = shapePoints.write(this, l, now);
+      if (next) st = updateLayer(st, l.id, next);
+    }
+    this.commit({ ...st, paths: paths.filter((p) => !p.id.startsWith(VMASK) && !p.id.startsWith(SHAPE_PATH)), activePathId }, label, merge);
   }
 
   get activeLayer(): Layer | null {

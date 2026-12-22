@@ -4,9 +4,10 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { setUi, ui, useUi } from '../app/store';
 import type { DocSession } from '../doc/session';
 import { docToScreen } from '../../core/viewport';
-import type { TextInfo, TextStyle } from '../../core/document';
-import { layoutLines, placeText, replaceText, styleAt, type Line } from '../../core/textLayout';
-import { canvasMeasure, fontCss } from '../doc/textOps';
+import type { TextInfo, TextRunStyle, TextStyle } from '../../core/document';
+import { drawn, layoutLines, placeText, replaceText, styleAt, type Line } from '../../core/textLayout';
+import { cssFeatures } from '../../core/textFeatures';
+import { canvasMeasure, fontCss, loadTextFonts } from '../doc/textOps';
 import { cancelTextEdit, commitTextEdit, styleTextEdit } from './textTool';
 
 /** Plaats in de tekst van een punt in de DOM. */
@@ -38,7 +39,21 @@ function pointOf(host: HTMLElement, at: number): [Node, number] {
   return [line, 0];
 }
 
+/** Opmaak van een stuk op het scherm, gelijk aan hoe het getekend wordt. */
+function dress(el: HTMLElement, s: TextRunStyle) {
+  const { px, up } = drawn(s);
+  el.style.font = fontCss(s as TextStyle, px);
+  el.style.letterSpacing = `${s.tracking}px`;
+  el.style.color = s.color;
+  if (up) Object.assign(el.style, { position: 'relative', top: `${-up}px` });
+  if (s.caps === 'all') el.style.textTransform = 'uppercase';
+  else if (s.caps === 'small') el.style.fontVariantCaps = 'small-caps';
+  if (s.feat) el.style.fontFeatureSettings = cssFeatures(s.feat);
+  if (s.underline || s.strike) Object.assign(el.style, { textDecoration: `${s.underline ? 'underline' : ''} ${s.strike ? 'line-through' : ''}`, textDecorationThickness: '0.06em', textUnderlineOffset: '0.1em', textDecorationSkipInk: 'none' });
+}
+
 function build(host: HTMLElement, info: TextInfo, lines: Line[], mark: [number, number] | null) {
+  let bottom = 0;
   host.replaceChildren(
     ...lines.map((l) => {
       const div = document.createElement('div');
@@ -48,18 +63,30 @@ function build(host: HTMLElement, info: TextInfo, lines: Line[], mark: [number, 
       div.style.font = fontCss(l.big as TextStyle);
       div.style.lineHeight = `${l.lh}px`;
       div.style.blockSize = `${l.lh}px`;
+      if (l.ws) div.style.wordSpacing = `${l.ws}px`;
+      const above = l.top - bottom;
+      bottom = l.top + l.lh;
+      if (above) div.style.marginBlockStart = `${above}px`;
+      if (info.box) {
+        div.style.paddingLeft = `${l.left}px`;
+        div.style.paddingRight = `${info.indentR ?? 0}px`;
+      }
       for (const p of l.pieces) {
         // een selectie blijft zichtbaar terwijl de optiebalk de aandacht heeft
         const cuts = mark ? [p.start, Math.min(p.end, Math.max(p.start, mark[0])), Math.min(p.end, Math.max(p.start, mark[1])), p.end] : [p.start, p.end];
         for (let k = 0; k + 1 < cuts.length; k++) {
           if (cuts[k + 1] <= cuts[k]) continue;
           const s = document.createElement('span');
-          s.style.font = fontCss(p.s as TextStyle);
+          dress(s, p.s);
           s.style.lineHeight = '0';
-          s.style.letterSpacing = `${p.s.tracking}px`;
-          s.style.color = p.s.color;
           if (mark && k === 1) s.style.background = 'rgba(80,140,255,0.55)';
           s.textContent = info.content.slice(cuts[k], cuts[k + 1]);
+          if ((p.s.hs ?? 100) !== 100) {
+            // bredere of smallere letters: het stuk krijgt zijn echte breedte en wordt erin uitgerekt
+            const w = canvasMeasure.width(s.textContent, p.s);
+            Object.assign(s.style, { display: 'inline-block', width: `${w}px`, transform: `scaleX(${p.s.hs! / 100})`, transformOrigin: '0 0', whiteSpace: 'pre', letterSpacing: `${p.s.tracking / (p.s.hs! / 100)}px` });
+          }
+          if (l.hyphen && p === l.pieces[l.pieces.length - 1] && cuts[k + 1] === p.end) s.className = 'hy';
           div.append(s);
         }
       }
@@ -82,6 +109,12 @@ export function TextBox({ doc, size }: { doc: DocSession; size: [number, number]
     document.fonts.addEventListener('loadingdone', again);
     return () => document.fonts.removeEventListener('loadingdone', again);
   }, []);
+  // letterfuncties en afbreekpatronen komen er ook pas bij als ze nodig zijn
+  const need = te ? JSON.stringify([te.info.hyphen, !!te.info.warp, te.info.font, te.info.bold, te.info.italic, te.info.feat, te.info.runs?.map((r) => [r.s?.font, r.s?.bold, r.s?.italic, r.s?.feat])]) : '';
+  useEffect(() => {
+    const cur = ui().textEdit;
+    if (cur && need) loadTextFonts(cur.info).then(() => setFontsRev((n) => n + 1), () => {});
+  }, [need]);
   const undo = useRef<{ info: TextInfo; sel: [number, number] }[]>([]);
   const redo = useRef<{ info: TextInfo; sel: [number, number] }[]>([]);
   const key = te ? `${te.docId}:${te.layerId ?? 'new'}:${te.info.x}:${te.info.y}` : '';
@@ -184,7 +217,7 @@ export function TextBox({ doc, size }: { doc: DocSession; size: [number, number]
   const zoom = doc.view.zoom;
   const onPath = !!live?.info.path;
   // tekst op een pad typ je in een gewoon veld; de letters zelf staan al op het pad
-  const flat = (i: TextInfo): TextInfo => ({ ...i, path: undefined, box: undefined, align: 'left', leading: 1.4, size: 16 / zoom, tracking: 0, color: '#ffffff', font: 'Segoe UI', runs: undefined });
+  const flat = (i: TextInfo): TextInfo => ({ ...i, path: undefined, box: undefined, align: 'left', leading: 1.4, size: 16 / zoom, tracking: 0, color: '#ffffff', font: 'Segoe UI', runs: undefined, warp: undefined, feat: undefined, underline: false, strike: false, caps: undefined, pos: undefined, shift: 0, hs: undefined });
   const shownInfo = live ? (onPath ? flat(live.info) : live.info) : null;
   const lines = shownInfo ? layoutLines(shownInfo, canvasMeasure) : [];
   const shown = useRef('');
@@ -214,7 +247,7 @@ export function TextBox({ doc, size }: { doc: DocSession; size: [number, number]
   const at = (x: number, y: number) => docToScreen(v, size[0], size[1], x, y);
   const [sx, sy] = at(i.x, i.y);
   const lh = lines[0].lh;
-  const align = shownInfo.align;
+  const align = shownInfo.align.startsWith('justify') ? 'left' : (shownInfo.align as 'left' | 'center' | 'right');
   const pre = i.vertical ? `translate(calc(-100% + ${lh / 2}px), 0)` : i.box || onPath ? '' : align === 'center' ? 'translate(-50%, 0)' : align === 'right' ? 'translate(-100%, 0)' : '';
   const frame = `translate(${sx}px, ${sy}px) rotate(${v.rotation}rad) scale(${v.zoom})`;
   const style: React.CSSProperties = {

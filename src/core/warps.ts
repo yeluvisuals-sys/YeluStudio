@@ -1,4 +1,5 @@
 // Vaste vervormingen (Warp presets) en vervormen in perspectief (Perspective Warp).
+import { bez, segments, type SubPath, type Vec } from './path';
 import { applyH, invertH, mulH, squareToQuad, type Pt } from './homography';
 
 // ---------- vaste vervormingen ----------
@@ -87,6 +88,45 @@ export function presetMesh(p: WarpPreset, w: number, h: number): Pt[] {
     for (let i = 0; i < 4; i++) toBezier([0, 1, 2, 3].map((j) => val[j * 4 + i][c])).forEach((q, j) => (val[j * 4 + i][c] = q));
   }
   return val;
+}
+
+/** Waar een punt van het vak terechtkomt, zonder de omweg langs een net. */
+export function presetPoint(p: WarpPreset, box: { x: number; y: number; w: number; h: number }, q: Pt): Pt {
+  const r = p.vertical ? box.w / box.h : box.h / box.w;
+  const x = ((q[0] - box.x) / box.w) * 2 - 1, y = ((q[1] - box.y) / box.h) * 2 - 1;
+  let [u, v] = p.vertical ? (shape(p.style, p.bend, y, x, r).reverse() as Pt) : shape(p.style, p.bend, x, y, r);
+  u *= 1 + p.v * y;
+  v *= 1 + p.h * x;
+  return [box.x + ((u + 1) / 2) * box.w, box.y + ((v + 1) / 2) * box.h];
+}
+
+/** Een contour mee vervormen: elk stuk in delen, zodat ook rechte lijnen mooi buigen. */
+export function warpSubPath(sp: SubPath, p: WarpPreset, box: { x: number; y: number; w: number; h: number }): SubPath {
+  const f = (q: Vec) => presetPoint(p, box, q);
+  const step = Math.max(box.w, box.h) / 24;
+  const out: SubPath = { closed: sp.closed, anchors: [] };
+  const segs = segments(sp);
+  // richting op de vervormde kromme: het verschil over een heel klein stukje
+  const dir = (s: [Vec, Vec, Vec, Vec], t: number, len: number): Vec => {
+    const e = 1e-4, a = f(bez(s, Math.max(0, t - e))), b = f(bez(s, Math.min(1, t + e)));
+    const d = Math.min(1, t + e) - Math.max(0, t - e);
+    return [((b[0] - a[0]) / d) * (len / 3), ((b[1] - a[1]) / d) * (len / 3)];
+  };
+  segs.forEach((s, k) => {
+    const straight = Math.hypot(s[1][0] - s[0][0], s[1][1] - s[0][1]) + Math.hypot(s[3][0] - s[2][0], s[3][1] - s[2][1]) < 1e-9;
+    // een rechte lijn heeft geen handgrepen; geef ze die, anders is de snelheid niet gelijkmatig
+    const g: [Vec, Vec, Vec, Vec] = straight ? [s[0], [s[0][0] + (s[3][0] - s[0][0]) / 3, s[0][1] + (s[3][1] - s[0][1]) / 3], [s[0][0] + ((s[3][0] - s[0][0]) * 2) / 3, s[0][1] + ((s[3][1] - s[0][1]) * 2) / 3], s[3]] : s;
+    const n = Math.max(1, Math.min(24, Math.ceil(Math.hypot(s[3][0] - s[0][0], s[3][1] - s[0][1]) / step)));
+    for (let i = 0; i < n; i++) {
+      const a = f(bez(g, i / n)), b = f(bez(g, (i + 1) / n)), da = dir(g, i / n, 1 / n), db = dir(g, (i + 1) / n, 1 / n);
+      if (!out.anchors.length) out.anchors.push({ p: a, i: a, o: a });
+      out.anchors[out.anchors.length - 1].o = [a[0] + da[0], a[1] + da[1]];
+      const inn: Vec = [b[0] - db[0], b[1] - db[1]];
+      if (sp.closed && k === segs.length - 1 && i === n - 1) out.anchors[0].i = inn;
+      else out.anchors.push({ p: b, i: inn, o: b });
+    }
+  });
+  return out;
 }
 
 // ---------- vervormen in perspectief ----------
