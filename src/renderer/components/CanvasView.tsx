@@ -461,9 +461,18 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       if (!doc.viewInitialized) doc.fit(w, h);
       request();
     });
+    // na bijsnijden (en ongedaan maken) past het document opnieuw in beeld
+    let dims = `${doc.state.width}x${doc.state.height}`;
+    const offDims = doc.subscribe(() => {
+      const now = `${doc.state.width}x${doc.state.height}`;
+      if (now === dims) return;
+      dims = now;
+      doc.fit(st.size[0], st.size[1]);
+    });
     ro.observe(host);
     return () => {
       ro.disconnect();
+      offDims();
       cancelAnimationFrame(st.raf);
       st.raf = 0;
       st.offscreen?.destroy();

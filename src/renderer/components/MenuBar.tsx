@@ -32,7 +32,7 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
   {
     nl: 'Afbeelding',
     en: 'Image',
-    items: [{ id: 'image.convert' }, 'sep', { id: 'image.geometry' }, 'sep', { id: 'image.genExpand' }, { id: 'image.upscale2' }, { id: 'image.upscale4' }, 'sep', { id: 'image.social' }, { sub: 'Portret', en: 'Portrait', items: [{ id: 'image.portrait' }, { id: 'layer.freqSep' }] }, { sub: 'Vastgoed', en: 'Real Estate', items: [{ id: 'image.windowPull' }, { id: 'image.dusk' }] }],
+    items: [{ id: 'image.convert' }, 'sep', { id: 'image.crop' }, { id: 'image.straighten' }, { id: 'image.geometry' }, 'sep', { id: 'image.genExpand' }, { id: 'image.upscale2' }, { id: 'image.upscale4' }, 'sep', { id: 'image.social' }, { sub: 'Portret', en: 'Portrait', items: [{ id: 'image.portrait' }, { id: 'layer.freqSep' }] }, { sub: 'Vastgoed', en: 'Real Estate', items: [{ id: 'image.windowPull' }, { id: 'image.dusk' }] }],
   },
   {
     nl: 'Laag',

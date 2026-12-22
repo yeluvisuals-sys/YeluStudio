@@ -12,6 +12,8 @@ import { newId, updateLayer, type PixelLayer, type Rgba } from '../../core/docum
 import { copyRawSettings, pasteRawSettings, pasteRawSettingsAll, virtualCopy } from './rawSync';
 import { isRawPath, type EncodeOptions, type ExportPreset, type SpaceId } from '../../shared/api';
 import { batchRawSize, encodeOptionsFor, FORMAT_EXT, prepareExport } from './exportPresets';
+import { autoCrop } from './crop';
+import { ensureRawClean } from './rawAi';
 import { freePath, playAction, recordRun, recordStep, safeName, setBatchRunning, type BatchOptions, type BatchResult } from './automation';
 import { applyPreset } from '../../core/presets';
 import { RAW_DEFAULTS, type RawSettings } from '../../shared/api';
@@ -301,6 +303,13 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   'layer.selectUp': requireDoc((d) => d.selectNeighbour(-1)),
   'layer.selectDown': requireDoc((d) => d.selectNeighbour(1)),
   'image.convert': requireDoc(() => setUi({ dialog: 'convert' })),
+  'image.crop': requireDoc(() => setUi({ dialog: 'crop' })),
+  'image.straighten': requireDoc((d) => {
+    recordStep({ type: 'crop', nl: 'Automatisch rechtzetten', auto: 'level', angle: 0, x: 0, y: 0, w: 1, h: 1, ratio: null });
+    return runTask('Rechtzetten', async (p, signal) => {
+      if (!(await autoCrop(d, 'level', null, p, signal))) toast('De foto staat al recht, of er zijn geen duidelijke rechte lijnen.', 'info');
+    });
+  }),
   'image.geometry': requireDoc((d) => {
     const l = d.activeLayer;
     if (l?.kind === 'pixel' && l.raw) return setUi({ dialog: 'raw', rawJob: { mode: 'edit', docId: d.id, layerId: l.id } });
@@ -668,7 +677,8 @@ export async function openForBatch(p: string, raw: BatchOptions['raw'], rawPrese
       if (sc) s = applyPreset(RAW_DEFAULTS, sc.preset.settings);
     } else if (raw.mode === 'preset' && rawPresetSettings) s = applyPreset(RAW_DEFAULTS, rawPresetSettings);
     const space = ui().prefs.defaultSpace;
-    await api().rawOpen(p, maxLong ? 'small' : 'full');
+    await api().rawOpen(p, maxLong && !(s.aiDenoise > 0) ? 'small' : 'full');
+    await ensureRawClean(p, s, undefined, signal);
     const r = await api().rawRender(p, s, space, maxLong, true);
     if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
     return DocSession.fromRaw(gpu, api(), p, r, space, s);

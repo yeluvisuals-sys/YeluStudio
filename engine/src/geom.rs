@@ -450,6 +450,33 @@ fn level_roll(segs: &[Segment]) -> Option<f64> {
     None
 }
 
+/// Scheefstand van een foto: de hoek (graden, positief = met de klok mee gekanteld) waar de meeste bijna
+/// horizontale en verticale lijnen het over eens zijn, en welk deel van de lijnlengte dat steunt.
+/// Vallende verticalen (perspectief) heffen elkaar op doordat links en rechts even zwaar tellen.
+pub fn tilt(lum: &[f32], w: usize, h: usize) -> Option<(f64, f64, usize)> {
+    let segs = detect_segments(lum, w, h);
+    let total: f64 = segs.iter().map(|s| s.len).sum();
+    let mut d: Vec<(f64, f64)> = Vec::new(); // afwijking, gewicht
+    for s in &segs {
+        let a = (s.b[1] - s.a[1]).atan2(s.b[0] - s.a[0]).to_degrees().rem_euclid(180.0);
+        let horizontal = !(45.0..135.0).contains(&a);
+        let dev = if !horizontal { a - 90.0 } else if a < 45.0 { a } else { a - 180.0 };
+        if dev.abs() <= 12.0 {
+            // een horizon zegt meer dan een muur die ook door perspectief scheef kan staan
+            d.push((dev, s.len * if horizontal { 1.6 } else { 1.0 }));
+        }
+    }
+    if d.len() < 2 {
+        return None;
+    }
+    let score = |c: f64| d.iter().map(|(v, g)| g * (-((v - c) / 0.8).powi(2)).exp()).sum::<f64>();
+    let best = (-240..=240).map(|i| f64::from(i) * 0.05).max_by(|a, b| score(*a).total_cmp(&score(*b)))?;
+    let near: Vec<_> = d.iter().filter(|(v, _)| (v - best).abs() < 1.0).collect();
+    let g: f64 = near.iter().map(|x| x.1).sum();
+    let mean = near.iter().map(|x| x.0 * x.1).sum::<f64>() / g.max(1e-9);
+    Some((mean, g / total.max(1e-9), near.len()))
+}
+
 /// Wat de berekening van het rechtzetten opleverde (voor de gebruiker).
 #[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -905,6 +932,24 @@ pub fn detection_image<const C: usize>(plan: &Plan, src: &[[f32; C]], w: usize, 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn scheefstand_meten() {
+        // drie balken en twee palen, 3,2 graden gekanteld
+        let (w, h) = (600usize, 400usize);
+        let a = 3.2f64.to_radians();
+        let lum: Vec<f32> = (0..w * h)
+            .map(|i| {
+                let (x, y) = ((i % w) as f64 - 300.0, (i / w) as f64 - 200.0);
+                let (u, v) = (x * a.cos() + y * a.sin(), -x * a.sin() + y * a.cos());
+                if (v.abs() < 12.0) || ((v - 90.0).abs() < 9.0) || ((u + 120.0).abs() < 10.0) || ((u - 150.0).abs() < 10.0) { 0.8 } else { 0.2 }
+            })
+            .collect();
+        let (t, steun, _) = tilt(&lum, w, h).unwrap();
+        assert!((t - 3.2).abs() < 0.2, "{t}");
+        assert!(steun > 0.7, "{steun}");
+        assert!(tilt(&vec![0.5; w * h], w, h).is_none());
+    }
+
     #[test]
     fn lichtafval_uit_tabel() {
         let t = [0, 160, 640, 1376, 2304, 3328, 4448, 5568, 6720, 7840, 8928, 9952, 10880, 11744, 12512, 13280];

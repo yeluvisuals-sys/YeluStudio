@@ -5,7 +5,7 @@ import { find, insertLayer, newPixelLayer, removeLayer, updateLayer, type PixelL
 import { convertColor, hexToRgb } from '../../core/color';
 import { fromHalf, toHalf } from '../../core/half';
 import { placeText, type Measure } from '../../core/textLayout';
-import { scatterColor } from './region';
+import { UNBOUNDED, scatterColor } from './region';
 import { cover } from './retouchOps';
 import { renderSmart } from './filterOps';
 import { squareToQuad } from '../components/transformTool';
@@ -118,8 +118,8 @@ export function drawText(input: TextInfo): Drawn | null {
 }
 
 /** Bron van het slim object: de getekende tekst, in tegels. */
-function textSource(d: DocSession, info: TextInfo): Pick<SmartObject, 'tiles' | 'bounds'> | null {
-  const st = d.history.current;
+export function textSource(d: DocSession, info: TextInfo, size: { width: number; height: number } = d.history.current): Pick<SmartObject, 'tiles' | 'bounds'> | null {
+  const st = { ...size, space: d.history.current.space };
   const dr = drawText(info);
   if (!dr) return null;
   const bx0 = Math.max(0, dr.x), by0 = Math.max(0, dr.y);
@@ -189,7 +189,7 @@ export async function updateTextLayer(d: DocSession, layerId: string, info: Text
   const f = find(cur.layers, layerId);
   if (!f || f.layer.kind !== 'pixel' || !f.layer.text || !f.layer.smart) throw new Error('Deze tekstlaag bestaat niet meer.');
   const old = f.layer;
-  const src = textSource(d, info);
+  const src = textSource(d, info, f.layer.smart.transform ? UNBOUNDED : undefined);
   if (!src) {
     d.commit({ ...cur, layers: removeLayer(cur.layers, layerId), activeLayerId: null }, 'Tekst verwijderen');
     return;

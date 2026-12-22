@@ -9,6 +9,7 @@
 //! 2. [`render`]: met de instellingen van de gebruiker het beeld maken in de werkruimte van het
 //!    document. Het basisbeeld verandert nooit: ontwikkelen is altijd opnieuw te doen.
 
+use half::f16;
 use crate::color::Space;
 use anyhow::{Result, anyhow};
 use craft_color_transform::cct::{temp_tint_to_xy, xy_to_temp_tint};
@@ -69,6 +70,97 @@ pub struct RawBase {
     lens: LensInfo,
     /// Vaste kleine kopie voor de lijnzoeker, zodat voorvertoning en eindresultaat hetzelfde rechtzetten.
     detect: Mutex<Option<Proxy>>,
+    /// Vingerafdruk van het bestand, voor de bewaarde ruisvrije versie.
+    key: u64,
+    /// Door het ruismodel opgeschoond basisbeeld (volledige maat), en de verkleinde kopie ervan.
+    clean: Mutex<Option<Arc<Vec<[f16; 3]>>>>,
+    clean_small: Mutex<Option<Proxy>>,
+    clean_job: Mutex<Option<(usize, Vec<[f16; 3]>)>>,
+}
+
+/// Tegelmaat en overlap voor het ruismodel (samen 256 × 256).
+const AI_T: usize = 224;
+const AI_P: usize = 16;
+
+fn fingerprint(b: &[u8]) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64 ^ b.len() as u64;
+    let step = (b.len() / 64).max(1);
+    for s in (0..b.len()).step_by(step) {
+        for &v in &b[s..(s + 256).min(b.len())] {
+            h = (h ^ u64::from(v)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    h
+}
+
+/// Bewaart f16-waarden compact: verschil met de buur, hoge en lage bytes apart, licht ingepakt.
+fn pack(px: &[[f16; 3]], w: usize) -> Vec<u8> {
+    let strips: Vec<Vec<u8>> = px
+        .par_chunks(w * 64)
+        .map(|s| {
+            let n = s.len() * 3;
+            let mut raw = vec![0u8; n * 2];
+            for c in 0..3 {
+                let mut prev = 0u16;
+                for (i, p) in s.iter().enumerate() {
+                    let v = p[c].to_bits();
+                    let d = v.wrapping_sub(prev);
+                    prev = v;
+                    let z = (d << 1) ^ (((d as i16) >> 15) as u16);
+                    raw[c * s.len() + i] = z as u8;
+                    raw[n + c * s.len() + i] = (z >> 8) as u8;
+                }
+            }
+            let mut e = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::fast());
+            let _ = std::io::Write::write_all(&mut e, &raw);
+            e.finish().unwrap_or_default()
+        })
+        .collect();
+    let mut out = b"YCLN1".to_vec();
+    out.extend((px.len() as u64).to_le_bytes());
+    for s in &strips {
+        out.extend((s.len() as u64).to_le_bytes());
+    }
+    strips.iter().for_each(|s| out.extend(s));
+    out
+}
+
+fn unpack(b: &[u8], w: usize, h: usize) -> Option<Vec<[f16; 3]>> {
+    let num = |o: usize| b.get(o..o + 8).map(|v| u64::from_le_bytes(v.try_into().unwrap_or([0; 8])) as usize);
+    if b.get(..5)? != b"YCLN1" || num(5)? != w * h {
+        return None;
+    }
+    let k = h.div_ceil(64);
+    let mut at = 13 + 8 * k;
+    let mut parts = Vec::with_capacity(k);
+    for i in 0..k {
+        let len = num(13 + 8 * i)?;
+        parts.push(b.get(at..at.checked_add(len)?)?);
+        at += len;
+    }
+    let strips: Option<Vec<Vec<[f16; 3]>>> = parts
+        .par_iter()
+        .enumerate()
+        .map(|(i, s)| {
+            let m = w * 64.min(h - i * 64);
+            let mut raw = Vec::with_capacity(m * 6);
+            std::io::Read::read_to_end(&mut std::io::Read::take(flate2::read::DeflateDecoder::new(*s), m as u64 * 6 + 1), &mut raw).ok()?;
+            if raw.len() != m * 6 {
+                return None;
+            }
+            let mut out = vec![[f16::ZERO; 3]; m];
+            for c in 0..3 {
+                let mut prev = 0u16;
+                for (i, p) in out.iter_mut().enumerate() {
+                    let z = u16::from(raw[c * m + i]) | (u16::from(raw[3 * m + c * m + i]) << 8);
+                    prev = prev.wrapping_add((z >> 1) ^ (z & 1).wrapping_neg());
+                    p[c] = f16::from_bits(prev);
+                }
+            }
+            Some(out)
+        })
+        .collect();
+    Some(strips?.concat())
 }
 
 type Proxy = Arc<(usize, Vec<[f32; 3]>, usize, usize)>;
@@ -89,6 +181,99 @@ impl Src {
 }
 
 impl RawBase {
+    /// Ruis verwijderen met het AI-model, op het lineaire basisbeeld vóór alle instellingen: daarna
+    /// kun je belichting en kleur nog vrij bijsturen. Werkt in porties van een halve seconde; roep aan
+    /// tot gedaan == totaal. Met `probe` wordt alleen een eerder bewaard resultaat opgehaald.
+    pub fn ai_clean(&self, model: Option<&Path>, cache: Option<&Path>, probe: bool) -> Result<(usize, usize)> {
+        let bad = || anyhow!("RAW-basisbeeld niet beschikbaar");
+        let (nx, ny) = (self.w.div_ceil(AI_T), self.h.div_ceil(AI_T));
+        let total = nx * ny;
+        if self.clean.lock().map_err(|_| bad())?.is_some() {
+            return Ok((total, total));
+        }
+        let file = cache.map(|d| d.join(format!("{:016x}.ycln", self.key)));
+        let mut slot = self.clean_job.lock().map_err(|_| bad())?;
+        if slot.is_none() {
+            if let Some(px) = file.as_ref().and_then(|f| std::fs::read(f).ok()).and_then(|b| unpack(&b, self.w, self.h)) {
+                *self.clean.lock().map_err(|_| bad())? = Some(Arc::new(px));
+                return Ok((total, total));
+            }
+            if probe {
+                return Ok((0, total));
+            }
+            *slot = Some((0, vec![[f16::ZERO; 3]; self.w * self.h]));
+        }
+        let Some((next, out)) = slot.as_mut() else { return Err(bad()) };
+        if probe {
+            return Ok((*next, total));
+        }
+        let model = model.ok_or_else(|| anyhow!("model ontbreekt"))?;
+        let src = self.full(&|| false)?;
+        let t0 = std::time::Instant::now();
+        while *next < total {
+            let (x0, y0) = ((*next % nx) * AI_T, (*next / nx) * AI_T);
+            let (x1, y1) = ((x0 + AI_T).min(self.w), (y0 + AI_T).min(self.h));
+            let (rx, ry) = (x0.saturating_sub(AI_P), y0.saturating_sub(AI_P));
+            let (rw, rh) = ((x1 + AI_P).min(self.w) - rx, (y1 + AI_P).min(self.h) - ry);
+            let mut tile = Vec::with_capacity(rw * rh);
+            for y in ry..ry + rh {
+                tile.extend(src[y * self.w + rx..y * self.w + rx + rw].iter().map(|p| [srgb_encode(p[0].clamp(0.0, 1.0)), srgb_encode(p[1].clamp(0.0, 1.0)), srgb_encode(p[2].clamp(0.0, 1.0)), 1.0]));
+            }
+            let res = crate::ai::denoise(model, &tile, rw, rh, 1.0)?;
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let (i, r) = (y * self.w + x, res[(y - ry) * rw + x - rx]);
+                    for c in 0..3 {
+                        // wat buiten 0…1 lag (felle lichten, sterke kleuren) blijft behouden
+                        out[i][c] = f16::from_f32(srgb_decode(r[c]) + src[i][c] - src[i][c].clamp(0.0, 1.0));
+                    }
+                }
+            }
+            *next += 1;
+            if t0.elapsed().as_millis() > 500 {
+                break;
+            }
+        }
+        if *next < total {
+            return Ok((*next, total));
+        }
+        let px = slot.take().map(|s| s.1).unwrap_or_default();
+        if let Some(f) = &file {
+            // bewaren voor een volgende keer; hooguit de acht laatste
+            if let Some(d) = f.parent() {
+                let _ = std::fs::create_dir_all(d);
+                let mut old: Vec<_> = std::fs::read_dir(d).into_iter().flatten().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "ycln")).filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).collect();
+                old.sort();
+                for (_, p) in old.iter().rev().skip(7) {
+                    let _ = std::fs::remove_file(p);
+                }
+            }
+            let _ = std::fs::write(f, pack(&px, self.w));
+        }
+        *self.clean.lock().map_err(|_| bad())? = Some(Arc::new(px));
+        Ok((total, total))
+    }
+
+    /// Het basisbeeld (volledig of verkleind tot w × h) gemengd met de ruisvrije versie.
+    fn mix_clean(&self, src: &[[f32; 3]], w: usize, h: usize, k: f32) -> Option<Vec<[f32; 3]>> {
+        let c = self.clean.lock().ok()?.clone()?;
+        let mix = |s: &[f32; 3], c: [f32; 3]| [0, 1, 2].map(|i| s[i] + (c[i] - s[i]) * k);
+        if (w, h) == (self.w, self.h) {
+            return Some(src.par_iter().zip(c.par_iter()).map(|(s, c)| mix(s, c.map(f16::to_f32))).collect());
+        }
+        let have = self.clean_small.lock().ok()?.clone().filter(|p| (p.2, p.3) == (w, h));
+        let small = match have {
+            Some(p) => p,
+            None => {
+                let full: Vec<[f32; 3]> = c.par_iter().map(|p| p.map(f16::to_f32)).collect();
+                let p: Proxy = Arc::new((w.max(h), resample_area(&full, self.w, self.h, w, h), w, h));
+                *self.clean_small.lock().ok()? = Some(p.clone());
+                p
+            }
+        };
+        Some(src.par_iter().zip(small.1.par_iter()).map(|(s, c)| mix(s, *c)).collect())
+    }
+
     /// Het volledige basisbeeld; wacht tot het op de achtergrond klaar is.
     fn full(&self, stop: &dyn Fn() -> bool) -> Result<Arc<Vec<[f32; 3]>>> {
         // nog niet begonnen: nu meteen, met alle rekenkernen
@@ -225,6 +410,8 @@ pub struct Settings {
     pub noise_color_detail: f32,
     /// Ruis verwijderen in één schuifregelaar (0…100), sterker dan de handmatige ruisreductie.
     pub denoise: f32,
+    /// Ruis verwijderen met AI op de RAW zelf (0…100 = menging); werkt zodra `ai_clean` klaar is.
+    pub ai_denoise: f32,
     /// Lens en perspectief.
     pub geometry: Geometry,
     /// Tooncurve: vier gebieden (−100…100) met hun grenzen (0…100), en curven met punten (0…255).
@@ -329,6 +516,7 @@ impl Default for Settings {
             noise_luminance_detail: 50.0,
             noise_color_detail: 50.0,
             denoise: 0.0,
+            ai_denoise: 0.0,
             geometry: Geometry::default(),
             curve_highlights: 0.0,
             curve_lights: 0.0,
@@ -534,6 +722,10 @@ fn decode(bytes: &[u8], want_quick: bool) -> Result<Arc<RawBase>> {
         proxy: Mutex::new(Vec::new()),
         lens: lens.clone(),
         detect: Mutex::new(None),
+        key: fingerprint(bytes),
+        clean: Mutex::new(None),
+        clean_small: Mutex::new(None),
+        clean_job: Mutex::new(None),
     };
     match quick {
         Some((img, mask)) => {
@@ -946,6 +1138,8 @@ pub fn render(base: &RawBase, s: &Settings, space: Space, max_long: Option<usize
         Some(p) => (&p.1, p.2, p.3),
         None => (full.as_deref().map_or(&[][..], |v| &v[..]), base.w, base.h),
     };
+    let cleaned = if s.ai_denoise > 0.0 { base.mix_clean(src, w, h, (s.ai_denoise / 100.0).min(1.0)) } else { None };
+    let src: &[[f32; 3]] = cleaned.as_deref().unwrap_or(src);
     let pixel_scale = w as f32 / base.w as f32;
     let tm0 = std::time::Instant::now();
     let tlog = |what: &str| {
@@ -1172,6 +1366,27 @@ pub mod tests {
         let lum = |p: [f32; 4]| 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
         assert!(lum(red2) < lum(red0) - 0.02, "{red0:?} {red2:?}");
         assert!((lum(blue2) - lum(blue0)).abs() < 0.01, "{blue0:?} {blue2:?}");
+    }
+
+    #[test]
+    fn ruisvrije_versie_bewaren_en_mengen() {
+        let dng = synthetic_dng(64, 48, gray_scene);
+        let base = decode(&dng, true).expect("decode");
+        let (w, h) = (base.w, base.h);
+        let px: Vec<[f16; 3]> = (0..w * h).map(|i| [f16::from_f32(i as f32 * 1e-4), f16::from_f32(-0.01), f16::from_f32(1.5)]).collect();
+        let b = pack(&px, w);
+        assert!(unpack(&b, w, h).expect("uitpakken") == px);
+        assert!(unpack(&b, w, h + 1).is_none() && unpack(&b[..b.len() - 9], w, h).is_none());
+        // nog niets berekend: de schuif doet niets; daarna mengt hij
+        let s = Settings { ai_denoise: 100.0, ..Default::default() };
+        let go = |s: &Settings, m| render(&base, s, Space::Srgb, m, &|| false).expect("render").2;
+        assert!(go(&s, None) == go(&Settings::default(), None));
+        *base.clean.lock().unwrap() = Some(Arc::new(vec![[f16::from_f32(0.18); 3]; w * h]));
+        let o = go(&s, None);
+        assert!(o.iter().all(|p| (p[1] - o[0][1]).abs() < 0.01));
+        let half = go(&Settings { ai_denoise: 50.0, ..s.clone() }, None);
+        assert!((half[0][1] - o[0][1]).abs() > 0.02);
+        assert!(go(&s, Some(32)).iter().all(|p| (p[1] - o[0][1]).abs() < 0.02));
     }
 
     #[test]

@@ -16,6 +16,7 @@ import {
   tileIds, tileKey, tilesX, tilesY, solidTiles, flatList, mapLayer, SMART_MSG } from '../../core/document';
 import { convertColor } from '../../core/color';
 import { fitView, type View } from '../../core/viewport';
+import { recrop } from './cropOps';
 import { clearSelection, fillSelection, maskFromSelection, selectionToLayer } from './selectionOps';
 import type { OpenedImage, RawRender, RawSettings, SpaceId, YeluApi } from '../../shared/api';
 
@@ -193,13 +194,17 @@ export class DocSession {
   }
 
   /** Vervangt de pixels van een RAW-laag door een nieuwe ontwikkeling (ongedaan te maken). */
-  applyRaw(layerId: string, r: RawRender, settings: RawSettings) {
+  async applyRaw(layerId: string, r: RawRender, settings: RawSettings, signal?: AbortSignal) {
     const cur = this.state;
     const f = find(cur.layers, layerId);
     if (!f || f.layer.kind !== 'pixel') throw new Error('de RAW-laag bestaat niet meer');
-    if (r.w !== cur.width || r.h !== cur.height) throw new Error('het RAW-beeld heeft een ander formaat dan het document');
-    const fresh = this.importPixels(f.layer.name, new Uint8Array(r.pixels), r.w, r.h, 0, 0);
-    this.commit(updateLayer(cur, layerId, { tiles: fresh.tiles, raw: { settings } } as Partial<PixelLayer>), 'RAW-instellingen');
+    // is het document intussen bijgesneden, dan krijgt de nieuwe ontwikkeling dezelfde uitsnede
+    const crops = f.layer.raw?.crops ?? [];
+    const [w0, h0] = crops.length ? [crops[0].W, crops[0].H] : [cur.width, cur.height];
+    if (r.w !== w0 || r.h !== h0) throw new Error('het RAW-beeld heeft een ander formaat dan het document');
+    let { tiles } = this.importPixels(f.layer.name, new Uint8Array(r.pixels), r.w, r.h, 0, 0, { width: r.w, height: r.h });
+    if (crops.length) tiles = await recrop(this, tiles, crops, signal);
+    this.commit(updateLayer(this.history.current, layerId, { tiles, raw: { settings, ...(crops.length ? { crops } : {}) } } as Partial<PixelLayer>), 'RAW-instellingen');
   }
 
   static async fromProject(gpu: Gpu, api: YeluApi, path: string) {
@@ -256,8 +261,7 @@ export class DocSession {
   }
 
   /** Maakt van een RGBA f16-afbeelding een pixellaag op positie (ox, oy). */
-  private importPixels(name: string, px: Uint8Array, w: number, h: number, ox: number, oy: number): PixelLayer {
-    const st = this.state;
+  private importPixels(name: string, px: Uint8Array, w: number, h: number, ox: number, oy: number, st: { width: number; height: number } = this.state): PixelLayer {
     const tiles: Record<string, TileRef> = {};
     const toWrite: { id: string; data: ArrayBuffer }[] = [];
     const tx0 = Math.max(0, Math.floor(ox / TILE));

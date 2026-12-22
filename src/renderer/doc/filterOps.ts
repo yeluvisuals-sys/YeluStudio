@@ -3,7 +3,7 @@
 // het resultaat wordt opnieuw berekend als je het filter aanpast, uitzet of weghaalt.
 import type { DocSession } from './session';
 import { TILE, find, newId, updateLayer, type PixelLayer, type SmartFilter, type SmartObject, type TileRef } from '../../core/document';
-import { gatherColor, gatherMask, regionAround, scatterColor, type Region } from './region';
+import { UNBOUNDED, gatherColor, gatherMask, regionAround, scatterColor, type Region } from './region';
 import { cover, selectionBounds } from './retouchOps';
 
 export type FilterParams = Record<string, unknown> & { filter: string };
@@ -13,14 +13,14 @@ const abort = (s?: AbortSignal) => {
 };
 const bufOf = (a: Uint16Array) => (a.byteOffset === 0 && a.byteLength === a.buffer.byteLength ? (a.buffer as ArrayBuffer) : (a.slice().buffer as ArrayBuffer));
 
+type Size = { width: number; height: number };
 interface Pixels {
   rect: Region;
   px: Uint16Array;
 }
 
 /** Eén filter in de beeldmotor op pixels over `R` (optioneel met selectiemasker over hetzelfde gebied). */
-async function runFilter(d: DocSession, src: Pixels, params: FilterParams, mask: Uint16Array | null, signal?: AbortSignal): Promise<Pixels | null> {
-  const st = d.history.current;
+async function runFilter(d: DocSession, src: Pixels, params: FilterParams, mask: Uint16Array | null, signal?: AbortSignal, st: Size = d.history.current): Promise<Pixels | null> {
   const R = src.rect;
   let payload = src.px;
   if (mask) {
@@ -35,8 +35,7 @@ async function runFilter(d: DocSession, src: Pixels, params: FilterParams, mask:
   return { rect: { x, y, w, h }, px: new Uint16Array(res, 16, w * h * 4) };
 }
 
-async function runTransform(d: DocSession, src: Pixels, t: NonNullable<SmartObject['transform']>, bounds: SmartObject['bounds'], signal?: AbortSignal): Promise<Pixels | null> {
-  const st = d.history.current;
+export async function runTransform(d: DocSession, src: Pixels, t: NonNullable<SmartObject['transform']>, bounds: SmartObject['bounds'], signal?: AbortSignal, st: Size = d.history.current): Promise<Pixels | null> {
   const R = src.rect;
   const res = await d.api.engineOp('transform', { w: R.w, h: R.h, sx: R.x, sy: R.y, bounds: [bounds.x, bounds.y, bounds.x + bounds.w, bounds.y + bounds.h], ...t, docW: st.width, docH: st.height, tile: TILE, interp: 'bicubic' }, bufOf(src.px));
   abort(signal);
@@ -52,20 +51,21 @@ function clean(rec: Record<string, TileRef | undefined>): Record<string, TileRef
 }
 
 /** Berekent de tegels van een slim object uit zijn bron: transformatie, dan de slimme filters. */
-export async function renderSmart(d: DocSession, s: SmartObject, onProgress?: (f: number) => void, signal?: AbortSignal): Promise<Record<string, TileRef>> {
-  const R = regionAround(d.history.current, Object.keys(s.tiles), 0);
+export async function renderSmart(d: DocSession, s: SmartObject, onProgress?: (f: number) => void, signal?: AbortSignal, st: Size = d.history.current): Promise<Record<string, TileRef>> {
+  // na bijsnijden kan de bron groter zijn dan het document: met een transformatie telt ze helemaal mee
+  const R = regionAround(s.transform ? UNBOUNDED : st, Object.keys(s.tiles), 0);
   if (!R) return {};
   let cur: Pixels | null = { rect: R, px: await gatherColor(d, s.tiles, R, signal) };
   abort(signal);
   const steps = (s.transform ? 1 : 0) + s.filters.filter((f) => f.enabled).length;
   let done = 0;
   if (s.transform) {
-    cur = await runTransform(d, cur, s.transform, s.bounds, signal);
+    cur = await runTransform(d, cur, s.transform, s.bounds, signal, st);
     onProgress?.(++done / (steps + 1));
   }
   for (const f of s.filters) {
     if (!f.enabled || !cur) continue;
-    cur = await runFilter(d, cur, f.params as FilterParams, null, signal);
+    cur = await runFilter(d, cur, f.params as FilterParams, null, signal, st);
     onProgress?.(++done / (steps + 1));
   }
   return cur ? clean(scatterColor(d, cur.px, cur.rect)) : {};

@@ -2,6 +2,7 @@
 // fotografen kennen. Bij openen maakt het een document met een RAW-laag; bij bewerken
 // ontwikkelt het de RAW-laag opnieuw. Het originele RAW-bestand wordt nooit gewijzigd.
 import { recordStep } from '../app/automation';
+import { ensureRawClean, makeRawClean, rawCleanReady } from '../app/rawAi';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { LocalOverlay, LocalPanel, frameOf, type BrushState } from './LocalPanel';
 import { activeDoc, runTask, setUi, toast, ui, useUi } from '../app/store';
@@ -223,6 +224,11 @@ export function RawDialog() {
   const [localPart, setLocalPart] = useState<string | null>(null);
   // ingebouwde voorvertoning van de camera, getoond tot de eerste eigen ontwikkeling klaar is
   const [camera, setCamera] = useState<string | null>(null);
+  // AI-ruis: staat de ruisvrije versie klaar, of hoe ver is ze (0…1)
+  const [clean, setClean] = useState<boolean | number>(false);
+  const cleanFrom = useRef({ t: 0, f: 0 });
+  const cleanStop = useRef<AbortController | null>(null);
+  useEffect(() => () => cleanStop.current?.abort(), []);
   const [brush, setBrush] = useState<BrushState>({ radius: 0.05, feather: 0.5, flow: 1, erase: false });
   const localBase = (settings.local ?? []).find((l) => l.id === localSel) ?? null;
   const localCur = localBase?.parts?.find((p) => p.id === localPart) ?? localBase;
@@ -279,6 +285,7 @@ export function RawDialog() {
       }).catch(() => undefined);
       const i = await runTask('RAW-bestand inlezen', () => api().rawOpen(p!), false);
       if (!i) return close();
+      setClean(await rawCleanReady(p).catch(() => false));
       setSettings(start);
       setInfo(i);
       setPath(p);
@@ -430,6 +437,48 @@ export function RawDialog() {
   const preset =
     settings.temperature === 0 ? 'shot' : (WB_PRESETS.find((p) => p.t === settings.temperature && p.tint === settings.tint)?.id ?? 'custom');
 
+  // één keer rekenen, daarna is de sterkte vrij te kiezen
+  const startClean = async () => {
+    if (!path || typeof clean === 'number') return;
+    const ctl = new AbortController();
+    cleanStop.current = ctl;
+    setClean(0);
+    try {
+      cleanFrom.current = { t: 0, f: 0 };
+      const ok = await makeRawClean(path, (f) => {
+        if (!cleanFrom.current.t) cleanFrom.current = { t: performance.now(), f };
+        setClean(f);
+      }, ctl.signal);
+      setClean(ok);
+      if (ok) setSettings((s) => ({ ...s, aiDenoise: s.aiDenoise || 80 }));
+    } catch (e: any) {
+      setClean(false);
+      if (e?.name !== 'AbortError') toast(`Ruis verwijderen met AI is niet gelukt: ${e?.message ?? e}`, 'error');
+    }
+  };
+  // resterende tijd, zodra er genoeg gemeten is
+  const c0 = cleanFrom.current;
+  const left = typeof clean === 'number' && c0.t && clean > c0.f + 0.01 ? (((performance.now() - c0.t) / (clean - c0.f)) * (1 - clean)) / 60000 : 0;
+  const cleanLeft = left > 0 ? `, nog ${left < 1 ? 'minder dan een minuut' : `${Math.ceil(left)} min`}` : '';
+  const aiNoise =
+    clean === true ? (
+      <RawSlider d={{ key: 'aiDenoise', label: 'AI-sterkte', en: 'AI Denoise Amount', min: 0, max: 100 }} value={settings.aiDenoise} onChange={(v) => set({ aiDenoise: v })} />
+    ) : clean === false ? (
+      <button type="button" className="ai-noise" onClick={startClean} title="Haalt ruis weg uit het RAW-beeld zelf, met een AI-model op deze computer (AI Denoise). Eén keer rekenen, daarna kies je de sterkte.">
+        Ruis verwijderen met AI
+      </button>
+    ) : (
+      <div className="ai-noise busy">
+        <progress value={clean} max={1} />
+        <span>
+          {Math.round(clean * 100)}%{cleanLeft}
+        </span>
+        <button type="button" onClick={() => cleanStop.current?.abort()} title="Stopt; wat al berekend is blijft staan (Cancel)">
+          Stoppen
+        </button>
+      </div>
+    );
+
   const apply = async () => {
     if (!path || !info) return;
     const s = settings;
@@ -439,6 +488,7 @@ export function RawDialog() {
       const gpu = ui().gpu;
       if (!gpu) return;
       const d = await runTask('RAW ontwikkelen', async (_p, signal) => {
+        await ensureRawClean(path, s, _p, signal);
         const r = await api().rawRender(path, s, space, null);
         if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
         return DocSession.fromRaw(gpu, api(), path, r, space, s);
@@ -449,9 +499,10 @@ export function RawDialog() {
       if (!d) return;
       recordStep({ type: 'raw', nl: 'RAW-instellingen', settings: structuredClone(s) });
       await runTask('RAW opnieuw ontwikkelen', async (_p, signal) => {
+        await ensureRawClean(path, s, _p, signal);
         const r = await api().rawRender(path, s, d.state.space, null);
         if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
-        d.applyRaw(job.layerId, r, s);
+        await d.applyRaw(job.layerId, r, s, signal);
       });
     }
   };
@@ -544,6 +595,7 @@ export function RawDialog() {
                   {g.sliders.map((d) => (
                     <RawSlider key={d.key} d={d} value={settings[d.key]} onChange={(v) => set({ [d.key]: v })} />
                   ))}
+                  {g.title === 'Ruisreductie' && aiNoise}
                 </section>
               ))}
               <LocalPanel s={settings} set={set} sel={localSel} setSel={setLocalSel} part={localPart} setPart={setLocalPart} frame={frameOf(summary)} img={img} brush={brush} setBrush={setBrush} />

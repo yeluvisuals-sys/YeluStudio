@@ -324,6 +324,7 @@ export function App() {
   builtinExportPresets: () => structuredClone(BUILTIN_EXPORT_PRESETS),
   runBatch, playActionOnActive,
   automation: () => import('./app/automation'),
+  textOps: () => import('./doc/textOps'),
   runScript: (name: string, code: string) => import('./app/scripts').then((m) => m.runScript(name, code)),
   rawDefaults: () => structuredClone(RAW_DEFAULTS),
   filterIds: () => FILTERS.map((f) => f.id),

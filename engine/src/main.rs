@@ -12,6 +12,7 @@ mod exifcopy;
 mod local;
 mod thumb;
 mod cull;
+mod tags;
 mod geom;
 mod presets;
 
@@ -187,6 +188,12 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
                 .ok_or_else(|| anyhow!("pad ontbreekt"))?;
             let base = if cmd["direct"].as_bool() == Some(true) { raw::load_direct(Path::new(path), cmd["quick"].as_bool() == Some(true))? } else { raw::load(Path::new(path))? };
             Ok((json!({"ok": true, "info": base.info}), vec![]))
+        }
+        "raw_ai" => {
+            let base = raw::load(Path::new(cmd["path"].as_str().ok_or_else(|| anyhow!("pad ontbreekt"))?))?;
+            let model = cmd["model"].as_str().map(|m| Path::new(m).join("scunet_color_real_psnr.onnx"));
+            let (done, total) = base.ai_clean(model.as_deref(), cmd["cache"].as_str().map(Path::new), cmd["probe"].as_bool() == Some(true))?;
+            Ok((json!({"ok": true, "done": done, "total": total}), vec![]))
         }
         "raw_prefetch" => {
             raw::prefetch(Path::new(cmd["path"].as_str().ok_or_else(|| anyhow!("pad ontbreekt"))?), cmd["quick"].as_bool() == Some(true));
@@ -840,6 +847,11 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             let path = cmd["path"].as_str().ok_or_else(|| anyhow!("pad ontbreekt"))?;
             Ok((cull::analyze(path, cmd["faces"].as_str())?, Vec::new()))
         }
+        "ai_tags" => {
+            let path = cmd["path"].as_str().ok_or_else(|| anyhow!("pad ontbreekt"))?;
+            let model = cmd["model"].as_str().ok_or_else(|| anyhow!("model ontbreekt"))?;
+            Ok((json!({"ok": true, "words": tags::suggest(path, Path::new(model), 24)?}), vec![]))
+        }
         "thumb" => {
             let path = cmd["path"].as_str().ok_or_else(|| anyhow!("pad ontbreekt"))?;
             let size = cmd["size"].as_u64().unwrap_or(320).clamp(64, 2048) as u32;
@@ -1039,6 +1051,16 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
         "proof_profiles" => {
             let list: Vec<_> = proof::system_profiles().into_iter().map(|(path, name, cs)| json!({"path": path, "name": name, "colorSpace": cs})).collect();
             Ok((json!({"ok": true, "profiles": list}), vec![]))
+        }
+        "tilt" => {
+            // klein grijsbeeld (bytes) -> scheefstand in graden
+            let (w, h) = dims(cmd)?;
+            if payload.len() != w * h {
+                return Err(anyhow!("grijsbeeld past niet bij {w} x {h}"));
+            }
+            let lum: Vec<f32> = payload.iter().map(|v| f32::from(*v) / 255.0).collect();
+            let t = geom::tilt(&lum, w, h);
+            Ok((json!({"ok": true, "angle": t.map(|t| t.0), "support": t.map_or(0.0, |t| t.1), "lines": t.map_or(0, |t| t.2)}), vec![]))
         }
         "ca_scale" => {
             let (w, h) = dims(cmd)?;

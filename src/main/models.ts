@@ -131,6 +131,21 @@ export const MODELS: ModelDef[] = [
     ],
   },
   {
+    id: 'siglip2-b32',
+    title: 'Trefwoorden voorstellen',
+    en: 'SigLIP 2 (ViT-B/32, 256 px)',
+    purpose: 'Herkent wat er op een foto staat en stelt Nederlandse trefwoorden voor.',
+    licence: 'Apache-2.0',
+    licenceUrl: 'https://github.com/google-research/big_vision/blob/main/LICENSE',
+    source: 'https://github.com/google-research/big_vision (officiële gewichten, door YeluStudio naar ONNX omgezet)',
+    bundled: true,
+    files: [
+      { name: 'vision.onnx', url: '', bytes: 95348722, sha256: '1078e192c27e68d96e37cc062780262a1718571cfa41d070e443729bee058328' },
+      { name: 'woorden.bin', url: '', bytes: 554496, sha256: '5eb7ccb0aab31937ad3edd701f67321fb6d152e07a35587ac08813649e670371' },
+      { name: 'woorden.json', url: '', bytes: 10371, sha256: '5b99532513961c437642a5822795ecd4d65a8646877a0461ccf76988284f17e4' },
+    ],
+  },
+  {
     id: 'scunet',
     title: 'Ruis verminderen',
     en: 'SCUNet (real noise, PSNR)',

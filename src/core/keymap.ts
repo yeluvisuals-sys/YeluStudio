@@ -81,6 +81,8 @@ export const ACTIONS: ActionDef[] = [
   { id: 'image.dusk', nl: 'Dag naar avond (AI)', en: 'Day to Dusk (AI, local)', group: 'Afbeelding', keys: [] },
   { id: 'image.upscale2', nl: 'Opschalen 2× (AI)', en: 'Super Resolution 2× (AI, local)', group: 'Afbeelding', keys: [] },
   { id: 'image.upscale4', nl: 'Opschalen 4× (AI)', en: 'Super Resolution 4× (AI, local)', group: 'Afbeelding', keys: [] },
+  { id: 'image.crop', nl: 'Bijsnijden en rechtzetten…', en: 'Crop and Straighten', group: 'Afbeelding', keys: ['C'] },
+  { id: 'image.straighten', nl: 'Automatisch rechtzetten', en: 'Auto Straighten', group: 'Afbeelding', keys: [] },
   { id: 'image.geometry', nl: 'Lens en perspectief…', en: 'Lens Correction / Perspective', group: 'Afbeelding', keys: ['Ctrl+Shift+R'] },
   { id: 'filter.last', nl: 'Laatste filter herhalen', en: 'Last Filter', group: 'Filter', keys: ['Ctrl+Alt+F'] },
   { id: 'layer.toSmart', nl: 'Omzetten naar slim object', en: 'Convert to Smart Object', group: 'Laag', keys: [] },

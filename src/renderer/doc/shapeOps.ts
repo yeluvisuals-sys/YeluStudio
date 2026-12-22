@@ -4,7 +4,7 @@ import type { DocSession } from './session';
 import { find, insertLayer, newPixelLayer, updateLayer, type PixelLayer, type ShapeInfo, type ShapeKind, type SmartObject } from '../../core/document';
 import { convertColor } from '../../core/color';
 import { toHalf } from '../../core/half';
-import { scatterColor } from './region';
+import { UNBOUNDED, scatterColor } from './region';
 import { cover } from './retouchOps';
 import { renderSmart } from './filterOps';
 import { carryTransform } from './textOps';
@@ -88,8 +88,8 @@ export function shapePath(s: ShapeInfo, m?: DOMMatrix): Path2D {
 const hasStroke = (s: ShapeInfo) => s.kind !== 'line' && !!s.stroke && s.strokeWidth > 0;
 
 /** Tekent de vorm en maakt er de bron van een slim object van. */
-function shapeSource(d: DocSession, s: ShapeInfo): Pick<SmartObject, 'tiles' | 'bounds'> | null {
-  const st = d.history.current;
+export function shapeSource(d: DocSession, s: ShapeInfo, size: { width: number; height: number } = d.history.current): Pick<SmartObject, 'tiles' | 'bounds'> | null {
+  const st = { ...size, space: d.history.current.space };
   const box = shapeBox(s);
   if (s.kind !== 'line' && (box.w < 1 || box.h < 1)) return null;
   if (s.kind === 'line' && Math.hypot(s.b[0] - s.a[0], s.b[1] - s.a[1]) < 1) return null;
@@ -170,7 +170,7 @@ export async function addShapeLayer(d: DocSession, s: ShapeInfo): Promise<string
 export async function updateShapeLayer(d: DocSession, layerId: string, s: ShapeInfo, label = 'Vorm aanpassen') {
   const f = find(d.history.current.layers, layerId);
   if (!f || f.layer.kind !== 'pixel' || !f.layer.shape || !f.layer.smart) throw new Error('Deze vormlaag bestaat niet meer.');
-  const src = shapeSource(d, s);
+  const src = shapeSource(d, s, f.layer.smart.transform ? UNBOUNDED : undefined);
   if (!src) throw new Error('Zo blijft er niets van de vorm over: zet een vulling of een omlijning aan.');
   const old = f.layer.smart;
   const smart: SmartObject = { ...old, ...src, transform: carryTransform(old.transform, old.bounds, src.bounds) };

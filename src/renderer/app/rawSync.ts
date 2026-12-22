@@ -3,6 +3,8 @@ import type { RawSettings } from '../../shared/api';
 import { DocSession } from '../doc/session';
 import { activeDoc, runTask, setUi, toast, ui } from './store';
 import { addDoc } from './actions';
+import { cropDocument } from '../doc/cropOps';
+import { ensureRawClean } from './rawAi';
 import { applyRawStep, rawLayer } from './automation';
 
 const api = () => window.yelu;
@@ -59,9 +61,12 @@ export function virtualCopy() {
     const src = await api().sessionSourcePath(d.id);
     if (!src) throw new Error('Het originele RAW-bestand is niet bij dit document bewaard.');
     await api().rawOpen(src);
+    await ensureRawClean(src, settings, _p, signal);
     const r = await api().rawRender(src, settings, d.state.space, null);
     if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
     const c = await DocSession.fromRaw(gpu, api(), src, r, d.state.space, settings);
+    // zelfde uitsnede als het origineel
+    for (const k of rawLayer(d)?.raw?.crops ?? []) await cropDocument(c, k, 'Bijsnijden', undefined, signal);
     c.history.reset({ ...c.state, title: `${d.state.title} (kopie)` }, 'Virtuele kopie');
     addDoc(c);
   });

@@ -3,6 +3,7 @@
 // worden nooit overschreven, zodat de geschiedenis alleen verwijzingen hoeft te bewaren.
 import type { SpaceId } from '../shared/api';
 import type { VectorPath } from './path';
+import type { CropStep } from './crop';
 import type { BlendMode } from './blend';
 import type { RawSettings } from '../shared/api';
 import type { Adjustment } from './adjust';
@@ -153,7 +154,7 @@ export interface PixelLayer extends LayerBase {
   /** laagstijl (slagschaduw, gloed, lijn, ...) */
   style?: LayerStyle;
   /** RAW-laag: ontwikkeld uit het originele RAW-bestand van de sessie, altijd opnieuw te ontwikkelen */
-  raw?: { settings: RawSettings };
+  raw?: { settings: RawSettings; /** bijsnijdingen van het document sindsdien, opnieuw toegepast bij ontwikkelen */ crops?: CropStep[] };
 }
 
 export interface GroupLayer extends LayerBase {

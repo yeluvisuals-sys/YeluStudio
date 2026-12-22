@@ -392,13 +392,13 @@ if (process.argv.includes('--self-test')) {
 
   handle('engineOp', async (op: string, params: Record<string, unknown>, pixels: ArrayBuffer) => {
     if (!(ENGINE_OPS as readonly string[]).includes(op)) throw new Error('onbekende bewerking');
-    const { payload } = await engine.request({ ...params, op }, Buffer.from(pixels));
+    const { payload } = await engine.request({ ...params, op, ...(op === 'raw_ai' ? { cache: path.join(app.getPath('userData'), 'raw-ai') } : {}) }, Buffer.from(pixels));
     return toArrayBuffer(payload);
   });
 
   handle('engineCall', async (op: string, params: Record<string, unknown>, pixels: ArrayBuffer) => {
     if (!(ENGINE_OPS as readonly string[]).includes(op)) throw new Error('onbekende bewerking');
-    const { head, payload } = await engine.request({ ...params, op }, Buffer.from(pixels));
+    const { head, payload } = await engine.request({ ...params, op, ...(op === 'raw_ai' ? { cache: path.join(app.getPath('userData'), 'raw-ai') } : {}) }, Buffer.from(pixels));
     return { head, payload: toArrayBuffer(payload) };
   });
 

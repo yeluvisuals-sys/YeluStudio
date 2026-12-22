@@ -8,6 +8,7 @@ import { GalleryDialog } from './GalleryDialog';
 import { TetherDialog } from './TetherDialog';
 import { GlareDialog, PortraitDialog, ReflectionDialog, SkyDialog, TextSelectDialog } from './ExtraDialogs';
 import { LensBlurDialog } from './LensBlurDialog';
+import { CropDialog } from './CropDialog';
 import { GeometryDialog } from './GeometryDialog';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useUi, setUi, ui, activeDoc, toast, runTask } from '../app/store';
@@ -480,6 +481,7 @@ export function Dialogs() {
       {d === 'prefs' && <PrefsDialog />}
       {d === 'about' && <AboutDialog />}
       {d === 'raw' && <RawDialog />}
+      {d === 'crop' && <CropDialog />}
       {d === 'geometry' && <GeometryDialog />}
       {d === 'liquify' && <LiquifyDialog />}
       {d === 'puppet' && <PuppetDialog />}

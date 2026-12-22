@@ -1,6 +1,11 @@
 // Acties (opnemen en afspelen) en batchverwerking.
 // Een actie is een lijst stappen: menuopdrachten zonder venster, filters met hun instellingen,
 // aanpassingslagen (met hun uiteindelijke instellingen), lens en perspectief, en RAW-instellingen.
+import { ensureRawClean } from './rawAi';
+import { autoCrop } from './crop';
+import { cropDocument } from '../doc/cropOps';
+import { shrinkToFit } from '../../core/crop';
+import type { PixelLayer } from '../../core/document';
 import type { ActionStep, ExportPreset, GeometrySettings, RawSettings, RecordedAction } from '../../shared/api';
 import { RAW_DEFAULTS } from '../../shared/api';
 import { ACTION_BY_ID } from '../../core/keymap';
@@ -220,10 +225,10 @@ export async function saveActions(list: RecordedAction[]) {
 
 // ---------- afspelen ----------
 
-export function rawLayer(d: DocSession) {
+export function rawLayer(d: DocSession): PixelLayer | null {
   const a = d.activeLayer;
   if (a?.kind === 'pixel' && a.raw) return a;
-  return flatList(d.state.layers).find((l) => l.kind === 'pixel' && l.raw) ?? null;
+  return flatList(d.state.layers).find((l): l is PixelLayer => l.kind === 'pixel' && !!l.raw) ?? null;
 }
 
 export async function applyRawStep(d: DocSession, settings: RawSettings, signal?: AbortSignal) {
@@ -232,9 +237,10 @@ export async function applyRawStep(d: DocSession, settings: RawSettings, signal?
   const src = await api().sessionSourcePath(d.id);
   if (!src) throw new Error('het originele RAW-bestand is niet bij dit document bewaard');
   await api().rawOpen(src);
+  await ensureRawClean(src, settings, undefined, signal);
   const r = await api().rawRender(src, settings, d.state.space, null);
   if (signal?.aborted) throw new DOMException('Geannuleerd', 'AbortError');
-  d.applyRaw(l.id, r, settings);
+  await d.applyRaw(l.id, r, settings, signal);
 }
 
 /** Lens en perspectief op de actieve pixellaag (bij een RAW-laag: opnieuw ontwikkelen). */
@@ -294,6 +300,17 @@ export async function playStep(d: DocSession, s: ActionStep, runAsync: (id: stri
       return applyGeometry(d, s.geometry, signal);
     case 'raw':
       return applyRawStep(d, s.settings, signal);
+    case 'crop': {
+      if (s.auto) return void (await autoCrop(d, s.auto, s.ratio, undefined, signal));
+      const W = d.state.width, H = d.state.height;
+      let r = { x: s.x * W, y: s.y * H, w: s.w * W, h: s.h * H };
+      if (s.ratio) {
+        // vaste verhouding: ook op een foto met andere maten precies die verhouding
+        const w = Math.min(r.w, r.h * s.ratio), h = w / s.ratio;
+        r = { x: r.x + (r.w - w) / 2, y: r.y + (r.h - h) / 2, w, h };
+      }
+      return void (await cropDocument(d, { angle: s.angle, ...shrinkToFit(W, H, s.angle, r) }, s.nl, undefined, signal));
+    }
     case 'selectLayer': {
       const list = flatList(d.state.layers);
       const named = list.filter((l) => l.name === s.name);
