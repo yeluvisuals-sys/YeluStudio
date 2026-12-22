@@ -62,6 +62,21 @@ export const PLAN_SCHEMA = {
   additionalProperties: false,
 };
 
+/** Voegt stappen van dezelfde soort op dezelfde plaats samen; bij een herhaald veld telt de eerste waarde. */
+function mergeSteps(list: PromptStep[]): PromptStep[] {
+  const seen = new Map<string, any>();
+  const out: PromptStep[] = [];
+  for (const s of list as any[]) {
+    const id = `${s.soort}|${s.waar ?? ''}|${s.kleur ?? ''}|${s.wat ?? ''}|${s.actie ?? ''}`;
+    const prev = seen.get(id);
+    if (!prev) {
+      seen.set(id, s);
+      out.push(s);
+    } else for (const [k, v] of Object.entries(s)) if (!prev[k] || (k === 'verhouding' && prev[k] === 'foto')) prev[k] = v;
+  }
+  return out;
+}
+
 /** Kijkt een plan na: onbekende stappen weg, getallen binnen de grenzen, stappen die niets doen weg. */
 export function cleanPlan(raw: unknown): PromptPlan {
   const o = (raw ?? {}) as { stappen?: unknown; opmerking?: unknown };
@@ -93,7 +108,7 @@ export function cleanPlan(raw: unknown): PromptPlan {
     if (soort === 'portret' && !any) any = !!(out.huid = 40);
     if (ok && any) stappen.push(out as PromptStep);
   }
-  return { stappen, opmerking: typeof o.opmerking === 'string' ? o.opmerking.trim().slice(0, 200) : '' };
+  return { stappen: mergeSteps(stappen), opmerking: typeof o.opmerking === 'string' ? o.opmerking.trim().slice(0, 200) : '' };
 }
 
 const sign = (n: number, u = '') => `${n > 0 ? '+' : ''}${n.toLocaleString('nl-BE')}${u}`;
@@ -111,7 +126,7 @@ export function describeStep(s: PromptStep): string {
     case 'achtergrond': return s.actie === 'vervagen' ? `Achtergrond vervagen (${s.sterkte})` : 'Achtergrond verwijderen';
     case 'verwijder': return `Verwijderen: ${s.wat}`;
     case 'portret': return `Portret: ${[s.huid && `huid gladder (${s.huid})`, s.ogen && 'ogen ophelderen', s.tanden && 'tanden witter'].filter(Boolean).join(', ')}`;
-    case 'bijsnijden': return [s.rechtzetten && 'Rechtzetten', (s.voorstel || s.verhouding !== 'foto') && `Bijsnijden${s.verhouding !== 'foto' ? ` naar ${s.verhouding}` : ''}`].filter(Boolean).join(' en ');
+    case 'bijsnijden': return [s.rechtzetten && 'Rechtzetten', (s.voorstel || s.verhouding !== 'foto') && `Bijsnijden${s.verhouding !== 'foto' ? ` naar ${s.verhouding}` : ''}`].filter(Boolean).join(' en ').replace(' en B', ' en b');
     case 'avond': return 'Dag naar avond';
     case 'ruis': return 'Ruis verwijderen met AI';
   }
@@ -142,11 +157,20 @@ export function parsePrompt(text: string): PromptPlan {
     if (where === 'alles' && clauses.length > 1 && c.split(/\s+/).length === 1) where = lastWhere;
     lastWhere = where;
 
+    // ontkenningen begrijpt deze eenvoudige herkenning niet: liever niets doen dan het omgekeerde
+    if (has(/\b(niet|geen|zonder|nooit|behalve|tenzij)\b/)) {
+      missed.push(c);
+      continue;
+    }
+    // "te donker" vraagt om lichter, "te warm" om koeler, "te veel contrast" om minder
+    const over = has(/\bte (veel |hard |erg )?(donker|licht|helder|fel|warm|koel|koud|kil|scherp|bont|contrast|verzadigd)/);
+
     // grote bewerkingen eerst
-    const gone = has(/\b(verwijder|verwijderen|weg|weghalen|wegwerken|haal|wissen)\b/);
+    const gone = !has(/detail/) && has(/\b(verwijder|verwijderen|weg|weghalen|wegwerken|haal|wissen)\b/);
     const skyKind: SkyId | null = has(/zonsondergang|avondrood/) ? 'sunset' : has(/gouden uur/) ? 'golden' : has(/blauw uur|schemer/) ? 'dusk' : has(/dramatisch|dreigend/) ? 'dramatic' : has(/bewolkt|grijze/) ? 'overcast' : has(/wolk/) ? 'fair' : has(/blauwe|helder/) ? 'clear' : null;
     if (has(/\b(ruis)\b/)) steps.push({ soort: 'ruis' });
     else if (has(/zwart.?wit|monochroom/)) steps.push({ soort: 'zwartwit' });
+    else if (skyKind === 'sunset' && has(/maak er een/)) steps.push({ soort: 'lucht', soortlucht: skyKind });
     else if (sky && skyKind && has(/\b(vervang|vervangen|andere|nieuwe|maak|zet|geef|met|een)\b/) && !has(/donkerder|lichter|blauwer|verzadig/)) steps.push({ soort: 'lucht', soortlucht: skyKind });
     else if (bg && has(/vervaag|vervagen|wazig|onscherp|bokeh|blur/)) steps.push({ soort: 'achtergrond', actie: 'vervagen', sterkte: Math.max(10, Math.min(100, Math.round(45 * k))) });
     else if (bg && gone) steps.push({ soort: 'achtergrond', actie: 'verwijderen', sterkte: 100 });
@@ -155,7 +179,7 @@ export function parsePrompt(text: string): PromptPlan {
       const wat = c.replace(/\b(verwijder|verwijderen|weg|weghalen|wegwerken|haal|wissen|de|het|een|alle|maak|uit|foto|deze|die|dit|op|ook|even|graag)\b/g, ' ').replace(/\s+/g, ' ').trim();
       if (wat) steps.push({ soort: 'verwijder', wat });
     }
-    if (steps.length > count) continue;
+    if (steps.length > count && steps[steps.length - 1].soort !== 'zwartwit') continue;
 
     const portrait = { huid: has(/\bhuid|rimpel|puistje/) ? Math.min(100, Math.round(50 * k)) : 0, ogen: has(/\bogen\b/), tanden: has(/\btanden\b/) };
     if (portrait.huid || portrait.ogen || portrait.tanden) steps.push({ soort: 'portret', ...portrait });
@@ -165,23 +189,25 @@ export function parsePrompt(text: string): PromptPlan {
     if (portrait.huid || portrait.ogen || portrait.tanden) continue;
 
     const l = { ...L0, waar: where } as Extract<PromptStep, { soort: 'licht' }>;
-    if (has(/schaduw/)) l.schaduwen = n(has(/donkerder|dieper/) ? -40 : has(/lichter|ophalen|open|op\b|meer detail/) ? 40 : 40 * less);
+    if (over && has(/\bte (veel |hard |erg )?donker/)) l.belichting = Math.round(0.6 * k * 100) / 100;
+    else if (over && has(/\bte (veel |hard |erg )?(licht|helder)/)) l.belichting = Math.round(-0.5 * k * 100) / 100;
+    else if (has(/schaduw/)) l.schaduwen = n(has(/donkerder|dieper/) ? -40 : has(/lichter|ophalen|open|op\b|meer detail/) ? 40 : 40 * less);
     else if (has(/hooglicht|uitgebeten|overbelicht/)) l.hooglichten = n(has(/lichter|\bop\b|verhoog/) ? 40 : -50);
     else if (has(/\blichter\b|\bhelderder\b|\bophelderen\b|\bbelichting\b|\blicht op\b|onderbelicht/)) l.belichting = Math.round(0.6 * k * less * 100) / 100;
     else if (has(/donkerder|donker maken|\bdonker\b/)) l.belichting = Math.round(-0.6 * k * 100) / 100;
-    if (has(/contrast/)) l.contrast = n(30 * less);
+    if (has(/contrast/)) l.contrast = n(30 * (over ? -1 : less));
     if (has(/diepe? zwart|dieper zwart/)) l.zwarten = n(-35);
     if (cleanPlan({ stappen: [l] }).stappen.length) steps.push(l);
 
     const w = { ...K0, waar: where } as Extract<PromptStep, { soort: 'kleur' }>;
-    if (has(/\bwarmer|\bwarme?\b|gezellig/)) w.temperatuur = n(has(/minder/) ? -25 : 30);
-    if (has(/\bkoeler|\bkouder|\bkoele?\b|\bkille?\b/)) w.temperatuur = n(has(/minder/) ? 25 : -30);
+    if (has(/\bwarmer|\bwarme?\b|gezellig/)) w.temperatuur = n(over || has(/minder/) ? -25 : 30);
+    if (has(/\bkoeler|\bkouder|\bkoele?\b|\bkoud\b|\bkil(le)?\b/)) w.temperatuur = n(over || has(/minder/) ? 25 : -30);
     const band = has(/donkerder|lichter|verzadig|kleur|feller|blauwer|groener|roder|geler|intenser|minder|meer/) ? (has(/blauwer/) ? 'blauw' : has(/groener/) ? 'groen' : has(/\broder/) ? 'rood' : has(/geler/) ? 'geel' : BAND_WORDS.find(([r]) => r.test(c))?.[1]) : undefined;
     if (band && !sky) {
       steps.push({ soort: 'kleurband', waar: where, kleur: band, kleurtoon: 0, verzadiging: n(has(/donkerder|lichter/) ? 0 : 35 * less), helderheid: n(has(/donkerder/) ? -30 : has(/lichter/) ? 30 : 0) });
       const last = steps.findIndex((s) => s === (l as PromptStep));
       if (last >= 0) steps.splice(last, 1);
-    } else if (has(/verzadig|kleurrijk|levendig|feller|kleur|blauwer|intenser/) && !has(/zwart/)) w.verzadiging = n(30 * less);
+    } else if (has(/verzadig|kleurrijk|levendig|\bfel\b|feller|\bbont|kleur|blauwer|intenser/) && !has(/zwart/)) w.verzadiging = n(30 * (over ? -1 : less));
     if (cleanPlan({ stappen: [w] }).stappen.length) steps.push(w);
 
     const e = { ...E0 } as Extract<PromptStep, { soort: 'effect' }>;

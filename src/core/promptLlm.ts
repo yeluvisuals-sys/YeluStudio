@@ -27,7 +27,7 @@ Bewerkingen (veld "soort"):
 - bijsnijden: verhouding, rechtzetten, voorstel (mooie uitsnede). avond: maakt van een dagfoto een avondfoto. ruis: verwijdert ruis.
 
 "waar" is alles, onderwerp, achtergrond, lucht, gezicht of een eigen woord zoals auto of gras.
-Regels: doe wat gevraagd is en niets extra. Waarden tussen 15 en 50 zijn normaal; "iets" is 10 tot 20, "veel" is 60 of meer. Schrijf alleen wat je verandert, laat de rest weg. Bij een algemene wens zoals "mooier" of "filmisch" kies je 2 tot 4 passende stappen op basis van de foto. Kan iets niet, zeg dat dan kort in "opmerking"; laat die anders leeg.`;
+Regels: doe wat gevraagd is en niets extra. Vervaag of verwijder de achtergrond alleen als dat letterlijk gevraagd wordt. "minder", "zachter" en "te veel" zijn negatieve getallen, "te licht" is donkerder, "te donker" is lichter. Vierkant is verhouding 1:1. Elke soort hoogstens één keer per plaats. Waarden tussen 15 en 50 zijn normaal; "iets" is 10 tot 20, "veel" is 60 of meer. Schrijf alleen wat je verandert, laat de rest weg. Bij een algemene wens zoals "mooier" of "filmisch" kies je 2 tot 4 passende stappen op basis van de foto. Kan iets niet, zeg dat dan kort in "opmerking"; laat die anders leeg.`;
 
 const L = (waar: string, o: Record<string, number>) => ({ soort: 'licht', waar, ...o });
 const K = (waar: string, o: Record<string, number>) => ({ soort: 'kleur', waar, ...o });
@@ -37,6 +37,10 @@ export const EXAMPLES: [string, unknown][] = [
   ['ik wil een sombere filmlook', { stappen: [L('alles', { belichting: -0.4, contrast: 20, hooglichten: -30, zwarten: 15 }), K('alles', { temperatuur: -12, verzadiging: -25 }), E({ korrel: 25, vignet: 30 })], opmerking: '' }],
   ['de auto moet er meer uitspringen en de lucht mag dramatischer', { stappen: [L('auto', { belichting: 0.4, contrast: 20 }), L('achtergrond', { belichting: -0.3 }), L('lucht', { belichting: -0.5, contrast: 35, hooglichten: -30 })], opmerking: '' }],
   ['minder schaduw onder de bomen, blauw feller en zet de foto recht', { stappen: [L('alles', { schaduwen: 35 }), { soort: 'kleurband', waar: 'alles', kleur: 'blauw', verzadiging: 35 }, { soort: 'bijsnijden', verhouding: 'foto', rechtzetten: true, voorstel: false }], opmerking: '' }],
+  ['verwijder de voorbijgangers', { stappen: [{ soort: 'verwijder', wat: 'mensen' }], opmerking: '' }],
+  ['de muren zijn te licht en alles is te bont', { stappen: [L('muur', { belichting: -0.4, hooglichten: -30 }), K('alles', { verzadiging: -30 })], opmerking: '' }],
+  ['de kamer is te donker maar buiten mag niet te wit worden', { stappen: [L('alles', { belichting: 0.4, schaduwen: 45, hooglichten: -45 })], opmerking: '' }],
+  ['maak er een vierkante foto van met minder contrast', { stappen: [L('alles', { contrast: -25 }), { soort: 'bijsnijden', verhouding: '1:1', voorstel: true }], opmerking: '' }],
   ['geef hem een andere, dreigende lucht en maak de achtergrond onscherp', { stappen: [{ soort: 'lucht', soortlucht: 'dramatic' }, { soort: 'achtergrond', actie: 'vervagen', sterkte: 45 }], opmerking: '' }],
 ];
 

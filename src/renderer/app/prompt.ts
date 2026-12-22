@@ -9,7 +9,9 @@ import { docPreview } from './crop';
 export interface Turn { text: string; plan: PromptPlan }
 
 export async function makePlan(d: DocSession, text: string, earlier: Turn[]): Promise<{ plan: PromptPlan; model: boolean }> {
-  if ((await window.yelu.llmState()) !== 'ready') return { plan: parsePrompt(text), model: false };
+  // eenvoudige opdrachten die helemaal begrepen zijn: meteen en betrouwbaar, zonder taalmodel
+  const plain = parsePrompt(text);
+  if ((plain.stappen.length && !plain.opmerking) || (await window.yelu.llmState()) !== 'ready') return { plan: plain, model: false };
   const img = await docPreview(d, 448);
   const faces = await findFaces(d).catch(() => []);
   const c = document.createElement('canvas');

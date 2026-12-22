@@ -10,19 +10,30 @@ describe('tekstprompt', () => {
     expect(r.stappen[0]).toMatchObject({ soort: 'licht', belichting: 3, contrast: 0 });
     expect(r.opmerking).toBe('');
     expect(cleanPlan('onzin').stappen).toEqual([]);
-    expect(cleanPlan({ stappen: Array(50).fill({ soort: 'zwartwit' }) }).stappen).toHaveLength(MAX_STEPS);
+    expect(cleanPlan({ stappen: Array.from({ length: 50 }, (_, i) => ({ soort: 'verwijder', wat: `ding ${i}` })) }).stappen).toHaveLength(MAX_STEPS);
+  });
+  it('te veel, te donker en ontkenningen', () => {
+    const p = (t: string) => { const r = parsePrompt(t); return [r.stappen.map(describeStep).join(' | '), !!r.opmerking]; };
+    expect(p('de foto is te donker')).toEqual(['Licht: belichting +0,6 EV', false]);
+    expect(p('de lucht is te licht')).toEqual(['Licht (lucht): belichting -0,5 EV', false]);
+    expect(p('te warm')).toEqual(['Kleur: koeler +25', false]);
+    expect(p('minder fel en zachter contrast')).toEqual(['Kleur: verzadiging -30 | Licht: contrast -30', false]);
+    expect(p('de lucht niet donkerder')).toEqual(['', true]);
+    expect(p('een zwart-witfoto met veel contrast en wat korrel')).toEqual(['Zwart-wit | Licht: contrast +51 | Effect: korrel +25', false]);
+    expect(p('maak er een zonsondergang van')).toEqual(['Lucht vervangen: zonsondergang', false]);
+    expect(p('haal daar meer detail uit')[0]).not.toMatch(/Verwijderen/);
   });
   it('begrijpt gewone opdrachten zonder model', () => {
     expect(p('Maak de foto iets warmer en meer contrast')).toEqual(['Kleur: warmer +15', 'Licht: contrast +30']);
-    expect(p('schaduwen lichter, hooglichten terug')).toEqual(['Licht: schaduwen +40', 'Licht: hooglichten -50']);
+    expect(p('schaduwen lichter, hooglichten terug')).toEqual(['Licht: hooglichten -50, schaduwen +40']);
     expect(p('de lucht donkerder')).toEqual(['Licht (lucht): belichting -0,6 EV']);
     expect(p('vervang de lucht door een zonsondergang')).toEqual(['Lucht vervangen: zonsondergang']);
     expect(p('achtergrond wazig en zwart-wit')).toEqual(['Achtergrond vervagen (45)', 'Zwart-wit']);
     expect(p('haal de prullenbak weg')).toEqual(['Verwijderen: prullenbak']);
-    expect(p('zet de horizon recht en snijd vierkant bij')).toEqual(['Rechtzetten', 'Bijsnijden naar 1:1']);
+    expect(p('zet de horizon recht en snijd vierkant bij')).toEqual(['Rechtzetten en bijsnijden naar 1:1']);
     expect(p('maak het gezicht lichter')).toEqual(['Licht (gezicht): belichting +0,6 EV']);
     expect(p('minder groen')).toEqual(['Kleur groen: verzadiging -35']);
-    expect(p('huid iets gladder en tanden witter')).toEqual(['Portret: huid gladder (25)', 'Portret: tanden witter']);
+    expect(p('huid iets gladder en tanden witter')).toEqual(['Portret: huid gladder (25), tanden witter']);
     expect(p('veel donkerder')).toEqual(['Licht: belichting -1,02 EV']);
   });
   it('zegt wat het niet begreep', () => {
