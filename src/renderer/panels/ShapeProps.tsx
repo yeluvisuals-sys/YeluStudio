@@ -1,6 +1,7 @@
 // Een vormlaag in het eigenschappenpaneel: vulling, omlijning, hoeken en samenvoegen.
 import type { PixelLayer, ShapeInfo } from '../../core/document';
-import { SHAPE_PATH, type DocSession } from '../doc/session';
+import type { DocSession } from '../doc/session';
+import { SHAPE_PATH } from '../doc/shapePoints';
 import { shapeBox, updateShapeLayer } from '../doc/shapeOps';
 import { run } from '../app/actions';
 import { runTask } from '../app/store';

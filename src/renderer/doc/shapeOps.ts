@@ -1,6 +1,7 @@
 // Vormlagen (rechthoek, ovaal, lijn, veelhoek/ster, eigen vormen). Net als tekst een slim object:
 // de vorm blijft aan te passen (kleur, lijn, hoeken) en Ctrl+T en slimme filters werken erop.
-import { shapePoints, type DocSession } from './session';
+import type { DocSession } from './session';
+import { shapePoints } from './shapePoints';
 import { find, insertLayer, newPixelLayer, removeLayer, updateLayer, type PixelLayer, type DocState, type Layer, type ShapeInfo, type ShapeKind, type ShapeStyle, type TextInfo, type SmartObject } from '../../core/document';
 import { convertColor } from '../../core/color';
 import { toHalf } from '../../core/half';

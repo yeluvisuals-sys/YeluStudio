@@ -24,6 +24,7 @@ import { renderSmart } from './filterOps';
 import { halfTable } from './transformOps';
 import { toHalfArray } from '../../core/half';
 import { recrop } from './cropOps';
+import { SHAPE_PATH, shapePoints } from './shapePoints';
 import { copyPixels, pasteClip } from './clipOps';
 import { ALPHA_MSG, clearSelection, fillSelection, maskFromSelection, selectionToLayer } from './selectionOps';
 import type { OpenedImage, RawRender, RawSettings, SpaceId, YeluApi } from '../../shared/api';
@@ -51,11 +52,6 @@ const TILE_BUDGET = 3 * 1024 ** 3;
 
 /** Begin van het id van het pad dat een vectormasker voorstelt. */
 export const VMASK = 'vmasker:';
-/** Een vormlaag met een eigen pad: haar punten zijn te bewerken als een gewoon pad. */
-export const SHAPE_PATH = 'vorm:';
-/** Ingevuld door shapeOps: punten van een vormlaag lezen en terugzetten. */
-export const shapePoints: { read: (l: Layer) => VectorPath['subpaths'] | null; write: (d: DocSession, l: Layer, subs: VectorPath['subpaths']) => Partial<PixelLayer> | null } = { read: () => null, write: () => null };
-
 /** Zoals bewaard in een project en in de automatische kopie: de toestand met de momentopnames erbij. */
 type StoredState = DocState & { snapshots?: { label: string; time: number; state: DocState }[] };
 

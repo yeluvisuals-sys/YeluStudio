@@ -38,7 +38,7 @@ import { applySpec } from './displace';
 import { openSmartContent, saveSmartContent } from '../doc/smartContent';
 import { commitTextEdit } from '../components/textTool';
 import { combineShapes, layerToPath, pathToShape, textToShape, toPathShape } from '../doc/shapeOps';
-import { SHAPE_PATH } from '../doc/session';
+import { SHAPE_PATH } from '../doc/shapePoints';
 import { startPerspective } from '../components/perspectiveTool';
 import { activeTransform, quickTransform, startTransform } from '../components/transformTool';
 import type { LayerStyle } from '../../core/document';
