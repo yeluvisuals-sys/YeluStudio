@@ -322,6 +322,8 @@ export function App() {
   ui, setUi, activeDoc, run, openFiles, saveDoc, exportDoc, exportWithPreset, closeDoc, compile,
   builtinExportPresets: () => structuredClone(BUILTIN_EXPORT_PRESETS),
   runBatch, playActionOnActive,
+  automation: () => import('./app/automation'),
+  runScript: (name: string, code: string) => import('./app/scripts').then((m) => m.runScript(name, code)),
   rawDefaults: () => structuredClone(RAW_DEFAULTS),
   filterIds: () => FILTERS.map((f) => f.id),
   lutFromCube: (name: string, text: string) => lutFromCube(name, text, toHalf),

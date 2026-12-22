@@ -72,6 +72,7 @@ export const Icon = {
   record: P(<circle cx="10" cy="10" r="5" fill="currentColor" />),
   stop: P(<rect x="5.5" y="5.5" width="9" height="9" rx="1" fill="currentColor" />),
   play: P(<path d="M7 4.5v11l8.5-5.5z" fill="currentColor" />),
+  pause: P(<><rect x="6" y="4.5" width="2.6" height="11" rx="0.6" fill="currentColor" /><rect x="11.4" y="4.5" width="2.6" height="11" rx="0.6" fill="currentColor" /></>),
   batch: P(<><rect x="3" y="7" width="10" height="9" rx="1" /><path d="M6 4.5h10.5V13" /></>),
   trash: P(<><path d="M4 6h12" /><path d="M8 6V4h4v2" /><path d="M5.5 6l.8 10h7.4l.8-10" /></>),
   mask: P(<><rect x="3" y="4" width="14" height="12" rx="1" /><circle cx="10" cy="10" r="3.2" /></>),

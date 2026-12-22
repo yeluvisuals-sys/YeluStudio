@@ -3,7 +3,8 @@
 import { useState } from 'react';
 import { setUi, toast, useUi } from '../app/store';
 import { playActionOnActive } from '../app/actions';
-import { saveActions, startRecording, stopRecording } from '../app/automation';
+import { WHEN_NL, recordPause, saveActions, startRecording, stopRecording } from '../app/automation';
+import type { ActionStep, StepWhen } from '../../shared/api';
 import { Icon } from '../components/icons';
 
 export function ActionsPanel() {
@@ -14,6 +15,7 @@ export function ActionsPanel() {
   const [sel, setSel] = useState<string | null>(null);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [naming, setNaming] = useState<string | null>(null);
+  const [pausing, setPausing] = useState<string | null>(null);
   const selected = actions.find((a) => a.id === sel) ?? null;
 
   const start = (name: string) => {
@@ -31,6 +33,14 @@ export function ActionsPanel() {
   };
   const removeAction = (id: string) => saveActions(actions.filter((a) => a.id !== id));
   const removeStep = (id: string, i: number) => saveActions(actions.map((a) => (a.id === id ? { ...a, steps: a.steps.filter((_, k) => k !== i) } : a)));
+  const setWhen = (id: string, i: number, when: StepWhen | '') =>
+    saveActions(actions.map((a) => (a.id === id ? { ...a, steps: a.steps.map((s, k) => (k === i ? ({ ...s, when: when || undefined } as ActionStep) : s)) } : a)));
+  const addPause = (msg: string) => {
+    const m = msg.trim() || 'Zelf bijwerken';
+    if (recording) recordPause(m);
+    else if (selected) void saveActions(actions.map((a) => (a.id === selected.id ? { ...a, steps: [...a.steps, { type: 'pause', nl: `Pauze: ${m}`, message: m } as ActionStep] } : a)));
+    setPausing(null);
+  };
   const rename = (id: string, name: string) => {
     const n = name.trim();
     if (n) void saveActions(actions.map((a) => (a.id === id ? { ...a, name: n } : a)));
@@ -48,6 +58,13 @@ export function ActionsPanel() {
           <input autoFocus value={naming} onChange={(e) => setNaming(e.target.value)} placeholder="Naam van de actie" aria-label="Naam van de actie"
             onKeyDown={(e) => { if (e.key === 'Escape') setNaming(null); e.stopPropagation(); }} />
           <button type="submit" className="primary" disabled={!naming.trim()} title="Opname starten (Begin Recording)">Opnemen</button>
+        </form>
+      )}
+      {pausing !== null && (
+        <form className="action-name-form" onSubmit={(e) => { e.preventDefault(); addPause(pausing); }}>
+          <input autoFocus value={pausing} onChange={(e) => setPausing(e.target.value)} placeholder="Wat moet je zelf doen?" aria-label="Tekst bij de pauze"
+            onKeyDown={(e) => { if (e.key === 'Escape') setPausing(null); e.stopPropagation(); }} />
+          <button type="submit" className="primary" title="Pauze invoegen (Insert Stop)">Invoegen</button>
         </form>
       )}
       <div className="layer-list">
@@ -71,6 +88,12 @@ export function ActionsPanel() {
                 {a.steps.map((s, i) => (
                   <li key={i}>
                     <span>{s.nl}</span>
+                    <select className="step-when" value={s.when ?? ''} title="Voorwaarde voor deze stap (Condition)" aria-label={`Voorwaarde voor stap ${i + 1}`} onChange={(e) => void setWhen(a.id, i, e.target.value as StepWhen | '')}>
+                      <option value="">altijd</option>
+                      {(Object.keys(WHEN_NL) as StepWhen[]).map((k) => (
+                        <option key={k} value={k}>{WHEN_NL[k]}</option>
+                      ))}
+                    </select>
                     <button className="icon-btn" title="Stap verwijderen (Delete Step)" aria-label={`Stap ${i + 1} verwijderen`} onClick={() => void removeStep(a.id, i)}>
                       <Icon.close size={12} />
                     </button>
@@ -92,6 +115,7 @@ export function ActionsPanel() {
         ) : (
           <button className="icon-btn rec-start" disabled={!hasDoc} title="Nieuwe actie opnemen (Record)" onClick={() => setNaming(naming === null ? `Actie ${actions.length + 1}` : null)}><Icon.record /></button>
         )}
+        <button className="icon-btn" disabled={!recording && !selected} title="Pauze invoegen: bij afspelen doe je hier zelf iets, zoals penseelstreken (Insert Stop)" onClick={() => setPausing(pausing === null ? 'Zelf bijwerken met penseel of masker' : null)}><Icon.pause /></button>
         <button className="icon-btn" disabled={!selected || !hasDoc || !!recording || busy} title="Afspelen op de actieve foto (Play)" onClick={() => selected && void playActionOnActive(selected.id)}><Icon.play /></button>
         <button className="icon-btn" title="Batch: een actie en export op veel foto's tegelijk (Batch)" disabled={!!recording} onClick={() => setUi({ dialog: 'batch' })}><Icon.batch /></button>
         <button className="icon-btn" disabled={!selected || !!recording} title="Actie verwijderen (Delete Action)" onClick={() => { if (selected) { void removeAction(selected.id); setSel(null); } }}><Icon.trash /></button>

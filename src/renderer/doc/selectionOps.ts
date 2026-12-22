@@ -77,7 +77,11 @@ export function setSelection(d: DocSession, sel: Selection | null, label: string
   d.commit({ ...st, selection: sel, lastSelection: prev ?? st.lastSelection ?? null }, label);
 }
 
+/** Voor het opnemen van acties: wordt geroepen bij elke selectievorm (rechthoek, ellips, lasso, …). */
+export const selectionHooks: { onShape: ((d: DocSession, polys: Pt[][], mode: SelectMode, label: string, antiAlias: boolean) => void) | null } = { onShape: null };
+
 export async function selectShape(d: DocSession, polys: Pt[][], mode: SelectMode, label: string, antiAlias = true) {
+  selectionHooks.onShape?.(d, polys, mode, label, antiAlias);
   const shape = shapeSelection(d, polys, antiAlias);
   const next = await combine(d, d.state.selection ?? null, shape, mode);
   setSelection(d, next, label);

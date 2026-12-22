@@ -267,6 +267,34 @@ if (process.argv.includes('--self-test')) {
     });
     return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
   });
+  handle('openScript', async () => {
+    const r = await dialog.showOpenDialog(win!, {
+      title: 'Script uitvoeren (.js)',
+      properties: ['openFile'],
+      filters: [{ name: 'YeluStudio-script', extensions: ['js'] }],
+    });
+    const f = r.filePaths[0];
+    if (r.canceled || !f) return null;
+    return { name: path.basename(f), code: fs.readFileSync(f, 'utf8') };
+  });
+  // scripts draaien hier in een afgeschermde context; `yelu.x(...)` roept de app aan via de pagina
+  handle('runScriptCode', async (code: string) => {
+    const vm = await import('node:vm');
+    const call = (fn: string, args: unknown[]) =>
+      win!.webContents.executeJavaScript(`window.__yeluScript.call(${JSON.stringify(fn)}, ${JSON.stringify(args)})`).then((r: { ok: boolean; value?: unknown; error?: string }) => {
+        if (!r.ok) throw new Error(r.error);
+        return r.value;
+      });
+    const names = ['doc', 'run', 'filter', 'adjust', 'selectRect', 'action', 'log'];
+    const yelu = Object.freeze(Object.fromEntries(names.map((n) => [n, (...a: unknown[]) => call(n, a)])));
+    try {
+      const ctx = vm.createContext({ yelu, console: { log: (...a: unknown[]) => call('log', a) } });
+      await vm.runInContext(`(async () => {\n${code}\n})()`, ctx, { filename: 'script.js', timeout: 10000 });
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: String((e as Error)?.message ?? e) };
+    }
+  });
   handle('openCubeDialog', async () => {
     const r = await dialog.showOpenDialog(win!, {
       title: 'LUT laden (.cube)',

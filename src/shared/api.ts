@@ -122,14 +122,21 @@ export interface ExportPreset {
 }
 
 /** Eén stap van een opgenomen actie. */
-export type ActionStep =
+/** Voorwaarde: een stap alleen uitvoeren bij staande/liggende foto's of (geen) RAW. */
+export type StepWhen = 'portrait' | 'landscape' | 'raw' | 'notRaw';
+export type ActionStep = (
   | { type: 'run'; id: string; nl: string }
+  /** selectievorm in delen van de breedte/hoogte (0..1), zodat ze op elk formaat past */
+  | { type: 'shape'; nl: string; polys: [number, number][][]; mode: string; antiAlias: boolean }
+  /** afspelen pauzeren: de gebruiker doet zelf iets en klikt dan Doorgaan */
+  | { type: 'pause'; nl: string; message: string }
   | { type: 'filter'; spec: string; values: Record<string, unknown>; nl: string }
   | { type: 'adjust'; nl: string; name: string; adjust: unknown; opacity: number; blend: string }
   | { type: 'geometry'; nl: string; geometry: GeometrySettings }
   | { type: 'raw'; nl: string; settings: RawSettings }
   /** een laag kiezen: op naam, anders op plaats van onderen geteld */
-  | { type: 'selectLayer'; nl: string; name: string; fromBottom: number; mask: boolean };
+  | { type: 'selectLayer'; nl: string; name: string; fromBottom: number; mask: boolean }
+) & { when?: StepWhen };
 
 export interface RecordedAction {
   id: string;
@@ -501,6 +508,10 @@ export interface YeluApi {
   openCubeDialog(): Promise<{ name: string; text: string } | null>;
   /** kiest een ICC-profiel; geeft het pad terug */
   openIccDialog(): Promise<string | null>;
+  /** een script (.js) kiezen en inlezen */
+  openScript(): Promise<{ name: string; code: string } | null>;
+  /** voert scriptcode uit (afgeschermd); `yelu`-aanroepen komen terug via window.__yeluScript */
+  runScriptCode(code: string): Promise<{ ok: boolean; error?: string }>;
   /** drukt de pixels af via het afdrukvenster van het systeem */
   printImage(opts: Omit<EncodeOptions, 'path'>, pixels: ArrayBuffer, layout: PrintLayout): Promise<{ ok: boolean; error?: string }>;
   rawOpen(path: string): Promise<RawInfo>;

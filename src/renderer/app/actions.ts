@@ -12,7 +12,7 @@ import { newId, updateLayer, type PixelLayer, type Rgba } from '../../core/docum
 import { copyRawSettings, pasteRawSettings, pasteRawSettingsAll, virtualCopy } from './rawSync';
 import { isRawPath, type EncodeOptions, type ExportPreset, type SpaceId } from '../../shared/api';
 import { encodeOptionsFor, FORMAT_EXT, prepareExport } from './exportPresets';
-import { freePath, playAction, recordRun, recordStep, safeName, type BatchOptions, type BatchResult } from './automation';
+import { freePath, playAction, recordRun, recordStep, safeName, setBatchRunning, type BatchOptions, type BatchResult } from './automation';
 import { applyPreset } from '../../core/presets';
 import { RAW_DEFAULTS, type RawSettings } from '../../shared/api';
 import { chooseTool, groupKey } from './tools';
@@ -476,6 +476,7 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     if (paintCheck(d)) setUi({ dialog: 'glare' });
   }),
   'edit.caScale': requireDoc(() => setUi({ dialog: 'caScale' })),
+  'file.script': () => void import('./scripts').then((m) => m.runScriptFile()),
   'filter.reflection': requireDoc(() => setUi({ dialog: 'reflection' })),
   'filter.lensBlur': requireDoc((d) => {
     if (paintCheck(d)) setUi({ dialog: 'lensBlur' });
@@ -707,7 +708,12 @@ export async function runBatch(o: BatchOptions): Promise<BatchResult> {
         addDoc(d);
         if (action) {
           status(i, `actie "${action.name}"`, 0.3);
-          await playAction(d, action, runAsync, ctl.signal);
+          setBatchRunning(true);
+          try {
+            await playAction(d, action, runAsync, ctl.signal);
+          } finally {
+            setBatchRunning(false);
+          }
         }
         const st = d.history.current;
         if (o.presets.length) {

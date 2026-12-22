@@ -10,7 +10,10 @@ import type { DocSession } from '../doc/session';
 import { gatherColor, scatterColor, wholeDoc } from '../doc/region';
 import { applyFilter } from '../doc/filterOps';
 import { FILTER_BY_ID } from './filters';
-import { activeDoc, setUi, ui } from './store';
+import { activeDoc, confirmDialog, setUi, ui } from './store';
+import { selectShape, selectionHooks } from '../doc/selectionOps';
+import type { SelectMode } from '../../core/selection';
+import type { StepWhen } from '../../shared/api';
 
 const api = () => window.yelu;
 
@@ -41,6 +44,9 @@ interface Recording {
 }
 let rec: Recording | null = null;
 let playing = 0;
+/** in een batch worden pauzes overgeslagen */
+export let batchRunning = false;
+export const setBatchRunning = (v: boolean) => { batchRunning = v; };
 
 export const isRecording = () => !!rec && playing === 0;
 
@@ -75,6 +81,38 @@ export function recordRun(id: string, result: unknown) {
     return;
   }
   if (RECORDABLE_RUN.has(id)) recordStep({ type: 'run', id, nl: runName(id) });
+}
+
+// selecties met de muis (rechthoek, ellips, lasso, veelhoek, magnetische lasso) als vorm opnemen
+selectionHooks.onShape = (d, polys, mode, label, antiAlias) => {
+  if (!isRecording()) return;
+  const W = d.state.width, H = d.state.height;
+  const rel = polys.map((p) => p.map(([x, y]) => [+(x / W).toFixed(5), +(y / H).toFixed(5)] as [number, number]));
+  recordStep({ type: 'shape', nl: `${label}${mode !== 'replace' ? ` (${MODE_NL[mode] ?? mode})` : ''}`, polys: rel, mode, antiAlias });
+};
+const MODE_NL: Record<string, string> = { add: 'toevoegen', subtract: 'aftrekken', intersect: 'doorsnede' };
+
+/** Een pauze in de actie: bij afspelen doe je zelf iets (bv. penseelstreken) en klik je op Doorgaan. */
+export function recordPause(message: string) {
+  recordStep({ type: 'pause', nl: `Pauze: ${message}`, message });
+}
+
+export const WHEN_NL: Record<StepWhen, string> = { portrait: 'alleen staande foto\'s', landscape: 'alleen liggende foto\'s', raw: 'alleen RAW-foto\'s', notRaw: 'alleen gewone foto\'s (geen RAW)' };
+
+function whenOk(d: DocSession, w?: StepWhen) {
+  if (!w) return true;
+  const st = d.state;
+  const raw = !!rawLayer(d);
+  switch (w) {
+    case 'portrait':
+      return st.height > st.width;
+    case 'landscape':
+      return st.width >= st.height;
+    case 'raw':
+      return raw;
+    case 'notRaw':
+      return !raw;
+  }
 }
 
 /** De gebruiker kiest een laag in het lagenpaneel. */
@@ -183,7 +221,18 @@ export async function applyGeometry(d: DocSession, geo: GeometrySettings, signal
 
 /** Voert één stap uit op het actieve document `d`. `runAsync` voert een menuopdracht uit en wacht erop. */
 export async function playStep(d: DocSession, s: ActionStep, runAsync: (id: string) => Promise<void>, signal?: AbortSignal) {
+  if (!whenOk(d, s.when)) return;
   switch (s.type) {
+    case 'shape': {
+      const W = d.state.width, H = d.state.height;
+      return selectShape(d, s.polys.map((p) => p.map(([x, y]) => [x * W, y * H] as [number, number])), s.mode as SelectMode, s.nl, s.antiAlias);
+    }
+    case 'pause': {
+      if (batchRunning) return;
+      const v = await confirmDialog({ title: 'Actie gepauzeerd', text: `${s.message}\n\nDoe wat nodig is en klik dan op Doorgaan.`, buttons: [{ label: 'Actie stoppen', value: 'stop' }, { label: 'Doorgaan', value: 'go', primary: true }] });
+      if (v !== 'go') throw new DOMException('Gestopt', 'AbortError');
+      return;
+    }
     case 'run':
       return runAsync(s.id);
     case 'filter': {

@@ -45,6 +45,8 @@ const api: YeluApi = {
   isSourceFile: invoke('isSourceFile') as YeluApi['isSourceFile'],
   openCubeDialog: invoke('openCubeDialog') as YeluApi['openCubeDialog'],
   openIccDialog: invoke('openIccDialog') as YeluApi['openIccDialog'],
+  openScript: invoke('openScript') as YeluApi['openScript'],
+  runScriptCode: invoke('runScriptCode') as YeluApi['runScriptCode'],
   printImage: invoke('printImage') as YeluApi['printImage'],
   rawOpen: invoke('rawOpen') as YeluApi['rawOpen'],
   rawRender: invoke('rawRender') as YeluApi['rawRender'],
