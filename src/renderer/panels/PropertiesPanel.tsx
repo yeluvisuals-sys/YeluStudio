@@ -1,5 +1,11 @@
 // Eigenschappenpaneel: document, actieve laag en laagmasker.
+import { flatten } from '../../core/path';
+import { NumSlider } from './NumSlider';
+import { VMASK } from '../doc/session';
+import { chooseTool } from '../app/tools';
 import { useActiveDoc, setUi } from '../app/store';
+import type { DocSession } from '../doc/session';
+import type { Layer, VectorMask } from '../../core/document';
 import { run, spaceName } from '../app/actions';
 import { BLEND_BY_ID } from '../../core/blend';
 import { isFill } from '../../core/adjust';
@@ -55,6 +61,10 @@ export function PropertiesPanel() {
             <dd>{l.blend === 'passThrough' ? 'Doorlaten' : BLEND_BY_ID[l.blend]?.nl}</dd>
             <dt title="Opacity">Dekking</dt>
             <dd>{Math.round(l.opacity * 100)} %</dd>
+            <dt title="Blend If">Bereik</dt>
+            <dd>
+              <button className="link" title="Blending Options" onClick={() => setUi({ dialog: 'layerStyle', styleDialog: { layerId: l.id, focus: 'blend' } })}>{l.blendIf ? 'beperkt op helderheid' : 'alle tinten'}</button>
+            </dd>
             {l.kind === 'pixel' && (
               <>
                 <dt title="Clipping Mask">Uitknipmasker</dt>
@@ -96,6 +106,8 @@ export function PropertiesPanel() {
                   />
                 </dd>
               </dl>
+              <NumSlider label="Dichtheid" en="Density" min={0} max={100} def={100} unit="%" value={Math.round((l.mask.density ?? 1) * 100)} onChange={(v) => doc.setLayerProps(l.id, { mask: { ...l.mask!, density: v < 100 ? v / 100 : undefined } }, 'Maskerdichtheid', 'mdens:' + l.id)} />
+              <NumSlider label="Zachte rand" en="Feather" min={0} max={250} step={0.5} def={0} unit="px" value={l.mask.feather ?? 0} onChange={(v) => doc.setLayerProps(l.id, { mask: { ...l.mask!, feather: v || undefined } }, 'Zachte maskerrand', 'mfeath:' + l.id)} />
               <p className="hint">Zwart verbergt, wit toont. Schilder met grijstinten voor een zachte overgang.</p>
               <div className="btn-row">
                 <button onClick={() => run('layer.invertMask')} title="Invert">Omkeren</button>
@@ -110,6 +122,43 @@ export function PropertiesPanel() {
           )}
         </section>
       )}
+      {l && <VectorMaskProps doc={doc} layer={l} />}
     </div>
+  );
+}
+
+function VectorMaskProps({ doc, layer: l }: { doc: DocSession; layer: Layer }) {
+  const v = l.vectorMask;
+  const set = (p: Partial<VectorMask>, label: string, merge?: string) => doc.setLayerProps(l.id, { vectorMask: { ...v!, ...p } }, label, merge && merge + l.id);
+  const editing = doc.state.activePathId === VMASK + l.id;
+  if (!v)
+    return (
+      <section>
+        <h3 title="Vector Mask">Vectormasker</h3>
+        <p className="hint">{doc.activePath ? `Het pad "${doc.activePath.name}" bepaalt wat zichtbaar blijft.` : 'Een scherp masker uit een pad. Teken het met de pen; je kunt het altijd bijstellen.'}</p>
+        <div className="btn-row">
+          <button onClick={() => { run('layer.addVectorMask'); if (!doc.activePath?.subpaths.length) chooseTool('pen'); }} title="Add Vector Mask">{doc.activePath ? 'Vectormasker uit pad' : 'Vectormasker tekenen'}</button>
+        </div>
+      </section>
+    );
+  const closed = v.subpaths.some((s) => flatten(s).length > 2);
+  return (
+    <section>
+      <h3 title="Vector Mask">Vectormasker</h3>
+      {!closed && <p className="hint">Teken met de pen een gesloten vorm rond wat zichtbaar moet blijven.</p>}
+      <dl>
+        <dt title="Enabled">Actief</dt>
+        <dd><input type="checkbox" aria-label="Vectormasker actief" checked={v.enabled} onChange={() => set({ enabled: !v.enabled }, v.enabled ? 'Vectormasker uitschakelen' : 'Vectormasker inschakelen')} /></dd>
+        <dt title="Invert">Omgekeerd</dt>
+        <dd><input type="checkbox" aria-label="Vectormasker omgekeerd" checked={!!v.invert} onChange={() => set({ invert: v.invert ? undefined : true }, 'Vectormasker omkeren')} /></dd>
+      </dl>
+      <NumSlider label="Dichtheid" en="Density" min={0} max={100} def={100} unit="%" value={Math.round((v.density ?? 1) * 100)} onChange={(x) => set({ density: x < 100 ? x / 100 : undefined }, 'Dichtheid vectormasker', 'vdens:')} />
+      <NumSlider label="Zachte rand" en="Feather" min={0} max={250} step={0.5} def={0} unit="px" value={v.feather ?? 0} onChange={(x) => set({ feather: x || undefined }, 'Zachte rand vectormasker', 'vfeath:')} />
+      <div className="btn-row">
+        <button disabled={editing} title="Edit Path" onClick={() => { doc.setUiState({ activePathId: VMASK + l.id }); chooseTool(v.subpaths.length ? 'direct' : 'pen'); }}>Pad bewerken</button>
+        <button disabled={!closed} title="Rasterize Vector Mask" onClick={() => run('layer.rasterizeVectorMask')}>Naar gewoon masker</button>
+        <button title="Delete Vector Mask" onClick={() => run('layer.deleteVectorMask')}>Verwijderen</button>
+      </div>
+    </section>
   );
 }

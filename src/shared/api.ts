@@ -15,6 +15,11 @@ export interface DecodeInfo {
   converted: boolean;
 }
 
+export interface FileStat {
+  mtime: number;
+  size: number;
+}
+
 export interface OpenedImage {
   path: string;
   name: string;
@@ -549,6 +554,8 @@ export interface YeluApi {
   /** afbeeldingen en RAW-bestanden in een map (niet in submappen), op naam gesorteerd */
   listImages(folder: string): Promise<string[]>;
   pathExists(p: string): Promise<boolean>;
+  /** wanneer een bestand gewijzigd is en hoe groot het is; null = bestaat niet */
+  fileStat(p: string): Promise<FileStat | null>;
   makeDir(p: string): Promise<void>;
   /** tekst wegschrijven; weigert een bestaand bestand tenzij overwrite */
   writeText(p: string, text: string, overwrite?: boolean): Promise<void>;

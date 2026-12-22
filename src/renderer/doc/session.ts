@@ -13,11 +13,14 @@ import { ADJUST_INFO, isFill, type Adjustment } from '../../core/adjust';
 import {
   allTileKeys, type DocState, type Selection, type Layer, type Locks, type PixelLayer, type GroupLayer, type Rgba, type SmartObject, type TileRef,
   newDocument, newPixelLayer, newGroup, newAdjustLayer, newId, find, updateLayer, removeLayer, insertLayer, moveLayer,
-  tileIds, tileKey, tilesX, tilesY, solidTiles, flatList, mapLayer, locksOf, lockViolation, SMART_MSG } from '../../core/document';
+  type MaskTileRef, tileIds, tileKey, tilesX, tilesY, solidTiles, flatList, mapLayer, locksOf, lockViolation, SMART_MSG } from '../../core/document';
 import { convertColor } from '../../core/color';
 import { fitView, type View } from '../../core/viewport';
 import { renderSmart } from './filterOps';
+import { halfTable } from './transformOps';
+import { toHalfArray } from '../../core/half';
 import { recrop } from './cropOps';
+import { copyPixels, pasteClip } from './clipOps';
 import { ALPHA_MSG, clearSelection, fillSelection, maskFromSelection, selectionToLayer } from './selectionOps';
 import type { OpenedImage, RawRender, RawSettings, SpaceId, YeluApi } from '../../shared/api';
 
@@ -382,12 +385,36 @@ export class DocSession {
       this.emit();
       return;
     }
+    if (this.batch) {
+      // samengestelde bewerking: alles in één stap
+      if (this.batch.started) this.history.replaceCurrent(next, this.batch.label);
+      else this.history.push(next, this.batch.label);
+      this.batch.started = true;
+      this.mergeKey = null;
+      this.afterChange();
+      return;
+    }
     const now = performance.now();
     if (merge && merge === this.mergeKey && now - this.mergeTime < 1500 && this.history.index > 0) this.history.replaceCurrent(next, label);
     else this.history.push(next, label);
     this.mergeKey = merge ?? null;
     this.mergeTime = now;
     this.afterChange();
+  }
+
+  private batch: { label: string; started: boolean } | null = null;
+  /** Alles wat `fn` vastlegt wordt samen één geschiedenisstap; bij een fout blijft er niets van over. */
+  async atomic(label: string, fn: () => Promise<void>) {
+    if (this.batch) return fn();
+    this.batch = { label, started: false };
+    try {
+      await fn();
+    } catch (e) {
+      if (this.batch.started) this.undo();
+      throw e;
+    } finally {
+      this.batch = null;
+    }
   }
 
   /** Alleen een selectie/weergavekeuze (geen geschiedenisstap): bv. actieve laag. */
@@ -458,12 +485,13 @@ export class DocSession {
   }
 
   /** Toont een laag met voorlopige tegels zonder geschiedenisstap; undefined = voorvertoning stoppen. */
-  previewLayerTiles(layerId: string, tiles: Record<string, TileRef> | undefined) {
+  previewLayerTiles(layerId: string, tiles: Record<string, TileRef> | Record<string, MaskTileRef> | undefined, mask = false) {
     if (this.stroke) return;
     const next = tiles ? Object.values(tiles).filter((r): r is string => typeof r === 'string') : [];
     this.dropPreviewTiles(new Set(next));
     this.previewIds = next;
-    this.working = tiles ? updateLayer(this.history.current, layerId, { tiles } as Partial<PixelLayer>) : null;
+    const old = mask ? find(this.history.current.layers, layerId)?.layer.mask : null;
+    this.working = tiles ? updateLayer(this.history.current, layerId, (old ? { mask: { ...old, tiles } } : { tiles }) as Partial<PixelLayer>) : null;
     this.emit();
   }
 
@@ -688,7 +716,7 @@ export class DocSession {
     const rep = this.stroke.replaced;
     const st = this.history.current;
     if (st.quickMask) {
-      this.working = { ...st, quickMask: { tiles: { ...st.quickMask.tiles, ...rep } } };
+      this.working = { ...st, quickMask: { ...st.quickMask, tiles: { ...st.quickMask.tiles, ...rep } } };
       return this.emit();
     }
     const l = find(st.layers, st.activeLayerId)!.layer;
@@ -794,8 +822,11 @@ export class DocSession {
   async duplicateLayer() {
     const l = this.activeLayer;
     if (!l) return;
-    if (this.state.selection && l.kind === 'pixel') {
-      await selectionToLayer(this, false);
+    const sel = this.state.selection;
+    if (sel && l.kind === 'pixel') {
+      // staat de laag overal onder de selectie, dan kan het tegel per tegel; anders kan ze daar leeg zijn
+      if (Object.keys(sel.tiles).every((k) => l.tiles[k] !== undefined)) await selectionToLayer(this, false);
+      else await pasteClip(this, await copyPixels(this, false), 'place', undefined, undefined, 'Kopiëren naar nieuwe laag');
       return;
     }
     const c = this.cloneLayer(l);
@@ -1046,6 +1077,23 @@ export class DocSession {
     this.commit({ ...updateLayer(this.state, l.id, { vectorMask: { subpaths: p?.subpaths ?? [], enabled: true, ...(hide ? { invert: true } : {}) } }), activePathId: VMASK + l.id }, 'Vectormasker toevoegen');
   }
 
+  deleteVectorMask() {
+    const l = this.activeLayer;
+    if (l?.vectorMask) this.commit({ ...updateLayer(this.state, l.id, { vectorMask: undefined }), ...(this.state.activePathId === VMASK + l.id ? { activePathId: null } : {}) }, 'Vectormasker verwijderen');
+  }
+
+  /** Het vectormasker (samen met een bestaand laagmasker) omzetten in een gewoon laagmasker. */
+  async rasterizeVectorMask() {
+    const l = this.activeLayer;
+    if (!l?.vectorMask) return;
+    const st = this.history.current;
+    const R = wholeDoc(st);
+    const cov = await this.fx.masks.coverage({ ...l, vectorMask: { ...l.vectorMask, enabled: true } } as Layer, R, halfTable());
+    if (!cov) throw new Error('Dit vectormasker heeft nog geen gesloten pad.');
+    const tiles = scatterMask(this, toHalfArray(cov), R);
+    this.commit({ ...updateLayer(st, l.id, { vectorMask: undefined, mask: { tiles, fill: 1, enabled: true } }), activePathId: null }, 'Vectormasker rasteren');
+  }
+
   deleteMask() {
     const l = this.activeLayer;
     if (!l?.mask) return;
@@ -1072,6 +1120,11 @@ export class DocSession {
     const l = this.activeLayer;
     if (!l) return;
     const st = this.state;
+    if (st.quickMask && !st.selection) {
+      const v = (color[0] + color[1] + color[2]) / 3;
+      this.commit({ ...st, quickMask: { ...st.quickMask, tiles: Object.fromEntries(allTileKeys(st).map((k) => [k, { solid: v }])) } }, label);
+      return;
+    }
     if (st.selection && (l.kind === 'pixel' || (st.editMask && l.mask))) return fillSelection(this, color, label);
     if (st.editMask && l.mask) {
       const v = (color[0] + color[1] + color[2]) / 3;
@@ -1079,6 +1132,7 @@ export class DocSession {
       return;
     }
     if (l.kind !== 'pixel') return;
+    if (l.smart) throw new Error(SMART_MSG);
     this.setLayerProps(l.id, { tiles: solidTiles(st, [color[0], color[1], color[2], 1]) }, label);
   }
 
@@ -1087,7 +1141,7 @@ export class DocSession {
     if (!l) return;
     if (this.state.quickMask) {
       if (this.state.selection) return clearSelection(this);
-      this.commit({ ...this.state, quickMask: { tiles: Object.fromEntries(allTileKeys(this.state).map((k) => [k, { solid: 1 }])) } }, 'Snelmasker wissen');
+      this.commit({ ...this.state, quickMask: { ...this.state.quickMask, tiles: Object.fromEntries(allTileKeys(this.state).map((k) => [k, { solid: 1 }])) } }, 'Snelmasker wissen');
       return;
     }
     if (this.state.selection && (l.kind === 'pixel' || (this.state.editMask && l.mask))) return clearSelection(this);
@@ -1120,10 +1174,7 @@ export class DocSession {
     const { width: w, height: h } = img.info;
     const k = Math.min(st.width / w, st.height / h);
     if (k < 1) {
-      const src = this.importPixels(img.name.replace(/\.[^.]+$/, ''), new Uint8Array(img.pixels), w, h, 0, 0, { width: w, height: h });
-      const x0 = (st.width - w * k) / 2, y0 = (st.height - h * k) / 2, x1 = x0 + w * k, y1 = y0 + h * k;
-      const smart: SmartObject = { tiles: src.tiles, bounds: { x: 0, y: 0, w, h }, transform: { quad: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] }, filters: [] };
-      this.insertPlaced({ ...src, smart, tiles: await renderSmart(this, smart, onProgress, signal) });
+      await this.placePixels(img.name, img.pixels, w, h, undefined, onProgress, signal);
       return;
     }
     const ox = Math.round((st.width - img.info.width) / 2);
@@ -1134,6 +1185,16 @@ export class DocSession {
     const x1 = Math.min(st.width, ox + img.info.width), y1 = Math.min(st.height, oy + img.info.height);
     const l = x1 > x0 && y1 > y0 ? { ...imported, smart: { tiles: imported.tiles, bounds: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, transform: null, filters: [] } } : imported;
     this.insertPlaced(l);
+  }
+
+  /** Zet pixels als slim object passend in het midden (het slim object houdt alle pixels, ook wat buiten beeld valt). */
+  async placePixels(name: string, pixels: ArrayBuffer, w: number, h: number, linked?: SmartObject['linked'], onProgress?: (f: number) => void, signal?: AbortSignal) {
+    const st = this.state;
+    const k = Math.min(1, st.width / w, st.height / h);
+    const src = this.importPixels(name.replace(/\.[^.]+$/, ''), new Uint8Array(pixels), w, h, 0, 0, { width: w, height: h });
+    const x0 = Math.round((st.width - w * k) / 2), y0 = Math.round((st.height - h * k) / 2), x1 = x0 + w * k, y1 = y0 + h * k;
+    const smart: SmartObject = { tiles: src.tiles, bounds: { x: 0, y: 0, w, h }, transform: { quad: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] }, filters: [], ...(linked ? { linked } : {}) };
+    this.insertPlaced({ ...src, smart, tiles: await renderSmart(this, smart, onProgress, signal) });
   }
 
   private insertPlaced(l: PixelLayer) {

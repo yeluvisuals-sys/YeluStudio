@@ -1366,7 +1366,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       <TextBox doc={doc} size={state.current.size} />
       {(doc.state.quickMask || doc.beforeView || clipWarn || proof.on || chan > 0) && (
         <div className="view-badges">
-          {doc.state.quickMask && <span title="Quick Mask Mode">Snelmasker: rood is niet geselecteerd. Schilder met zwart om weg te nemen, met wit om toe te voegen (Q = klaar)</span>}
+          {doc.state.quickMask && <span title="Quick Mask Mode">{doc.state.quickMask.filter ? 'Filtermasker: rood is zonder filter.' : 'Snelmasker: rood is niet geselecteerd.'} Schilder met zwart om weg te nemen, met wit om toe te voegen (Q = klaar)</span>}
           {proof.on && <span title="Proof Colors">Drukproef: {proof.name}{proof.gamut ? ', gamutwaarschuwing' : ''} (Ctrl+Y = uit)</span>}
           {chan > 0 && <span title="Channel">Kanaal: {['', 'rood', 'groen', 'blauw'][chan]} (Ctrl+2 = alle kanalen)</span>}
           {doc.beforeView && <span title="Before">Voor: zonder aanpassingslagen ({'\\'} = terug)</span>}

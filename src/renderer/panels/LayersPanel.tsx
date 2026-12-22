@@ -5,7 +5,8 @@ import { useRef, useEffect, useState, type DragEvent } from 'react';
 import { setUi, useActiveDoc, useUi } from '../app/store';
 import { hasEffects } from '../doc/layerStyles';
 import { run } from '../app/actions';
-import type { DocSession } from '../doc/session';
+import { VMASK, type DocSession } from '../doc/session';
+import { flatten } from '../../core/path';
 import { BLEND_GROUPS } from '../../core/blend';
 import { compile } from '../gpu/compositor';
 import type { Layer, Locks, Mask } from '../../core/document';
@@ -74,6 +75,19 @@ function Thumb({ doc, layer, kind, active, onClick }: { doc: DocSession; layer: 
     <span className={`thumb ${active ? 'target' : ''} ${disabled ? 'disabled' : ''}`} onClick={onClick} title={kind === 'mask' ? 'Laagmasker (Layer Mask) — Alt-klik: alleen het masker tonen, Shift-klik: aan/uit' : 'Laagpixels (Layer Thumbnail)'}>
       {url ? <img src={url} alt="" /> : <span className="thumb-empty" />}
       {disabled && <span className="thumb-x">✕</span>}
+    </span>
+  );
+}
+
+function VectorThumb({ doc, layer, active, onClick }: { doc: DocSession; layer: Layer; active: boolean; onClick: (e: React.MouseEvent) => void }) {
+  const v = layer.vectorMask!, { width: w, height: h } = doc.state;
+  const d = v.subpaths.map((s) => { const p = flatten(s); return p.length > 2 ? `M${p.map((q) => `${q[0].toFixed(1)} ${q[1].toFixed(1)}`).join('L')}Z` : ''; }).join('');
+  return (
+    <span className={`thumb ${active ? 'target' : ''} ${v.enabled ? '' : 'disabled'}`} onClick={onClick} title="Vectormasker (Vector Mask) — klik om het pad te tonen, Shift-klik: aan/uit">
+      <svg viewBox={`0 0 ${w} ${h}`} width="100%" height="100%" style={{ background: v.invert ? '#fff' : '#777' }} aria-hidden="true">
+        <path d={d} fill={v.invert ? '#777' : '#fff'} fillRule="evenodd" />
+      </svg>
+      {!v.enabled && <span className="thumb-x">✕</span>}
     </span>
   );
 }
@@ -210,6 +224,18 @@ function Row({ doc, layer, depth, parentId, index, flat }: { doc: DocSession; la
             />
           </>
         )}
+        {layer.vectorMask && (
+          <VectorThumb
+            doc={doc}
+            layer={layer}
+            active={active && st.activePathId === VMASK + layer.id}
+            onClick={(e) => {
+              e.stopPropagation();
+              doc.setUiState({ activeLayerId: layer.id, editMask: false, activePathId: VMASK + layer.id });
+              if (e.shiftKey) doc.setLayerProps(layer.id, { vectorMask: { ...layer.vectorMask!, enabled: !layer.vectorMask!.enabled } }, layer.vectorMask!.enabled ? 'Vectormasker uitschakelen' : 'Vectormasker inschakelen');
+            }}
+          />
+        )}
         {editing ? (
           <input
             className="layer-name-input"
@@ -240,6 +266,10 @@ function Row({ doc, layer, depth, parentId, index, flat }: { doc: DocSession; la
           </span>
         )}
         {layer.opacity < 1 && <span className="badge">{Math.round(layer.opacity * 100)}%</span>}
+        {(layer.fillOpacity ?? 1) < 1 && <span className="badge" title="Vuldekking (Fill)">vul {Math.round(layer.fillOpacity! * 100)}%</span>}
+        {layer.blendIf && (
+          <span className="badge" role="button" title="Overvloeien op helderheid (Blend If): klik om aan te passen" onClick={(e) => { e.stopPropagation(); setUi({ dialog: 'layerStyle', styleDialog: { layerId: layer.id, focus: 'blend' } }); }}>◐</span>
+        )}
         {layer.kind === 'pixel' && hasEffects(layer.style) && (
           <span
             className="badge fx"
@@ -285,7 +315,8 @@ const KINDS: { id: string; nl: string; test: (l: Layer) => boolean }[] = [
   { id: 'shape', nl: 'Vormen', test: (l) => l.kind === 'pixel' && !!l.shape },
   { id: 'smart', nl: 'Slimme objecten', test: (l) => l.kind === 'pixel' && !!l.smart && !l.text && !l.shape },
   { id: 'group', nl: 'Groepen', test: (l) => l.kind === 'group' },
-  { id: 'mask', nl: 'Met masker', test: (l) => !!l.mask },
+  { id: 'mask', nl: 'Met masker', test: (l) => !!l.mask || !!l.vectorMask },
+  { id: 'blendIf', nl: 'Met beperkt bereik (Blend If)', test: (l) => !!l.blendIf },
   { id: 'style', nl: 'Met laagstijl', test: (l) => l.kind === 'pixel' && hasEffects(l.style) },
   { id: 'hidden', nl: 'Verborgen', test: (l) => !l.visible },
   { id: 'locked', nl: 'Vergrendeld', test: (l) => !!l.locks },
@@ -302,6 +333,7 @@ export function LayersPanel() {
   if (!doc) return <div className="panel-empty">Geen document geopend.</div>;
   const st = doc.state;
   const l = doc.activeLayer;
+  const fill = (v: number) => l && doc.setLayerProps(l.id, { fillOpacity: v < 100 ? Math.max(0, v) / 100 : undefined }, 'Vuldekking', 'fill:' + l.id);
   const text = filter.text.trim().toLowerCase();
   const kind = KINDS.find((k) => k.id === filter.kind);
   const found = text || kind ? places(st.layers).filter((p) => (!text || p.layer.name.toLowerCase().includes(text)) && (!kind || kind.test(p.layer))) : null;
@@ -350,6 +382,12 @@ export function LayersPanel() {
             disabled={!l}
             onChange={(e) => l && doc.setLayerProps(l.id, { opacity: Math.max(0, Math.min(100, Number(e.target.value))) / 100 }, 'Dekking', 'opacity:' + l.id)}
           />
+          %
+        </label>
+        <label className="opacity" title="Vuldekking (Fill): alleen de laag zelf, de laagstijl blijft staan">
+          Vulling
+          <input type="range" min={0} max={100} value={Math.round((l?.fillOpacity ?? 1) * 100)} disabled={!l || l.kind === 'group'} onChange={(e) => fill(Number(e.target.value))} />
+          <input type="number" min={0} max={100} value={Math.round((l?.fillOpacity ?? 1) * 100)} disabled={!l || l.kind === 'group'} onChange={(e) => fill(Number(e.target.value))} />
           %
         </label>
       </div>

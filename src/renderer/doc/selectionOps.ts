@@ -160,7 +160,7 @@ export async function fillSelection(d: DocSession, color: [number, number, numbe
   const sel = area ?? st.selection!;
   if (st.quickMask) {
     const tiles = await paintMask(d, st.quickMask.tiles, 0, sel, (color[0] + color[1] + color[2]) / 3, opacity);
-    d.commit({ ...st, quickMask: { tiles } }, label);
+    d.commit({ ...st, quickMask: { ...st.quickMask, tiles } }, label);
     return;
   }
   assertNotSmart(d.activeLayer, st.editMask && !!d.activeLayer?.mask);
@@ -206,7 +206,7 @@ export async function clearSelection(d: DocSession, area?: Selection, label = 'S
   const st = d.state;
   const sel = area ?? st.selection!;
   if (st.quickMask) {
-    d.commit({ ...st, quickMask: { tiles: await paintMask(d, st.quickMask.tiles, 0, sel, 1) } }, 'Snelmasker wissen in selectie');
+    d.commit({ ...st, quickMask: { ...st.quickMask, tiles: await paintMask(d, st.quickMask.tiles, 0, sel, 1) } }, 'Snelmasker wissen in selectie');
     return;
   }
   assertNotSmart(d.activeLayer, st.editMask && !!d.activeLayer?.mask);
@@ -467,7 +467,7 @@ export async function applyGradient(d: DocSession, g: GradientSpec) {
     const ids = ops.run(d.tiles, jobs, 'gradientMask', undefined, g);
     const tiles = { ...q.tiles };
     jobs.forEach((j, i) => (tiles[j.key] = ids[i]));
-    d.commit({ ...st, quickMask: { tiles } }, 'Verloop op snelmasker');
+    d.commit({ ...st, quickMask: { ...q, tiles } }, 'Verloop op snelmasker');
     return;
   }
   if (st.editMask && l.mask) {

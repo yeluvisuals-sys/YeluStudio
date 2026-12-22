@@ -10,6 +10,7 @@ const api: YeluApi = {
   openFolderDialog: invoke('openFolderDialog') as YeluApi['openFolderDialog'],
   listImages: invoke('listImages') as YeluApi['listImages'],
   pathExists: invoke('pathExists') as YeluApi['pathExists'],
+  fileStat: invoke('fileStat') as YeluApi['fileStat'],
   libLoad: invoke('libLoad') as YeluApi['libLoad'],
   libSave: invoke('libSave') as YeluApi['libSave'],
   libScan: invoke('libScan') as YeluApi['libScan'],

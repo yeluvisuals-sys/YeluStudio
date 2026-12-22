@@ -1,5 +1,5 @@
 // Menubalk (eigen ontwerp, in de titelbalk van het venster).
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useUi, activeDoc, setUi } from '../app/store';
 import { run, openFiles } from '../app/actions';
 import { ACTION_BY_ID, prettyChord } from '../../core/keymap';
@@ -30,7 +30,7 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
   {
     nl: 'Bewerken',
     en: 'Edit',
-    items: [{ id: 'edit.undo' }, { id: 'edit.redo' }, { id: 'history.snapshot' }, 'sep', { id: 'edit.cut' }, { id: 'edit.copy' }, { id: 'edit.copyMerged' }, { id: 'edit.paste' }, { id: 'edit.pastePlace' }, { id: 'edit.pasteInto' }, { id: 'edit.pasteNew' }, 'sep', { id: 'edit.prompt' }, 'sep', { id: 'edit.fillFg' }, { id: 'edit.fillBg' }, { id: 'edit.contentFill' }, { id: 'edit.genFill' }, { id: 'edit.removeObject' }, { id: 'edit.removePeople' }, { id: 'edit.replaceSky' }, { id: 'edit.glare' }, { id: 'edit.clear' }, { id: 'edit.definePattern' }, 'sep', { id: 'edit.freeTransform' }, { id: 'edit.warp' }, { id: 'edit.puppet' }, { id: 'edit.caScale' }, { id: 'edit.flipH' }, { id: 'edit.flipV' }, { id: 'edit.rot90' }, { id: 'edit.rot-90' }, { id: 'edit.rot180' }, 'sep', { id: 'path.fill' }, { id: 'path.stroke' }, 'sep', { id: 'edit.shortcuts' }, { id: 'edit.prefs' }],
+    items: [{ id: 'edit.undo' }, { id: 'edit.redo' }, { id: 'history.snapshot' }, 'sep', { id: 'edit.cut' }, { id: 'edit.copy' }, { id: 'edit.copyMerged' }, { id: 'edit.paste' }, { id: 'edit.pastePlace' }, { id: 'edit.pasteInto' }, { id: 'edit.pasteNew' }, 'sep', { id: 'edit.prompt' }, 'sep', { id: 'edit.fillFg' }, { id: 'edit.fillBg' }, { id: 'edit.contentFill' }, { id: 'edit.genFill' }, { id: 'edit.removeObject' }, { id: 'edit.removePeople' }, { id: 'edit.replaceSky' }, { id: 'edit.glare' }, { id: 'edit.clear' }, { id: 'edit.definePattern' }, 'sep', { id: 'edit.freeTransform' }, { sub: 'Transformeren', en: 'Transform', items: [{ id: 'edit.warp' }, { id: 'edit.puppet' }, { id: 'edit.caScale' }, 'sep', { id: 'edit.flipH' }, { id: 'edit.flipV' }, { id: 'edit.rot90' }, { id: 'edit.rot-90' }, { id: 'edit.rot180' }] }, 'sep', { id: 'path.fill' }, { id: 'path.stroke' }, 'sep', { id: 'edit.shortcuts' }, { id: 'edit.prefs' }],
   },
   {
     nl: 'Afbeelding',
@@ -45,10 +45,11 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
       { id: 'layer.mergeDown' }, { id: 'layer.mergeVisible' }, { id: 'layer.stampVisible' }, { id: 'layer.flatten' }, 'sep',
       { id: 'layer.group' }, { id: 'layer.ungroup' }, { id: 'layer.clip' }, 'sep',
       { id: 'layer.addMask' }, { id: 'layer.addMaskHide' }, { id: 'layer.toggleMask' }, { id: 'layer.invertMask' }, { id: 'layer.toggleMaskTarget' }, { id: 'layer.deleteMask' }, { id: 'layer.removeBg' }, 'sep',
+      { sub: 'Vectormasker', en: 'Vector Mask', items: [{ id: 'layer.addVectorMask' }, { id: 'layer.rasterizeVectorMask' }, { id: 'layer.deleteVectorMask' }] }, 'sep',
       { sub: 'Nieuwe aanpassingslaag', en: 'New Adjustment Layer', items: ADJUST_MENU.map((t) => (t === '-' ? ('sep' as const) : adjustItem(t))) },
       { sub: 'Nieuwe vullaag', en: 'New Fill Layer', items: FILL_TYPES.map(adjustItem) }, 'sep',
       { id: 'layer.rawEdit' }, { id: 'raw.copySettings' }, { id: 'raw.pasteSettings' }, { id: 'raw.pasteAll' }, { id: 'raw.virtualCopy' }, { id: 'layer.freqSep' }, { id: 'layer.autoAlign' }, 'sep',
-      { id: 'layer.style' }, { id: 'layer.clearStyle' }, 'sep',
+      { id: 'layer.style' }, { id: 'layer.blendOptions' }, { id: 'layer.copyStyle' }, { id: 'layer.pasteStyle' }, { id: 'layer.clearStyle' }, 'sep',
       { id: 'layer.toSmart' }, { id: 'layer.editContents' }, { id: 'layer.rasterize' }, 'sep',
       { id: 'layer.lock' },
       { sub: 'Uitlijnen', en: 'Align', items: ['left', 'centerH', 'right', 'top', 'centerV', 'bottom'].map((k) => ({ id: `align.${k}` })) },
@@ -101,6 +102,54 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
   { nl: 'Help', en: 'Help', items: [{ id: 'help.about' }] },
 ];
 
+/** Een lijst die nooit van het scherm loopt: is ze te lang, dan kan ze scrollen en toont een pijl dat er meer is. */
+function MenuList({ className, children }: { className: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState({ up: false, down: false });
+  const look = () => {
+    const el = ref.current;
+    if (!el) return;
+    const up = el.scrollTop > 2, down = el.scrollTop + el.clientHeight < el.scrollHeight - 2;
+    setMore((m) => (m.up === up && m.down === down ? m : { up, down }));
+  };
+  useLayoutEffect(() => {
+    look();
+    const o = new ResizeObserver(look);
+    o.observe(ref.current!);
+    return () => o.disconnect();
+  }, []);
+  const go = (by: number) => ref.current?.scrollBy({ top: by * ref.current.clientHeight * 0.6, behavior: 'smooth' });
+  return (
+    <div className={className} role="menu">
+      {more.up && <button className="menu-more" tabIndex={-1} title="Naar boven" onClick={() => go(-1)}><Icon.chevronDown size={12} /></button>}
+      <div className="menu-scroll" ref={ref} onScroll={look}>{children}</div>
+      {more.down && <button className="menu-more down" tabIndex={-1} title="Er staat nog meer onder" onClick={() => go(1)}><Icon.chevronDown size={12} /></button>}
+    </div>
+  );
+}
+
+/** Submenu naast zijn regel, binnen het venster gehouden. */
+function SubMenu({ nl, en, children }: { nl: string; en: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const row = useRef<HTMLDivElement>(null), pop = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const r = row.current!.getBoundingClientRect(), p = pop.current!, b = p.getBoundingClientRect();
+    p.style.left = `${r.right + b.width <= innerWidth ? r.right : Math.max(0, r.left - b.width)}px`;
+    p.style.top = `${Math.max(36, Math.min(r.top - 5, innerHeight - b.height - 6))}px`;
+  }, [open]);
+  return (
+    <div className="menu-sub" ref={row} onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
+      <button className="menu-item has-sub" role="menuitem" aria-haspopup="menu" aria-expanded={open} title={en} onClick={() => setOpen(true)}>
+        <span className="mi-check" />
+        <span className="mi-label">{nl}</span>
+        <Icon.chevronRight size={12} />
+      </button>
+      {open && <div className="menu-fixed" ref={pop}><MenuList className="menu-pop sub">{children}</MenuList></div>}
+    </div>
+  );
+}
+
 export function MenuBar() {
   const [open, setOpen] = useState<number | null>(null);
   const keymap = useUi((s) => s.keymap);
@@ -139,30 +188,17 @@ export function MenuBar() {
             {m.nl}
           </button>
           {open === i && (
-            <div className="menu-pop" role="menu">
+            <MenuList className="menu-pop">
               {m.items.map(function item(it: Item, j: number): React.ReactElement {
                 if (it === 'sep') return <div key={j} className="menu-sep" />;
                 if ('sub' in it) {
                   return (
-                    <div key={j} className="menu-sub">
-                      <div className="menu-item has-sub" title={it.en}>
-                        <span className="mi-check" />
-                        <span className="mi-label">{it.sub}</span>
-                        <Icon.chevronRight size={12} />
-                      </div>
-                      <div className="menu-pop sub">{it.items.map(item)}</div>
-                    </div>
+                    <SubMenu key={j} nl={it.sub} en={it.en}>{it.items.map(item)}</SubMenu>
                   );
                 }
                 if ('recent' in it) {
                   return (
-                    <div key={j} className="menu-sub">
-                      <div className="menu-item has-sub" title="Open Recent">
-                        <span className="mi-check" />
-                        <span className="mi-label">Recente bestanden</span>
-                        <Icon.chevronRight size={12} />
-                      </div>
-                      <div className="menu-pop sub">
+                    <SubMenu key={j} nl="Recente bestanden" en="Open Recent">
                         {recent.length === 0 && <div className="menu-item disabled">Nog geen recente bestanden</div>}
                         {recent.map((p) => (
                           <button key={p} className="menu-item" title={p} onClick={() => { setOpen(null); openFiles([p]); }}>
@@ -170,8 +206,7 @@ export function MenuBar() {
                             <span className="mi-label">{p.split(/[\\/]/).pop()}</span>
                           </button>
                         ))}
-                      </div>
-                    </div>
+                    </SubMenu>
                   );
                 }
                 const def = ACTION_BY_ID[it.id] ?? EXTRA[it.id];
@@ -184,7 +219,7 @@ export function MenuBar() {
                   </button>
                 );
               })}
-            </div>
+            </MenuList>
           )}
         </div>
       ))}
@@ -212,7 +247,7 @@ function ViewSwitch() {
   const view = useUi((s) => s.view);
   return (
     <div className="view-switch" role="tablist">
-      <button role="tab" className={view === 'library' ? 'on' : ''} title="Bibliotheek (Library) – Ctrl+Alt+L" onClick={() => setUi({ view: 'library' })}>Bibliotheek</button>
+      <button role="tab" className={view === 'library' ? 'on' : ''} title={view === 'library' ? 'Terug naar bewerken – Ctrl+Alt+L' : 'Bibliotheek (Library) – Ctrl+Alt+L'} onClick={() => setUi({ view: view === 'library' ? 'edit' : 'library' })}>Bibliotheek</button>
       <button role="tab" className={view === 'edit' ? 'on' : ''} title="Bewerken (Develop) – Ctrl+Alt+L" onClick={() => setUi({ view: 'edit' })}>Bewerken</button>
     </div>
   );

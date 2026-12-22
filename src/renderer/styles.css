@@ -193,6 +193,8 @@ kbd {
   background: var(--bg-1);
   border-bottom: 1px solid var(--line);
   padding-left: 6px;
+  /* rechts blijven de vensterknoppen van Windows vrij (minimaliseren, maximaliseren, sluiten) */
+  padding-right: max(146px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 8px));
   -webkit-app-region: drag;
   flex-shrink: 0;
 }
@@ -203,7 +205,7 @@ kbd {
   flex: 1;
   align-self: stretch;
   -webkit-app-region: drag;
-  min-width: 140px; /* ruimte voor de vensterknoppen van Windows */
+  min-width: 12px;
 }
 .app-logo {
   display: flex;
@@ -276,13 +278,47 @@ kbd {
 .menu-sub {
   position: relative;
 }
-.menu-sub .menu-pop.sub {
-  display: none;
-  top: -5px;
-  left: 100%;
+.menu-fixed {
+  position: fixed;
+  z-index: 60;
 }
-.menu-sub:hover .menu-pop.sub {
-  display: block;
+.menu-pop.sub {
+  position: static;
+}
+.menu-pop {
+  display: flex;
+  flex-direction: column;
+}
+/* 34px menubalk, 6px lucht onderaan, 10px rand en witruimte */
+.menu-scroll {
+  max-height: calc(100vh - 50px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.menu-more {
+  position: absolute;
+  left: 1px;
+  right: 1px;
+  top: 1px;
+  z-index: 1;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-3);
+}
+.menu-more svg {
+  transform: rotate(180deg);
+}
+.menu-more.down {
+  top: auto;
+  bottom: 1px;
+}
+.menu-more.down svg {
+  transform: none;
 }
 
 /* ---------- optiebalk ---------- */
@@ -358,12 +394,12 @@ kbd {
   background: var(--line);
   margin: 6px 0;
 }
-.swatches {
+.color-well {
   position: relative;
   width: 38px;
   height: 46px;
 }
-.swatch {
+.well {
   position: absolute;
   width: 22px;
   height: 22px;
@@ -371,18 +407,18 @@ kbd {
   outline: 1px solid #111;
   cursor: pointer;
 }
-.swatch input {
+.well input {
   opacity: 0;
   width: 100%;
   height: 100%;
   cursor: pointer;
 }
-.swatch.fg {
+.well.fg {
   left: 2px;
   top: 2px;
   z-index: 2;
 }
-.swatch.bg {
+.well.bg {
   left: 13px;
   top: 13px;
 }
@@ -411,6 +447,50 @@ kbd {
   background: #000;
   border: 1px solid #ccc;
   box-shadow: 3px 3px 0 -1px #fff;
+}
+
+/* onderaan vast: kleuren en snelmasker, los van de gereedschappen */
+.toolbar-tools {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 34px;
+  grid-auto-rows: 34px;
+  gap: 2px;
+  align-content: start;
+}
+.toolbar > :not(.toolbar-tools) {
+  flex-shrink: 0;
+}
+.toolbar-foot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+/* te laag scherm voor één kolom: twee kolommen, met de kleuren en het snelmasker naast elkaar */
+@media (max-height: 880px) {
+  .toolbar {
+    width: 80px;
+  }
+  .toolbar-tools {
+    grid-template-columns: 34px 34px;
+  }
+  .toolbar-sep {
+    width: 62px;
+  }
+  .toolbar-foot {
+    flex-direction: row;
+    gap: 0;
+  }
+}
+.quick-btn {
+  border-color: var(--line);
+}
+.quick-btn.on {
+  background: #b3363e;
+  border-color: #e0636b;
+  color: #fff;
 }
 
 /* ---------- tabbladen en statusbalk ---------- */
@@ -2071,3 +2151,8 @@ button.link { all: unset; cursor: pointer; color: var(--accent, #4a90e2); font-s
 .pattern-grid { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
 .pattern-grid button { padding: 1px; border: 2px solid transparent; background: none; border-radius: 4px; line-height: 0; }
 .pattern-grid button.on { border-color: var(--accent, #4a9eff); }
+
+.smart-filters li { flex-wrap: wrap; }
+.smart-filters .badge.off { opacity: 0.5; text-decoration: line-through; }
+.filter-opts { flex: 1 1 100%; padding: 4px 0 8px 22px; }
+.filter-opts .btn-row { flex-wrap: wrap; }

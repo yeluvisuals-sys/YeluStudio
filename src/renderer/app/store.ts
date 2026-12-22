@@ -142,7 +142,7 @@ export interface ProofSettings {
   bpc: boolean;
 }
 
-export type DialogId = null | 'imageSize' | 'canvasSize' | 'grid' | 'social' | 'gallery' | 'tether' | 'portrait' | 'lensBlur' | 'sky' | 'reflection' | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange' | 'freqSep' | 'makePath' | 'raw' | 'crop' | 'geometry' | 'liquify' | 'filter' | 'layerStyle' | 'batch' | 'recordAction' | 'merge' | 'panorama' | 'genFill' | 'genExpand' | 'puppet' | 'caScale' | 'proof' | 'print' | 'glare' | 'textSelect' | 'prompt';
+export type DialogId = null | 'imageSize' | 'artboard' | 'exportMany' | 'applyImage' | 'calculations' | 'canvasSize' | 'grid' | 'social' | 'gallery' | 'tether' | 'portrait' | 'lensBlur' | 'sky' | 'reflection' | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange' | 'freqSep' | 'makePath' | 'raw' | 'crop' | 'geometry' | 'liquify' | 'filter' | 'layerStyle' | 'batch' | 'recordAction' | 'merge' | 'panorama' | 'genFill' | 'genExpand' | 'puppet' | 'caScale' | 'proof' | 'print' | 'glare' | 'textSelect' | 'prompt';
 
 export interface ConfirmRequest {
   title: string;
@@ -235,6 +235,10 @@ interface UiState {
   patterns: PatternRef[];
   /** eigen bewaarde laagstijlen */
   styles: import('../doc/stylePresets').StylePreset[];
+  /** toestand van gekoppelde bestanden, per document en pad; null = niet gevonden */
+  links: Record<string, import('../../shared/api').FileStat | null>;
+  /** wat apart geëxporteerd wordt: laagcomposities of tekengebieden */
+  exportMany: 'comps' | 'boards';
   /** werkruimte: bewerken of bibliotheek */
   view: 'edit' | 'library';
   /** bestanden die het batchvenster meekrijgt (uit de bibliotheek) */
@@ -321,6 +325,8 @@ export const useUi = create<UiState>(() => ({
   adjustPresets: [],
   patterns: [],
   styles: [],
+  links: {},
+  exportMany: 'boards',
   filterDialog: null,
   styleDialog: null,
   recording: null,

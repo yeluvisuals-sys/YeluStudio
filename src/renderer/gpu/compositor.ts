@@ -5,7 +5,7 @@ import type { TileStore } from './tiles';
 import { MaskOps } from './maskops';
 import type { Selection } from '../../core/document';
 import { BLEND_BY_ID } from '../../core/blend';
-import { TILE as DOC_TILE, type AdjustLayer, type DocState, type GroupLayer, type Layer, type Mask, type PixelLayer, tileKey, tilesX, tilesY, parseKey } from '../../core/document';
+import { TILE as DOC_TILE, newPixelLayer, type Artboard, type Rgba, type AdjustLayer, type DocState, type GroupLayer, type Layer, type Mask, type PixelLayer, tileKey, tilesX, tilesY, parseKey } from '../../core/document';
 import { buildLut, guideSpec, isFill, isSeparable, LUT_N, usesLut, type Adjustment } from '../../core/adjust';
 import { gradientRamp, RAMP_N } from '../../core/gradient';
 import { patternPixels } from '../../core/pattern';
@@ -50,7 +50,7 @@ const activeMask = (l: Layer) => (emitFx ? emitFx.mask(l) : l.mask && l.mask.ena
 /** Dichtheid, vectormasker en (met `bi`) overvloeien op helderheid van een laag; null = niets bijzonders. */
 function extraOf(l: Layer, what: 'all' | 'mask' | 'bi' = 'all'): Extra | null {
   const density = what === 'bi' || !l.mask?.enabled ? 1 : (l.mask.density ?? 1);
-  const v = what === 'bi' || !l.vectorMask?.enabled ? null : (emitFx?.vector(l) ?? null);
+  const v = what === 'bi' || !(l.vectorMask?.enabled || (l.kind === 'group' && l.artboard)) ? null : (emitFx?.vector(l) ?? null);
   const bi = what === 'mask' || !l.blendIf ? null : packBlendIf(l.blendIf);
   if (density >= 1 && !v && !bi) return null;
   const vd = l.vectorMask?.density ?? 1;
@@ -88,6 +88,19 @@ export interface FxSource {
 }
 let emitFx: FxSource | null = null;
 
+const boardFills = new WeakMap<Artboard, { space: SpaceId; l: PixelLayer }>();
+/** De achtergrond van een tekengebied: effen tegels onder het kader (het kader zelf knipt bij). */
+function boardFill(b: Artboard, space: SpaceId): PixelLayer {
+  const hit = boardFills.get(b);
+  if (hit?.space === space) return hit.l;
+  const solid: Rgba = [...convertColor(hexToRgb(b.color!), 'srgb', space), 1];
+  const tiles: PixelLayer['tiles'] = {};
+  for (let ty = Math.max(0, Math.floor(b.y / TILE)); ty * TILE < b.y + b.h; ty++) for (let tx = Math.max(0, Math.floor(b.x / TILE)); tx * TILE < b.x + b.w; tx++) tiles[tileKey(tx, ty)] = { solid };
+  const l = newPixelLayer('Achtergrond', tiles);
+  boardFills.set(b, { space, l });
+  return l;
+}
+
 function emitLayer(l: Layer, ops: Op[], over?: { mode: number; opacity: number; noMask?: boolean }, clipped = false) {
   const mask = over?.noMask ? null : activeMask(l);
   // als basis van een uitknipgroep geldt overvloeien op helderheid voor de hele groep
@@ -111,7 +124,7 @@ function emitLayer(l: Layer, ops: Op[], over?: { mode: number; opacity: number; 
   }
   const g = l as GroupLayer;
   const opacity = over?.opacity ?? g.opacity;
-  if (g.blend === 'passThrough' && !clipped && !over && !x?.bi) {
+  if (g.blend === 'passThrough' && !g.artboard && !clipped && !over && !x?.bi) {
     if (opacity >= 1 && !mask && !x) {
       emitList(g.children, ops);
       return;
@@ -122,6 +135,7 @@ function emitLayer(l: Layer, ops: Op[], over?: { mode: number; opacity: number; 
     return;
   }
   ops.push({ k: 'push' });
+  if (g.artboard?.color) ops.push({ k: 'layer', l: boardFill(g.artboard, emitSpace), clipped: false, mode: 0, opacity: 1, mask: null });
   emitList(g.children, ops);
   const mode = over?.mode ?? (g.blend === 'passThrough' ? 0 : modeCode(g.blend));
   ops.push({ k: 'merge', mode: clipped ? -1 - mode : mode, opacity, mask, x, sig: `${g.id}:${mode}:${opacity}:${clipped}` });

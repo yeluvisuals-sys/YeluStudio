@@ -1,6 +1,6 @@
 // Lagen verplaatsen, uitlijnen en verdelen, en de begrenzing van wat erop staat.
 import type { DocSession } from './session';
-import { TILE, find, flatList, locksOf, mapLayer, parseKey, type Layer, type MaskTileRef, type SmartObject, type TileRef } from '../../core/document';
+import { TILE, find, flatList, locksOf, mapLayer, parseKey, type Artboard, type Layer, type Mask, type MaskTileRef, type SmartObject, type TileRef } from '../../core/document';
 import { mapSubPath } from '../../core/crop';
 import { gatherColor, gatherMask, regionAround, scatterColor, scatterMask, type Region } from './region';
 import { renderSmart } from './filterOps';
@@ -64,6 +64,24 @@ export function mapSmart(s: SmartObject, f: (p: [number, number]) => [number, nu
   return { ...s, transform: 'quad' in t ? { quad: t.quad.map(f) } : 'mesh' in t ? { mesh: t.mesh.map(f) } : { pins: t.pins.map((p) => [p[0], p[1], ...f([p[2], p[3]]), ...p.slice(4)]) } };
 }
 
+/** De maskers van de slimme filters laten meegaan (verschuiven, vervormen of bijsnijden). */
+export async function mapFilterMasks(s: SmartObject, f: (m: Mask) => Promise<Mask['tiles']>): Promise<SmartObject> {
+  if (!s.filters.some((x) => x.mask)) return s;
+  const filters = [];
+  for (const x of s.filters) filters.push(x.mask ? { ...x, mask: { ...x.mask, tiles: await f(x.mask) } } : x);
+  return { ...s, filters };
+}
+
+/** Het kader van een tekengebied door `f` (weer een rechthoek eromheen). */
+export function mapBoard(l: Layer, f: (p: [number, number]) => [number, number]): { artboard?: Artboard } {
+  if (l.kind !== 'group' || !l.artboard) return {};
+  const { x, y, w, h, color } = l.artboard;
+  const pts = ([[x, y], [x + w, y], [x + w, y + h], [x, y + h]] as [number, number][]).map(f);
+  const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+  const x0 = Math.round(Math.min(...xs)), y0 = Math.round(Math.min(...ys));
+  return { artboard: { x: x0, y: y0, w: Math.max(1, Math.round(Math.max(...xs)) - x0), h: Math.max(1, Math.round(Math.max(...ys)) - y0), color } };
+}
+
 /** Het vectormasker (als dat er is) door `f`, als deel van een nieuwe laag. */
 export function mapVector(l: Layer, f: (p: [number, number]) => [number, number]): { vectorMask?: Layer['vectorMask'] } {
   return l.vectorMask ? { vectorMask: { ...l.vectorMask, subpaths: l.vectorMask.subpaths.map((s) => mapSubPath(s, f)) } } : {};
@@ -103,6 +121,22 @@ export async function editLayers(d: DocSession, ids: string[], label: string, fn
   d.commit({ ...d.history.current, layers }, label, merge, 'move');
 }
 
+/** Eén laag (zonder wat erin zit) over hele pixels verschuiven, met haar maskers. */
+export async function shiftLayer(d: DocSession, l: Layer, dx: number, dy: number, signal?: AbortSignal): Promise<Layer> {
+  const mask = l.mask ? { ...l.mask, tiles: await shiftMask(d, l.mask.tiles, l.mask.fill, dx, dy, signal) } : null;
+  const vec: Partial<Layer> = {
+    ...mapVector(l, (p) => [p[0] + dx, p[1] + dy]),
+    at: [(l.at?.[0] ?? 0) + dx, (l.at?.[1] ?? 0) + dy],
+    ...(l.kind === 'group' && l.artboard ? { artboard: { ...l.artboard, x: l.artboard.x + dx, y: l.artboard.y + dy } } : {}),
+  };
+  if (l.kind !== 'pixel') return { ...l, mask, ...vec } as Layer;
+  if (l.smart) {
+    const smart = await mapFilterMasks(mapSmart(l.smart, (p) => [p[0] + dx, p[1] + dy]), (m) => shiftMask(d, m.tiles, m.fill, dx, dy, signal));
+    return { ...l, mask, ...vec, smart, tiles: await renderSmart(d, smart, undefined, signal) } as Layer;
+  }
+  return { ...l, mask, ...vec, tiles: await shiftColor(d, l.tiles, dx, dy, signal) } as Layer;
+}
+
 /** Verschuift lagen (ook tekst, vormen, slimme objecten en groepen, met hun maskers) over hele pixels. */
 export async function moveLayers(d: DocSession, moves: Map<string, [number, number]>, label: string, onProgress?: (f: number) => void, signal?: AbortSignal, merge?: string) {
   const todo = [...moves].filter(([, m]) => Math.round(m[0]) || Math.round(m[1])).map(([id]) => id);
@@ -110,14 +144,7 @@ export async function moveLayers(d: DocSession, moves: Map<string, [number, numb
   assertMovable(d, todo);
   await editLayers(d, todo, label, async (l, id) => {
     const [dx, dy] = moves.get(id)!.map(Math.round);
-    const mask = l.mask ? { ...l.mask, tiles: await shiftMask(d, l.mask.tiles, l.mask.fill, dx, dy, signal) } : null;
-    const vec = mapVector(l, (p) => [p[0] + dx, p[1] + dy]);
-    if (l.kind !== 'pixel') return { ...l, mask, ...vec };
-    if (l.smart) {
-      const smart = mapSmart(l.smart, (p) => [p[0] + dx, p[1] + dy]);
-      return { ...l, mask, ...vec, smart, tiles: await renderSmart(d, smart, undefined, signal) };
-    }
-    return { ...l, mask, ...vec, tiles: await shiftColor(d, l.tiles, dx, dy, signal) };
+    return shiftLayer(d, l, dx, dy, signal);
   }, onProgress, merge);
 }
 
@@ -161,6 +188,7 @@ export async function tilesBounds(d: DocSession, tiles: Record<string, TileRef>)
 export async function layerBounds(d: DocSession, l: Layer): Promise<Box | null> {
   if (l.kind === 'adjust') return null;
   if (l.kind === 'pixel') return tilesBounds(d, l.tiles);
+  if (l.artboard) return { x: l.artboard.x, y: l.artboard.y, w: l.artboard.w, h: l.artboard.h };
   const bs: Box[] = [];
   for (const c of l.children) {
     const b = c.visible ? await layerBounds(d, c) : null;

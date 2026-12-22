@@ -1,8 +1,8 @@
 // Afgeleide maskers voor de compositie: laagmaskers met een zachte rand en vectormaskers als tegels.
 // In de geschiedenis staan alleen de instellingen (straal, paden); de tegels worden hier berekend.
 import type { DocSession } from './session';
-import { walk, type Layer, type Mask, type MaskTileRef } from '../../core/document';
-import { flatten } from '../../core/path';
+import { walk, type Layer, type Mask, type MaskTileRef, type VectorMask, type Artboard } from '../../core/document';
+import { corner, flatten } from '../../core/path';
 import { engine, gatherMask, regionAround, scatterMask, wholeDoc } from './region';
 import { shapeSelection } from './selectionOps';
 
@@ -17,6 +17,17 @@ interface Job {
   key: string;
   make: () => Promise<Record<string, MaskTileRef>>;
   fill: number;
+}
+
+const frames = new WeakMap<Artboard, VectorMask>();
+function vectorOf(l: Layer): VectorMask | undefined {
+  if (l.kind !== 'group' || !l.artboard) return l.vectorMask;
+  let v = frames.get(l.artboard);
+  if (!v) {
+    const { x, y, w, h } = l.artboard;
+    frames.set(l.artboard, (v = { subpaths: [{ closed: true, anchors: [corner([x, y]), corner([x + w, y]), corner([x + w, y + h]), corner([x, y + h])] }], enabled: true }));
+  }
+  return v;
 }
 
 const own = (m: Mask) => Object.values(m.tiles).filter((t): t is string => typeof t === 'string');
@@ -44,8 +55,9 @@ export class MaskStore {
     return e ? e.out : m;
   };
 
+  /** Het vectormasker, of bij een tekengebied het kader ervan. */
   vector = (l: Layer): Mask | null => {
-    const v = l.vectorMask;
+    const v = vectorOf(l);
     if (!v?.enabled) return null;
     const st = this.d.history.current;
     const r = v.feather ?? 0;

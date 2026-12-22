@@ -52,6 +52,8 @@ interface LayerBase {
   /** alleen tonen binnen een bereik van helderheid of kleur */
   blendIf?: BlendIf;
   locks?: Locks;
+  /** hoeveel de laag verschoven is sinds ze gemaakt werd; daarmee vinden laagcomposities haar plaats terug */
+  at?: [number, number];
 }
 
 /** Vergrendelingen van een laag; op een groep gelden ze ook voor alles erin. */
@@ -77,6 +79,11 @@ export interface SmartFilter {
   /** welk filter uit het menu en de stand van de schuifjes, om het later aan te passen */
   spec?: string;
   values?: Record<string, number | boolean | string>;
+  /** waar het filter werkt (documentpixels); ontbreekt = overal */
+  mask?: Mask;
+  /** hoe sterk het filter meetelt, 0..1; ontbreekt = 1 */
+  opacity?: number;
+  blend?: BlendMode;
 }
 
 /**
@@ -90,6 +97,8 @@ export interface SmartObject {
   /** vierhoek (projectief) of 4×4 Bézier-raster, in documentcoördinaten; null = onveranderd */
   transform: { quad: [number, number][] } | { mesh: [number, number][] } | { pins: number[][] } | null;
   filters: SmartFilter[];
+  /** gekoppeld aan een bestand op de schijf (de tegels zijn een kopie van de laatste keer) */
+  linked?: { path: string; mtime: number; size: number };
 }
 
 /** Opmaak van tekst. Kleur in sRGB (#rrggbb); maten in documentpixels. */
@@ -211,6 +220,17 @@ export interface GroupLayer extends LayerBase {
   kind: 'group';
   children: Layer[]; // bovenste eerst
   expanded: boolean;
+  /** tekengebied: de inhoud valt binnen dit kader, op een eigen achtergrond */
+  artboard?: Artboard;
+}
+
+export interface Artboard {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** sRGB #rrggbb, of null = doorzichtig */
+  color: string | null;
 }
 
 /** Aanpassingslaag: past de kleuren van alles eronder aan, zonder eigen pixels. */
@@ -244,7 +264,7 @@ export interface DocState {
   /** de actieve selectie (null of ontbrekend = niets geselecteerd, dus alles bewerkbaar) */
   selection?: Selection | null;
   /** snelmasker: de selectie wordt als rood masker geschilderd (1 = geselecteerd); ontbreekt = uit */
-  quickMask?: Selection | null;
+  quickMask?: (Selection & { /** het masker hoort bij een slim filter en gaat daar naartoe terug */ filter?: { layerId: string; filterId: string } }) | null;
   /** de laatst opgeheven selectie, voor "Opnieuw selecteren" */
   lastSelection?: Selection | null;
   /** vectorpaden (pentool); ontbreekt in oudere projecten */
@@ -253,6 +273,8 @@ export interface DocState {
   activePathId?: string | null;
   /** bewaarde selecties (alfakanalen) */
   channels?: AlphaChannel[];
+  /** laagcomposities: bewaarde versies van zichtbaarheid, plaats en uiterlijk */
+  comps?: import('./comps').LayerComp[];
 }
 
 export interface AlphaChannel {
@@ -447,7 +469,7 @@ export function assertNotSmart(l: Layer | null | undefined, editMask = false) {
 
 export function tileIdsOfLayer(l: Layer, out: Set<string>) {
   if (l.kind === 'pixel') for (const t of Object.values(l.tiles)) if (typeof t === 'string') out.add(t);
-  if (l.kind === 'pixel' && l.smart) for (const t of Object.values(l.smart.tiles)) if (typeof t === 'string') out.add(t);
+  if (l.kind === 'pixel' && l.smart) for (const ts of [l.smart.tiles, ...l.smart.filters.map((f) => f.mask?.tiles ?? {})]) for (const t of Object.values(ts)) if (typeof t === 'string') out.add(t);
   if (l.mask) for (const t of Object.values(l.mask.tiles)) if (typeof t === 'string') out.add(t);
   if (l.kind === 'group') for (const c of l.children) tileIdsOfLayer(c, out);
 }

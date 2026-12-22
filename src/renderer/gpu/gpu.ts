@@ -62,7 +62,7 @@ export class Gpu {
     const layout = (...entries: GPUBindGroupLayoutEntry[]) =>
       d.createPipelineLayout({ bindGroupLayouts: [d.createBindGroupLayout({ entries })] });
     const layouts = {
-      composite: layout(B(0), T(1), T(2), T(3), T(4)),
+      composite: layout(B(0), T(1), T(2), T(3), T(4), T(5)),
       copy: layout(T(0)),
       mip: layout(T(0), B(1)),
       apply: layout(B(0), T(1), T(2), T(3), T(4)),
@@ -73,6 +73,7 @@ export class Gpu {
         { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float', viewDimension: '3d' } },
         { binding: 4, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
         { binding: 5, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+        T(6),
       ),
     };
     const frag = (code: string, format: GPUTextureFormat, kind: keyof typeof layouts) =>

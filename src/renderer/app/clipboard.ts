@@ -6,6 +6,8 @@ import { clipFromImage, copyPixels, cutPixels, docFromClip, pasteClip, type Clip
 let clip: Clip | null = null;
 /** het wegschrijven naar het klembord van Windows loopt op de achtergrond */
 let writing: Promise<void> = Promise.resolve();
+/** de lopende kopie: plakken vlak na kopiëren wacht erop */
+let copying: Promise<unknown> = Promise.resolve();
 
 function publish(c: Clip) {
   clip = c;
@@ -21,13 +23,17 @@ function publish(c: Clip) {
 export function copy(merged = false) {
   const d = activeDoc();
   if (!d) return;
-  return runTask(merged ? 'Samengevoegd kopiëren' : 'Kopiëren', async (p, signal) => publish(await copyPixels(d, merged, p, signal)));
+  return (copying = runTask(merged ? 'Samengevoegd kopiëren' : 'Kopiëren', async (p, signal) => {
+    const c = await copyPixels(d, merged, p, signal);
+    publish(c);
+    if (c.fellBack) toast('De gekozen laag is hier leeg. Gekopieerd is wat je in de selectie ziet.', 'info');
+  }));
 }
 
 export function cut() {
   const d = activeDoc();
   if (!d) return;
-  return runTask('Knippen', async (p, signal) => publish(await cutPixels(d, p, signal)));
+  return (copying = runTask('Knippen', async (p, signal) => publish(await cutPixels(d, p, signal))));
 }
 
 /** Wat er nu op het klembord staat: onze eigen kopie (volle kwaliteit) of een afbeelding van elders. */
@@ -41,7 +47,8 @@ async function current(): Promise<Clip | null> {
   return r ? clipFromImage(r) : null;
 }
 
-export function paste(mode: PasteMode) {
+export async function paste(mode: PasteMode) {
+  await copying;
   const d = activeDoc();
   if (!d) return pasteNew();
   return runTask('Plakken', async (p, signal) => {
@@ -53,6 +60,7 @@ export function paste(mode: PasteMode) {
 }
 
 export async function pasteNew() {
+  await copying;
   const gpu = ui().gpu;
   if (!gpu) return;
   const n = await runTask('Plakken als nieuw document', async () => {

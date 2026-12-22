@@ -8,7 +8,7 @@ import { convertColor } from '../../core/color';
 import { MaskOps } from '../gpu/maskops';
 import { UNBOUNDED, gatherColor, gatherMask, regionAround, scatterColor, scatterMask, type Region } from './region';
 import type { Rect } from './retouchOps';
-import { assertMovable, editLayers, inverseTable, mapSmart, mapVector, moveLayers } from './layerOps';
+import { assertMovable, editLayers, inverseTable, mapBoard, mapFilterMasks, mapSmart, mapVector, moveLayers } from './layerOps';
 import { opaqueBounds } from './clipOps';
 import { corners, quadToQuad, translation, type Pt } from '../../core/homography';
 
@@ -82,10 +82,10 @@ async function applyMany(d: DocSession, src: FloatSource, map: TransformMap, int
   if (!f) throw new Error('Dit kader is platgedrukt; zo blijft er niets over.');
   await editLayers(d, src.many!, label, async (l) => {
     const mask: Mask | null = l.mask && { ...l.mask, tiles: await warpMask(d, l.mask.tiles, l.mask.fill, null, f, signal) };
-    const vec = mapVector(l, f);
+    const vec = { ...mapVector(l, f), ...mapBoard(l, f) };
     if (l.kind !== 'pixel') return { ...l, mask, ...vec };
     if (l.smart) {
-      const smart = mapSmart(l.smart, f);
+      const smart = await mapFilterMasks(mapSmart(l.smart, f), (m) => warpMask(d, m.tiles, m.fill, null, f, signal));
       return { ...l, mask, ...vec, smart, tiles: await renderSmart(d, smart, undefined, signal) };
     }
     const R = regionAround(d.history.current, Object.keys(l.tiles), 0);
@@ -118,8 +118,7 @@ function moveVector(l: Layer, src: FloatSource, map: TransformMap) {
 }
 
 /** Het masker van een laag die in haar geheel getransformeerd is, gaat mee. */
-async function moveMask(d: DocSession, l: Layer, src: FloatSource, map: TransformMap, signal?: AbortSignal): Promise<Mask | null> {
-  const m = l.mask;
+async function moveMask(d: DocSession, m: Mask | null, src: FloatSource, map: TransformMap, signal?: AbortSignal): Promise<Mask | null> {
   if (!m || !Object.keys(m.tiles).length) return m;
   const prev = src.smart?.transform;
   if (!prev) return { ...m, tiles: await warpMask(d, m.tiles, m.fill, src.bounds, map, signal) };
@@ -274,10 +273,10 @@ export async function applyTransform(d: DocSession, src: FloatSource, map: Trans
     const t = translation(corners(src.bounds), map.quad);
     if (t && t.every((v) => Math.abs(v - Math.round(v)) < 1e-6)) return moveLayers(d, new Map([[src.layerId, t]]), label, onProgress, signal);
   }
-  const mask = src.whole ? await moveMask(d, cur, src, map, signal) : cur.mask;
+  const mask = src.whole ? await moveMask(d, cur.mask, src, map, signal) : cur.mask;
   const vec = src.whole ? moveVector(cur, src, map) : {};
   if (src.smart) {
-    const smart: SmartObject = { ...src.smart, transform: map as SmartObject['transform'] };
+    const smart = await mapFilterMasks({ ...src.smart, transform: map as SmartObject['transform'] }, async (m) => (await moveMask(d, m, src, map, signal))!.tiles);
     const tiles = await renderSmart(d, smart, onProgress, signal);
     d.commit(updateLayer(d.history.current, src.layerId, { smart, tiles, mask, ...vec } as Partial<PixelLayer>), label, undefined, 'move');
     return;

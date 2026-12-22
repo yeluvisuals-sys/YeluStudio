@@ -198,6 +198,10 @@ if (process.argv.includes('--self-test')) {
   handle('tetherStop', () => tether.stop());
   handle('showInFolder', (p: string) => shell.showItemInFolder(p));
   handle('pathExists', (p: string) => fs.existsSync(p));
+  handle('fileStat', (p: string) => {
+    const s = fs.statSync(p, { throwIfNoEntry: false });
+    return s?.isFile() ? { mtime: Math.round(s.mtimeMs), size: s.size } : null;
+  });
   handle('makeDir', (p: string) => {
     fs.mkdirSync(p, { recursive: true });
   });

@@ -2,8 +2,11 @@
 // selectie, als die er is). Op een slim object wordt het een slim filter: de bron blijft bewaard en
 // het resultaat wordt opnieuw berekend als je het filter aanpast, uitzet of weghaalt.
 import type { DocSession } from './session';
-import { TILE, find, newId, updateLayer, type PixelLayer, type SmartFilter, type SmartObject, type TileRef } from '../../core/document';
+import { TILE, allTileKeys, find, newId, updateLayer, type PixelLayer, type SmartFilter, type SmartObject, type TileRef } from '../../core/document';
 import { UNBOUNDED, gatherColor, gatherMask, regionAround, scatterColor, type Region } from './region';
+import { blendColor } from '../../core/blend';
+import { toHalf } from '../../core/half';
+import { halfTable } from './transformOps';
 import { cover, selectionBounds } from './retouchOps';
 
 export type FilterParams = Record<string, unknown> & { filter: string };
@@ -44,6 +47,60 @@ export async function runTransform(d: DocSession, src: Pixels, t: NonNullable<Sm
   return { rect: { x, y, w, h }, px: new Uint16Array(res, 16, w * h * 4) };
 }
 
+/** Mengt het resultaat van een slim filter met wat ervoor kwam: masker, dekking en overvloeimodus. */
+async function mixFilter(d: DocSession, a: Pixels, b: Pixels, f: SmartFilter, signal?: AbortSignal): Promise<Pixels> {
+  const m = f.mask?.enabled ? f.mask : null;
+  const op = f.opacity ?? 1;
+  const mode = f.blend ?? 'normal';
+  if (!m && op >= 1 && mode === 'normal') return b;
+  const x = Math.min(a.rect.x, b.rect.x), y = Math.min(a.rect.y, b.rect.y);
+  const R = { x, y, w: Math.max(a.rect.x + a.rect.w, b.rect.x + b.rect.w) - x, h: Math.max(a.rect.y + a.rect.h, b.rect.y + b.rect.h) - y };
+  const mask = m && (await gatherMask(d, m.tiles, m.fill, R, signal));
+  const H = halfTable();
+  const out = new Uint16Array(R.w * R.h * 4);
+  const at = (p: Pixels, px: number, py: number) => {
+    const u = px - p.rect.x, v = py - p.rect.y;
+    return u < 0 || v < 0 || u >= p.rect.w || v >= p.rect.h ? -1 : (v * p.rect.w + u) * 4;
+  };
+  const ca: [number, number, number] = [0, 0, 0], cb: [number, number, number] = [0, 0, 0];
+  let clock = performance.now();
+  for (let j = 0; j < R.h; j++) {
+    if (performance.now() - clock > 40) {
+      // het venster blijft reageren en annuleren blijft werken
+      await new Promise((r) => setTimeout(r));
+      abort(signal);
+      clock = performance.now();
+    }
+    for (let i = 0; i < R.w; i++) {
+      const t = op * (mask ? H[mask[j * R.w + i]] : 1);
+      const o = (j * R.w + i) * 4;
+      const p = at(a, R.x + i, R.y + j), q = at(b, R.x + i, R.y + j);
+      if (t <= 0 || q < 0) {
+        if (p >= 0 && t <= 0) { out[o] = a.px[p]; out[o + 1] = a.px[p + 1]; out[o + 2] = a.px[p + 2]; out[o + 3] = a.px[p + 3]; }
+        if (t <= 0 || p < 0) continue;
+      }
+      if (t >= 1 && mode === 'normal') {
+        if (q >= 0) { out[o] = b.px[q]; out[o + 1] = b.px[q + 1]; out[o + 2] = b.px[q + 2]; out[o + 3] = b.px[q + 3]; }
+        continue;
+      }
+      const aa = p < 0 ? 0 : H[a.px[p + 3]], ab = q < 0 ? 0 : H[b.px[q + 3]];
+      for (let c = 0; c < 3; c++) {
+        ca[c] = p < 0 ? 0 : H[a.px[p + c]];
+        cb[c] = q < 0 ? 0 : H[b.px[q + c]];
+      }
+      if (mode !== 'normal' && aa > 0 && ab > 0) {
+        const bl = blendColor(mode, ca, cb);
+        for (let c = 0; c < 3; c++) cb[c] += (bl[c] - cb[c]) * aa;
+      }
+      const al = aa * (1 - t) + ab * t;
+      if (al <= 0) continue;
+      for (let c = 0; c < 3; c++) out[o + c] = toHalf((ca[c] * aa * (1 - t) + cb[c] * ab * t) / al);
+      out[o + 3] = toHalf(al);
+    }
+  }
+  return { rect: R, px: out };
+}
+
 function clean(rec: Record<string, TileRef | undefined>): Record<string, TileRef> {
   const out: Record<string, TileRef> = {};
   for (const [k, v] of Object.entries(rec)) if (v !== undefined) out[k] = v;
@@ -65,7 +122,8 @@ export async function renderSmart(d: DocSession, s: SmartObject, onProgress?: (f
   }
   for (const f of s.filters) {
     if (!f.enabled || !cur) continue;
-    cur = await runFilter(d, cur, f.params as FilterParams, null, signal, st);
+    const res = await runFilter(d, cur, f.params as FilterParams, null, signal, st);
+    cur = await mixFilter(d, cur, res ?? { rect: cur.rect, px: new Uint16Array(cur.px.length) }, f, signal);
     onProgress?.(++done / (steps + 1));
   }
   return cur ? clean(scatterColor(d, cur.px, cur.rect)) : {};
@@ -82,7 +140,10 @@ export function activePixelLayer(d: DocSession): PixelLayer {
 /** De laag met het filter toegepast (zonder geschiedenisstap): tegels, en bij een slim object de nieuwe bron. */
 export async function filteredLayer(d: DocSession, l: PixelLayer, params: FilterParams, name: string, onProgress?: (f: number) => void, signal?: AbortSignal, meta?: Pick<SmartFilter, 'spec' | 'values'>): Promise<Partial<PixelLayer>> {
   if (l.smart) {
-    const smart: SmartObject = { ...l.smart, filters: [...l.smart.filters, { id: newId('f'), name, params, enabled: true, ...meta }] };
+    // een selectie wordt het masker van het slimme filter
+    const sel = d.history.current.selection;
+    const mask = sel ? { mask: { tiles: sel.tiles, fill: 0, enabled: true } } : {};
+    const smart: SmartObject = { ...l.smart, filters: [...l.smart.filters, { id: newId('f'), name, params, enabled: true, ...meta, ...mask }] };
     return { smart, tiles: await renderSmart(d, smart, onProgress, signal) };
   }
   const st = d.history.current;
@@ -161,4 +222,28 @@ export async function updateSmartFilters(d: DocSession, layerId: string, change:
   const smart: SmartObject = { ...f.layer.smart, filters: change(f.layer.smart.filters) };
   const tiles = await renderSmart(d, smart, onProgress, signal);
   d.commit(updateLayer(d.history.current, layerId, { smart, tiles } as Partial<PixelLayer>), label);
+}
+
+const FULL = (st: { width: number; height: number }) => Object.fromEntries(allTileKeys(st).map((k) => [k, { solid: 1 }]));
+
+/** Het masker van een slim filter schilderen: het staat zolang als snelmasker in beeld. */
+export function paintFilterMask(d: DocSession, layerId: string, f: SmartFilter) {
+  const st = d.history.current;
+  const tiles = !f.mask ? FULL(st) : f.mask.fill > 0 ? { ...Object.fromEntries(allTileKeys(st).map((k) => [k, { solid: f.mask!.fill }])), ...f.mask.tiles } : f.mask.tiles;
+  d.commit({ ...st, quickMask: { tiles, filter: { layerId, filterId: f.id } }, selection: null, lastSelection: st.selection ?? st.lastSelection ?? null }, 'Filtermasker schilderen');
+}
+
+/** Klaar met schilderen: het snelmasker wordt het masker van het filter. */
+export async function finishFilterMask(d: DocSession, onProgress?: (f: number) => void, signal?: AbortSignal) {
+  const st = d.history.current, q = st.quickMask;
+  if (!q?.filter) return;
+  const { layerId, filterId } = q.filter;
+  const l = find(st.layers, layerId)?.layer;
+  if (!l || l.kind !== 'pixel' || !l.smart?.filters.some((x) => x.id === filterId)) {
+    d.commit({ ...st, quickMask: null }, 'Filtermasker sluiten');
+    return;
+  }
+  const smart: SmartObject = { ...l.smart, filters: l.smart.filters.map((x) => (x.id === filterId ? { ...x, mask: { tiles: q.tiles, fill: 0, enabled: true } } : x)) };
+  const tiles = await renderSmart(d, smart, onProgress, signal);
+  d.commit({ ...updateLayer(d.history.current, layerId, { smart, tiles } as Partial<PixelLayer>), quickMask: null }, 'Filtermasker');
 }

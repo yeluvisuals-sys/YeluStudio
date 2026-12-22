@@ -6,9 +6,10 @@ import { cropPoint, mapSubPath, roundRect, uncropPoint, type Crop, type CropStep
 import { engine, gatherColor, gatherMask, regionAround, scatterColor, scatterMask, type Region } from './region';
 import { FILTER_BY_ID } from '../app/filters';
 import { toHalf } from '../../core/half';
+import type { LayerComp } from '../../core/comps';
 import { renderSmart, runTransform } from './filterOps';
 import { cover } from './retouchOps';
-import { inverseTable, mapVector } from './layerOps';
+import { inverseTable, mapBoard, mapFilterMasks, mapVector } from './layerOps';
 import { textSource } from './textOps';
 import { shapeSource } from './shapeOps';
 
@@ -111,6 +112,11 @@ function scaleStyle(s: LayerStyle, k: number): LayerStyle {
   return out;
 }
 
+/** Laagcomposities onthouden plaatsen en laagstijlen in pixels: die schalen mee. */
+function scaleComp(c: LayerComp, k: number): LayerComp {
+  return { ...c, layers: Object.fromEntries(Object.entries(c.layers).map(([id, l]) => [id, { ...l, at: [l.at[0] * k, l.at[1] * k] as [number, number], ...(l.style ? { style: scaleStyle(l.style, k) } : {}) }])) };
+}
+
 function scaleText(t: TextInfo, k: number, f: (p: Pt) => Pt): TextInfo {
   const [x, y] = f([t.x, t.y]);
   return {
@@ -124,7 +130,7 @@ function scaleText(t: TextInfo, k: number, f: (p: Pt) => Pt): TextInfo {
 async function cropSmart(d: DocSession, l: PixelLayer, c: CropStep, signal?: AbortSignal): Promise<Partial<PixelLayer>> {
   const kx = c.scale ? c.w / c.W : 1, ky = c.scale ? c.h / c.H : 1;
   const k = Math.sqrt(kx * ky);
-  const s = c.scale ? { ...l.smart!, filters: l.smart!.filters.map((x) => scaleFilter(x, k)) } : l.smart!;
+  const s = await mapFilterMasks(c.scale ? { ...l.smart!, filters: l.smart!.filters.map((x) => scaleFilter(x, k)) } : l.smart!, (m) => cropMask(d, m.tiles, m.fill, c, signal));
   const f = (p: Pt) => cropPoint(c, p);
   const size = sizeOf(c);
   if (!c.angle && near1(kx / ky) && !s.transform && (l.text || l.shape)) {
@@ -236,6 +242,7 @@ export async function stepDocument(d: DocSession, c: CropStep, label: string, on
     }
     const vec = mapVector(l, (p) => cropPoint(c, p)).vectorMask;
     if (vec) out = { ...out, vectorMask: soft(vec) };
+    out = { ...out, ...mapBoard(l, (p) => cropPoint(c, p)), ...(l.at && c.scale ? { at: [l.at[0] * k, l.at[1] * k] } : {}) } as Layer;
     onProgress?.(++done / total);
     return out;
   };
@@ -267,6 +274,7 @@ export async function stepDocument(d: DocSession, c: CropStep, label: string, on
     // na draaien liggen hulplijnen niet meer recht; ze verdwijnen dan
     guides: angle ? { h: [], v: [] } : { h: st.guides.h.map((y) => f([0, y])[1]).filter((y) => y >= 0 && y <= c.h), v: st.guides.v.map((x) => f([x, 0])[0]).filter((x) => x >= 0 && x <= c.w) },
     ...(channels ? { channels } : {}),
+    ...(st.comps && c.scale ? { comps: st.comps.map((x) => scaleComp(x, Math.sqrt((c.w * c.h) / (c.W * c.H)))) } : {}),
     ...(st.paths ? { paths: st.paths.map((p) => ({ ...p, subpaths: p.subpaths.map((sp) => mapSubPath(sp, f)) })) } : {}),
   };
   d.commit(next, label);

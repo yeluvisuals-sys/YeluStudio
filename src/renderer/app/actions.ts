@@ -12,7 +12,7 @@ import { toHalf } from '../../core/half';
 import { DocSession } from '../doc/session';
 import { convertColor, hexToRgb } from '../../core/color';
 import { nextZoom, zoomAt } from '../../core/viewport';
-import { newId, updateLayer, type PixelLayer, type Rgba } from '../../core/document';
+import { mapLayer, newId, updateLayer, type Layer, type PixelLayer, type Rgba } from '../../core/document';
 import { copyRawSettings, pasteRawSettings, pasteRawSettingsAll, virtualCopy } from './rawSync';
 import { isRawPath, type EncodeOptions, type ExportPreset, type SpaceId } from '../../shared/api';
 import { batchRawSize, encodeOptionsFor, FORMAT_EXT, prepareExport } from './exportPresets';
@@ -28,12 +28,14 @@ import { ALIGN_NL, DISTRIBUTE_NL, alignLayers, distributeLayers } from '../doc/l
 import type { AlignKind, DistributeKind } from '../../core/snap';
 import { contentAwareFill } from '../doc/retouchOps';
 import { isPenToolId } from '../components/penTool';
-import { activePixelLayer, applyFilter, convertToSmart, rasterize } from '../doc/filterOps';
+import { activePixelLayer, applyFilter, convertToSmart, finishFilterMask, rasterize } from '../doc/filterOps';
 import { SMART_MSG } from '../../core/document';
 import { FILTER_BY_ID } from './filters';
 import { applySpec } from './displace';
 import { openSmartContent, saveSmartContent } from '../doc/smartContent';
 import { activeTransform, quickTransform, startTransform } from '../components/transformTool';
+import type { LayerStyle } from '../../core/document';
+import type { BlendIf } from '../../core/blendIf';
 import { aiDenoise, removeBackground, removeObject, dayToDusk, removePeople, windowPull, selectSubject, upscaleImage } from './ai';
 
 const api = () => window.yelu;
@@ -252,6 +254,9 @@ function paintCheck(d: DocSession): boolean {
   return !why;
 }
 
+/** gekopieerde laagstijl, om op andere lagen te plakken */
+let styleClip: { style?: LayerStyle; fillOpacity?: number; blendIf?: BlendIf } | null = null;
+
 export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   'file.new': () => setUi({ dialog: 'new' }),
   'file.open': () => openFiles(),
@@ -394,6 +399,7 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   'select.transform': requireDoc((d) => startTransform(d, false, 'Selectie transformeren', true)),
   'select.quickMask': requireDoc((d) => {
     if (activeTransform()) return;
+    if (d.state.quickMask?.filter) return runTask('Filtermasker', (p, s) => finishFilterMask(d, p, s));
     toggleQuickMask(d);
     // zoals verwacht: met zwart wegnemen, met wit toevoegen
     if (d.state.quickMask) {
@@ -533,9 +539,36 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   }),
   'layer.style': requireDoc((d) => {
     const l = d.activeLayer;
-    if (!l || l.kind !== 'pixel') return toast('Laagstijlen werken op een pixel-, tekst- of vormlaag. Kies eerst zo\'n laag.', 'warning');
+    if (!l) return toast('Kies eerst een laag.', 'warning');
     setUi({ dialog: 'layerStyle', styleDialog: { layerId: l.id } });
   }),
+  'layer.blendOptions': requireDoc((d) => {
+    const l = d.activeLayer;
+    if (!l) return toast('Kies eerst een laag.', 'warning');
+    setUi({ dialog: 'layerStyle', styleDialog: { layerId: l.id, focus: 'blend' } });
+  }),
+  'layer.copyStyle': requireDoc((d) => {
+    const l = d.activeLayer;
+    if (!l || (!l.blendIf && (l.fillOpacity ?? 1) === 1 && !(l.kind === 'pixel' && l.style))) return toast('De actieve laag heeft geen laagstijl.', 'info');
+    styleClip = { style: l.kind === 'pixel' ? l.style : undefined, fillOpacity: l.fillOpacity, blendIf: l.blendIf };
+    toast('Laagstijl gekopieerd. Kies andere lagen en plak ze daar.', 'info');
+  }),
+  'layer.pasteStyle': requireDoc((d) => {
+    if (!styleClip) return toast('Kopieer eerst de laagstijl van een andere laag.', 'info');
+    const { style, ...rest } = styleClip;
+    let st = d.history.current;
+    const ids = d.selectedLayerIds();
+    for (const id of ids) st = { ...st, layers: mapLayer(st.layers, id, (l) => ({ ...l, ...rest, ...(l.kind === 'pixel' ? { style } : {}) }) as Layer) };
+    if (ids.length) d.commit(st, 'Laagstijl plakken');
+  }),
+  'layer.addVectorMask': requireDoc((d) => {
+    if (!d.activeLayer) return toast('Kies eerst een laag.', 'warning');
+    if (d.activeLayer.vectorMask) return toast('Deze laag heeft al een vectormasker.', 'info');
+    d.addVectorMask();
+    if (!d.activePath?.subpaths.length) toast('Teken met de pen (P) een gesloten vorm rond wat zichtbaar moet blijven.', 'info', 6000);
+  }),
+  'layer.deleteVectorMask': requireDoc((d) => d.deleteVectorMask()),
+  'layer.rasterizeVectorMask': requireDoc((d) => (d.activeLayer?.vectorMask ? runTask('Vectormasker rasteren', () => d.rasterizeVectorMask()) : toast('De actieve laag heeft geen vectormasker.', 'info'))),
   'layer.clearStyle': requireDoc((d) => {
     const l = d.activeLayer;
     if (!l || l.kind !== 'pixel' || !l.style) return toast('De actieve laag heeft geen laagstijl.', 'info');

@@ -1,4 +1,6 @@
 // Schuifregelaar met getalvak, gedeeld door de panelen en vensters.
+import { useState } from 'react';
+
 interface SliderProps {
   label: string;
   en: string;
@@ -31,5 +33,20 @@ export function NumSlider({ label, en, min, max, step = 1, value, def, unit, tra
       />
       <span className="unit">{unit ?? ''}</span>
     </label>
+  );
+}
+
+/** Zelfde regelaar, voor wat zwaar rekent: geeft de waarde pas door bij het loslaten. */
+export function LazySlider(p: SliderProps) {
+  const [v, setV] = useState<number | null>(null);
+  const done = () => {
+    if (v === null) return;
+    setV(null);
+    if (v !== p.value) p.onChange(v);
+  };
+  return (
+    <div onPointerUp={done} onKeyUp={(e) => { if (e.key === 'Enter' || (e.target as HTMLInputElement).type === 'range') done(); }} onBlur={done}>
+      <NumSlider {...p} value={v ?? p.value} onChange={setV} />
+    </div>
   );
 }

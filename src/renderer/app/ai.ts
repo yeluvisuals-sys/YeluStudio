@@ -244,7 +244,7 @@ export async function deleteModel(id: string) {
 }
 
 /** Keert maskertegels om (ontbrekende tegels = 0 worden met fill 1 opgevangen). */
-async function invertTiles(d: DocSession, tiles: Record<string, MaskTileRef>): Promise<Record<string, MaskTileRef>> {
+export async function invertTiles(d: DocSession, tiles: Record<string, MaskTileRef>): Promise<Record<string, MaskTileRef>> {
   const ids = Object.values(tiles).filter((t): t is string => typeof t === 'string');
   const map = await invertMaskTiles(d.gpu, d.tiles, ids);
   const out: Record<string, MaskTileRef> = {};
