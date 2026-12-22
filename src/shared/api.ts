@@ -157,8 +157,17 @@ export interface Prefs {
   autosaveSeconds: number;
   keymap: Record<string, string[]>;
   recentFiles: string[];
-  /** AI-modellen op de videokaart (DirectML); valt terug op de processor */
-  aiGpu?: boolean;
+  /** AI-modellen op de videokaart (DirectML): zelf meten (standaard), altijd of nooit */
+  aiGpuMode?: 'auto' | 'on' | 'off';
+  aiGpuTest?: AiGpuTest;
+}
+
+/** Meting van een AI-stap op processor en videokaart (ms); `gpu` null = werkte niet. */
+export interface AiGpuTest {
+  version: string;
+  cpu: number;
+  gpu: number | null;
+  on: boolean;
 }
 
 export const DEFAULT_PREFS: Prefs = {
