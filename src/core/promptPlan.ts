@@ -11,11 +11,15 @@ export type PromptStep =
   | { soort: 'lucht'; soortlucht: SkyId }
   | { soort: 'achtergrond'; actie: 'vervagen' | 'verwijderen'; sterkte: number }
   | { soort: 'verwijder'; wat: string }
+  | { soort: 'object'; wat: string; actie: ObjectAction }
   | { soort: 'portret'; huid: number; ogen: boolean; tanden: boolean }
   | { soort: 'bijsnijden'; verhouding: Ratio; rechtzetten: boolean; voorstel: boolean }
   | { soort: 'avond' }
   | { soort: 'ruis' };
 export interface PromptPlan { stappen: PromptStep[]; opmerking: string }
+
+/** Een genoemd voorwerp selecteren, naar een eigen laag kopiëren, of naar een eigen laag knippen. */
+export type ObjectAction = 'selecteren' | 'laag' | 'knippen';
 
 export const BANDS = ['rood', 'oranje', 'geel', 'groen', 'aqua', 'blauw', 'paars', 'magenta'] as const;
 export type Band = (typeof BANDS)[number];
@@ -38,6 +42,7 @@ export const STEP_FIELDS: Record<PromptStep['soort'], Record<string, Field>> = {
   lucht: { soortlucht: { type: 'string', enum: SKIES } },
   achtergrond: { actie: { type: 'string', enum: ['vervagen', 'verwijderen'] }, sterkte: pos },
   verwijder: { wat: { type: 'string', maxLength: 40 } },
+  object: { wat: { type: 'string', maxLength: 40 }, actie: { type: 'string', enum: ['selecteren', 'laag', 'knippen'] } },
   portret: { huid: pos, ogen: { type: 'boolean' }, tanden: { type: 'boolean' } },
   bijsnijden: { verhouding: { type: 'string', enum: Object.keys(RATIOS) }, rechtzetten: { type: 'boolean' }, voorstel: { type: 'boolean' } },
   avond: {},
@@ -77,6 +82,15 @@ function mergeSteps(list: PromptStep[]): PromptStep[] {
   return out;
 }
 
+const bare = (w: string) => w.toLowerCase().replace(/^(de|het|een|die|dat|deze|dit)\s+/, '').trim();
+/** Is dit hetzelfde voorwerp? ("de wagen" en "auto") */
+const same = (a: string, b: string) => { const n = (w: string) => bare(w).replace(/\bwagen\b/, 'auto'); return n(a) === n(b); };
+
+/** "Selecteer de wagen" is overbodig als de wagen ook naar een laag gaat of verwijderd wordt. */
+function tidyObjects(list: PromptStep[]): PromptStep[] {
+  return list.filter((s) => s.soort !== 'object' || s.actie !== 'selecteren' || !list.some((o) => o !== s && ((o.soort === 'object' && o.actie !== 'selecteren') || o.soort === 'verwijder') && same(o.wat, s.wat)));
+}
+
 /** Kijkt een plan na: onbekende stappen weg, getallen binnen de grenzen, stappen die niets doen weg. */
 export function cleanPlan(raw: unknown): PromptPlan {
   const o = (raw ?? {}) as { stappen?: unknown; opmerking?: unknown };
@@ -106,9 +120,10 @@ export function cleanPlan(raw: unknown): PromptPlan {
     // weggelaten sterkte = gewoon; een portretstap zonder keuze = huid iets gladder
     if (soort === 'achtergrond' && !out.sterkte) out.sterkte = 45;
     if (soort === 'portret' && !any) any = !!(out.huid = 40);
+    if (soort === 'object') out.wat = bare(String(out.wat)) || 'selectie';
     if (ok && any) stappen.push(out as PromptStep);
   }
-  return { stappen: mergeSteps(stappen), opmerking: typeof o.opmerking === 'string' ? o.opmerking.trim().slice(0, 200) : '' };
+  return { stappen: tidyObjects(mergeSteps(stappen)), opmerking: typeof o.opmerking === 'string' ? o.opmerking.trim().slice(0, 200) : '' };
 }
 
 /** Ingrepen die veel veranderen alleen als de opdracht er echt om vraagt (het taalmodel is soms te gul). */
@@ -116,7 +131,8 @@ export function guardPlan(text: string, plan: PromptPlan): PromptPlan {
   const t = text.toLowerCase();
   const blur = /vervag|vaag|wazig|onscherp|bokeh|scherptediepte|blur/.test(t);
   const remove = /\bweg|verwijder|\bhaal|zonder|\bwis|uitgum|gum |knip|vrijstaand|doorzichtig|transparant|losmaken|vrijstell|\bmoet(en)? er ?uit/.test(t);
-  const stappen = plan.stappen.filter((s) => (s.soort === 'achtergrond' ? (s.actie === 'vervagen' ? blur : remove) : s.soort === 'verwijder' ? remove && !/valt weg|vallen weg/.test(t) : true));
+  const object = /selecte|\blaa?g(en)?\b|\blayers?\b|knip|isole|\blos/.test(t);
+  const stappen = plan.stappen.filter((s) => (s.soort === 'object' ? object : s.soort === 'achtergrond' ? (s.actie === 'vervagen' ? blur : remove) : s.soort === 'verwijder' ? remove && !/valt weg|vallen weg/.test(t) : true));
   return stappen.length === plan.stappen.length ? plan : { ...plan, stappen };
 }
 
@@ -134,6 +150,7 @@ export function describeStep(s: PromptStep): string {
     case 'lucht': return `Lucht vervangen: ${SKY_NL[s.soortlucht]}`;
     case 'achtergrond': return s.actie === 'vervagen' ? `Achtergrond vervagen (${s.sterkte})` : 'Achtergrond verwijderen';
     case 'verwijder': return `Verwijderen: ${s.wat}`;
+    case 'object': return s.actie === 'selecteren' ? `Selecteren: ${s.wat}` : `Op een aparte laag${s.actie === 'knippen' ? ' (uitgeknipt)' : ''}: ${s.wat}`;
     case 'portret': return `Portret: ${[s.huid && `huid gladder (${s.huid})`, s.ogen && 'ogen ophelderen', s.tanden && 'tanden witter'].filter(Boolean).join(', ')}`;
     case 'bijsnijden': return [s.rechtzetten && 'Rechtzetten', (s.voorstel || s.verhouding !== 'foto') && `Bijsnijden${s.verhouding !== 'foto' ? ` naar ${s.verhouding}` : ''}`].filter(Boolean).join(' en ').replace(' en B', ' en b');
     case 'avond': return 'Dag naar avond';
@@ -148,13 +165,31 @@ const K0 = { soort: 'kleur', waar: 'alles', temperatuur: 0, tint: 0, verzadiging
 const E0 = { soort: 'effect', scherpte: 0, helderheid: 0, nevel: 0, korrel: 0, vignet: 0 } as const;
 const BAND_WORDS: [RegExp, Band][] = [[/\brod?e?\b|\brood\b|\brode\b/, 'rood'], [/\boranje\b/, 'oranje'], [/\bgeel\b|\bgele\b/, 'geel'], [/\bgroene?n?\b|\bgras\b/, 'groen'], [/\bturquoise\b|\bcyaan\b/, 'aqua'], [/\bblauwe?\b/, 'blauw'], [/\bpaarse?\b/, 'paars'], [/\broze\b|\bmagenta\b/, 'magenta']];
 
+const LAYER = /\b(aparte?|nieuwe?|eigen|afzonderlijke?|losse?|andere)\s+(laag|layer)\b|\b(op|naar|in|als|tot)\s+(een\s+)?(laag|layer)\b/;
+function objectAction(c: string): ObjectAction | null {
+  if (LAYER.test(c)) return /\b(knip|knippen|uitknippen|verplaats)\b/.test(c) ? 'knippen' : /aanpassingslaag|tekstlaag|lege/.test(c) ? null : 'laag';
+  return /\b(selecteer|selecteren|isoleer)\b/.test(c) ? 'selecteren' : null;
+}
+/** Het voorwerp uit de zin: alles zonder werkwoorden, lidwoorden en de laag zelf. */
+const objectWords = (c: string) =>
+  c
+    .replace(LAYER, ' ')
+    .replace(/\b(selecteer|selecteren|isoleer|maak|maken|zet|zetten|plaats|plaatsen|kopieer|knip|knippen|uitknippen|verplaats|neem|kun|kan|wil|je|jij|ik|graag|even|eens|alleen|enkel|ook|nu|van|uit|op|naar|in|als|er|hem|haar|ze|dit|dat|die|deze|de|het|een|foto|gewoon|a\.?u\.?b)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
 /** Eenvoudige Nederlandse opdrachten zonder taalmodel ("iets warmer, schaduwen lichter en de lucht donkerder"). */
 export function parsePrompt(text: string): PromptPlan {
   const steps: PromptStep[] = [];
   const missed: string[] = [];
   let lastWhere: Where = 'alles';
+  type Obj = Extract<PromptStep, { soort: 'object' }>;
+  let last = null as Obj | null; // het voorwerp waar "hem" of "er" naar verwijst
   const clauses = text.toLowerCase().replace(/[!?]/g, '.').split(/[.;,\n]|\ben\b|\bmaar\b|\bdaarna\b|\bdan\b/).map((c) => c.trim()).filter(Boolean);
-  for (const c of clauses) {
+  for (let i = 0; i < clauses.length; i++) {
+    let c = clauses[i];
+    // "zet de wagen en de boom op een aparte laag": het werkwoord staat in het ene deel, de laag in het andere
+    if (/^(zet|plaats|kopieer|kopieër|knip|maak van)\s+(de|het)\s+\S+(\s+\S+)?$/.test(c) && LAYER.test(clauses[i + 1] ?? '')) c += ' op een aparte laag';
     const has = (r: RegExp) => r.test(c);
     const k = has(/\b(iets|beetje|lichtjes|subtiel|tikje|een klein)\b/) ? 0.5 : has(/\b(veel|flink|sterk|sterke|heel|erg|extra|fors|echt)\b/) ? 1.7 : 1;
     const less = has(/\b(minder|weniger|verminder|verlaag|lager|omlaag|terug|zachter|dempen|temper)\b/) ? -1 : 1;
@@ -174,6 +209,22 @@ export function parsePrompt(text: string): PromptPlan {
     // "te donker" vraagt om lichter, "te warm" om koeler, "te veel contrast" om minder
     const over = has(/\bte (veel |hard |erg )?(donker|licht|helder|fel|warm|koel|koud|kil|scherp|bont|contrast|verzadigd)/);
 
+    // een voorwerp selecteren of op een eigen laag zetten
+    const action = objectAction(c);
+    if (action) {
+      const wat = objectWords(c);
+      last = { soort: 'object', wat: wat || last?.wat || 'selectie', actie: action };
+      steps.push(last);
+      continue;
+    }
+    // "selecteer de wagen en de boom"
+    if (last && i > 0 && objectAction(clauses[i - 1]) && /^(de|het|een)\s+\S+(\s+\S+)?$/.test(c)) {
+      steps.push((last = { ...last, wat: objectWords(c) }));
+      clauses[i] = `selecteer ${c}`;
+      continue;
+    }
+    if (last && where === 'alles' && has(/\b(hem|ze|die|haar)\b/)) lastWhere = where = last.wat;
+
     // grote bewerkingen eerst
     const gone = !has(/detail/) && has(/\b(verwijder|verwijderen|weg|weghalen|wegwerken|haal|wissen)\b/);
     const skyKind: SkyId | null = has(/zonsondergang|avondrood/) ? 'sunset' : has(/gouden uur/) ? 'golden' : has(/blauw uur|schemer/) ? 'dusk' : has(/dramatisch|dreigend/) ? 'dramatic' : has(/bewolkt|grijze/) ? 'overcast' : has(/wolk/) ? 'fair' : has(/blauwe|helder/) ? 'clear' : null;
@@ -186,7 +237,7 @@ export function parsePrompt(text: string): PromptPlan {
     else if (has(/\b(dag naar avond|avondfoto|avondsfeer|nacht)\b/)) steps.push({ soort: 'avond' });
     else if (gone && !has(/\b(nevel|mist|waas|schaduw|schaduwen|kleur|kleuren|hooglichten|licht)\b/)) {
       const wat = c.replace(/\b(verwijder|verwijderen|weg|weghalen|wegwerken|haal|wissen|de|het|een|alle|maak|uit|foto|deze|die|dit|op|ook|even|graag)\b/g, ' ').replace(/\s+/g, ' ').trim();
-      if (wat) steps.push({ soort: 'verwijder', wat });
+      if (wat) steps.push({ soort: 'verwijder', wat: last && /^(hem|ze|haar|er)$/.test(wat) ? last.wat : wat });
     }
     if (steps.length > count && steps[steps.length - 1].soort !== 'zwartwit') continue;
 
@@ -220,8 +271,8 @@ export function parsePrompt(text: string): PromptPlan {
       else w.tint = n(cast === 'groen' ? 20 : -20);
     } else if (band && !sky) {
       steps.push({ soort: 'kleurband', waar: where, kleur: band, kleurtoon: 0, verzadiging: n(has(/donkerder|lichter/) ? 0 : 35 * less), helderheid: n(has(/donkerder/) ? -30 : has(/lichter/) ? 30 : 0) });
-      const last = steps.findIndex((s) => s === (l as PromptStep));
-      if (last >= 0) steps.splice(last, 1);
+      const at = steps.findIndex((s) => s === (l as PromptStep));
+      if (at >= 0) steps.splice(at, 1);
     } else if (has(/verzadig|kleurrijk|levendig|\bfel\b|feller|\bbont|kleur|blauwer|intenser/) && !has(/zwart/)) w.verzadiging = n(30 * (over ? -1 : less));
     if (cleanPlan({ stappen: [w] }).stappen.length) steps.push(w);
 

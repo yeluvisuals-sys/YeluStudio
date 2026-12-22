@@ -3,14 +3,16 @@
 import type { AiModelInfo } from '../../shared/api';
 import type { SelectMode } from '../../core/selection';
 import type { Selection } from '../../core/document';
-import { TILE, find, insertLayer, newAdjustLayer, newGroup, newId, type Mask, type MaskTileRef } from '../../core/document';
+import { TILE, allTileKeys, find, flatList, insertLayer, newAdjustLayer, newGroup, newId, type Mask, type MaskTileRef, type PixelLayer } from '../../core/document';
 import { fromHalf, toHalf } from '../../core/half';
 import { activePixelLayer, filteredLayer, renderSmart } from '../doc/filterOps';
 import { invertMaskTiles } from '../gpu/brush';
 import type { DocSession } from '../doc/session';
 import { confirmDialog, runTask, setUi, toast, ui } from './store';
 import { prepareImage } from '../doc/smartSelect';
-import { combine, modifiedSelection, setSelection } from '../doc/selectionOps';
+import { agreement, blobs, pickBlobs, type Blob } from '../../core/findObjects';
+import type { ObjectAction } from '../../core/promptPlan';
+import { combine, modifiedSelection, selectionToLayer, setSelection } from '../doc/selectionOps';
 import { gatherMask, scatterMask } from '../doc/region';
 import { aiRemoveObject } from '../doc/retouchOps';
 import { SKY_PRESETS, renderSky } from '../doc/skies';
@@ -495,6 +497,83 @@ export async function partMask(d: DocSession, part: string, progress: (f: number
   }
   if (part === 'gezicht') return on(await faceShape(d, 'skin', progress, signal));
   return on(await textShape(d, part, 0.35, progress, signal));
+}
+
+/**
+ * Zoekt een genoemd voorwerp en geeft de precieze omtrek: het tekstmodel zegt waar het ongeveer staat, het objectmodel
+ * (dat van Objectselectie) volgt daarna de rand. Zonder objectmodel blijft de grove omtrek over.
+ */
+async function objectShape(d: DocSession, what: string, progress: (f: number) => void, signal: AbortSignal): Promise<Selection | null> {
+  if (/^(onderwerp|achtergrond|lucht|hemel|gezicht|gezichten)$/.test(what)) {
+    const m = await partMask(d, what === 'hemel' ? 'lucht' : what === 'gezichten' ? 'gezicht' : what, progress, signal);
+    if (!m) return null;
+    // een selectie kent geen vulling: ontbrekende tegels voluit schrijven
+    return { tiles: m.fill ? Object.fromEntries(allTileKeys(d.history.current).map((k) => [k, m.tiles[k] ?? { solid: m.fill }])) : m.tiles };
+  }
+  const clip = await ensureModel('clipseg');
+  if (!clip) throw new Error('zonder het model voor selecteren met tekst kan ik geen voorwerpen zoeken');
+  const sam = await ensureModel('sam2-small');
+  const stop = () => { if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError'); };
+  const read = (res: ArrayBuffer) => { const [x, y, w, h] = new Uint32Array(res, 0, 4); return w && h ? blobs(new Uint16Array(res, 16, w * h), w, h, x, y) : []; };
+  const prompt = translatePrompt(what.replace(/\b(linkse?|linker|rechtse?|rechter|alle|beide)\b/g, ' ').trim() || what);
+  let rough: ArrayBuffer | null = null, found: Blob[] = [];
+  for (const threshold of [0.4, 0.25]) {
+    rough = await withImage(d, 'ai_text', { model: clip, prompt, threshold }, (f) => progress(f * 0.4), signal);
+    stop();
+    found = read(rough);
+    if (found.length) break;
+  }
+  if (!rough || !found.length) return null;
+  if (!sam) return toShape(d, rough);
+  let all: Selection | null = null;
+  const picked = pickBlobs(found, what);
+  for (const [i, b] of picked.entries()) {
+    const pad = Math.round(Math.max(b.box[2] - b.box[0], b.box[3] - b.box[1]) * 0.04);
+    const box = [Math.max(0, b.box[0] - pad), Math.max(0, b.box[1] - pad), Math.min(d.state.width, b.box[2] + pad), Math.min(d.state.height, b.box[3] + pad)];
+    let res: ArrayBuffer;
+    try {
+      res = await withImage(d, 'ai_select', { model: sam, points: [[...b.point, 1]], box }, undefined, signal);
+    } catch (e) {
+      stop();
+      console.warn('objectmodel mislukt, grove omtrek gebruikt:', e);
+      return toShape(d, rough);
+    }
+    stop();
+    progress(0.4 + (0.6 * (i + 1)) / picked.length);
+    const fine = read(res);
+    // koos het objectmodel iets heel anders (een wiel, of de hele straat), dan is de grove omtrek beter
+    const ok = fine.length && agreement(b, fine.reduce<[number, number, number, number]>((a, f) => [Math.min(a[0], f.box[0]), Math.min(a[1], f.box[1]), Math.max(a[2], f.box[2]), Math.max(a[3], f.box[3])], [...fine[0].box])) > 0.4;
+    if (!ok) return toShape(d, rough);
+    all = await combine(d, all, toShape(d, res), all ? 'add' : 'replace');
+  }
+  return all;
+}
+
+/** De laag waar een voorwerp uit komt: de bovenste zichtbare pixellaag die de hele foto vult. */
+function sourceLayer(d: DocSession): PixelLayer | null {
+  const n = allTileKeys(d.state).length;
+  const list = flatList(d.state.layers).filter((l): l is PixelLayer => l.kind === 'pixel' && l.visible && !l.text && !l.shape);
+  return list.find((l) => Object.keys(l.tiles).length === n) ?? list[list.length - 1] ?? null;
+}
+
+/** "Selecteer de wagen", "zet de wagen op een aparte laag": zoekt het voorwerp en selecteert, kopieert of knipt het. */
+export async function objectByText(d: DocSession, what: string, action: ObjectAction) {
+  await runTask(action === 'selecteren' ? `Selecteren: ${what}` : `Op een aparte laag: ${what}`, async (progress, signal) => {
+    const own = /^(selectie|huidige selectie|geselecteerde.*)$/.test(what);
+    const shape = own ? d.history.current.selection ?? null : await objectShape(d, what, (f) => progress(f * 0.9), signal);
+    if (!shape) return toast(own ? 'Er is nog geen selectie. Zeg erbij welk voorwerp je bedoelt.' : `"${what}" is niet gevonden in deze foto. Probeer een ander woord, of klik het aan met Objectselectie.`, 'warning');
+    if (action === 'selecteren') return setSelection(d, shape, `Selecteren: ${what}`);
+    let l = sourceLayer(d);
+    if (!l) throw new Error('er is geen fotolaag');
+    d.setUiState({ activeLayerId: l.id, editMask: false });
+    if (l.smart || l.mask) {
+      await d.mergeVisible(true, undefined, signal);
+      l = d.activeLayer as PixelLayer;
+    }
+    if (!own) setSelection(d, shape, `Selecteren: ${what}`);
+    await selectionToLayer(d, action === 'knippen', own ? undefined : what[0].toUpperCase() + what.slice(1));
+    setSelection(d, null, 'Deselecteren');
+  });
 }
 
 /** Zoekt wat je beschrijft op de foto en vult het weg op de actieve laag. */

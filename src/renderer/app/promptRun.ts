@@ -9,7 +9,7 @@ import { MaskOps } from '../gpu/maskops';
 import { applyFilter, convertToSmart } from '../doc/filterOps';
 import { applyLensBlur, depthAt, lensSource } from '../doc/lensBlur';
 import { deselect } from '../doc/selectionOps';
-import { aiDenoise, dayToDusk, partMask, portraitRetouch, removeBackground, removeByText, removeObject, removePeople, replaceSky } from './ai';
+import { aiDenoise, dayToDusk, objectByText, partMask, portraitRetouch, removeBackground, removeByText, removeObject, removePeople, replaceSky } from './ai';
 import { applyRawStep, rawLayer } from './automation';
 import { autoCrop, docPreview, findFocus } from './crop';
 import { FILTER_BY_ID } from './filters';
@@ -155,6 +155,8 @@ async function runStep(d: DocSession, s: PromptStep, masks: Masks, user: Mask | 
       if (d.state.selection) deselect(d);
       return;
     }
+    case 'object':
+      return objectByText(d, s.wat, s.actie);
     case 'achtergrond':
       if (s.actie === 'verwijderen') {
         await runTask('Laag klaarzetten', (p, signal) => toPhoto(d, true, p, signal));
@@ -191,12 +193,14 @@ async function runStep(d: DocSession, s: PromptStep, masks: Masks, user: Mask | 
 }
 
 // eerst de pixels in orde, dan de grote veranderingen, dan licht en kleur over alles, bijsnijden het laatst
-const ORDER: Record<PromptStep['soort'], number> = { ruis: 0, verwijder: 1, portret: 2, achtergrond: 3, lucht: 4, avond: 5, licht: 6, kleur: 6, kleurband: 6, zwartwit: 7, effect: 8, bijsnijden: 9 };
+const ORDER: Record<PromptStep['soort'], number> = { ruis: 0, verwijder: 1, portret: 2, achtergrond: 3, object: 3.5, lucht: 4, avond: 5, licht: 6, kleur: 6, kleurband: 6, zwartwit: 7, effect: 8, bijsnijden: 9 };
 
 export async function runPlan(d: DocSession, plan: PromptPlan, onStep?: (done: StepResult[], now: string | null) => void): Promise<PromptResult> {
   const before = d.history.index;
   const res: StepResult[] = [];
-  const steps = [...plan.stappen].sort((a, b) => ORDER[a.soort] - ORDER[b.soort]);
+  // een gevraagde selectie komt het laatst: andere stappen zouden ze weer opheffen
+  const at = (s: PromptStep) => (s.soort === 'object' && s.actie === 'selecteren' ? 10 : ORDER[s.soort]);
+  const steps = [...plan.stappen].sort((a, b) => at(a) - at(b));
   const masks: Masks = new Map();
   const sel = d.state.selection;
   const user: Mask | null = sel ? { tiles: sel.tiles, fill: 0, enabled: true } : null;
@@ -209,7 +213,7 @@ export async function runPlan(d: DocSession, plan: PromptPlan, onStep?: (done: S
     } catch (e: any) {
       why = String(e?.message ?? e);
     }
-    const changed = d.history.current.layers !== cur.layers;
+    const changed = d.history.current.layers !== cur.layers || (list[0].soort === 'object' && !why && d.history.current.selection !== cur.selection);
     if (!changed && !why) why = ui().toasts.filter((t) => !seen.has(t.id)).pop()?.text ?? 'niets veranderd';
     for (const s of list) res.push(changed ? { text: describeStep(s), ok: true } : { text: describeStep(s), ok: false, why });
     onStep?.([...res], null);
