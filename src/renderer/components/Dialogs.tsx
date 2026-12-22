@@ -32,14 +32,16 @@ const api = () => window.yelu;
 
 export function Modal({ title, en, children, onClose, wide }: { title: string; en?: string; children: ReactNode; onClose: () => void; wide?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
+  // onClose is bij elke wijziging een nieuwe functie: alleen bij het openen de focus zetten, anders springt de cursor weg tijdens het typen
+  const close = useRef(onClose);
+  close.current = onClose;
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
-    const first = ref.current?.querySelector<HTMLElement>('input, select, button.primary, button');
-    first?.focus();
+    if (!ref.current?.contains(prev)) ref.current?.querySelector<HTMLElement>('input, select, textarea, button.primary, button')?.focus();
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
-        onClose();
+        close.current();
       }
       if (e.key === 'Tab' && ref.current) {
         const f = [...ref.current.querySelectorAll<HTMLElement>('input, select, button, textarea')].filter((x) => !(x as HTMLButtonElement).disabled);
@@ -57,9 +59,9 @@ export function Modal({ title, en, children, onClose, wide }: { title: string; e
     window.addEventListener('keydown', key);
     return () => {
       window.removeEventListener('keydown', key);
-      prev?.focus?.();
+      if (prev?.isConnected) prev.focus?.();
     };
-  }, [onClose]);
+  }, []);
   return (
     <div className="modal-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className={`modal ${wide ? 'wide' : ''}`} ref={ref} role="dialog" aria-modal aria-label={title}>
