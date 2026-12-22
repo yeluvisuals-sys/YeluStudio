@@ -73,7 +73,7 @@ try {
     await shot(win, 'prompt9-raw');
   } else await win.keyboard.press('Control+Alt+p');
   // taalmodel
-  const def = /name: '(Qwen[^']+)'[^}]*bytes: (\d+)/.exec(fs.readFileSync(path.join(root, 'src/main/models.ts'), 'utf8'));
+  const def = /name: '(Qwen[^']+)'[\s\S]*?bytes: (\d+)/.exec(fs.readFileSync(path.join(root, 'src/main/models.ts'), 'utf8'));
   fs.writeFileSync(path.join(models, 'taalmodel', def[1]), '');
   fs.truncateSync(path.join(models, 'taalmodel', def[1]), Number(def[2])); // leeg bestand met de juiste grootte
   fs.writeFileSync(path.join(models, 'taalmodel', 'mmproj-test.gguf'), 'x');
@@ -89,5 +89,6 @@ try {
   await shot(win, 'prompt9-fout').catch(() => {});
   ok(false, String(e).slice(0, 200));
 }
-await app.close();
+await Promise.race([app.close().catch(() => {}), new Promise((r) => setTimeout(r, 10000))]);
+try { app.process().kill(); } catch {}
 process.exit(failed() ? 1 : 0);
