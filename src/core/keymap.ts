@@ -143,6 +143,8 @@ export const ACTIONS: ActionDef[] = [
   { id: 'layer.artboardFromLayers', nl: 'Tekengebied van lagen', en: 'Artboard from Layers', group: 'Laag', keys: [] },
   { id: 'layer.releaseArtboard', nl: 'Tekengebied opheffen', en: 'Ungroup Artboard', group: 'Laag', keys: [] },
   { id: 'file.exportBoards', nl: 'Tekengebieden exporteren…', en: 'Artboards to Files', group: 'Bestand', keys: [] },
+  { id: 'file.series', nl: 'Reeks uit een lijst (namen, foto\'s)…', en: 'Data-Driven Graphics', group: 'Bestand', keys: [] },
+  { id: 'file.sheet', nl: 'Contactblad…', en: 'Contact Sheet', group: 'Bestand', keys: [] },
   { id: 'file.exportComps', nl: 'Laagcomposities exporteren…', en: 'Layer Comps to Files', group: 'Bestand', keys: [] },
   { id: 'view.brushes', nl: 'Penselen', en: 'Brushes', group: 'Weergave', keys: ['F5'] },
   { id: 'view.cloneSource', nl: 'Kloonbron', en: 'Clone Source', group: 'Weergave', keys: [] },

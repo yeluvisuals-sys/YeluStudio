@@ -27,7 +27,7 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
   {
     nl: 'Bestand',
     en: 'File',
-    items: [{ id: 'file.new' }, { id: 'file.open' }, { id: 'file.openProject' }, { recent: true }, { id: 'view.library' }, { id: 'file.tether' }, 'sep', { id: 'file.place' }, { id: 'file.placeLinked' }, 'sep', { id: 'file.save' }, { id: 'file.saveAs' }, { id: 'file.savePsd' }, { id: 'file.export' }, { id: 'file.print' }, 'sep', { sub: 'Automatisch', en: 'Automate', items: [{ id: 'file.batch' }, { id: 'file.exportBoards' }, { id: 'file.exportComps' }, 'sep', { id: 'file.mergeHdr' }, { id: 'file.panorama' }, { id: 'file.stack' }, { id: 'file.focusStack' }, 'sep', { id: 'file.script' }] }, 'sep', { id: 'file.close' }, { id: 'file.quit' }],
+    items: [{ id: 'file.new' }, { id: 'file.open' }, { id: 'file.openProject' }, { recent: true }, { id: 'view.library' }, { id: 'file.tether' }, 'sep', { id: 'file.place' }, { id: 'file.placeLinked' }, 'sep', { id: 'file.save' }, { id: 'file.saveAs' }, { id: 'file.savePsd' }, { id: 'file.export' }, { id: 'file.print' }, 'sep', { sub: 'Automatisch', en: 'Automate', items: [{ id: 'file.batch' }, { id: 'file.series' }, { id: 'file.sheet' }, { id: 'file.exportBoards' }, { id: 'file.exportComps' }, 'sep', { id: 'file.mergeHdr' }, { id: 'file.panorama' }, { id: 'file.stack' }, { id: 'file.focusStack' }, 'sep', { id: 'file.script' }] }, 'sep', { id: 'file.close' }, { id: 'file.quit' }],
   },
   {
     nl: 'Bewerken',

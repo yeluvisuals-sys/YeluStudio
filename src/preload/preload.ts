@@ -58,6 +58,7 @@ const api: YeluApi = {
   projectOpen: invoke('projectOpen') as YeluApi['projectOpen'],
   openProjectDialog: invoke('openProjectDialog') as YeluApi['openProjectDialog'],
   isSourceFile: invoke('isSourceFile') as YeluApi['isSourceFile'],
+  openListDialog: invoke('openListDialog') as YeluApi['openListDialog'],
   openCubeDialog: invoke('openCubeDialog') as YeluApi['openCubeDialog'],
   openIccDialog: invoke('openIccDialog') as YeluApi['openIccDialog'],
   openScript: invoke('openScript') as YeluApi['openScript'],

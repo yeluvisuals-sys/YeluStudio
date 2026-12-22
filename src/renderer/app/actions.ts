@@ -303,6 +303,8 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   'file.place': requireDoc(() => placeImage()),
   'file.placeLinked': requireDoc(() => placeLinkedFile()),
   'file.exportBoards': requireDoc((d) => (boardsOf(d.state.layers).length ? setUi({ dialog: 'exportMany', exportMany: 'boards' }) : toast('Dit document heeft geen tekengebieden. Maak er een via Laag > Tekengebied.', 'info'))),
+  'file.series': requireDoc(() => setUi({ dialog: 'series' })),
+  'file.sheet': () => setUi({ dialog: 'sheet' }),
   'file.exportComps': requireDoc((d) => (d.state.comps?.length ? setUi({ dialog: 'exportMany', exportMany: 'comps' }) : (panels.show('comps'), toast('Dit document heeft nog geen composities. Bewaar er een met + in het paneel.', 'info')))),
   'view.brushes': () => panels.show('brushes'),
   'view.cloneSource': () => panels.show('cloneSource'),

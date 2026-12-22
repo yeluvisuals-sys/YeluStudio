@@ -597,6 +597,8 @@ export interface YeluApi {
   encodeImage(opts: EncodeOptions, pixels: ArrayBuffer): Promise<EncodeResult>;
   /** RAW-bestand inlezen (blijft in de beeldmotor klaarliggen voor snel ontwikkelen). */
   /** Kiest een .cube-bestand en geeft naam en tekst terug. */
+  /** een lijst (csv/txt) voor een reeks, met de map waar ze staat */
+  openListDialog(): Promise<{ dir: string; name: string; text: string } | null>;
   openCubeDialog(): Promise<{ name: string; text: string } | null>;
   /** kiest een ICC-profiel; geeft het pad terug */
   openIccDialog(): Promise<string | null>;

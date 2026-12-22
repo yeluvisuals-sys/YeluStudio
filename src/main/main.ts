@@ -382,6 +382,21 @@ if (process.argv.includes('--self-test')) {
     if (fs.statSync(p).size > 64 * 1024 * 1024) throw new Error('Dit LUT-bestand is groter dan 64 MB.');
     return { name: path.basename(p, path.extname(p)), text: fs.readFileSync(p, 'utf8') };
   });
+  handle('openListDialog', async () => {
+    const r = await dialog.showOpenDialog(win!, { title: 'Lijst openen (.csv of .txt)', properties: ['openFile'], filters: [{ name: 'Lijst', extensions: ['csv', 'txt', 'tsv'] }] });
+    if (r.canceled || !r.filePaths[0]) return null;
+    const p = r.filePaths[0];
+    if (fs.statSync(p).size > 8 * 1024 * 1024) throw new Error('Deze lijst is groter dan 8 MB.');
+    const b = fs.readFileSync(p);
+    let text: string;
+    try {
+      text = new TextDecoder(b[0] === 0xff && b[1] === 0xfe ? 'utf-16le' : 'utf-8', { fatal: true }).decode(b);
+    } catch {
+      // oudere Excel-bestanden: Windows-tekens
+      text = new TextDecoder('windows-1252').decode(b);
+    }
+    return { dir: path.dirname(p), name: path.basename(p), text };
+  });
   handle('rawPreview', async (p: string) => {
     try {
       const { payload } = await engine.request({ op: 'thumb', path: p, size: 1600 });
