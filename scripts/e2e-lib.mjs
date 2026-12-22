@@ -11,6 +11,8 @@ export const root = path.resolve(path.dirname(new URL(import.meta.url).pathname)
 export const shots = path.join(root, 'out', 'e2e');
 fs.mkdirSync(shots, { recursive: true });
 export const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yelu-e2e-'));
+// tijdelijke map opruimen bij afsluiten (YELU_KEEP_TMP=1 om te bewaren)
+process.on('exit', () => { if (!process.env.YELU_KEEP_TMP) try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {} });
 
 let failures = 0;
 export const ok = (cond, msg) => {
