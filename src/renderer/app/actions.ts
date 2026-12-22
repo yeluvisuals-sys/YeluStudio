@@ -751,7 +751,7 @@ function openFilter(id: string) {
   if (!d) return;
   if (!FILTER_BY_ID[id]) return;
   try {
-    activePixelLayer(d);
+    activePixelLayer(d, id);
   } catch (e: any) {
     return toast(String(e?.message ?? e), 'warning');
   }

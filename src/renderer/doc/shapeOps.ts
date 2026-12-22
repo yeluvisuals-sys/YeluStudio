@@ -127,6 +127,9 @@ function drawStroke(g: OffscreenCanvasRenderingContext2D, s: ShapeInfo, path: Pa
   g.drawImage(t.canvas, 0, 0);
 }
 
+/** Een lijn zonder pijlpunt kan een streepjeslijn zijn. */
+const dashedLine = (s: ShapeInfo) => s.kind === 'line' && !!s.dash && !s.arrow;
+
 /** Of de vorm een omlijning krijgt (een lijn heeft er geen: haar dikte is de lijn zelf). */
 const hasStroke = (s: ShapeInfo) => s.kind !== 'line' && !!s.stroke && s.strokeWidth > 0;
 
@@ -147,7 +150,12 @@ export function shapeSource(d: DocSession, s: ShapeInfo, size: { width: number; 
   const path = shapePath(s, new DOMMatrix([1, 0, 0, 1, -gx0, -gy0]));
   const rule = s.rule ?? 'evenodd';
   const fill = s.fill ?? (s.kind === 'line' ? s.stroke : null);
-  if (fill) {
+  if (fill && dashedLine(s)) {
+    const axis = new Path2D();
+    axis.moveTo(s.a[0] - gx0, s.a[1] - gy0);
+    axis.lineTo(s.b[0] - gx0, s.b[1] - gy0);
+    drawStroke(g, { ...s, stroke: fill, strokePos: undefined }, axis, rule);
+  } else if (fill) {
     g.fillStyle = fill;
     g.fill(path, rule);
   }

@@ -20,7 +20,13 @@ export function FilterMarks({ doc, size, toDoc }: { doc: DocSession; size: [numb
     const [x, y] = toDoc(e);
     return [Math.max(0, Math.min(1, x / W)), Math.max(0, Math.min(1, y / H))];
   };
-  const put = (i: number, m: Mark, done: boolean) => latest.current?.change(latest.current.items.map((o, k) => (k === i ? m : o)), i, done);
+  const put = (i: number, m: Mark, done: boolean) => {
+    const c = latest.current;
+    if (!c) return;
+    // meteen onthouden: bij een snelle sleep komt de volgende beweging voor het scherm bijgewerkt is
+    latest.current = { ...c, items: c.items.map((o, k) => (k === i ? m : o)) };
+    c.change(latest.current.items, i, done);
+  };
   const dot = (key: string, p: Pt, i: number, title: string, move: (m: Mark, q: Pt, e: React.PointerEvent) => Mark, cls = '', extra: Partial<React.HTMLAttributes<HTMLDivElement>> = {}) => {
     const [x, y] = at(p[0], p[1]);
     return (

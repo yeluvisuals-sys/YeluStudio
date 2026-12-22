@@ -42,7 +42,7 @@ export function ShapeProps({ doc, layer }: { doc: DocSession; layer: PixelLayer 
             </dd>
           </>
         )}
-        {!line && s.stroke !== null && (
+        {(line ? !s.arrow : s.stroke !== null) && (
           <>
             <dt title="Stroke Options">Lijnsoort</dt>
             <dd>
@@ -51,14 +51,14 @@ export function ShapeProps({ doc, layer }: { doc: DocSession; layer: PixelLayer 
                 {DASHES.map(([nl, en], i) => <option key={nl} value={i} title={en}>{nl}</option>)}
               </select>
             </dd>
-            <dt title="Align">Plaats</dt>
-            <dd>
+            {!line && <dt title="Align">Plaats</dt>}
+            {!line && <dd>
               <select aria-label="Plaats van de lijn" value={s.strokePos ?? ''} onChange={(e) => set({ strokePos: (e.target.value || undefined) as ShapeInfo['strokePos'] })}>
                 <option value="inside" title="Inside">Binnen</option>
                 <option value="" title="Center">Midden</option>
                 <option value="outside" title="Outside">Buiten</option>
               </select>
-            </dd>
+            </dd>}
             <dt title="Caps">Uiteinden</dt>
             <dd>
               <select aria-label="Uiteinden" value={s.cap ?? ''} onChange={(e) => set({ cap: (e.target.value || undefined) as ShapeInfo['cap'] })}>
@@ -67,14 +67,14 @@ export function ShapeProps({ doc, layer }: { doc: DocSession; layer: PixelLayer 
                 <option value="square" title="Square">Vierkant</option>
               </select>
             </dd>
-            <dt title="Corners">Lijnhoeken</dt>
-            <dd>
+            {!line && <dt title="Corners">Lijnhoeken</dt>}
+            {!line && <dd>
               <select aria-label="Lijnhoeken" value={s.join ?? ''} onChange={(e) => set({ join: (e.target.value || undefined) as ShapeInfo['join'] })}>
                 <option value="" title="Round">Rond</option>
                 <option value="miter" title="Miter">Scherp</option>
                 <option value="bevel" title="Bevel">Afgeschuind</option>
               </select>
-            </dd>
+            </dd>}
           </>
         )}
       </dl>

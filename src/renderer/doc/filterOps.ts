@@ -130,11 +130,11 @@ export async function renderSmart(d: DocSession, s: SmartObject, onProgress?: (f
   return cur ? clean(scatterColor(d, cur.px, cur.rect)) : {};
 }
 
-export function activePixelLayer(d: DocSession): PixelLayer {
+export function activePixelLayer(d: DocSession, filter = ''): PixelLayer {
   const l = d.activeLayer;
   if (!l || l.kind !== 'pixel') throw new Error('Kies eerst een pixellaag.');
   if (d.state.editMask) throw new Error('Dit werkt op de pixels van een laag, niet op een masker. Klik op de laagminiatuur.');
-  if (!Object.keys(l.tiles).length && !l.smart) throw new Error('Deze laag is leeg.');
+  if (!Object.keys(l.tiles).length && !l.smart && !GENERATES.has(filter)) throw new Error('Deze laag is leeg.');
   return l;
 }
 
@@ -177,7 +177,7 @@ export async function filteredLayer(d: DocSession, l: PixelLayer, params: Filter
 
 /** Filter toepassen op de actieve laag (op een slim object: als slim filter). */
 export async function applyFilter(d: DocSession, params: FilterParams, name: string, onProgress?: (f: number) => void, signal?: AbortSignal, meta?: Pick<SmartFilter, 'spec' | 'values'>) {
-  const l = activePixelLayer(d);
+  const l = activePixelLayer(d, params.filter);
   const patch = await filteredLayer(d, l, params, name, onProgress, signal, meta);
   d.commit(updateLayer(d.history.current, l.id, patch), name);
 }
