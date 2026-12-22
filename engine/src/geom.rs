@@ -89,6 +89,15 @@ fn mul(a: &M3, b: &M3) -> M3 {
 fn mulv(a: &M3, v: [f64; 3]) -> [f64; 3] {
     [0, 1, 2].map(|i| a[i][0] * v[0] + a[i][1] * v[1] + a[i][2] * v[2])
 }
+fn inv3(a: &M3) -> Option<M3> {
+    let c = |i: usize, j: usize| {
+        let (r, s) = ((i + 1) % 3, (i + 2) % 3);
+        let (p, q) = ((j + 1) % 3, (j + 2) % 3);
+        a[r][p] * a[s][q] - a[r][q] * a[s][p]
+    };
+    let det = (0..3).map(|j| a[0][j] * c(0, j)).sum::<f64>();
+    (det.abs() > 1e-12).then(|| std::array::from_fn(|i| std::array::from_fn(|j| c(j, i) / det)))
+}
 fn transpose(a: &M3) -> M3 {
     [0, 1, 2].map(|i| [0, 1, 2].map(|j| a[j][i]))
 }
@@ -441,6 +450,33 @@ fn level_roll(segs: &[Segment]) -> Option<f64> {
     None
 }
 
+/// Scheefstand van een foto: de hoek (graden, positief = met de klok mee gekanteld) waar de meeste bijna
+/// horizontale en verticale lijnen het over eens zijn, en welk deel van de lijnlengte dat steunt.
+/// Vallende verticalen (perspectief) heffen elkaar op doordat links en rechts even zwaar tellen.
+pub fn tilt(lum: &[f32], w: usize, h: usize) -> Option<(f64, f64, usize)> {
+    let segs = detect_segments(lum, w, h);
+    let total: f64 = segs.iter().map(|s| s.len).sum();
+    let mut d: Vec<(f64, f64)> = Vec::new(); // afwijking, gewicht
+    for s in &segs {
+        let a = (s.b[1] - s.a[1]).atan2(s.b[0] - s.a[0]).to_degrees().rem_euclid(180.0);
+        let horizontal = !(45.0..135.0).contains(&a);
+        let dev = if !horizontal { a - 90.0 } else if a < 45.0 { a } else { a - 180.0 };
+        if dev.abs() <= 12.0 {
+            // een horizon zegt meer dan een muur die ook door perspectief scheef kan staan
+            d.push((dev, s.len * if horizontal { 1.6 } else { 1.0 }));
+        }
+    }
+    if d.len() < 2 {
+        return None;
+    }
+    let score = |c: f64| d.iter().map(|(v, g)| g * (-((v - c) / 0.8).powi(2)).exp()).sum::<f64>();
+    let best = (-240..=240).map(|i| f64::from(i) * 0.05).max_by(|a, b| score(*a).total_cmp(&score(*b)))?;
+    let near: Vec<_> = d.iter().filter(|(v, _)| (v - best).abs() < 1.0).collect();
+    let g: f64 = near.iter().map(|x| x.1).sum();
+    let mean = near.iter().map(|x| x.0 * x.1).sum::<f64>() / g.max(1e-9);
+    Some((mean, g / total.max(1e-9), near.len()))
+}
+
 /// Wat de berekening van het rechtzetten opleverde (voor de gebruiker).
 #[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -478,6 +514,8 @@ impl Plan {
             "zoom": self.zoom,
             "center": self.center,
             "aspect": self.aspect,
+            "k": self.k,
+            "lens": self.table.is_some(),
             "report": self.report,
         })
     }
@@ -530,7 +568,6 @@ impl Plan {
         (q[2] > 1e-6).then(|| [q[0] / q[2], q[1] / q[2]])
     }
     /// Lensgecorrigeerd punt q → resultaatpunt.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn q_to_out(&self, q: [f64; 2]) -> Option<[f64; 2]> {
         let p = mulv(&self.h, [q[0], q[1], 1.0]);
         (p[2] > 1e-6).then(|| [(p[0] / p[2] - self.center[0]) * self.zoom * self.aspect, (p[1] / p[2] - self.center[1]) * self.zoom / self.aspect])
@@ -540,6 +577,64 @@ impl Plan {
         let r = q[0].hypot(q[1]);
         let f = self.radial(r);
         [q[0] * f, q[1] * f]
+    }
+    /// Bronpunt → lensgecorrigeerd punt (omgekeerde van `q_to_src`, door herhaald benaderen).
+    fn src_to_q(&self, s: [f64; 2]) -> [f64; 2] {
+        let mut q = s;
+        for _ in 0..8 {
+            let f = self.radial(q[0].hypot(q[1])).max(0.1);
+            q = [s[0] / f, s[1] / f];
+        }
+        q
+    }
+    /// Het plan waaronder een masker gemaakt is (bewaard met `summary`), voor dezelfde foto.
+    pub fn from_frame(&self, f: &serde_json::Value, table: Option<[i16; 16]>) -> Option<Plan> {
+        let h: Vec<f64> = f["h"].as_array()?.iter().filter_map(|v| v.as_f64()).collect();
+        if h.len() != 9 {
+            return None;
+        }
+        let h = [[h[0], h[1], h[2]], [h[3], h[4], h[5]], [h[6], h[7], h[8]]];
+        Some(Plan {
+            hinv: inv3(&h)?,
+            h,
+            zoom: f["zoom"].as_f64().filter(|z| *z > 0.0)?,
+            center: [f["center"][0].as_f64()?, f["center"][1].as_f64()?],
+            aspect: f["aspect"].as_f64().filter(|z| *z > 0.0)?,
+            k: f["k"].as_f64().unwrap_or(self.k),
+            table: if f["lens"].as_bool().unwrap_or(self.table.is_some()) { table } else { None },
+            ..self.clone()
+        })
+    }
+    /// Zelfde plaatsing (rechtzetten, zoom, lens), los van kleur en vignettering.
+    pub fn same_frame(&self, o: &Plan) -> bool {
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-7;
+        near(self.zoom, o.zoom)
+            && near(self.aspect, o.aspect)
+            && near(self.k, o.k)
+            && self.table == o.table
+            && near(self.center[0], o.center[0])
+            && near(self.center[1], o.center[1])
+            && (0..3).all(|i| (0..3).all(|j| near(self.h[i][j], o.h[i][j])))
+    }
+    /// Zet een masker dat onder plan `old` getekend is om naar dit plan (zelfde beeldmaat).
+    pub fn remap_mask(&self, old: &Plan, m: &[f32], w: usize, h: usize) -> Vec<f32> {
+        let r = (w as f64).hypot(h as f64) / 2.0;
+        let (cx, cy) = (w as f64 / 2.0, h as f64 / 2.0);
+        let mut out = vec![0f32; w * h];
+        out.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+            for (x, o) in row.iter_mut().enumerate() {
+                let p = [(x as f64 + 0.5 - cx) / r, (y as f64 + 0.5 - cy) / r];
+                let Some(q) = self.out_to_src(p).map(|s| old.src_to_q(s)).and_then(|q| old.q_to_out(q)) else { continue };
+                let fx = (q[0] * r + cx - 0.5).clamp(0.0, (w - 1) as f64);
+                let fy = (q[1] * r + cy - 0.5).clamp(0.0, (h - 1) as f64);
+                let (x0, y0) = (fx as usize, fy as usize);
+                let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
+                let (tx, ty) = ((fx - x0 as f64) as f32, (fy - y0 as f64) as f32);
+                let (a, b) = (m[y0 * w + x0] * (1.0 - tx) + m[y0 * w + x1] * tx, m[y1 * w + x0] * (1.0 - tx) + m[y1 * w + x1] * tx);
+                *o = a * (1.0 - ty) + b * ty;
+            }
+        });
+        out
     }
     fn out_to_src(&self, p: [f64; 2]) -> Option<[f64; 2]> {
         self.out_to_q(p).map(|q| self.q_to_src(q))
@@ -838,6 +933,24 @@ pub fn detection_image<const C: usize>(plan: &Plan, src: &[[f32; C]], w: usize, 
 #[cfg(test)]
 mod tests {
     #[test]
+    fn scheefstand_meten() {
+        // drie balken en twee palen, 3,2 graden gekanteld
+        let (w, h) = (600usize, 400usize);
+        let a = 3.2f64.to_radians();
+        let lum: Vec<f32> = (0..w * h)
+            .map(|i| {
+                let (x, y) = ((i % w) as f64 - 300.0, (i / w) as f64 - 200.0);
+                let (u, v) = (x * a.cos() + y * a.sin(), -x * a.sin() + y * a.cos());
+                if (v.abs() < 12.0) || ((v - 90.0).abs() < 9.0) || ((u + 120.0).abs() < 10.0) || ((u - 150.0).abs() < 10.0) { 0.8 } else { 0.2 }
+            })
+            .collect();
+        let (t, steun, _) = tilt(&lum, w, h).unwrap();
+        assert!((t - 3.2).abs() < 0.2, "{t}");
+        assert!(steun > 0.7, "{steun}");
+        assert!(tilt(&vec![0.5; w * h], w, h).is_none());
+    }
+
+    #[test]
     fn lichtafval_uit_tabel() {
         let t = [0, 160, 640, 1376, 2304, 3328, 4448, 5568, 6720, 7840, 8928, 9952, 10880, 11744, 12512, 13280];
         let lens = LensInfo { shading: Some(t), ..Default::default() };
@@ -930,6 +1043,22 @@ mod tests {
         assert!(!p.is_identity());
         let id = plan(&Geometry { lens_profile: false, ..Default::default() }, &lens, 300, 200, &|_| Vec::new());
         assert!(id.is_identity());
+    }
+
+    #[test]
+    fn masker_schuift_mee_met_rechtzetten() {
+        let (w, h) = (300, 200);
+        let mk = |rotate: f32, scale: f32| plan(&Geometry { rotate, scale, lens_profile: false, ..Default::default() }, &LensInfo::default(), w, h, &|_| vec![]);
+        let (a, b) = (mk(0.0, 100.0), mk(8.0, 130.0));
+        // een vlek in de bron, getekend onder plan a, moet onder plan b op de plaats van de foto liggen
+        let img: Vec<[f32; 1]> = (0..w * h).map(|i| { let (x, y) = ((i % w) as f32 - 200.0, (i / w) as f32 - 70.0); [(1.0 - (x * x + y * y).sqrt() / 25.0).clamp(0.0, 1.0)] }).collect();
+        let flat: Vec<f32> = img.iter().map(|v| v[0]).collect();
+        let want = apply(&b, &img, w, h, &|| false).unwrap().0;
+        let old = b.from_frame(&a.summary(), None).unwrap();
+        assert!(!old.same_frame(&b) && old.same_frame(&a));
+        let got = b.remap_mask(&old, &flat, w, h);
+        let err = got.iter().zip(&want).map(|(g, w)| (g - w[0]).abs()).fold(0.0, f32::max);
+        assert!(err < 0.1, "grootste verschil {err}");
     }
 }
 

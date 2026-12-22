@@ -723,11 +723,13 @@ export class Compositor {
         await Promise.all(
           batch.map(async (k, j) => {
             const [tx, ty] = parseKey(k);
-            const x0 = tx * TILE - R.x;
-            const y0 = ty * TILE - R.y;
-            const w = Math.min(TILE, W - x0);
-            const h = Math.min(TILE, H - y0);
-            const data = new Uint8Array(await this.gpu.readTexture(tmps[j], 8, w, h));
+            // het gebied hoeft niet op een tegelgrens te beginnen
+            const sx = Math.max(0, R.x - tx * TILE), sy = Math.max(0, R.y - ty * TILE);
+            const x0 = tx * TILE + sx - R.x;
+            const y0 = ty * TILE + sy - R.y;
+            const w = Math.min(TILE - sx, W - x0);
+            const h = Math.min(TILE - sy, H - y0);
+            const data = new Uint8Array(await this.gpu.readTexture(tmps[j], 8, w, h, sx, sy));
             for (let y = 0; y < h; y++) out.set(data.subarray(y * w * 8, (y + 1) * w * 8), ((y0 + y) * W + x0) * 8);
           }),
         );

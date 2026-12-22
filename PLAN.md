@@ -224,6 +224,12 @@ Zie hoofdstuk 3. Generatief vullen/uitbreiden en bewerken via tekst bouw ik als 
 
 ---
 
+### Fase 9: Sneller, slimmer en bewerken met een opdracht
+
+Toevoegingen (tekst, acties, ogen dicht), betere maskers en portretten, sneller openen en opslaan, AI-ruis op RAW, automatisch
+rechtzetten en bijsnijden, trefwoorden, en bewerken met een tekstopdracht via een lokaal taalmodel. Niet in deze fase:
+terugschrijven naar Lightroom, video, ondertekende installer en automatische updates.
+
 ## 5. Hoe het bij jou komt en hoe ik test
 
 - **Code**: privé GitHub-repository `yeluvisuals-sys/YeluStudio`. Elke werkende stap is een commit.

@@ -2,6 +2,8 @@
 // voorbeeld. Toepassen verandert de pixels van de laag (Ctrl+Z zet het terug).
 import { useEffect, useRef, useState } from 'react';
 import { activeDoc, runTask, setUi, toast } from '../app/store';
+import { findFaces } from '../app/ai';
+import { FACE_SLIDERS, faceChanged, liquifyFaces, type LiquifyFace } from '../doc/liquifyOps';
 import { liquifyApply, liquifyBegin, liquifyEnd, liquifyGlobal, liquifyStroke, liquifyUndo, toDocPoint, type LiquifyBrush, type LiquifySession, type LiquifyToolId } from '../doc/liquifyOps';
 import { Slider } from './SelectionDialogs';
 import { Icon } from './icons';
@@ -33,6 +35,10 @@ export function LiquifyDialog() {
   const [brush, setBrush] = useState<LiquifyBrush>(lastBrush);
   const [strokes, setStrokes] = useState(0);
   const [restore, setRestore] = useState(100);
+  const [faces, setFaces] = useState<LiquifyFace[] | null>(null);
+  const [face, setFace] = useState(0);
+  const facesRef = useRef<LiquifyFace[]>([]);
+  const faceBusy = useRef(false);
   const sessRef = useRef<LiquifySession | null>(null);
   sessRef.current = sess;
   const drag = useRef<{ last: number; cur: [number, number]; pending: { x: number; y: number; ms: number } | null; sending: boolean } | null>(null);
@@ -63,7 +69,7 @@ export function LiquifyDialog() {
     if (!s) return;
     done.current = true;
     setUi({ dialog: null });
-    if (!s.strokes) {
+    if (!s.strokes && !faceChanged(facesRef.current)) {
       void liquifyEnd(s.doc);
       return;
     }
@@ -74,6 +80,33 @@ export function LiquifyDialog() {
     if (!s) return;
     await liquifyUndo(s);
     setStrokes(s.strokes);
+  };
+
+  // gezichten zoeken zodra het voorbeeld er staat; zonder gezicht verschijnt het blok niet
+  useEffect(() => {
+    if (!sess) return;
+    let stop = false;
+    findFaces(sess.doc).then((f) => { if (!stop) setFaces(f.map((x) => ({ box: x.box, pts: x.pts, v: {} }))); }).catch(() => { if (!stop) setFaces([]); });
+    return () => { stop = true; };
+  }, [sess]);
+  /** Schuiven sneller dan het voorbeeld: alleen de laatste stand telt. */
+  const setFaceValue = async (next: LiquifyFace[]) => {
+    setFaces(next);
+    facesRef.current = next;
+    const s = sessRef.current;
+    if (!s || faceBusy.current) return;
+    faceBusy.current = true;
+    try {
+      let shown: LiquifyFace[] | null = null;
+      while (shown !== facesRef.current) {
+        shown = facesRef.current;
+        await liquifyFaces(s, shown);
+      }
+    } catch (e) {
+      toast(String((e as Error)?.message ?? e), 'error');
+    } finally {
+      faceBusy.current = false;
+    }
   };
 
   // toetsen: gereedschappen, [ ] = penseelgrootte, Ctrl+Z, Enter, Esc
@@ -114,6 +147,16 @@ export function LiquifyDialog() {
     }
     const g = c.getContext('2d')!;
     g.clearRect(0, 0, c.width, c.height);
+    const fb = facesRef.current.length ? facesRef.current : (faces ?? []);
+    if (fb.length > 1) {
+      // hoekjes rond elk gezicht, het gekozen gezicht feller
+      fb.forEach((f, i) => {
+        const [x0, y0, x1, y1] = f.box.map((v, k) => (v - (k % 2 ? s.R.y : s.R.x)) / s.scale);
+        g.strokeStyle = i === face ? 'rgba(120,180,255,0.95)' : 'rgba(255,255,255,0.4)';
+        g.lineWidth = 2 * (s.pw / (canvas.current?.getBoundingClientRect().width || s.pw));
+        g.strokeRect(x0, y0, x1 - x0, y1 - y0);
+      });
+    }
     if (!p) return;
     const r = brush.size / 2 / s.scale;
     const lw = s.pw / (canvas.current?.getBoundingClientRect().width || s.pw);
@@ -206,6 +249,7 @@ export function LiquifyDialog() {
     }
   };
 
+  useEffect(() => { drawCursor(null); }, [faces, face, sess]);
   const cur = TOOLS.find((t) => t.id === tool)!;
   return (
     <div className="modal-back">
@@ -241,6 +285,22 @@ export function LiquifyDialog() {
               <Slider label="Dichtheid" en="Brush Density" value={brush.density} min={0} max={100} unit="" onChange={(v) => setB({ density: v })} />
               <Slider label="Druk" en="Brush Pressure" value={brush.pressure} min={1} max={100} unit="" onChange={(v) => setB({ pressure: v })} />
               {STATIONARY.has(tool) && <Slider label="Snelheid" en="Brush Rate" value={brush.rate} min={0} max={100} unit="" onChange={(v) => setB({ rate: v })} />}
+              {!!faces?.length && (
+                <div className="liquify-face">
+                  <h3 title="Face-Aware Liquify">Gezicht</h3>
+                  {faces.length > 1 && (
+                    <div className="row-buttons">
+                      {faces.map((_, i) => <button key={i} className={i === face ? 'active' : ''} title={`Gezicht ${i + 1} (Select Face)`} onClick={() => setFace(i)}>{i + 1}</button>)}
+                    </div>
+                  )}
+                  {FACE_SLIDERS.map((f) => (
+                    <Slider key={f.key} label={f.nl} en={f.en} value={faces[face]?.v[f.key] ?? 0} min={-100} max={100} unit="" onChange={(v) => void setFaceValue(faces.map((x, i) => (i === face ? { ...x, v: { ...x.v, [f.key]: v } } : x)))} />
+                  ))}
+                  <div className="row-buttons">
+                    <button disabled={!faceChanged(faces)} title="Alle gezichtsschuiven terug op nul (Reset)" onClick={() => void setFaceValue(faces.map((x) => ({ ...x, v: {} })))}>Gezicht terugzetten</button>
+                  </div>
+                </div>
+              )}
               <h3 title="Reconstruct Options">Herstellen</h3>
               <Slider label="Hoeveel" en="Amount" value={restore} min={0} max={100} unit="%" onChange={setRestore} />
               <div className="row-buttons">
@@ -262,7 +322,7 @@ export function LiquifyDialog() {
           </aside>
         </div>
         <footer className="raw-footer">
-          <span className="dim">{strokes ? `${strokes} ${strokes === 1 ? 'bewerking' : 'bewerkingen'}` : 'Nog niets veranderd'}</span>
+          <span className="dim">{strokes ? `${strokes} ${strokes === 1 ? 'bewerking' : 'bewerkingen'}` : faces && faceChanged(faces) ? 'Gezicht aangepast' : 'Nog niets veranderd'}</span>
           <span className="spacer" />
           <button type="button" onClick={close}>
             Annuleren

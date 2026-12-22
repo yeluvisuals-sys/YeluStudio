@@ -11,6 +11,8 @@ interface Entry {
   tex: GPUTexture | null;
   persisted: boolean; // staat in de sessiemap op schijf
   lastUse: number;
+  /** tijdstip van het laatste gebruik (ms) */
+  seen: number;
   loading: Promise<void> | null;
 }
 
@@ -38,13 +40,13 @@ export class TileStore {
   create(kind: TileKind): { id: string; tex: GPUTexture } {
     const id = newId(kind === 'color' ? 't' : 'm');
     const tex = this.texFor(kind);
-    this.entries.set(id, { kind, tex, persisted: false, lastUse: ++this.clock, loading: null });
+    this.entries.set(id, { kind, tex, persisted: false, lastUse: ++this.clock, seen: performance.now(), loading: null });
     return { id, tex };
   }
 
   /** Registreert een tegel die op schijf staat (bij openen van een project of herstel). */
   registerOnDisk(id: string, kind: TileKind) {
-    if (!this.entries.has(id)) this.entries.set(id, { kind, tex: null, persisted: true, lastUse: 0, loading: null });
+    if (!this.entries.has(id)) this.entries.set(id, { kind, tex: null, persisted: true, lastUse: 0, seen: 0, loading: null });
   }
 
   has(id: string) {
@@ -59,6 +61,7 @@ export class TileStore {
     const e = this.entries.get(id);
     if (!e) return null;
     e.lastUse = ++this.clock;
+    e.seen = performance.now();
     if (e.tex) return e.tex;
     if (!e.loading) e.loading = this.load(id, e);
     return null;
@@ -121,6 +124,19 @@ export class TileStore {
     return this.gpu.readTexture(e.tex!, BYTES[e.kind]);
   }
 
+  /** Haalt tegels die 20 s niet gebruikt zijn en al op schijf staan uit het videogeheugen, tot onder `budget`. */
+  evictIdle(budget: number) {
+    let bytes = this.residentBytes();
+    if (bytes <= budget) return;
+    const old = performance.now() - 20000;
+    for (const e of [...this.entries.values()].filter((e) => e.tex && e.persisted && e.seen < old).sort((a, b) => a.lastUse - b.lastUse)) {
+      if (bytes <= budget) break;
+      e.tex!.destroy();
+      e.tex = null;
+      bytes -= TILE * TILE * BYTES[e.kind] * MIP_FACTOR;
+    }
+  }
+
   /** Schrijft tegels die nog niet op schijf staan naar de sessiemap. */
   async persist(ids: Iterable<string>, onProgress?: (done: number, total: number) => void) {
     const todo = [...ids].filter((id) => {
@@ -128,18 +144,23 @@ export class TileStore {
       return e && !e.persisted && e.tex;
     });
     let done = 0;
+    let next = 0;
     const batch = 8;
-    for (let i = 0; i < todo.length; i += batch) {
-      const part = todo.slice(i, i + batch);
-      const tiles = await Promise.all(part.map(async (id) => ({ id, data: await this.readback(id) })));
-      await this.io.write(tiles);
-      for (const id of part) {
-        const e = this.entries.get(id);
-        if (e) e.persisted = true;
+    // enkele groepen tegelijk: lezen van de videokaart, inpakken en schrijven lopen door elkaar
+    const worker = async () => {
+      while (next < todo.length) {
+        const part = todo.slice(next, (next += batch));
+        const tiles = await Promise.all(part.map(async (id) => ({ id, data: await this.readback(id) })));
+        await this.io.write(tiles);
+        for (const id of part) {
+          const e = this.entries.get(id);
+          if (e) e.persisted = true;
+        }
+        done += part.length;
+        onProgress?.(done, todo.length);
       }
-      done += part.length;
-      onProgress?.(done, todo.length);
-    }
+    };
+    await Promise.all([worker(), worker(), worker()]);
   }
 
   markPersisted(ids: string[]) {

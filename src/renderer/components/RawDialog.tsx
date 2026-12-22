@@ -2,8 +2,9 @@
 // fotografen kennen. Bij openen maakt het een document met een RAW-laag; bij bewerken
 // ontwikkelt het de RAW-laag opnieuw. Het originele RAW-bestand wordt nooit gewijzigd.
 import { recordStep } from '../app/automation';
+import { ensureRawClean, makeRawClean, rawCleanReady } from '../app/rawAi';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { LocalOverlay, LocalPanel, type BrushState } from './LocalPanel';
+import { LocalOverlay, LocalPanel, frameOf, type BrushState } from './LocalPanel';
 import { activeDoc, runTask, setUi, toast, ui, useUi } from '../app/store';
 import { addDoc } from '../app/actions';
 import { DocSession } from '../doc/session';
@@ -220,8 +221,17 @@ export function RawDialog() {
   const canvas = useRef<HTMLCanvasElement>(null);
   const seq = useRef(0);
   const [localSel, setLocalSel] = useState<string | null>(null);
+  const [localPart, setLocalPart] = useState<string | null>(null);
+  // ingebouwde voorvertoning van de camera, getoond tot de eerste eigen ontwikkeling klaar is
+  const [camera, setCamera] = useState<string | null>(null);
+  // AI-ruis: staat de ruisvrije versie klaar, of hoe ver is ze (0…1)
+  const [clean, setClean] = useState<boolean | number>(false);
+  const cleanFrom = useRef({ t: 0, f: 0 });
+  const cleanStop = useRef<AbortController | null>(null);
+  useEffect(() => () => cleanStop.current?.abort(), []);
   const [brush, setBrush] = useState<BrushState>({ radius: 0.05, feather: 0.5, flow: 1, erase: false });
-  const localCur = (settings.local ?? []).find((l) => l.id === localSel) ?? null;
+  const localBase = (settings.local ?? []).find((l) => l.id === localSel) ?? null;
+  const localCur = localBase?.parts?.find((p) => p.id === localPart) ?? localBase;
   const [picker, setPicker] = useState<((lch: [number, number, number]) => void) | null>(null);
   const pickRef = useRef(false);
   const onPick = (cb: ((lch: [number, number, number]) => void) | null) => {
@@ -270,8 +280,12 @@ export function RawDialog() {
           return close();
         }
       }
+      void api().rawPreview(p).then((j) => {
+        if (j) setCamera(URL.createObjectURL(new Blob([j as BlobPart], { type: 'image/jpeg' })));
+      }).catch(() => undefined);
       const i = await runTask('RAW-bestand inlezen', () => api().rawOpen(p!), false);
       if (!i) return close();
+      setClean(await rawCleanReady(p).catch(() => false));
       setSettings(start);
       setInfo(i);
       setPath(p);
@@ -351,6 +365,7 @@ export function RawDialog() {
   useEffect(() => {
     seq.current++;
   }, [path]);
+  useEffect(() => () => { if (camera) URL.revokeObjectURL(camera); }, [camera]);
 
   // "voor" = standaardinstellingen, één keer
   useEffect(() => {
@@ -422,6 +437,48 @@ export function RawDialog() {
   const preset =
     settings.temperature === 0 ? 'shot' : (WB_PRESETS.find((p) => p.t === settings.temperature && p.tint === settings.tint)?.id ?? 'custom');
 
+  // één keer rekenen, daarna is de sterkte vrij te kiezen
+  const startClean = async () => {
+    if (!path || typeof clean === 'number') return;
+    const ctl = new AbortController();
+    cleanStop.current = ctl;
+    setClean(0);
+    try {
+      cleanFrom.current = { t: 0, f: 0 };
+      const ok = await makeRawClean(path, (f) => {
+        if (!cleanFrom.current.t) cleanFrom.current = { t: performance.now(), f };
+        setClean(f);
+      }, ctl.signal);
+      setClean(ok);
+      if (ok) setSettings((s) => ({ ...s, aiDenoise: s.aiDenoise || 80 }));
+    } catch (e: any) {
+      setClean(false);
+      if (e?.name !== 'AbortError') toast(`Ruis verwijderen met AI is niet gelukt: ${e?.message ?? e}`, 'error');
+    }
+  };
+  // resterende tijd, zodra er genoeg gemeten is
+  const c0 = cleanFrom.current;
+  const left = typeof clean === 'number' && c0.t && clean > c0.f + 0.01 ? (((performance.now() - c0.t) / (clean - c0.f)) * (1 - clean)) / 60000 : 0;
+  const cleanLeft = left > 0 ? `, nog ${left < 1 ? 'minder dan een minuut' : `${Math.ceil(left)} min`}` : '';
+  const aiNoise =
+    clean === true ? (
+      <RawSlider d={{ key: 'aiDenoise', label: 'AI-sterkte', en: 'AI Denoise Amount', min: 0, max: 100 }} value={settings.aiDenoise} onChange={(v) => set({ aiDenoise: v })} />
+    ) : clean === false ? (
+      <button type="button" className="ai-noise" onClick={startClean} title="Haalt ruis weg uit het RAW-beeld zelf, met een AI-model op deze computer (AI Denoise). Eén keer rekenen, daarna kies je de sterkte.">
+        Ruis verwijderen met AI
+      </button>
+    ) : (
+      <div className="ai-noise busy">
+        <progress value={clean} max={1} />
+        <span>
+          {Math.round(clean * 100)}%{cleanLeft}
+        </span>
+        <button type="button" onClick={() => cleanStop.current?.abort()} title="Stopt; wat al berekend is blijft staan (Cancel)">
+          Stoppen
+        </button>
+      </div>
+    );
+
   const apply = async () => {
     if (!path || !info) return;
     const s = settings;
@@ -431,6 +488,7 @@ export function RawDialog() {
       const gpu = ui().gpu;
       if (!gpu) return;
       const d = await runTask('RAW ontwikkelen', async (_p, signal) => {
+        await ensureRawClean(path, s, _p, signal);
         const r = await api().rawRender(path, s, space, null);
         if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
         return DocSession.fromRaw(gpu, api(), path, r, space, s);
@@ -441,9 +499,10 @@ export function RawDialog() {
       if (!d) return;
       recordStep({ type: 'raw', nl: 'RAW-instellingen', settings: structuredClone(s) });
       await runTask('RAW opnieuw ontwikkelen', async (_p, signal) => {
+        await ensureRawClean(path, s, _p, signal);
         const r = await api().rawRender(path, s, d.state.space, null);
         if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
-        d.applyRaw(job.layerId, r, s);
+        await d.applyRaw(job.layerId, r, s, signal);
       });
     }
   };
@@ -466,10 +525,15 @@ export function RawDialog() {
               <div className="preview-stack">
                 <canvas ref={canvas} />
                 {!showBefore && localCur && localCur.kind !== 'subject' && localCur.kind !== 'sky' && (
-                  <LocalOverlay w={img.width} h={img.height} l={localCur} brush={brush} onChange={(p) => set({ local: (settings.local ?? []).map((l) => (l.id === localCur.id ? { ...l, ...p } : l)) })} />
+                  <LocalOverlay w={img.width} h={img.height} l={localCur} frame={frameOf(summary)} brush={brush} onChange={(p) => set({ local: (settings.local ?? []).map((l) => (l.id === localCur.id ? { ...l, ...p } : { ...l, parts: l.parts?.map((x) => (x.id === localCur.id ? { ...x, ...p } : x)) })) })} />
                 )}
                 {!showBefore && !localCur && <GuideOverlay w={img.width} h={img.height} g={settings.geometry} summary={summary} grid={grid} onGuides={(guides) => setGeo({ guides })} />}
                 {picker && <div className="pick-overlay" title="Klik op de kleur die je wilt aanpassen (Esc om te stoppen)" onPointerDown={pickAt} />}
+              </div>
+            ) : camera ? (
+              <div className="preview-stack camera-preview" title="Voorvertoning van de camera; de eigen ontwikkeling volgt meteen (Embedded preview)">
+                <img src={camera} alt="" />
+                <span className="badge">Voorvertoning van de camera</span>
               </div>
             ) : <p className="hint">{info ? 'Voorvertoning wordt gemaakt…' : 'RAW-bestand wordt ingelezen…'}</p>}
             <div className="raw-badges">
@@ -531,9 +595,10 @@ export function RawDialog() {
                   {g.sliders.map((d) => (
                     <RawSlider key={d.key} d={d} value={settings[d.key]} onChange={(v) => set({ [d.key]: v })} />
                   ))}
+                  {g.title === 'Ruisreductie' && aiNoise}
                 </section>
               ))}
-              <LocalPanel s={settings} set={set} sel={localSel} setSel={setLocalSel} img={img} brush={brush} setBrush={setBrush} />
+              <LocalPanel s={settings} set={set} sel={localSel} setSel={setLocalSel} part={localPart} setPart={setLocalPart} frame={frameOf(summary)} img={img} brush={brush} setBrush={setBrush} />
               <ToneCurvePanel s={settings} set={set} />
               <MixerPanel s={settings} set={set} />
               <PointColorPanel s={settings} set={set} picking={!!picker} onPick={onPick} />

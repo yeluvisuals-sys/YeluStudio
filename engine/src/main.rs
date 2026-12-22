@@ -12,6 +12,7 @@ mod exifcopy;
 mod local;
 mod thumb;
 mod cull;
+mod tags;
 mod geom;
 mod presets;
 
@@ -23,6 +24,7 @@ mod color;
 mod denoise;
 mod depth;
 mod export;
+mod face;
 mod filter;
 mod genfill;
 mod liquify;
@@ -184,8 +186,18 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             let path = cmd["path"]
                 .as_str()
                 .ok_or_else(|| anyhow!("pad ontbreekt"))?;
-            let base = raw::load(Path::new(path))?;
+            let base = if cmd["direct"].as_bool() == Some(true) { raw::load_direct(Path::new(path), cmd["quick"].as_bool() == Some(true))? } else { raw::load(Path::new(path))? };
             Ok((json!({"ok": true, "info": base.info}), vec![]))
+        }
+        "raw_ai" => {
+            let base = raw::load(Path::new(cmd["path"].as_str().ok_or_else(|| anyhow!("pad ontbreekt"))?))?;
+            let model = cmd["model"].as_str().map(|m| Path::new(m).join("scunet_color_real_psnr.onnx"));
+            let (done, total) = base.ai_clean(model.as_deref(), cmd["cache"].as_str().map(Path::new), cmd["probe"].as_bool() == Some(true))?;
+            Ok((json!({"ok": true, "done": done, "total": total}), vec![]))
+        }
+        "raw_prefetch" => {
+            raw::prefetch(Path::new(cmd["path"].as_str().ok_or_else(|| anyhow!("pad ontbreekt"))?), cmd["quick"].as_bool() == Some(true));
+            Ok((json!({"ok": true}), vec![]))
         }
         "raw_render" => {
             let path = cmd["path"]
@@ -198,7 +210,9 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             let base = raw::load(Path::new(path))?;
             let (w, h, px, plan) = raw::render(&base, &settings, space, max_long, &|| false)?;
             // na de eerste voorvertoning: het volledige beeld op de achtergrond verder ontwikkelen
-            base.start_background();
+            if cmd["batch"].as_bool() != Some(true) {
+                base.start_background();
+            }
             Ok((
                 json!({"ok": true, "w": w, "h": h, "geometry": plan.summary()}),
                 pixels_to_f16(&px),
@@ -770,6 +784,7 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
         }
         "liquify_stroke" => Ok((json!({"ok": true}), liquify::stroke(cmd)?)),
         "liquify_global" => Ok((json!({"ok": true}), liquify::global(cmd)?)),
+        "liquify_face" => Ok((json!({"ok": true}), liquify::face(cmd)?)),
         "liquify_undo" => {
             let (left, out) = liquify::undo()?;
             Ok((json!({"ok": true, "strokes": left}), out))
@@ -830,7 +845,12 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
         "ai_subject" => Ok((json!({"ok": true}), ai::subject(cmd)?)),
         "cull" => {
             let path = cmd["path"].as_str().ok_or_else(|| anyhow!("pad ontbreekt"))?;
-            Ok((cull::analyze(path)?, Vec::new()))
+            Ok((cull::analyze(path, cmd["faces"].as_str())?, Vec::new()))
+        }
+        "ai_tags" => {
+            let path = cmd["path"].as_str().ok_or_else(|| anyhow!("pad ontbreekt"))?;
+            let model = cmd["model"].as_str().ok_or_else(|| anyhow!("model ontbreekt"))?;
+            Ok((json!({"ok": true, "words": tags::suggest(path, Path::new(model), 24)?}), vec![]))
         }
         "thumb" => {
             let path = cmd["path"].as_str().ok_or_else(|| anyhow!("pad ontbreekt"))?;
@@ -852,6 +872,8 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             Ok((json!({"ok": true}), vec![]))
         }
         "ai_text" => Ok((json!({"ok": true}), ai::text_select(cmd)?)),
+        "ai_faces" => Ok((json!({"ok": true}), face::faces_json(cmd)?)),
+        "ai_face_mask" => Ok((json!({"ok": true}), face::mask(cmd)?)),
         "ai_depth" => Ok((json!({"ok": true}), depth::depth_map(cmd)?)),
         "depth_blur" => {
             let (w, h) = dims(cmd)?;
@@ -1029,6 +1051,16 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
         "proof_profiles" => {
             let list: Vec<_> = proof::system_profiles().into_iter().map(|(path, name, cs)| json!({"path": path, "name": name, "colorSpace": cs})).collect();
             Ok((json!({"ok": true, "profiles": list}), vec![]))
+        }
+        "tilt" => {
+            // klein grijsbeeld (bytes) -> scheefstand in graden
+            let (w, h) = dims(cmd)?;
+            if payload.len() != w * h {
+                return Err(anyhow!("grijsbeeld past niet bij {w} x {h}"));
+            }
+            let lum: Vec<f32> = payload.iter().map(|v| f32::from(*v) / 255.0).collect();
+            let t = geom::tilt(&lum, w, h);
+            Ok((json!({"ok": true, "angle": t.map(|t| t.0), "support": t.map_or(0.0, |t| t.1), "lines": t.map_or(0, |t| t.2)}), vec![]))
         }
         "ca_scale" => {
             let (w, h) = dims(cmd)?;

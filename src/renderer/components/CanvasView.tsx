@@ -21,8 +21,9 @@ import { objectClick } from '../app/ai';
 import { contentAwareMove, patch, redEye, selectionBounds, type Rect } from '../doc/retouchOps';
 import type { Selection } from '../../core/document';
 import { activeTransform, cancelTransform, commitTransform, startTransform } from './transformTool';
-import { commitTextEdit, beginTextEdit, newTextAt } from './textTool';
+import { commitTextEdit, beginTextEdit, newTextAt, newTextBox, newTextOnPath } from './textTool';
 import { textLayerAt } from '../doc/textOps';
+import { recordWand } from '../app/automation';
 import { TextBox } from './TextBox';
 
 const RULER = 20;
@@ -38,7 +39,7 @@ function gradientEnd(a: Pt, b: Pt, snap: boolean): Pt {
 const TEST_READBACK = new URLSearchParams(location.search).has('readback');
 
 interface Drag {
-  kind: 'pan' | 'rotate' | 'zoom' | 'paint' | 'guide' | 'marquee' | 'lasso' | 'gradient' | 'pen' | 'quick' | 'patch' | 'xform' | 'shape' | 'multimove';
+  kind: 'pan' | 'rotate' | 'zoom' | 'paint' | 'guide' | 'marquee' | 'lasso' | 'gradient' | 'pen' | 'quick' | 'patch' | 'xform' | 'shape' | 'multimove' | 'textbox';
   bounds?: Rect;
   moveTool?: boolean;
   patchTool?: boolean;
@@ -131,6 +132,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     const st = state.current;
     const d = st.drag;
     if (d?.kind === 'marquee' && d.docStart && st.mouse && d.moved) return marqueePoly(d.docStart, toDoc(st.mouse), ui().tool === 'ellipse' || ui().tool === 'circle');
+    if (d?.kind === 'textbox' && d.docStart && st.mouse) return marqueePoly(d.docStart, toDoc(st.mouse), false);
     if (d?.kind === 'lasso' && d.points) return d.points;
     if (st.poly) return st.mouse ? [...st.poly.points, toDoc(st.mouse)] : st.poly.points;
     if (st.mag) return st.mag.shape(st.mouse ? toDoc(st.mouse) : null);
@@ -459,9 +461,18 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       if (!doc.viewInitialized) doc.fit(w, h);
       request();
     });
+    // na bijsnijden (en ongedaan maken) past het document opnieuw in beeld
+    let dims = `${doc.state.width}x${doc.state.height}`;
+    const offDims = doc.subscribe(() => {
+      const now = `${doc.state.width}x${doc.state.height}`;
+      if (now === dims) return;
+      dims = now;
+      doc.fit(st.size[0], st.size[1]);
+    });
     ro.observe(host);
     return () => {
       ro.disconnect();
+      offDims();
       cancelAnimationFrame(st.raf);
       st.raf = 0;
       st.offscreen?.destroy();
@@ -565,7 +576,12 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       if (hit && hit.text) {
         doc.setUiState({ activeLayerId: hit.id, editMask: false });
         beginTextEdit(doc, hit.id, { ...hit.text });
-      } else if (dp[0] >= 0 && dp[1] >= 0 && dp[0] <= doc.state.width && dp[1] <= doc.state.height) newTextAt(doc, dp[0], dp[1], t === 'vtext');
+      } else if (dp[0] >= 0 && dp[1] >= 0 && dp[0] <= doc.state.width && dp[1] <= doc.state.height) {
+        if (newTextOnPath(doc, dp[0], dp[1], 8 / doc.view.zoom)) return;
+        // klikken = losse tekst, slepen = tekstvak met terugloop
+        if (t === 'vtext') newTextAt(doc, dp[0], dp[1], true);
+        else st.drag = { kind: 'textbox', startX: p[0], startY: p[1], view: doc.view, docStart: dp };
+      }
       return;
     }
     if (SHAPE_TOOLS[t]) {
@@ -614,6 +630,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
         return;
       }
       if (t === 'wand') {
+        recordWand(doc, dp[0], dp[1], ui().wand, mode);
         runTask('Toverstaf', (pr, signal) => magicWand(doc, dp[0], dp[1], ui().wand, mode, pr, signal));
         return;
       }
@@ -903,6 +920,13 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       const q = toDoc(p);
       const ids = doc.selectedLayerIds();
       void runTask('Lagen verplaatsen', () => shiftLayers(doc, ids, q[0] - d.docStart![0], q[1] - d.docStart![1]), false);
+      return;
+    }
+    if (d.kind === 'textbox') {
+      const a = d.docStart!, b = toDoc(p);
+      if (Math.hypot(p[0] - d.startX, p[1] - d.startY) > 8) newTextBox(doc, Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(b[0] - a[0]));
+      else newTextAt(doc, a[0], a[1], false);
+      request();
       return;
     }
     if (d.kind === 'xform') {

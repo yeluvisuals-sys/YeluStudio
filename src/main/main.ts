@@ -9,8 +9,12 @@ import { SessionStore } from './sessions';
 import { TetherWatch } from './tether';
 import { Library } from './library';
 import { PresetStore, findSidecar } from './presets';
+import { askLlm, cancelPrompt, llmState, stopLlm, warmLlm } from './llm';
 import { listModels, downloadModel, cancelDownload, removeModel, modelInfo } from './models';
 import { DEFAULT_PREFS, ENGINE_OPS, RAW_DEFAULTS, RAW_EXT, isRawPath, type Prefs, type EncodeOptions, type PrintLayout, type RawSettings, type RawPreset, type SpaceId } from '../shared/api';
+
+// inpakken en wegschrijven van tegels op alle rekenkernen (standaard maar vier tegelijk)
+process.env.UV_THREADPOOL_SIZE ??= String(Math.min(16, Math.max(4, os.cpus().length)));
 
 if (process.env.YELU_SOFTWARE_GPU === '1') {
   // Alleen voor automatische tests zonder videokaart.
@@ -323,14 +327,23 @@ if (process.argv.includes('--self-test')) {
     if (fs.statSync(p).size > 64 * 1024 * 1024) throw new Error('Dit LUT-bestand is groter dan 64 MB.');
     return { name: path.basename(p, path.extname(p)), text: fs.readFileSync(p, 'utf8') };
   });
-  handle('rawOpen', async (p: string) => {
-    const { head } = await engine.request({ op: 'raw_open', path: p });
+  handle('rawPreview', async (p: string) => {
+    try {
+      const { payload } = await engine.request({ op: 'thumb', path: p, size: 1600 });
+      return new Uint8Array(payload);
+    } catch {
+      return null; // geen voorvertoning in het bestand: dan wacht het venster op de ontwikkeling
+    }
+  });
+  handle('rawOpen', async (p: string, direct?: 'full' | 'small') => {
+    const { head } = await engine.request({ op: 'raw_open', path: p, direct: !!direct, quick: direct === 'small' });
+    if (direct) return head.info;
     const prefs = readPrefs();
     writePrefs({ ...prefs, recentFiles: [p, ...prefs.recentFiles.filter((f) => f !== p)].slice(0, 10) });
     return head.info;
   });
-  handle('rawRender', async (p: string, settings: RawSettings, space: SpaceId, maxLong: number | null) => {
-    const { head, payload } = await engine.request({ op: 'raw_render', path: p, settings, space, maxLong });
+  handle('rawRender', async (p: string, settings: RawSettings, space: SpaceId, maxLong: number | null, batch?: boolean) => {
+    const { head, payload } = await engine.request({ op: 'raw_render', path: p, settings, space, maxLong, batch: !!batch });
     return { w: head.w, h: head.h, pixels: toArrayBuffer(payload), geometry: head.geometry };
   });
   handle('geomLoad', async (w: number, h: number, sourcePath: string | null, pixels: ArrayBuffer) => {
@@ -380,13 +393,13 @@ if (process.argv.includes('--self-test')) {
 
   handle('engineOp', async (op: string, params: Record<string, unknown>, pixels: ArrayBuffer) => {
     if (!(ENGINE_OPS as readonly string[]).includes(op)) throw new Error('onbekende bewerking');
-    const { payload } = await engine.request({ ...params, op }, Buffer.from(pixels));
+    const { payload } = await engine.request({ ...params, op, ...(op === 'raw_ai' ? { cache: path.join(app.getPath('userData'), 'raw-ai') } : {}) }, Buffer.from(pixels));
     return toArrayBuffer(payload);
   });
 
   handle('engineCall', async (op: string, params: Record<string, unknown>, pixels: ArrayBuffer) => {
     if (!(ENGINE_OPS as readonly string[]).includes(op)) throw new Error('onbekende bewerking');
-    const { head, payload } = await engine.request({ ...params, op }, Buffer.from(pixels));
+    const { head, payload } = await engine.request({ ...params, op, ...(op === 'raw_ai' ? { cache: path.join(app.getPath('userData'), 'raw-ai') } : {}) }, Buffer.from(pixels));
     return { head, payload: toArrayBuffer(payload) };
   });
 
@@ -420,6 +433,10 @@ if (process.argv.includes('--self-test')) {
     });
   });
   handle('aiModelCancel', (id: string) => cancelDownload(String(id)));
+  handle('llmState', () => llmState());
+  handle('llmWarm', (messages: unknown[]) => void warmLlm(messages));
+  handle('llmAsk', (messages: unknown[], schema: unknown) => askLlm(messages, schema));
+  handle('llmCancel', () => cancelPrompt());
   handle('aiModelRemove', async (id: string) => {
     if (modelInfo(String(id)).installed) await engine.request({ op: 'ai_unload' });
     removeModel(String(id));
@@ -450,6 +467,7 @@ if (process.argv.includes('--self-test')) {
   createWindow();
 });
 
+app.on('will-quit', stopLlm);
 app.on('window-all-closed', () => {
   engine.stop();
   app.quit();

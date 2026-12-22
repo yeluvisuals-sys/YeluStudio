@@ -6,7 +6,7 @@ import { renderSmart } from './filterOps';
 import { fromHalf, toHalf } from '../../core/half';
 import { convertColor } from '../../core/color';
 import { MaskOps } from '../gpu/maskops';
-import { gatherColor, gatherMask, regionAround, scatterColor, scatterMask, type Region } from './region';
+import { UNBOUNDED, gatherColor, gatherMask, regionAround, scatterColor, scatterMask, type Region } from './region';
 import type { Rect } from './retouchOps';
 
 export type Pt = [number, number];
@@ -48,7 +48,7 @@ export async function beginTransform(d: DocSession, signal?: AbortSignal): Promi
   if (l.smart) {
     // slim object: altijd het hele object, vanaf de bewaarde bron
     const s = l.smart;
-    const R = regionAround(st, Object.keys(s.tiles), 0);
+    const R = regionAround(s.transform ? UNBOUNDED : st, Object.keys(s.tiles), 0);
     if (!R) throw new Error('Dit slimme object is leeg.');
     const px = await gatherColor(d, s.tiles, R, signal);
     const previewLayers = mapLayer(st.layers, l.id, (x) => ({ ...x, visible: false }) as Layer);

@@ -11,7 +11,7 @@ import { runTask, toast, ui } from './store';
 const api = () => window.yelu;
 
 export type GenQuality = 'snel' | 'goed';
-export const GEN_STEPS: Record<GenQuality, number> = { snel: 15, goed: 25 };
+export const GEN_STEPS: Record<GenQuality, number> = { snel: 10, goed: 18 };
 
 /** Wat we het model vragen te vermijden (tekst en kaders in een foto zijn bijna altijd fout). */
 const NEGATIVE = 'blurry, low quality, distorted, deformed, watermark, text, letters, logo, signature, frame, border, cartoon, painting';

@@ -12,6 +12,9 @@ export interface Region {
   h: number;
 }
 
+/** Voor de bron van een slim object, die na bijsnijden buiten het document kan steken. */
+export const UNBOUNDED = { width: 2 ** 24, height: 2 ** 24 };
+
 /** Het kleinste tegelgebied rond de gegeven tegels, uitgebreid met `pad` pixels. */
 export function regionAround(st: { width: number; height: number }, keys: string[], pad: number): Region | null {
   if (!keys.length) return null;

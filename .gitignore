@@ -5,3 +5,4 @@ release/
 engine/target/
 *.yelu-tmp
 engine/ort-win/
+engine/llama-win/

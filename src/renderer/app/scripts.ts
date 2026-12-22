@@ -6,7 +6,7 @@
 //   await yelu.adjust('exposure', { exposure: 0.3 });
 //   await yelu.action('Mijn look');
 import { defaultAdjustment, type Adjustment } from '../../core/adjust';
-import { applyFilter } from '../doc/filterOps';
+import { applySpec } from './displace';
 import { selectShape } from '../doc/selectionOps';
 import { flatList } from '../../core/document';
 import { FILTER_BY_ID } from './filters';
@@ -39,7 +39,7 @@ function scriptApi(signal: AbortSignal, log: string[]) {
       const spec = FILTER_BY_ID[id];
       if (!spec) throw new Error(`onbekend filter "${id}"`);
       const v = Object.fromEntries(spec.params.map((p) => [p.key, p.def]));
-      await applyFilter(d, spec.build({ ...v, ...values } as never), spec.nl, undefined, signal, { spec: id, values: { ...v, ...values } as never });
+      await applySpec(d, id, { ...v, ...values }, undefined, signal);
     },
     /** een aanpassingslaag, bv. adjust('exposure', { exposure: 0.5 }) */
     adjust: async (type: string, settings: Record<string, unknown> = {}, name?: string) => {

@@ -34,6 +34,10 @@ const api: YeluApi = {
   aiModelDownload: invoke('aiModelDownload') as YeluApi['aiModelDownload'],
   aiModelCancel: invoke('aiModelCancel') as YeluApi['aiModelCancel'],
   aiModelRemove: invoke('aiModelRemove') as YeluApi['aiModelRemove'],
+  llmState: invoke('llmState') as YeluApi['llmState'],
+  llmWarm: invoke('llmWarm') as YeluApi['llmWarm'],
+  llmAsk: invoke('llmAsk') as YeluApi['llmAsk'],
+  llmCancel: invoke('llmCancel') as YeluApi['llmCancel'],
   onAiProgress: (cb) => {
     ipcRenderer.on('ai-progress', (_e, p) => cb(p));
   },
@@ -57,6 +61,7 @@ const api: YeluApi = {
   runScriptCode: invoke('runScriptCode') as YeluApi['runScriptCode'],
   printImage: invoke('printImage') as YeluApi['printImage'],
   rawOpen: invoke('rawOpen') as YeluApi['rawOpen'],
+  rawPreview: invoke('rawPreview') as YeluApi['rawPreview'],
   rawRender: invoke('rawRender') as YeluApi['rawRender'],
   sessionSourcePath: invoke('sessionSourcePath') as YeluApi['sessionSourcePath'],
   geomLoad: invoke('geomLoad') as YeluApi['geomLoad'],

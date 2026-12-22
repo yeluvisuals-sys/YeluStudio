@@ -275,7 +275,7 @@ mod tests {
         let (w, h) = (64, 16);
         let g: Vec<f32> = (0..w * h).map(|i| if i % w < 32 { 0.0 } else { 1.0 }).collect();
         // vage diepte rond de rand
-        let p: Vec<f32> = (0..w * h).map(|i| ((i % w) as f32 / w as f32)).collect();
+        let p: Vec<f32> = (0..w * h).map(|i| (i % w) as f32 / w as f32).collect();
         let q = guided(&g, &p, w, h, 4, 1e-4);
         assert!((q[8 * w + 30] - q[8 * w + 33]).abs() > (p[8 * w + 30] - p[8 * w + 33]).abs());
     }

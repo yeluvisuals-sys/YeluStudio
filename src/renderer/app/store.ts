@@ -142,7 +142,7 @@ export interface ProofSettings {
   bpc: boolean;
 }
 
-export type DialogId = null | 'social' | 'gallery' | 'tether' | 'portrait' | 'lensBlur' | 'sky' | 'reflection' | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange' | 'freqSep' | 'makePath' | 'raw' | 'geometry' | 'liquify' | 'filter' | 'layerStyle' | 'batch' | 'recordAction' | 'merge' | 'panorama' | 'genFill' | 'genExpand' | 'puppet' | 'caScale' | 'proof' | 'print' | 'glare' | 'textSelect';
+export type DialogId = null | 'social' | 'gallery' | 'tether' | 'portrait' | 'lensBlur' | 'sky' | 'reflection' | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange' | 'freqSep' | 'makePath' | 'raw' | 'crop' | 'geometry' | 'liquify' | 'filter' | 'layerStyle' | 'batch' | 'recordAction' | 'merge' | 'panorama' | 'genFill' | 'genExpand' | 'puppet' | 'caScale' | 'proof' | 'print' | 'glare' | 'textSelect' | 'prompt';
 
 export interface ConfirmRequest {
   title: string;
@@ -181,7 +181,7 @@ interface UiState {
   /** opmaak voor nieuwe vormen; vulling volgt de voorgrondkleur tot je zelf een kleur kiest */
   shapeStyle: ShapeStyle & { fillFromFg: boolean };
   /** tekst die nu in het tekstvak op het canvas bewerkt wordt */
-  textEdit: { docId: string; layerId: string | null; info: TextInfo } | null;
+  textEdit: { docId: string; layerId: string | null; info: TextInfo; sel: [number, number] } | null;
   clone: CloneSettings;
   /** bronpunt van kloonstempel/retoucheerpenseel (Alt+klik), per document */
   cloneSrc: { docId: string; point: [number, number]; offset: [number, number] | null } | null;

@@ -11,7 +11,9 @@ import { nextZoom, zoomAt } from '../../core/viewport';
 import { newId, updateLayer, type PixelLayer, type Rgba } from '../../core/document';
 import { copyRawSettings, pasteRawSettings, pasteRawSettingsAll, virtualCopy } from './rawSync';
 import { isRawPath, type EncodeOptions, type ExportPreset, type SpaceId } from '../../shared/api';
-import { encodeOptionsFor, FORMAT_EXT, prepareExport } from './exportPresets';
+import { batchRawSize, encodeOptionsFor, FORMAT_EXT, prepareExport } from './exportPresets';
+import { autoCrop } from './crop';
+import { ensureRawClean } from './rawAi';
 import { freePath, playAction, recordRun, recordStep, safeName, setBatchRunning, type BatchOptions, type BatchResult } from './automation';
 import { applyPreset } from '../../core/presets';
 import { RAW_DEFAULTS, type RawSettings } from '../../shared/api';
@@ -23,6 +25,8 @@ import { isPenToolId } from '../components/penTool';
 import { activePixelLayer, applyFilter, convertToSmart, rasterize } from '../doc/filterOps';
 import { SMART_MSG } from '../../core/document';
 import { FILTER_BY_ID } from './filters';
+import { applySpec } from './displace';
+import { openSmartContent, saveSmartContent } from '../doc/smartContent';
 import { quickTransform, startTransform } from '../components/transformTool';
 import { aiDenoise, removeBackground, removeObject, dayToDusk, removePeople, windowPull, selectSubject, upscaleImage } from './ai';
 
@@ -104,16 +108,32 @@ async function placeImage() {
   const paths = await api().openImageDialog();
   if (!paths?.length) return;
   for (const p of paths) {
-    const img = await runTask('Afbeelding plaatsen', () => api().decodeImage(p, d.state.space), false);
+    const img = await runTask('Afbeelding plaatsen', async (pr, signal) => {
+      const im = await api().decodeImage(p, d.state.space);
+      await d.placeImage(im, pr, signal);
+      return im;
+    });
     if (!img) continue;
     if (img.info.converted) toast(`Omgezet naar de werkruimte van het document (${spaceName(d.state.space)}).`);
-    d.placeImage(img);
+    if (img.info.width > d.state.width || img.info.height > d.state.height) toast('Passend gemaakt in het document. Ctrl+T om de grootte te wijzigen; alle pixels blijven bewaard.', 'info');
   }
 }
 
 export async function saveDoc(asNew = false): Promise<boolean> {
   const d = activeDoc();
   if (!d) return false;
+  if (d.contentOf && !asNew) {
+    const parent = ui().docs.find((x) => x.id === d.contentOf!.docId);
+    if (parent) {
+      const done = await runTask('Slim object bijwerken', async (p, signal) => {
+        await saveSmartContent(d, parent, p, signal);
+        return true;
+      });
+      if (done) toast(`Slim object bijgewerkt in "${parent.title}".`);
+      return !!done;
+    }
+    toast('Het document met het slim object is gesloten. Je kunt dit als apart project bewaren.', 'warning');
+  }
   let path = d.filePath;
   if (!path || asNew) {
     const base = d.title.replace(/\.[^.]+$/, '');
@@ -301,6 +321,14 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   'layer.selectUp': requireDoc((d) => d.selectNeighbour(-1)),
   'layer.selectDown': requireDoc((d) => d.selectNeighbour(1)),
   'image.convert': requireDoc(() => setUi({ dialog: 'convert' })),
+  'edit.prompt': requireDoc(() => setUi({ dialog: 'prompt' })),
+  'image.crop': requireDoc(() => setUi({ dialog: 'crop' })),
+  'image.straighten': requireDoc((d) => {
+    recordStep({ type: 'crop', nl: 'Automatisch rechtzetten', auto: 'level', angle: 0, x: 0, y: 0, w: 1, h: 1, ratio: null });
+    return runTask('Rechtzetten', async (p, signal) => {
+      if (!(await autoCrop(d, 'level', null, p, signal))) toast('De foto staat al recht, of er zijn geen duidelijke rechte lijnen.', 'info');
+    });
+  }),
   'image.geometry': requireDoc((d) => {
     const l = d.activeLayer;
     if (l?.kind === 'pixel' && l.raw) return setUi({ dialog: 'raw', rawJob: { mode: 'edit', docId: d.id, layerId: l.id } });
@@ -447,9 +475,20 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     if (!f) return toast('Je hebt nog geen filter gebruikt.', 'info');
     activePixelLayer(d);
     recordStep({ type: 'filter', spec: f.id, values: structuredClone(f.values), nl: f.nl });
-    return runTask(f.nl, (pr, signal) => applyFilter(d, FILTER_BY_ID[f.id].build(f.values), f.nl, pr, signal, { spec: f.id, values: f.values }));
+    return runTask(f.nl, (pr, signal) => applySpec(d, f.id, f.values, pr, signal));
   }),
   'layer.toSmart': requireDoc((d) => runTask('Omzetten naar slim object', (_p, signal) => convertToSmart(d, signal))),
+  'layer.editContents': requireDoc(async (d) => {
+    const l = d.activeLayer;
+    if (!l || l.kind !== 'pixel' || !l.smart) return toast('Kies eerst een slim object.', 'info');
+    if (l.text || l.shape) return toast('Tekst en vormen pas je aan met hun eigen gereedschap (T of U).', 'info');
+    const open = ui().docs.find((x) => x.contentOf?.docId === d.id && x.contentOf.layerId === l.id);
+    if (open) return setUi({ activeId: open.id });
+    const c = await runTask('Inhoud openen', (_p, signal) => openSmartContent(d, l, signal));
+    if (!c) return;
+    addDoc(c);
+    toast('Pas de inhoud aan en bewaar met Ctrl+S: het slim object wordt dan bijgewerkt.', 'info', 7000);
+  }),
   'layer.style': requireDoc((d) => {
     const l = d.activeLayer;
     if (!l || l.kind !== 'pixel') return toast('Laagstijlen werken op een pixel-, tekst- of vormlaag. Kies eerst zo\'n laag.', 'warning');
@@ -658,7 +697,7 @@ export async function playActionOnActive(actionId: string) {
 }
 
 /** Opent een bestand voor de batch zonder venster: RAW met de gekozen instellingen. */
-export async function openForBatch(p: string, raw: BatchOptions['raw'], rawPresetSettings: Record<string, unknown> | null, signal: AbortSignal) {
+export async function openForBatch(p: string, raw: BatchOptions['raw'], rawPresetSettings: Record<string, unknown> | null, signal: AbortSignal, maxLong: number | null = null) {
   const gpu = ui().gpu;
   if (!gpu) throw new Error('geen videokaart');
   if (isRawPath(p)) {
@@ -668,8 +707,9 @@ export async function openForBatch(p: string, raw: BatchOptions['raw'], rawPrese
       if (sc) s = applyPreset(RAW_DEFAULTS, sc.preset.settings);
     } else if (raw.mode === 'preset' && rawPresetSettings) s = applyPreset(RAW_DEFAULTS, rawPresetSettings);
     const space = ui().prefs.defaultSpace;
-    await api().rawOpen(p);
-    const r = await api().rawRender(p, s, space, null);
+    await api().rawOpen(p, maxLong && !(s.aiDenoise > 0) ? 'small' : 'full');
+    await ensureRawClean(p, s, undefined, signal);
+    const r = await api().rawRender(p, s, space, maxLong, true);
     if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
     return DocSession.fromRaw(gpu, api(), p, r, space, s);
   }
@@ -699,6 +739,9 @@ export async function runBatch(o: BatchOptions): Promise<BatchResult> {
   let rawPreset: Record<string, unknown> | null = null;
   if (o.raw.mode === 'preset' && o.raw.presetId) rawPreset = (await api().presetList()).find((x) => x.id === o.raw.presetId)?.settings ?? null;
   const ctl = new AbortController();
+  const redevelops = !!action?.steps.some((s) => s.type === 'raw' || s.type === 'geometry');
+  // enkel kleine exports zonder actie: op een kleinere maat ontwikkelen (nog altijd ruim groter dan de export)
+  const small = !action && !o.saveProject ? batchRawSize(o.presets) : null;
   const taken = new Set<string>();
   const n = o.files.length;
   const status = (i: number, what: string, f = 0) =>
@@ -713,8 +756,11 @@ export async function runBatch(o: BatchOptions): Promise<BatchResult> {
       let d: DocSession | null = null;
       try {
         status(i, 'openen');
-        d = await openForBatch(file, o.raw, rawPreset, ctl.signal);
+        d = await openForBatch(file, o.raw, rawPreset, ctl.signal, small);
         addDoc(d);
+        // de volgende RAW alvast ontwikkelen terwijl deze geëxporteerd wordt (niet als de actie zelf opnieuw ontwikkelt)
+        const next = o.files[i + 1];
+        if (next && isRawPath(next) && !redevelops) void api().engineOp('raw_prefetch', { path: next, quick: !!small }, new ArrayBuffer(0)).catch(() => undefined);
         if (action) {
           status(i, `actie "${action.name}"`, 0.3);
           setBatchRunning(true);

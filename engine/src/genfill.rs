@@ -31,7 +31,8 @@ pub struct Job {
     lat_extra: Vec<f32>,
     z: Vec<f32>,
     timesteps: Vec<usize>,
-    ratio: usize,
+    /// vorige schatting van het eindbeeld en haar stapgrootte (DPM-Solver++ 2M)
+    prev: Option<(Vec<f32>, f64)>,
     i: usize,
     guidance: f32,
     alphas: Vec<f64>,
@@ -214,18 +215,9 @@ pub fn start(
     }
     let mut rng = Rng(seed.wrapping_mul(0x9E3779B97F4A7C15) | 1);
     let z: Vec<f32> = (0..4 * lw * lh).map(|_| rng.normal()).collect();
-    // planning zoals de PNDM/DDIM-planner van SD 1.5: "leading" met verschuiving 1
-    let steps = steps.clamp(1, 100);
-    let ratio = 1000 / steps;
-    let timesteps: Vec<usize> = (0..steps).rev().map(|i| i * ratio + 1).collect();
-    let (b0, b1) = (0.00085f64.sqrt(), 0.012f64.sqrt());
-    let mut alphas = Vec::with_capacity(1000);
-    let mut acc = 1.0f64;
-    for i in 0..1000 {
-        let b = b0 + (b1 - b0) * i as f64 / 999.0;
-        acc *= 1.0 - b * b;
-        alphas.push(acc);
-    }
+    let alphas = alpha_bars();
+    let timesteps = schedule(&alphas, steps.clamp(1, 100));
+    let steps = timesteps.len();
     *JOB.lock().map_err(|_| anyhow!("generatief vullen bezet"))? = Some(Job {
         dir: dir.to_path_buf(),
         w,
@@ -238,7 +230,7 @@ pub fn start(
         lat_extra,
         z,
         timesteps,
-        ratio,
+        prev: None,
         i: 0,
         guidance,
         alphas,
@@ -246,7 +238,56 @@ pub fn start(
     Ok(serde_json::json!({"steps": steps, "mw": mw, "mh": mh}))
 }
 
-/// Eén ontruisstap (DDIM, zonder extra ruis). Geeft het aantal gedane stappen terug.
+/// Cumulatieve alfa's van SD 1.5.
+fn alpha_bars() -> Vec<f64> {
+    let (b0, b1) = (0.00085f64.sqrt(), 0.012f64.sqrt());
+    let mut acc = 1.0f64;
+    (0..1000)
+        .map(|i| {
+            let b = b0 + (b1 - b0) * i as f64 / 999.0;
+            acc *= 1.0 - b * b;
+            acc
+        })
+        .collect()
+}
+
+/// Tijdstappen volgens Karras e.a. (2022): dichter bij elkaar naar het einde, waar de details ontstaan.
+fn schedule(alphas: &[f64], steps: usize) -> Vec<usize> {
+    let sigma = |a: f64| ((1.0 - a) / a).sqrt();
+    let (lo, hi) = (sigma(alphas[0]).powf(1.0 / 7.0), sigma(alphas[999]).powf(1.0 / 7.0));
+    let mut ts: Vec<usize> = (0..steps)
+        .map(|i| {
+            let s = (hi + (lo - hi) * i as f64 / (steps.max(2) - 1) as f64).powf(7.0);
+            alphas.partition_point(|&a| sigma(a) < s).min(999)
+        })
+        .collect();
+    ts.dedup();
+    ts
+}
+
+/// DPM-Solver++ 2M (Lu e.a., 2022): gebruikt ook de vorige stap en heeft daardoor ongeveer half zoveel
+/// stappen nodig als DDIM. `a` en `next` zijn de cumulatieve alfa's van deze en de volgende stap.
+fn dpm_step(z: &mut [f32], eps: &[f32], a: f64, next: Option<f64>, prev: &mut Option<(Vec<f32>, f64)>) {
+    let (al, si) = (a.sqrt(), (1.0 - a).sqrt());
+    let x0: Vec<f32> = z.iter().zip(eps).map(|(&z, &e)| ((z as f64 - si * e as f64) / al) as f32).collect();
+    let Some(an) = next else {
+        z.copy_from_slice(&x0);
+        return;
+    };
+    let (aln, sn) = (an.sqrt(), (1.0 - an).sqrt());
+    let h = (aln / sn).ln() - (al / si).ln();
+    let k = -aln * (-h).exp_m1();
+    // tweede orde: de verandering van de schatting doortrekken
+    let extra = prev.as_ref().map_or(0.0, |(_, h0)| 0.5 * h / h0);
+    for i in 0..z.len() {
+        let old = prev.as_ref().map_or(x0[i], |p| p.0[i]) as f64;
+        let d = x0[i] as f64 + extra * (x0[i] as f64 - old);
+        z[i] = (sn / si * z[i] as f64 + k * d) as f32;
+    }
+    *prev = Some((x0, h));
+}
+
+/// Eén ontruisstap. Geeft het aantal gedane stappen terug.
 pub fn step() -> Result<usize> {
     let mut slot = JOB.lock().map_err(|_| anyhow!("generatief vullen bezet"))?;
     let j = slot
@@ -291,19 +332,9 @@ pub fn step() -> Result<usize> {
             "onverwachte grootte van de uitvoer van het beeldmodel"
         ));
     }
-    let a = j.alphas[t];
-    let prev = t as isize - j.ratio as isize;
-    let ap = if prev >= 0 {
-        j.alphas[prev as usize]
-    } else {
-        j.alphas[0]
-    };
-    let (sa, s1a, sap, s1ap) = (a.sqrt(), (1.0 - a).sqrt(), ap.sqrt(), (1.0 - ap).sqrt());
-    for k in 0..4 * n {
-        let eps = (e[k] + j.guidance * (e[4 * n + k] - e[k])) as f64;
-        let x0 = (j.z[k] as f64 - s1a * eps) / sa;
-        j.z[k] = (sap * x0 + s1ap * eps) as f32;
-    }
+    let eps: Vec<f32> = (0..4 * n).map(|k| e[k] + j.guidance * (e[4 * n + k] - e[k])).collect();
+    let next = j.timesteps.get(j.i + 1).map(|&t| j.alphas[t]);
+    dpm_step(&mut j.z, &eps, j.alphas[t], next, &mut j.prev);
     j.i += 1;
     Ok(j.i)
 }
@@ -411,6 +442,29 @@ mod tests {
             "{mean} {var}"
         );
         assert_eq!(round64(512.0 * 0.66), 320);
+    }
+
+    #[test]
+    fn dpm_is_nauwkeuriger_dan_eerste_orde() {
+        // Gegevens uit N(0, s²): de ideale ruisschatting is bekend, en ook het exacte eindpunt.
+        let s2 = 0.25f64;
+        let al = alpha_bars();
+        let run = |steps: usize, second: bool| {
+            let ts = schedule(&al, steps);
+            let mut z = vec![1.3f32];
+            let mut prev = None;
+            for (i, &t) in ts.iter().enumerate() {
+                let a = al[t];
+                let e = (1.0 - a).sqrt() * z[0] as f64 / (a * s2 + 1.0 - a);
+                if !second { prev = None; }
+                dpm_step(&mut z, &[e as f32], a, ts.get(i + 1).map(|&t| al[t]), &mut prev);
+            }
+            z[0] as f64
+        };
+        let exact = run(999, true);
+        assert!((exact.abs() - 1.3 * s2.sqrt()).abs() < 0.03, "{exact}");
+        let (one, two) = ((run(12, false) - exact).abs(), (run(12, true) - exact).abs());
+        assert!(two < one * 0.6, "{one} {two}");
     }
 
     /// Volledige run met het echte model (traag): YELU_SD_DIR=... YELU_ORT_DYLIB=... cargo test --release gen_echt -- --ignored --nocapture

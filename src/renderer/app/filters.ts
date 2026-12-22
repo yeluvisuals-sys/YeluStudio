@@ -6,7 +6,9 @@ import type { FilterParams } from '../doc/filterOps';
 export type ParamSpec =
   | { key: string; nl: string; en: string; kind?: 'num'; min: number; max: number; step?: number; unit: string; def: number }
   | { key: string; nl: string; en: string; kind: 'bool'; def: boolean }
-  | { key: string; nl: string; en: string; kind: 'select'; options: { value: string; nl: string; en: string }[]; def: string };
+  | { key: string; nl: string; en: string; kind: 'select'; options: { value: string; nl: string; en: string }[]; def: string }
+  /** verplaatsingskaart (zie displace.ts); verborgen als een andere bron gekozen is */
+  | { key: string; nl: string; en: string; kind: 'map'; def: string };
 
 export interface FilterSpec {
   id: string;
@@ -16,6 +18,15 @@ export interface FilterSpec {
   params: ParamSpec[];
   build: (v: Record<string, number | boolean | string>) => FilterParams;
 }
+
+/** Een kaart als tekst: "breedte|hoogte|schaal|base64|naam" (2 bytes per punt: horizontaal, verticaal). */
+export const packMap = (m: { w: number; h: number; scale: number; data: string; name: string }) => [m.w, m.h, m.scale, m.data, m.name].join('|');
+export function unpackMap(s: string) {
+  if (!s) throw new Error('Kies eerst een afbeelding als kaart.');
+  const [w, h, scale, data] = s.split('|');
+  return { mapW: Number(w), mapH: Number(h), mapScale: Number(scale), map: data };
+}
+export const mapName = (s: string) => s.split('|').slice(4).join('|');
 
 type V = Record<string, number | boolean | string>;
 const n = (v: V, k: string) => Number(v[k]);
@@ -129,6 +140,19 @@ export const FILTERS: FilterSpec[] = [
     id: 'ripple', nl: 'Rimpel', en: 'Ripple', group: 'Vervormen',
     params: [{ key: 'amount', nl: 'Hoeveelheid', en: 'Amount', min: -999, max: 999, unit: '%', def: 100 }, { key: 'size', nl: 'Grootte', en: 'Size', kind: 'select', def: 'medium', options: [{ value: 'small', nl: 'Klein', en: 'Small' }, { value: 'medium', nl: 'Middel', en: 'Medium' }, { value: 'large', nl: 'Groot', en: 'Large' }] }],
     build: (v) => ({ filter: 'ripple', amount: n(v, 'amount'), size: v.size as string }),
+  },
+  {
+    id: 'displace', nl: 'Verplaatsen volgens kaart', en: 'Displace', group: 'Vervormen',
+    params: [
+      { key: 'source', nl: 'Kaart', en: 'Displacement Map', kind: 'select', def: 'below', options: [{ value: 'below', nl: 'Het beeld onder deze laag', en: 'Layers Below' }, { value: 'file', nl: 'Een afbeelding op je computer', en: 'From File' }] },
+      { key: 'map', nl: 'Afbeelding', en: 'Displacement Map', kind: 'map', def: '' },
+      { key: 'horizontal', nl: 'Horizontaal', en: 'Horizontal Scale', min: -500, max: 500, unit: 'px', def: 20 },
+      { key: 'vertical', nl: 'Verticaal', en: 'Vertical Scale', min: -500, max: 500, unit: 'px', def: 20 },
+      { key: 'smooth', nl: 'Kaart verzachten', en: 'Smooth Map', min: 0, max: 100, unit: 'px', def: 4 },
+      { key: 'fit', nl: 'Kaartformaat', en: 'Displacement Map Size', kind: 'select', def: 'stretch', options: [{ value: 'stretch', nl: 'Passend maken', en: 'Stretch To Fit' }, { value: 'tile', nl: 'Naast elkaar herhalen', en: 'Tile' }] },
+      { key: 'edges', nl: 'Randen', en: 'Undefined Areas', kind: 'select', def: 'repeat', options: [{ value: 'repeat', nl: 'Randpixels herhalen', en: 'Repeat Edge Pixels' }, { value: 'wrap', nl: 'Rondlopen', en: 'Wrap Around' }] },
+    ],
+    build: (v) => ({ filter: 'displace', ...unpackMap(v.map as string), horizontal: n(v, 'horizontal'), vertical: n(v, 'vertical'), smooth: n(v, 'smooth'), tile: v.source === 'file' && v.fit === 'tile', wrap: v.edges === 'wrap', auto: v.source === 'below' }),
   },
   // ---------- stileren en pixel ----------
   {

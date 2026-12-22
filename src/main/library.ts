@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import type { Engine } from './engine';
+import { modelInfo } from './models';
 import type { CullInfo, LibraryData, LibraryItem, LibraryThumb } from '../shared/api';
 
 const EMPTY: LibraryData = { folders: [], items: {}, collections: [] };
@@ -62,10 +63,10 @@ export class Library {
   /** Meting voor de selectiehulp (scherpte, belichting, vingerafdruk), bewaard naast de miniaturen. */
   async cull(p: string): Promise<CullInfo> {
     const st = fs.statSync(p);
-    const key = crypto.createHash('sha1').update(`cull1|${p}|${st.mtimeMs}|${st.size}`).digest('hex');
+    const key = crypto.createHash('sha1').update(`cull2|${p}|${st.mtimeMs}|${st.size}`).digest('hex');
     const f = path.join(this.thumbs, key + '.cull.json');
     if (fs.existsSync(f)) return JSON.parse(fs.readFileSync(f, 'utf8'));
-    const { head } = await this.engine.request({ op: 'cull', path: p });
+    const { head } = await this.engine.request({ op: 'cull', path: p, faces: modelInfo('face-landmarker').dir });
     const { ok: _ok, ...info } = head;
     fs.writeFileSync(f, JSON.stringify(info));
     return info as CullInfo;

@@ -20,17 +20,20 @@ import { isPenToolId } from './penTool';
 
 export function Floating({ title, en, children, onClose }: { title: string; en: string; children: ReactNode; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
+  // onClose is bij elke wijziging een nieuwe functie: alleen bij het openen de focus zetten, anders springt de cursor weg tijdens het typen
+  const close = useRef(onClose);
+  close.current = onClose;
   useEffect(() => {
-    ref.current?.querySelector<HTMLElement>('input, button.primary')?.focus();
+    if (!ref.current?.contains(document.activeElement)) ref.current?.querySelector<HTMLElement>('input, textarea, button.primary')?.focus();
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
-        onClose();
+        close.current();
       }
     };
     window.addEventListener('keydown', key, true);
     return () => window.removeEventListener('keydown', key, true);
-  }, [onClose]);
+  }, []);
   return (
     <div className="modal floating" ref={ref} role="dialog" aria-label={title}>
       <header title={en}>

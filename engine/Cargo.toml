@@ -36,3 +36,10 @@ base64 = "0.22"
 [profile.release]
 lto = "thin"
 codegen-units = 4
+
+# snel herbouwen tijdens het ontwikkelen: cargo test --profile snel
+[profile.snel]
+inherits = "release"
+lto = false
+incremental = true
+codegen-units = 16

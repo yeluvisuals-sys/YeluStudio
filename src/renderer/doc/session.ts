@@ -11,11 +11,13 @@ import { History } from '../../core/history';
 import type { VectorPath } from '../../core/path';
 import { ADJUST_INFO, type Adjustment } from '../../core/adjust';
 import {
-  type DocState, type Selection, type Layer, type PixelLayer, type GroupLayer, type Rgba, type TileRef,
+  type DocState, type Selection, type Layer, type PixelLayer, type GroupLayer, type Rgba, type SmartObject, type TileRef,
   newDocument, newPixelLayer, newGroup, newAdjustLayer, newId, find, updateLayer, removeLayer, insertLayer, moveLayer,
   tileIds, tileKey, tilesX, tilesY, solidTiles, flatList, mapLayer, SMART_MSG } from '../../core/document';
 import { convertColor } from '../../core/color';
 import { fitView, type View } from '../../core/viewport';
+import { renderSmart } from './filterOps';
+import { recrop } from './cropOps';
 import { clearSelection, fillSelection, maskFromSelection, selectionToLayer } from './selectionOps';
 import type { OpenedImage, RawRender, RawSettings, SpaceId, YeluApi } from '../../shared/api';
 
@@ -26,6 +28,22 @@ declare global {
 }
 
 export type Listener = () => void;
+
+export interface StrokeRecord {
+  settings: BrushSettings;
+  mode: 'paint' | 'erase';
+  color: [number, number, number];
+  extra: NonNullable<Parameters<DocSession['beginStroke']>[3]>;
+  /** punten in documentpixels; een nieuwe lijst = penseel opgetild */
+  lines: [number, number][][];
+  label: string;
+}
+
+/** Boven zoveel videogeheugen gaan tegels die al even niet getoond zijn (en al op schijf staan) eruit. */
+const TILE_BUDGET = 3 * 1024 ** 3;
+
+/** Zoals bewaard in een project en in de automatische kopie: de toestand met de momentopnames erbij. */
+type StoredState = DocState & { snapshots?: { label: string; time: number; state: DocState }[] };
 
 export class DocSession {
   readonly id: string;
@@ -177,40 +195,74 @@ export class DocSession {
   }
 
   /** Vervangt de pixels van een RAW-laag door een nieuwe ontwikkeling (ongedaan te maken). */
-  applyRaw(layerId: string, r: RawRender, settings: RawSettings) {
+  async applyRaw(layerId: string, r: RawRender, settings: RawSettings, signal?: AbortSignal) {
     const cur = this.state;
     const f = find(cur.layers, layerId);
     if (!f || f.layer.kind !== 'pixel') throw new Error('de RAW-laag bestaat niet meer');
-    if (r.w !== cur.width || r.h !== cur.height) throw new Error('het RAW-beeld heeft een ander formaat dan het document');
-    const fresh = this.importPixels(f.layer.name, new Uint8Array(r.pixels), r.w, r.h, 0, 0);
-    this.commit(updateLayer(cur, layerId, { tiles: fresh.tiles, raw: { settings } } as Partial<PixelLayer>), 'RAW-instellingen');
+    // is het document intussen bijgesneden, dan krijgt de nieuwe ontwikkeling dezelfde uitsnede
+    const crops = f.layer.raw?.crops ?? [];
+    const [w0, h0] = crops.length ? [crops[0].W, crops[0].H] : [cur.width, cur.height];
+    if (r.w !== w0 || r.h !== h0) throw new Error('het RAW-beeld heeft een ander formaat dan het document');
+    let { tiles } = this.importPixels(f.layer.name, new Uint8Array(r.pixels), r.w, r.h, 0, 0, { width: r.w, height: r.h });
+    if (crops.length) tiles = await recrop(this, tiles, crops, signal);
+    this.commit(updateLayer(this.history.current, layerId, { tiles, raw: { settings, ...(crops.length ? { crops } : {}) } } as Partial<PixelLayer>), 'RAW-instellingen');
   }
 
   static async fromProject(gpu: Gpu, api: YeluApi, path: string) {
     const id = newId('s');
     const r = await api.projectOpen(path, id);
-    const s = DocSession.fromState(gpu, api, id, r.state as DocState, 'Project openen');
+    const s = await DocSession.fromState(gpu, api, id, r.state as DocState, 'Project openen');
     s.filePath = path;
     s.savedState = s.state;
+    s.savedSnaps = s.snapKey();
     return s;
   }
 
   static async recover(gpu: Gpu, api: YeluApi, id: string) {
     const r = await api.sessionRecover(id);
-    const s = DocSession.fromState(gpu, api, id, r.state as DocState, 'Hersteld na crash');
+    const s = await DocSession.fromState(gpu, api, id, r.state as DocState, 'Hersteld na crash');
     s.savedState = null;
     return s;
   }
 
-  private static fromState(gpu: Gpu, api: YeluApi, id: string, state: DocState, label: string) {
+  private savedSnaps = '';
+  private snapKey() {
+    return this.history.snapshots.map((s) => `${s.time}:${s.label}`).join('|');
+  }
+
+  /** De toestand om te bewaren, met de momentopnames, en alle tegels die daarbij horen. */
+  private stored(st: DocState): { state: StoredState; ids: string[] } {
+    const sn = this.history.snapshots;
+    if (!sn.length) return { state: st, ids: [...tileIds(st)] };
+    const ids = new Set(tileIds(st));
+    for (const s of sn) for (const t of s.tiles) ids.add(t);
+    return { state: { ...st, snapshots: sn.map((s) => ({ label: s.label, time: s.time, state: s.state })) }, ids: [...ids] };
+  }
+
+  private static async withSnapshots(s: DocSession, list: StoredState['snapshots']) {
+    if (!list?.length) return;
+    // een oudere versie bewaart de tegels van momentopnames niet: zulke momentopnames vallen weg
+    const need = [...new Set(list.flatMap((x) => [...tileIds(x.state)]))];
+    const have = await s.api.sessionHasTiles(s.id, need);
+    const missing = new Set(need.filter((_, i) => !have[i]));
+    for (const x of list) {
+      const ids = tileIds(x.state);
+      if ([...ids].some((t) => missing.has(t))) continue;
+      for (const t of ids) s.tiles.registerOnDisk(t, t.startsWith('m') ? 'mask' : 'color');
+      s.history.addSnapshot(x.label, x.state, x.time);
+    }
+  }
+
+  private static async fromState(gpu: Gpu, api: YeluApi, id: string, stored: StoredState, label: string) {
+    const { snapshots, ...state } = stored;
     const s = new DocSession(gpu, api, id, state, label);
     for (const t of tileIds(state)) s.tiles.registerOnDisk(t, t.startsWith('m') ? 'mask' : 'color');
+    await DocSession.withSnapshots(s, snapshots);
     return s;
   }
 
   /** Maakt van een RGBA f16-afbeelding een pixellaag op positie (ox, oy). */
-  private importPixels(name: string, px: Uint8Array, w: number, h: number, ox: number, oy: number): PixelLayer {
-    const st = this.state;
+  private importPixels(name: string, px: Uint8Array, w: number, h: number, ox: number, oy: number, st: { width: number; height: number } = this.state): PixelLayer {
     const tiles: Record<string, TileRef> = {};
     const toWrite: { id: string; data: ArrayBuffer }[] = [];
     const tx0 = Math.max(0, Math.floor(ox / TILE));
@@ -238,11 +290,15 @@ export class DocSession {
     this.tiles.flushMips();
     // meteen naar de sessiemap (zonder terug te lezen van de videokaart)
     const write = async () => {
-      for (let i = 0; i < toWrite.length; i += 8) {
-        const part = toWrite.slice(i, i + 8);
-        await this.api.sessionWriteTiles(this.id, part);
-      }
-      this.tiles.markPersisted(toWrite.map((t) => t.id));
+      // van achteren weghalen: zo komt het geheugen vrij terwijl er nog geschreven wordt
+      const worker = async () => {
+        while (toWrite.length) {
+          const part = toWrite.splice(-8);
+          await this.api.sessionWriteTiles(this.id, part);
+          this.tiles.markPersisted(part.map((t) => t.id));
+        }
+      };
+      await Promise.all([worker(), worker(), worker()]);
     };
     write().catch((e) => console.error('tegels opslaan mislukt', e));
     return newPixelLayer(name, tiles);
@@ -256,8 +312,18 @@ export class DocSession {
   get title() {
     return this.state.title;
   }
+  /** Geldt als bewaard (de inhoud van een slim object staat in het andere document). */
+  markSaved() {
+    this.savedState = this.history.current;
+    this.savedSnaps = this.snapKey();
+    this.emit();
+  }
+
+  /** Dit document is de inhoud van een slim object in een ander document: bewaren werkt dat bij. */
+  contentOf: { docId: string; layerId: string } | null = null;
+
   get dirty() {
-    return this.history.current !== this.savedState;
+    return this.history.current !== this.savedState || this.snapKey() !== this.savedSnaps;
   }
   get paths(): VectorPath[] {
     return this.state.paths ?? [];
@@ -321,6 +387,7 @@ export class DocSession {
     const budget = this.historyBudgetMB * 1024 * 1024;
     const only = this.history.historyOnlyTiles();
     if (this.tiles.residentBytes((id) => only.has(id)) > budget) this.tiles.evict(only, budget).catch((e) => console.error(e));
+    if (!this.stroke) this.tiles.evictIdle(TILE_BUDGET);
   }
 
   undo() {
@@ -414,9 +481,10 @@ export class DocSession {
     if (this.autosaving) return this.autosaving;
     this.autosaving = (async () => {
       const st = this.history.current;
-      await this.tiles.persist(tileIds(st));
+      const keep = this.stored(st);
+      await this.tiles.persist(keep.ids);
       if (this.closed) return;
-      await this.api.sessionWriteState(this.id, st, { title: st.title, width: st.width, height: st.height });
+      await this.api.sessionWriteState(this.id, keep.state, { title: st.title, width: st.width, height: st.height });
       this.lastAutosave = Date.now();
     })().finally(() => {
       this.autosaving = null;
@@ -428,14 +496,16 @@ export class DocSession {
 
   async saveProject(path: string, onProgress?: (f: number) => void) {
     const st = this.history.current;
-    const ids = [...tileIds(st)];
+    const { state: full, ids } = this.stored(st);
+    const snaps = this.snapKey();
     await this.tiles.persist(ids, (d, t) => onProgress?.((d / Math.max(1, t)) * 0.8));
     const named = { ...st, title: path.split(/[\\/]/).pop() ?? st.title };
-    await this.api.projectSave(this.id, path, named, ids, null);
+    await this.api.projectSave(this.id, path, { ...full, title: named.title }, ids, null);
     onProgress?.(1);
     this.filePath = path;
     this.history.entries[this.history.index] = { ...this.history.entries[this.history.index], state: named };
     this.savedState = named;
+    this.savedSnaps = snaps;
     this.emit();
     await this.autosave();
   }
@@ -490,6 +560,10 @@ export class DocSession {
     return null;
   }
 
+  /** meldt een afgewerkte streek (voor het opnemen van acties) */
+  static onStroke: ((d: DocSession, s: StrokeRecord) => void) | null = null;
+  private strokeRec: StrokeRecord | null = null;
+
   beginStroke(
     settings: BrushSettings,
     mode: 'paint' | 'erase',
@@ -513,6 +587,7 @@ export class DocSession {
   ) {
     const l = this.activeLayer!;
     const st = this.history.current;
+    this.strokeRec = DocSession.onStroke ? { settings, mode, color: fgWorking, extra, lines: [[]], label: '' } : null;
     if (st.editMask && l.mask) {
       const value = mode === 'erase' ? 1 - (fgWorking[0] + fgWorking[1] + fgWorking[2]) / 3 : (fgWorking[0] + fgWorking[1] + fgWorking[2]) / 3;
       this.stroke = new Stroke(this.gpu, this.tiles, { kind: 'mask', tiles: l.mask.tiles, fill: l.mask.fill, value, sel: st.selection?.tiles ?? null }, settings, st.width, st.height);
@@ -554,12 +629,14 @@ export class DocSession {
 
   /** Penseel optillen binnen dezelfde streek (bv. tussen subpaden bij Pad omlijnen). */
   liftStroke(): Promise<void> {
+    if (this.strokeRec?.lines[this.strokeRec.lines.length - 1].length) this.strokeRec.lines.push([]);
     this.strokeChain = this.strokeChain.then(() => this.stroke?.lift());
     return this.strokeChain;
   }
 
   /** Voegt een punt toe aan de streek; punten worden strikt na elkaar verwerkt. */
   strokeTo(x: number, y: number): Promise<void> {
+    this.strokeRec?.lines[this.strokeRec.lines.length - 1].push([x, y]);
     this.strokeChain = this.strokeChain.then(() => this.strokeStep(x, y)).catch((e) => console.error(e));
     return this.strokeChain;
   }
@@ -586,6 +663,9 @@ export class DocSession {
   }
 
   endStroke(): Promise<void> {
+    const rec = this.strokeRec;
+    this.strokeRec = null;
+    if (rec && this.stroke) DocSession.onStroke?.(this, { ...rec, label: this.strokeLabel });
     this.strokeChain = this.strokeChain.then(() => this.finishStroke());
     return this.strokeChain;
   }
@@ -943,9 +1023,21 @@ export class DocSession {
     return { ...l, smart: { tiles: l.tiles, bounds: { x: ox, y: oy, w, h }, transform: null, filters: [] } };
   }
 
-  /** Plaatst een geopende afbeelding als nieuwe laag, gecentreerd. */
-  placeImage(img: OpenedImage) {
+  /**
+   * Plaatst een geopende afbeelding als nieuwe laag, gecentreerd. Een afbeelding die groter is dan het
+   * document wordt passend gemaakt; het slim object houdt alle pixels van de afbeelding.
+   */
+  async placeImage(img: OpenedImage, onProgress?: (f: number) => void, signal?: AbortSignal) {
     const st = this.state;
+    const { width: w, height: h } = img.info;
+    const k = Math.min(st.width / w, st.height / h);
+    if (k < 1) {
+      const src = this.importPixels(img.name.replace(/\.[^.]+$/, ''), new Uint8Array(img.pixels), w, h, 0, 0, { width: w, height: h });
+      const x0 = (st.width - w * k) / 2, y0 = (st.height - h * k) / 2, x1 = x0 + w * k, y1 = y0 + h * k;
+      const smart: SmartObject = { tiles: src.tiles, bounds: { x: 0, y: 0, w, h }, transform: { quad: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] }, filters: [] };
+      this.insertPlaced({ ...src, smart, tiles: await renderSmart(this, smart, onProgress, signal) });
+      return;
+    }
     const ox = Math.round((st.width - img.info.width) / 2);
     const oy = Math.round((st.height - img.info.height) / 2);
     const imported = this.importPixels(img.name.replace(/\.[^.]+$/, ''), new Uint8Array(img.pixels), img.info.width, img.info.height, ox, oy);
@@ -953,6 +1045,10 @@ export class DocSession {
     const x0 = Math.max(0, ox), y0 = Math.max(0, oy);
     const x1 = Math.min(st.width, ox + img.info.width), y1 = Math.min(st.height, oy + img.info.height);
     const l = x1 > x0 && y1 > y0 ? { ...imported, smart: { tiles: imported.tiles, bounds: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, transform: null, filters: [] } } : imported;
+    this.insertPlaced(l);
+  }
+
+  private insertPlaced(l: PixelLayer) {
     const { parentId, index } = this.activeContext();
     const cur = this.state;
     this.commit({ ...cur, layers: insertLayer(cur.layers, parentId, index, l), activeLayerId: l.id, editMask: false }, 'Afbeelding plaatsen');

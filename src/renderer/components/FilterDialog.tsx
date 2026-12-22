@@ -2,8 +2,9 @@
 // Op een slim object wordt het een slim filter dat later nog aan te passen is.
 import { recordStep } from '../app/automation';
 import { useEffect, useRef, useState } from 'react';
-import { activeDoc, runTask, setUi, useUi } from '../app/store';
-import { FILTER_BY_ID, defaults } from '../app/filters';
+import { activeDoc, runTask, setUi, toast, useUi } from '../app/store';
+import { FILTER_BY_ID, defaults, mapName } from '../app/filters';
+import { mapFromFile, portable, prepareValues } from '../app/displace';
 import { filteredLayer, renderSmart } from '../doc/filterOps';
 import { find, updateLayer, type PixelLayer, type SmartObject } from '../../core/document';
 import { Floating, Slider } from './SelectionDialogs';
@@ -24,6 +25,8 @@ export function FilterDialog() {
   const job = useRef<AbortController | null>(null);
   const last = useRef<{ key: string; patch: Partial<PixelLayer> } | null>(null);
   const editing = !!req.filterId;
+  /** de kaart uit het beeld eronder: één keer berekenen per venster */
+  const below = useRef<Promise<Values> | null>(null);
 
   const layer = () => {
     const f = doc && find(doc.history.current.layers, layerId);
@@ -33,6 +36,16 @@ export function FilterDialog() {
   const compute = async (v: Values, signal: AbortSignal): Promise<Partial<PixelLayer>> => {
     const l = layer();
     if (!doc || !l) throw new Error('De laag bestaat niet meer.');
+    if (req.id === 'displace' && v.source === 'below') {
+      below.current ??= prepareValues(doc, req.id, v, layerId);
+      try {
+        v = { ...v, map: (await below.current).map };
+      } catch (e) {
+        below.current = null;
+        throw e;
+      }
+      if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
+    }
     const params = spec.build(v);
     if (editing && l.smart) {
       const smart: SmartObject = { ...l.smart, filters: l.smart.filters.map((f) => (f.id === req.filterId ? { ...f, params, values: v } : f)) };
@@ -85,9 +98,10 @@ export function FilterDialog() {
     setUi({ dialog: null, filterDialog: null });
   };
   const apply = async () => {
-    remembered[req.id] = values;
-    if (!editing) rememberFilter(req.id, values);
-    if (!editing) recordStep({ type: 'filter', spec: req.id, values: structuredClone(values), nl: spec.nl });
+    const keep = portable(req.id, values);
+    remembered[req.id] = keep;
+    if (!editing) rememberFilter(req.id, keep);
+    if (!editing) recordStep({ type: 'filter', spec: req.id, values: structuredClone(keep), nl: spec.nl });
     const ready = last.current?.key === JSON.stringify(values) ? last.current.patch : null;
     job.current?.abort();
     applying.current = true;
@@ -104,11 +118,28 @@ export function FilterDialog() {
   };
   const set = (k: string, v: number | boolean | string) => setValues((o) => ({ ...o, [k]: v }));
   const smart = !!layer()?.smart;
+  const pickMap = async () => {
+    try {
+      const [path] = (await window.yelu.openImageDialog()) ?? [];
+      if (path) set('map', await mapFromFile(path));
+    } catch (e: any) {
+      toast('Deze afbeelding kan niet als kaart dienen: ' + (e?.message ?? e), 'error');
+    }
+  };
   return (
     <Floating title={spec.nl} en={spec.en} onClose={close}>
       <div className="form">
         {spec.params.map((p) =>
-          p.kind === 'bool' ? (
+          p.kind === 'map' ? (
+            values.source === 'file' && (
+              <div key={p.key} className="btn-row">
+                <button type="button" className="map-pick" title="Kies een afbeelding: middengrijs verschuift niet, donker en licht verschuiven elk een kant op (Choose Displacement Map)" onClick={pickMap}>
+                  Afbeelding kiezen…
+                </button>
+                <span className="hint">{values.map ? mapName(String(values.map)) : 'nog geen gekozen'}</span>
+              </div>
+            )
+          ) : p.key === 'fit' && values.source !== 'file' ? null : p.kind === 'bool' ? (
             <label key={p.key} className="check" title={`${p.nl} (${p.en})`}>
               <input type="checkbox" checked={!!values[p.key]} onChange={(e) => set(p.key, e.target.checked)} />
               {p.nl}

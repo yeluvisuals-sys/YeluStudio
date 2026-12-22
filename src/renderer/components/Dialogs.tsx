@@ -6,8 +6,11 @@ import { SOCIAL_FORMATS } from '../app/social';
 import { SocialDialog } from './SocialDialog';
 import { GalleryDialog } from './GalleryDialog';
 import { TetherDialog } from './TetherDialog';
+import { PromptDialog } from './PromptDialog';
+import { runGpuTest, setGpu } from '../app/aiBench';
 import { GlareDialog, PortraitDialog, ReflectionDialog, SkyDialog, TextSelectDialog } from './ExtraDialogs';
 import { LensBlurDialog } from './LensBlurDialog';
+import { CropDialog } from './CropDialog';
 import { GeometryDialog } from './GeometryDialog';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useUi, setUi, ui, activeDoc, toast, runTask } from '../app/store';
@@ -29,14 +32,16 @@ const api = () => window.yelu;
 
 export function Modal({ title, en, children, onClose, wide }: { title: string; en?: string; children: ReactNode; onClose: () => void; wide?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
+  // onClose is bij elke wijziging een nieuwe functie: alleen bij het openen de focus zetten, anders springt de cursor weg tijdens het typen
+  const close = useRef(onClose);
+  close.current = onClose;
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
-    const first = ref.current?.querySelector<HTMLElement>('input, select, button.primary, button');
-    first?.focus();
+    if (!ref.current?.contains(prev)) ref.current?.querySelector<HTMLElement>('input, select, textarea, button.primary, button')?.focus();
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
-        onClose();
+        close.current();
       }
       if (e.key === 'Tab' && ref.current) {
         const f = [...ref.current.querySelectorAll<HTMLElement>('input, select, button, textarea')].filter((x) => !(x as HTMLButtonElement).disabled);
@@ -54,9 +59,9 @@ export function Modal({ title, en, children, onClose, wide }: { title: string; e
     window.addEventListener('keydown', key);
     return () => {
       window.removeEventListener('keydown', key);
-      prev?.focus?.();
+      if (prev?.isConnected) prev.focus?.();
     };
-  }, [onClose]);
+  }, []);
   return (
     <div className="modal-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className={`modal ${wide ? 'wide' : ''}`} ref={ref} role="dialog" aria-modal aria-label={title}>
@@ -328,15 +333,16 @@ function PrefsDialog() {
   const [space, setSpace] = useState(prefs.defaultSpace);
   const [mem, setMem] = useState(prefs.historyMemoryMB);
   const [auto, setAuto] = useState(prefs.autosaveSeconds);
-  const [aiGpu, setAiGpu] = useState(!!prefs.aiGpu);
+  const [aiGpu, setAiGpu] = useState(prefs.aiGpuMode ?? 'auto');
+  const [testing, setTesting] = useState(false);
   return (
     <Modal title="Voorkeuren" en="Preferences" onClose={close}>
       <form
         className="form"
         onSubmit={async (e) => {
           e.preventDefault();
-          const p = await api().setPrefs({ defaultSpace: space, historyMemoryMB: Math.max(256, mem), autosaveSeconds: Math.max(2, auto), aiGpu });
-          void api().engineOp('ai_config', { gpu: !!p.aiGpu }, new ArrayBuffer(0)).catch(() => {});
+          const p = await api().setPrefs({ defaultSpace: space, historyMemoryMB: Math.max(256, mem), autosaveSeconds: Math.max(2, auto), aiGpuMode: aiGpu });
+          void setGpu(p);
           setUi({ prefs: p });
           for (const d of ui().docs) {
             d.historyBudgetMB = p.historyMemoryMB;
@@ -360,10 +366,20 @@ function PrefsDialog() {
           Automatisch bewaren na (seconden zonder wijziging)
           <input type="number" min={2} max={120} value={auto} onChange={(e) => setAuto(Number(e.target.value))} />
         </label>
-        <label className="check" title="AI on GPU (DirectML)">
-          <input type="checkbox" checked={aiGpu} onChange={(e) => setAiGpu(e.target.checked)} /> AI-functies op de videokaart (DirectML, proef)
+        <label title="AI on GPU (DirectML)">
+          AI-functies berekenen op
+          <select className="ai-gpu" value={aiGpu} onChange={(e) => setAiGpu(e.target.value as typeof aiGpu)}>
+            <option value="auto">Automatisch: wat op deze computer het snelst is</option>
+            <option value="on">De videokaart</option>
+            <option value="off">De processor</option>
+          </select>
         </label>
-        <p className="hint">Kan selecteren, object verwijderen en ruis verminderen versnellen. Lukt het niet op je videokaart, dan rekent YeluStudio gewoon op de processor.</p>
+        <p className="hint">
+          {prefs.aiGpuTest
+            ? `Gemeten: processor ${(prefs.aiGpuTest.cpu / 1000).toLocaleString('nl-BE', { maximumFractionDigits: 2 })} s, videokaart ${prefs.aiGpuTest.gpu === null ? 'werkt hiervoor niet' : `${(prefs.aiGpuTest.gpu / 1000).toLocaleString('nl-BE', { maximumFractionDigits: 2 })} s`}. Automatisch kiest ${prefs.aiGpuTest.on ? 'de videokaart' : 'de processor'}. `
+            : 'YeluStudio meet dit één keer op een rustig moment. '}
+          <button type="button" className="link" disabled={testing} onClick={async () => { setTesting(true); await runGpuTest().catch((e) => toast(String(e?.message ?? e), 'error')); setTesting(false); }}>{testing ? 'Bezig met meten…' : 'Nu meten'}</button>
+        </p>
         <footer>
           <button type="button" onClick={close}>Annuleren</button>
           <button type="submit" className="primary">Bewaren</button>
@@ -480,6 +496,7 @@ export function Dialogs() {
       {d === 'prefs' && <PrefsDialog />}
       {d === 'about' && <AboutDialog />}
       {d === 'raw' && <RawDialog />}
+      {d === 'crop' && <CropDialog />}
       {d === 'geometry' && <GeometryDialog />}
       {d === 'liquify' && <LiquifyDialog />}
       {d === 'puppet' && <PuppetDialog />}
@@ -495,6 +512,7 @@ export function Dialogs() {
       {d === 'sky' && <SkyDialog />}
       {d === 'reflection' && <ReflectionDialog />}
       {d === 'textSelect' && <TextSelectDialog />}
+      {d === 'prompt' && <PromptDialog />}
       <SelectionDialogs />
       <Confirm />
       <TaskOverlay />

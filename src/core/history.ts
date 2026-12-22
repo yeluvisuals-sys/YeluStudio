@@ -54,6 +54,12 @@ export class History {
     this.addRefs(e);
     this.snapshots.push(e);
   }
+  /** Een bewaarde momentopname terugzetten (project openen). */
+  addSnapshot(label: string, state: DocState, time: number) {
+    const e: HistoryEntry = { label, state, time, tiles: tileIds(state) };
+    this.addRefs(e);
+    this.snapshots.push(e);
+  }
   deleteSnapshot(i: number) {
     const e = this.snapshots[i];
     if (!e) return;
