@@ -1,8 +1,11 @@
 // Schittering verminderen, selecteren met tekst en vastgoedhulpen.
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { activeDoc, runTask, setUi, toast } from '../app/store';
 import { reduceGlare } from '../doc/retouchOps';
-import { portraitRetouch, selectByText, translatePrompt } from '../app/ai';
+import { portraitRetouch, replaceSky, selectByText, translatePrompt } from '../app/ai';
+import { SKY_PRESETS, renderSky } from '../doc/skies';
+import { addReflection } from '../doc/reflection';
+import { fromHalf } from '../../core/half';
 import { Floating, Slider } from './SelectionDialogs';
 
 export function GlareDialog() {
@@ -106,6 +109,83 @@ export function PortraitDialog() {
           <input type="checkbox" checked={teeth} onChange={(e) => setTeeth(e.target.checked)} /> Tanden witten
         </label>
         <p className="hint">Het lokale AI-model zoekt huid, ogen en tanden. Je krijgt een groep met aparte lagen en maskers; poriën en structuur blijven zichtbaar. Voor fijnere controle: Laag &gt; Frequentiescheiding.</p>
+        <footer>
+          <button type="button" onClick={close}>Annuleren</button>
+          <button className="primary" onClick={apply}>Toepassen</button>
+        </footer>
+      </div>
+    </Floating>
+  );
+}
+
+function SkyThumb({ id }: { id: string }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const p = SKY_PRESETS.find((x) => x.id === id)!;
+    const { px, w, h } = renderSky(p, 'srgb', 192, 96);
+    const img = new Uint8ClampedArray(w * h * 4);
+    for (let i = 0; i < w * h * 4; i++) img[i] = fromHalf(px[i]) * 255 + 0.5;
+    const c = ref.current!;
+    c.width = w;
+    c.height = h;
+    c.getContext('2d')!.putImageData(new ImageData(img, w, h), 0, 0);
+  }, [id]);
+  return <canvas ref={ref} style={{ width: 144, height: 72, borderRadius: 4, display: 'block' }} />;
+}
+
+export function SkyDialog() {
+  const d = activeDoc();
+  if (!d) return null;
+  const close = () => setUi({ dialog: null });
+  const go = (preset?: string) => {
+    setUi({ dialog: null });
+    replaceSky(d, preset).catch((e) => toast(String((e as Error)?.message ?? e), 'error'));
+  };
+  return (
+    <Floating title="Lucht vervangen" en="Sky Replacement" onClose={close}>
+      <div className="form">
+        <div className="sky-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 144px)', gap: 8 }}>
+          {SKY_PRESETS.map((p) => (
+            <button key={p.id} type="button" className="sky-preset" title={p.en} onClick={() => go(p.id)} style={{ padding: 4, display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'center' }}>
+              <SkyThumb id={p.id} />
+              <span>{p.nl}</span>
+            </button>
+          ))}
+        </div>
+        <p className="hint">Kies een ingebouwde lucht of een eigen foto. De lucht komt als slim object met masker in een groep; verschuif of schaal ze met Ctrl+T.</p>
+        <footer>
+          <button type="button" onClick={close}>Annuleren</button>
+          <button className="primary" onClick={() => go()}>Eigen foto kiezen…</button>
+        </footer>
+      </div>
+    </Floating>
+  );
+}
+
+export function ReflectionDialog() {
+  const d = activeDoc();
+  const [horizon, setHorizon] = useState(60);
+  const [darken, setDarken] = useState(25);
+  const [blur, setBlur] = useState(() => (d ? Math.max(4, Math.round(d.state.height / 300)) : 10));
+  const [ripple, setRipple] = useState(3);
+  if (!d) return null;
+  const close = () => setUi({ dialog: null });
+  const apply = async () => {
+    setUi({ dialog: null });
+    try {
+      await runTask('Weerspiegeling', (p, signal) => addReflection(d, { horizon: horizon / 100, darken: darken / 100, blur, ripple }, p, signal));
+    } catch (e) {
+      toast(String((e as Error)?.message ?? e), 'error');
+    }
+  };
+  return (
+    <Floating title="Weerspiegeling in water" en="Water Reflection" onClose={close}>
+      <div className="form">
+        <Slider label="Waterlijn (van boven)" en="Waterline" value={horizon} min={5} max={95} unit="%" onChange={setHorizon} />
+        <Slider label="Donkerder" en="Darken" value={darken} min={0} max={90} unit="%" onChange={setDarken} />
+        <Slider label="Vervaging" en="Blur" value={blur} min={0} max={200} unit="px" onChange={setBlur} />
+        <Slider label="Golfjes" en="Ripple" value={ripple} min={0} max={40} unit="px" onChange={setRipple} />
+        <p className="hint">Spiegelt wat boven de waterlijn staat naar beneden, als nieuwe laag met een masker dat naar onder uitloopt. Handig voor een vijver, nat asfalt of een glanzende vloer.</p>
         <footer>
           <button type="button" onClick={close}>Annuleren</button>
           <button className="primary" onClick={apply}>Toepassen</button>

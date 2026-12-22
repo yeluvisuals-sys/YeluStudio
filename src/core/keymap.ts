@@ -72,6 +72,7 @@ export const ACTIONS: ActionDef[] = [
   { id: 'adjust.lut', nl: 'Aanpassingslaag: Kleur opzoeken (3D-LUT)…', en: 'New Adjustment Layer: Color Lookup', group: 'Laag', keys: [] },
   { id: 'image.genExpand', nl: 'Generatief uitbreiden (AI)…', en: 'Generative Expand (AI, local)', group: 'Afbeelding', keys: [] },
   { id: 'image.windowPull', nl: 'Ramen ophalen (AI)', en: 'Window Pull (AI, local)', group: 'Afbeelding', keys: [] },
+  { id: 'filter.reflection', nl: 'Weerspiegeling in water…', en: 'Water Reflection', group: 'Filter', keys: [] },
   { id: 'filter.lensBlur', nl: 'Lensvervaging met diepte (AI)…', en: 'Lens Blur (AI depth, local)', group: 'Filter', keys: [] },
   { id: 'image.portrait', nl: 'Portretretouche (AI)…', en: 'Portrait Retouch (AI, local)', group: 'Afbeelding', keys: [] },
   { id: 'image.dusk', nl: 'Dag naar avond (AI)', en: 'Day to Dusk (AI, local)', group: 'Afbeelding', keys: [] },

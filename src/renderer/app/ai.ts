@@ -5,7 +5,6 @@ import type { SelectMode } from '../../core/selection';
 import type { Selection } from '../../core/document';
 import { TILE, find, insertLayer, newAdjustLayer, newGroup, newId, type MaskTileRef } from '../../core/document';
 import { fromHalf, toHalf } from '../../core/half';
-import { convertColor } from '../../core/color';
 import { activePixelLayer, filteredLayer, renderSmart } from '../doc/filterOps';
 import { invertMaskTiles } from '../gpu/brush';
 import type { DocSession } from '../doc/session';
@@ -14,6 +13,7 @@ import { prepareImage } from '../doc/smartSelect';
 import { combine, modifiedSelection, setSelection } from '../doc/selectionOps';
 import { gatherMask, scatterMask } from '../doc/region';
 import { aiRemoveObject, selectionBounds } from '../doc/retouchOps';
+import { SKY_PRESETS, renderSky } from '../doc/skies';
 
 const api = () => window.yelu;
 const mb = (b: number) => `${Math.round(b / 1e6)} MB`;
@@ -294,19 +294,24 @@ function horizonColor(px: Uint16Array, w: number, h: number): [number, number, n
  * aanpasbaar: een groep met de lucht als slim object (Ctrl+T om te verschuiven of te schalen) met
  * een laagmasker, en een kleurbalanslaag die de voorgrond iets in de kleur van de nieuwe lucht zet.
  */
-export async function replaceSky(d: DocSession) {
+export async function replaceSky(d: DocSession, preset?: string) {
   const dir = await ensureModel('skyseg');
   if (!dir) return;
-  const files = await api().openImageDialog();
-  const file = files?.[0];
-  if (!file) return;
+  const sky = preset ? SKY_PRESETS.find((p) => p.id === preset) : undefined;
+  const file = sky ? null : (await api().openImageDialog())?.[0];
+  if (!sky && !file) return;
   await runTask('Lucht vervangen', async (progress, signal) => {
     const found = await findSky(d, dir, progress, signal);
     if (!found) return toast('Er is geen lucht gevonden in deze foto.', 'warning');
-    const img = await api().decodeImage(file, d.state.space);
+    let src: { name: string; px: Uint16Array; w: number; h: number };
+    if (sky) src = { name: sky.nl.toLowerCase(), ...renderSky(sky, d.state.space) };
+    else {
+      const img = await api().decodeImage(file!, d.state.space);
+      src = { name: img.name.replace(/\.[^.]+$/, ''), px: new Uint16Array(img.pixels), w: img.info.width, h: img.info.height };
+    }
     if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
     progress(0.6);
-    const layers = await skyLayers(d, found, { name: img.name.replace(/\.[^.]+$/, ''), px: new Uint16Array(img.pixels), w: img.info.width, h: img.info.height }, progress, signal);
+    const layers = await skyLayers(d, found, src, progress, signal);
     insertGroup(d, newGroup('Lucht vervangen', [...layers]), layers[1].id, 'Lucht vervangen');
     progress(1);
     toast('Lucht vervangen. Verschuif of schaal de lucht met Ctrl+T; het masker en de voorgrondkleur kun je bijwerken.', 'info');
@@ -408,24 +413,6 @@ export async function windowPull(d: DocSession) {
   });
 }
 
-/** Een avondlucht als verloop: diep blauw boven, paars, warm oranje aan de horizon (in sRGB). */
-function duskSky(space: Parameters<typeof convertColor>[2]): { px: Uint16Array; w: number; h: number } {
-  const w = 1024, h = 512;
-  const stops: [number, [number, number, number]][] = [[0, [0.05, 0.08, 0.25]], [0.35, [0.16, 0.18, 0.42]], [0.62, [0.45, 0.32, 0.52]], [0.82, [0.9, 0.5, 0.42]], [1, [1, 0.72, 0.4]]];
-  const px = new Uint16Array(w * h * 4);
-  for (let y = 0; y < h; y++) {
-    const t = y / (h - 1);
-    let i = 0;
-    while (i < stops.length - 2 && t > stops[i + 1][0]) i++;
-    const [t0, a] = stops[i], [t1, b] = stops[i + 1];
-    const k = (t - t0) / (t1 - t0);
-    let c: [number, number, number] = [0, 1, 2].map((j) => a[j] + (b[j] - a[j]) * k) as [number, number, number];
-    if (space !== 'srgb') c = convertColor(c, 'srgb', space);
-    const row = [toHalf(c[0]), toHalf(c[1]), toHalf(c[2]), toHalf(1)];
-    for (let x = 0; x < w; x++) px.set(row, (y * w + x) * 4);
-  }
-  return { px, w, h };
-}
 
 /** Vastgoed > Dag naar avond: avondlucht, donkerdere en koelere voorgrond, warm licht in de ramen. */
 export async function dayToDusk(d: DocSession) {
@@ -436,7 +423,7 @@ export async function dayToDusk(d: DocSession) {
     const found = await findSky(d, skyDir, (f) => progress(f * 0.4), signal);
     if (!found) return toast('Er is geen lucht gevonden; dag naar avond heeft een buitenfoto met lucht nodig.', 'warning');
     const space = d.state.space;
-    const [fg, sky] = await skyLayers(d, found, { name: 'avond', ...duskSky(space) }, (f) => progress(0.4 + f * 0.3), signal);
+    const [fg, sky] = await skyLayers(d, found, { name: 'avond', ...renderSky(SKY_PRESETS.find((p) => p.id === 'dusk')!, space, 1024, 512) }, (f) => progress(0.4 + f * 0.3), signal);
     const fgMask = await invertTiles(d, found.shape.tiles);
     const dark = { ...newAdjustLayer('Avond: donkerder', { type: 'exposure', exposure: -1.3, offset: 0, gamma: 1 }), mask: { tiles: fgMask, fill: 1, enabled: true } };
     const cool = { ...newAdjustLayer('Avond: koeler', { type: 'colorBalance', shadows: [-10, 0, 20], midtones: [-15, 0, 25], highlights: [0, 0, 0], preserveLum: true }), mask: { tiles: { ...fgMask }, fill: 1, enabled: true } };

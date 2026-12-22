@@ -24,7 +24,7 @@ import { activePixelLayer, applyFilter, convertToSmart, rasterize } from '../doc
 import { SMART_MSG } from '../../core/document';
 import { FILTER_BY_ID } from './filters';
 import { quickTransform, startTransform } from '../components/transformTool';
-import { aiDenoise, removeBackground, removeObject, dayToDusk, removePeople, replaceSky, windowPull, selectSubject, upscaleImage } from './ai';
+import { aiDenoise, removeBackground, removeObject, dayToDusk, removePeople, windowPull, selectSubject, upscaleImage } from './ai';
 
 const api = () => window.yelu;
 
@@ -253,7 +253,7 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     if (!d.state.selection) return toast('Maak eerst een selectie rond wat weg moet.', 'warning');
     if (paintCheck(d)) return runTask('Inhoudbewust vullen', (pr, signal) => contentAwareFill(d, pr, signal));
   }),
-  'edit.replaceSky': requireDoc((d) => replaceSky(d)),
+  'edit.replaceSky': requireDoc(() => setUi({ dialog: 'sky' })),
   'edit.genFill': requireDoc((d) => {
     if (!d.state.selection) return toast('Selecteer eerst waar iets nieuws moet komen (bv. met de lasso of Objectselectie).', 'warning');
     setUi({ dialog: 'genFill' });
@@ -476,6 +476,7 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     if (paintCheck(d)) setUi({ dialog: 'glare' });
   }),
   'edit.caScale': requireDoc(() => setUi({ dialog: 'caScale' })),
+  'filter.reflection': requireDoc(() => setUi({ dialog: 'reflection' })),
   'filter.lensBlur': requireDoc((d) => {
     if (paintCheck(d)) setUi({ dialog: 'lensBlur' });
   }),

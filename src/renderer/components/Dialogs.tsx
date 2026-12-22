@@ -2,7 +2,7 @@
 import { LiquifyDialog } from './LiquifyDialog';
 import { CaScaleDialog, PuppetDialog } from './PuppetDialog';
 import { PrintDialog, ProofDialog } from './PrintDialogs';
-import { GlareDialog, PortraitDialog, TextSelectDialog } from './ExtraDialogs';
+import { GlareDialog, PortraitDialog, ReflectionDialog, SkyDialog, TextSelectDialog } from './ExtraDialogs';
 import { LensBlurDialog } from './LensBlurDialog';
 import { GeometryDialog } from './GeometryDialog';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -485,6 +485,8 @@ export function Dialogs() {
       {d === 'glare' && <GlareDialog />}
       {d === 'portrait' && <PortraitDialog />}
       {d === 'lensBlur' && <LensBlurDialog />}
+      {d === 'sky' && <SkyDialog />}
+      {d === 'reflection' && <ReflectionDialog />}
       {d === 'textSelect' && <TextSelectDialog />}
       <SelectionDialogs />
       <Confirm />

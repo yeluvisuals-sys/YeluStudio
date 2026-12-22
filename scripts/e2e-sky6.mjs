@@ -56,6 +56,7 @@ try {
 
   const t = Date.now();
   await ev(() => window.__yelu.run('edit.replaceSky'));
+  await win.locator('button:has-text("Eigen foto kiezen")').click();
   await waitLabel('Lucht vervangen');
   console.log(`     lucht vervangen: ${Date.now() - t} ms`);
   const names = await layerNames();
@@ -76,11 +77,36 @@ try {
   await waitIdle(win);
   const t2 = await compositePixel(win, ...top);
   ok(Math.abs(t2[2] - t0[2]) < 0.01, 'één keer ongedaan maken zet de oude lucht terug');
+  // ingebouwde lucht (fase 8)
+  await ev(() => { window.__h0 = window.__yelu.activeDoc().history.current; });
+  await ev(() => window.__yelu.run('edit.replaceSky'));
+  ok((await win.locator('.sky-preset').count()) >= 6, 'ingebouwde luchten getoond');
+  await win.locator('.sky-preset:has-text("Blauw met stapelwolken")').click();
+  await win.waitForFunction(() => window.__yelu.activeDoc().history.current !== window.__h0, null, { timeout: 300000 });
+  await waitIdle(win);
+  let blue2 = 0;
+  for (let i = 1; i <= 9; i++) {
+    const p = await compositePixel(win, W * (i / 10), H * 0.03);
+    blue2 = Math.max(blue2, p[2] - p[0]);
+  }
+  ok(blue2 > 0.2, `ingebouwde lucht is blauw (${blue2.toFixed(2)})`);
+  await shot(win, 'sky8-ingebouwd');
+  // weerspiegeling in water
+  await ev(() => { window.__h0 = window.__yelu.activeDoc().history.current; });
+  await ev(() => window.__yelu.run('filter.reflection'));
+  await win.locator('button.primary:has-text("Toepassen")').click();
+  await win.waitForFunction(() => window.__yelu.activeDoc().history.current !== window.__h0, null, { timeout: 300000 });
+  await waitIdle(win);
+  ok((await layerNames()).includes('Weerspiegeling'), 'laag Weerspiegeling gemaakt');
+  const refl = await compositePixel(win, W * 0.5, H * 0.97);
+  ok(refl[2] - refl[0] > 0.05, `de nieuwe blauwe lucht spiegelt mee onderaan (${refl.slice(0, 3).map((v) => v.toFixed(2))})`);
+  await shot(win, 'sky8-weerspiegeling');
 
   if (noSky) {
     await open(noSky);
     const before = (await layerNames()).length;
     await ev(() => window.__yelu.run('edit.replaceSky'));
+    await win.locator('button:has-text("Eigen foto kiezen")').click();
     await win.waitForFunction(() => !window.__yelu.ui().task && [...document.querySelectorAll('.toasts *')].some((e) => /geen lucht/.test(e.textContent)), null, { timeout: 120000 }).catch(() => {});
     const toastText = await win.locator('.toasts').textContent().catch(() => '');
     ok(/geen lucht/.test(toastText ?? ''), 'foto zonder lucht: duidelijke melding');
