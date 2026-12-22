@@ -1,9 +1,9 @@
 // Hoofdproces van YeluStudio: venster, bestandsdialogen, beeldmotor en sessie-opslag.
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, nativeTheme, shell } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Engine } from './engine';
 import { SessionStore } from './sessions';
 import { TetherWatch } from './tether';
@@ -15,6 +15,9 @@ import { DEFAULT_PREFS, ENGINE_OPS, RAW_DEFAULTS, RAW_EXT, isRawPath, type Prefs
 
 // inpakken en wegschrijven van tegels op alle rekenkernen (standaard maar vier tegelijk)
 process.env.UV_THREADPOOL_SIZE ??= String(Math.min(16, Math.max(4, os.cpus().length)));
+
+/** merkteken op het klembord: dit is onze eigen kopie (die staat in YeluStudio op volle kwaliteit klaar) */
+const CLIP_MARK = 'web application/x-yelustudio';
 
 if (process.env.YELU_SOFTWARE_GPU === '1') {
   // Alleen voor automatische tests zonder videokaart.
@@ -255,6 +258,42 @@ if (process.argv.includes('--self-test')) {
     const recent = [p, ...prefs.recentFiles.filter((f) => f !== p)].slice(0, 10);
     writePrefs({ ...prefs, recentFiles: recent });
     return { path: p, name: path.basename(p), info: head.info, pixels: toArrayBuffer(payload) };
+  });
+  handle('clipboardWrite', async (o: { id: string; width: number; height: number; space: SpaceId }, pixels: ArrayBuffer) => {
+    const file = path.join(os.tmpdir(), `yelu-klembord-${process.pid}-${o.id}.png`);
+    try {
+      await engine.request({ op: 'encode', options: { path: file, format: 'png', width: o.width, height: o.height, bitDepth: 8, quality: 90, sourceSpace: o.space, targetSpace: 'srgb', embedIcc: true } }, Buffer.from(pixels));
+      const png = new Blob([new Uint8Array(await fs.promises.readFile(file))], { type: 'image/png' });
+      await clipboard.write([new ClipboardItem({ 'image/png': png, [CLIP_MARK]: new Blob([o.id], { type: CLIP_MARK }) })]);
+    } finally {
+      fs.rm(file, { force: true }, () => {});
+    }
+  });
+  handle('clipboardRead', async (id: string, target: string) => {
+    const items = await clipboard.read();
+    const text = async (b: unknown) => (await (b as Blob).text()).replace(/\0/g, '').trim();
+    for (const it of items) if (id && it.types.includes(CLIP_MARK) && (await text(await it.getType(CLIP_MARK))) === id) return { own: true };
+    const decode = async (p: string) => {
+      const { head, payload } = await engine.request({ op: 'decode', path: p, target, fallback: readPrefs().defaultSpace });
+      return { path: p, name: path.basename(p), info: head.info, pixels: toArrayBuffer(payload) };
+    };
+    for (const it of items) {
+      // een bestand dat in de Verkenner gekopieerd is
+      if (it.types.includes('text/uri-list')) {
+        const url = (await text(await it.getType('text/uri-list'))).split(/\r?\n/).find((u) => u.startsWith('file:'));
+        if (url && /\.(jpe?g|png|tiff?|webp)$/i.test(url)) return decode(fileURLToPath(url));
+      }
+      if (it.types.includes('image/png')) {
+        const file = path.join(os.tmpdir(), `yelu-plakken-${process.pid}-${Date.now()}.png`);
+        try {
+          await fs.promises.writeFile(file, Buffer.from(await ((await it.getType('image/png')) as Blob).arrayBuffer()));
+          return await decode(file);
+        } finally {
+          fs.rm(file, { force: true }, () => {});
+        }
+      }
+    }
+    return null;
   });
   handle('encodeImage', async (opts: EncodeOptions, pixels: ArrayBuffer) => {
     const { head } = await engine.request({ op: 'encode', options: opts }, Buffer.from(pixels));

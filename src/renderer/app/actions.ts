@@ -1,6 +1,7 @@
 // Alle acties van menu's, knoppen en sneltoetsen op één plek.
 import { saveSelectionAsChannel } from '../doc/channelOps';
 import { autoAlignLayers } from './merge';
+import { copy, cut, paste, pasteNew } from './clipboard';
 import { openPsd, savePsd } from './psd';
 import { BRUSH_KEY, activeDoc, confirmDialog, isBrushTool, panels, runTask, setUi, toast, ui, useUi } from './store';
 import { defaultAdjustment, lutFromCube, type AdjustType } from '../../core/adjust';
@@ -256,6 +257,13 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   'file.close': () => closeDoc(),
   'edit.undo': requireDoc((d) => d.undo()),
   'edit.redo': requireDoc((d) => d.redo()),
+  'edit.cut': () => cut(),
+  'edit.copy': () => copy(),
+  'edit.copyMerged': () => copy(true),
+  'edit.paste': () => paste('center'),
+  'edit.pastePlace': () => paste('place'),
+  'edit.pasteInto': () => paste('into'),
+  'edit.pasteNew': () => pasteNew(),
   'edit.fillFg': requireDoc((d) => {
     if (paintCheck(d)) return runTask('Vullen', () => d.fill(fgWorking(), 'Vullen met voorgrondkleur'), false);
   }),

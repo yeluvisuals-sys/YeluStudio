@@ -522,6 +522,7 @@ mod tests {
             lossless: false,
             exif_from: None,
             keep_gps: false,
+            ppi: 0.0,
             matte: [1.0; 3],
         }
     }

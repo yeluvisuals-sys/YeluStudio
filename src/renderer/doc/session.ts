@@ -825,18 +825,40 @@ export class DocSession {
     this.commit({ ...st, activeLayerId: copies[0] ?? st.activeLayerId, selectedIds: copies.slice(1) }, `${copies.length} lagen dupliceren`);
   }
 
-  /**
-   * Voegt lagen samen tot één pixellaag (zoals ze er samen uitzien, over transparant).
-   * `ids` van boven naar onder; de nieuwe laag komt op de plaats van de onderste.
-   */
-  async mergeLayers(ids: string[], label: string, keep = false, onProgress?: (f: number) => void, signal?: AbortSignal) {
+  /** Kopieën van lagen boven de actieve laag plakken (één stap). */
+  pasteCopies(ids: string[]) {
+    let st = this.state;
+    const { parentId, index } = this.activeContext();
+    const copies = ids.map((id) => this.cloneLayer(find(st.layers, id)!.layer));
+    copies.forEach((c, i) => (st = { ...st, layers: insertLayer(st.layers, parentId, index + i, c) }));
+    this.commit({ ...st, activeLayerId: copies[0].id, selectedIds: copies.length > 1 ? copies.slice(1).map((c) => c.id) : undefined, editMask: false }, copies.length > 1 ? `${copies.length} lagen plakken` : 'Plakken');
+  }
+
+  /** Alleen deze lagen, zoals ze er samen uitzien (over transparant). */
+  async layersPixels(ids: string[], onProgress?: (f: number) => void, signal?: AbortSignal, region?: { x: number; y: number; w: number; h: number }) {
     const st = this.history.current;
     const set = new Set(ids);
     const only = (ls: Layer[]): Layer[] =>
       ls.flatMap((l) => (set.has(l.id) ? [l] : l.kind === 'group' ? (() => { const c = only(l.children); return c.length ? [{ ...l, children: c } as Layer] : []; })() : []));
     const sub = { ...st, layers: only(st.layers), selection: null };
     await this.fx.ensure(sub.layers);
-    const px = await this.compositor.readComposite(sub, compile(sub, { fx: this.fx }), onProgress, signal);
+    return this.compositor.readComposite(sub, compile(sub, { fx: this.fx }), onProgress, signal, region);
+  }
+
+  /** Slim object uit pixels die (deels) buiten het document mogen vallen (nog niet vastgelegd). */
+  async floatingLayer(name: string, px: Uint8Array, w: number, h: number, x: number, y: number, onProgress?: (f: number) => void, signal?: AbortSignal): Promise<PixelLayer> {
+    const src = this.importPixels(name, px, w, h, 0, 0, { width: w, height: h });
+    const smart: SmartObject = { tiles: src.tiles, bounds: { x: 0, y: 0, w, h }, transform: { quad: [[x, y], [x + w, y], [x + w, y + h], [x, y + h]] }, filters: [] };
+    return { ...src, smart, tiles: await renderSmart(this, smart, onProgress, signal) };
+  }
+
+  /**
+   * Voegt lagen samen tot één pixellaag (zoals ze er samen uitzien, over transparant).
+   * `ids` van boven naar onder; de nieuwe laag komt op de plaats van de onderste.
+   */
+  async mergeLayers(ids: string[], label: string, keep = false, onProgress?: (f: number) => void, signal?: AbortSignal) {
+    const st = this.history.current;
+    const px = await this.layersPixels(ids, onProgress, signal);
     const lowest = find(st.layers, ids[ids.length - 1]);
     if (!lowest) return;
     const name = keep ? this.nextName('Samengevoegd') : find(st.layers, ids[0])!.layer.name;

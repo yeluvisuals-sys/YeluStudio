@@ -26,6 +26,8 @@ const api: YeluApi = {
   openTextFile: invoke('openTextFile') as YeluApi['openTextFile'],
   decodeImage: invoke('decodeImage') as YeluApi['decodeImage'],
   saveDialog: invoke('saveDialog') as YeluApi['saveDialog'],
+  clipboardWrite: invoke('clipboardWrite') as YeluApi['clipboardWrite'],
+  clipboardRead: invoke('clipboardRead') as YeluApi['clipboardRead'],
   encodeImage: invoke('encodeImage') as YeluApi['encodeImage'],
   convertPixels: invoke('convertPixels') as YeluApi['convertPixels'],
   engineOp: invoke('engineOp') as YeluApi['engineOp'],

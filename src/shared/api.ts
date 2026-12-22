@@ -553,6 +553,10 @@ export interface YeluApi {
   openTextFile(title: string, name: string, exts: string[]): Promise<{ path: string; text: string } | null>;
   decodeImage(path: string, target: SpaceId | 'auto'): Promise<OpenedImage>;
   saveDialog(opts: { title: string; defaultPath: string; filters: { name: string; extensions: string[] }[] }): Promise<string | null>;
+  /** Zet een afbeelding (RGBA f16) op het klembord van het systeem, met een merkteken van onze eigen kopie. */
+  clipboardWrite(opts: { id: string; width: number; height: number; space: SpaceId }, pixels: ArrayBuffer): Promise<void>;
+  /** De afbeelding op het klembord; { own: true } als het nog onze eigen kopie `id` is; null zonder afbeelding. */
+  clipboardRead(id: string, target: SpaceId | 'auto'): Promise<OpenedImage | { own: true } | null>;
   encodeImage(opts: EncodeOptions, pixels: ArrayBuffer): Promise<EncodeResult>;
   /** RAW-bestand inlezen (blijft in de beeldmotor klaarliggen voor snel ontwikkelen). */
   /** Kiest een .cube-bestand en geeft naam en tekst terug. */
