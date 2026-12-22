@@ -10,8 +10,7 @@ import type { LayerComp } from '../../core/comps';
 import { renderSmart, runTransform } from './filterOps';
 import { cover } from './retouchOps';
 import { inverseTable, mapBoard, mapFilterMasks, mapVector } from './layerOps';
-import { textSource } from './textOps';
-import { loadTextFonts } from './fonts';
+import { loadTextFonts, textSource } from './textOps';
 import { shapeSource } from './shapeOps';
 
 const sizeOf = (c: CropStep) => ({ width: c.w, height: c.h });

@@ -51,6 +51,8 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
       { sub: 'Nieuwe vullaag', en: 'New Fill Layer', items: FILL_TYPES.map(adjustItem) }, 'sep',
       { id: 'layer.rawEdit' }, { id: 'raw.copySettings' }, { id: 'raw.pasteSettings' }, { id: 'raw.pasteAll' }, { id: 'raw.virtualCopy' }, { id: 'layer.freqSep' }, { id: 'layer.autoAlign' }, 'sep',
       { id: 'layer.style' }, { id: 'layer.blendOptions' }, { id: 'layer.copyStyle' }, { id: 'layer.pasteStyle' }, { id: 'layer.clearStyle' }, 'sep',
+      { sub: 'Tekst', en: 'Type', items: [{ id: 'text.toShape' }, { id: 'text.spell' }] },
+      { sub: 'Vorm', en: 'Shape', items: [{ id: 'shape.unite' }, { id: 'shape.subtract' }, { id: 'shape.intersect' }, { id: 'shape.exclude' }, 'sep', { id: 'shape.points' }, { id: 'layer.toPath' }, { id: 'path.toShape' }] }, 'sep',
       { id: 'layer.toSmart' }, { id: 'layer.editContents' }, { id: 'layer.updateLinks' }, { id: 'layer.rasterize' }, 'sep',
       { id: 'layer.lock' },
       { sub: 'Uitlijnen', en: 'Align', items: ['left', 'centerH', 'right', 'top', 'centerV', 'bottom'].map((k) => ({ id: `align.${k}` })) },

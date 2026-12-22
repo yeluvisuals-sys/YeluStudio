@@ -108,15 +108,51 @@ export interface TextStyle {
   bold: boolean;
   italic: boolean;
   color: string;
-  align: 'left' | 'center' | 'right';
+  /** uitvullen: 'justify' laat de laatste regel van een alinea links staan, 'justifyAll' niet (enkel in een tekstvak) */
+  align: 'left' | 'center' | 'right' | 'justify' | 'justifyAll';
   /** regelafstand als factor van de lettergrootte */
   leading: number;
   /** extra ruimte tussen letters (px) */
   tracking: number;
+  underline?: boolean;
+  strike?: boolean;
+  /** hoofdletters of kleine kapitalen */
+  caps?: 'all' | 'small';
+  /** superscript of subscript */
+  pos?: 'super' | 'sub';
+  /** hoger (+) of lager (-) dan de basislijn (px) */
+  shift?: number;
+  /** breedte van de letters in %, ontbreekt = 100 */
+  hs?: number;
+  /** OpenType-functies, bv. "liga=0 ss01 onum" */
+  feat?: string;
+  /** id van de tekenstijl waaraan dit stuk vasthangt */
+  cs?: string;
+  /** woorden afbreken in deze taal */
+  hyphen?: TextLang;
+  /** inspringen (px): eerste regel, links en rechts; enkel in een tekstvak */
+  indent?: number;
+  indentL?: number;
+  indentR?: number;
+  /** witruimte voor en na een alinea (px) */
+  before?: number;
+  after?: number;
 }
 
+export type TextLang = 'nl' | 'en' | 'fr' | 'de';
+
 /** Wat per woord of letter kan verschillen. */
-export type TextRunStyle = Pick<TextStyle, 'font' | 'size' | 'bold' | 'italic' | 'color' | 'tracking'>;
+export type TextRunStyle = Pick<TextStyle, 'font' | 'size' | 'bold' | 'italic' | 'color' | 'tracking' | 'underline' | 'strike' | 'caps' | 'pos' | 'shift' | 'hs' | 'feat' | 'cs'>;
+/** Wat voor de alinea's geldt. */
+export type TextParaStyle = Pick<TextStyle, 'align' | 'leading' | 'hyphen' | 'indent' | 'indentL' | 'indentR' | 'before' | 'after'>;
+
+/** Bewaarde opmaak van het document; teksten die eraan vasthangen, veranderen mee. */
+export interface TextPreset {
+  id: string;
+  name: string;
+  kind: 'char' | 'para';
+  style: Partial<TextRunStyle & TextParaStyle>;
+}
 /** De volgende `n` tekens met alleen de afwijkingen van de basisopmaak. */
 export interface TextRun {
   n: number;
@@ -136,9 +172,13 @@ export interface TextInfo extends TextStyle {
   box?: number;
   /** tekst op een pad: `start` = afstand langs het pad, `flip` = andere kant */
   path?: { sp: import('./path').SubPath; start: number; flip?: boolean };
+  /** vaste vervorming van de letters; buiging en vervorming in % */
+  warp?: { style: import('./warps').WarpStyle; bend: number; h: number; v: number };
+  /** id van de alineastijl waaraan de tekst vasthangt */
+  ps?: string;
 }
 
-export type ShapeKind = 'rect' | 'ellipse' | 'line' | 'polygon' | 'custom';
+export type ShapeKind = 'rect' | 'ellipse' | 'line' | 'polygon' | 'custom' | 'path';
 
 /** Opmaak van een vorm (zonder de plaats). Kleuren in sRGB (#rrggbb). */
 export interface ShapeStyle {
@@ -148,6 +188,15 @@ export interface ShapeStyle {
   strokeWidth: number;
   /** afgeronde hoeken van een rechthoek (px) */
   radius: number;
+  /** elke hoek apart: linksboven, rechtsboven, rechtsonder, linksonder; ontbreekt = overal `radius` */
+  radii?: [number, number, number, number];
+  /** streepjeslijn: streep en tussenruimte in lijndiktes */
+  dash?: [number, number];
+  /** uiteinden en hoeken van de lijn; ontbreekt = recht einde en ronde hoeken */
+  cap?: 'round' | 'square';
+  join?: 'miter' | 'bevel';
+  /** plaats van de omlijning; ontbreekt = midden op de rand */
+  strokePos?: 'inside' | 'outside';
   /** aantal hoeken of punten van een veelhoek/ster */
   sides: number;
   star: boolean;
@@ -165,6 +214,9 @@ export interface ShapeInfo extends ShapeStyle {
   /** begin- en eindpunt van het slepen (hoeken van het kader, of de uiteinden van een lijn) */
   a: [number, number];
   b: [number, number];
+  /** eigen pad (kind 'path'), in 0..1 van het kader */
+  subs?: import('./path').SubPath[];
+  rule?: 'nonzero';
 }
 
 /** Laagstijl: effecten die uit de vorm (alfa) van de laag berekend worden en altijd aan te passen blijven. */
@@ -275,6 +327,8 @@ export interface DocState {
   channels?: AlphaChannel[];
   /** laagcomposities: bewaarde versies van zichtbaarheid, plaats en uiterlijk */
   comps?: import('./comps').LayerComp[];
+  /** tekenstijlen en alineastijlen */
+  textStyles?: TextPreset[];
 }
 
 export interface AlphaChannel {

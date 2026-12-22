@@ -35,6 +35,8 @@ import { commitTextEdit, beginTextEdit, newTextAt, newTextBox, newTextOnPath } f
 import { textLayerAt } from '../doc/textOps';
 import { recordWand } from '../app/automation';
 import { TextBox } from './TextBox';
+import { FilterMarks } from './FilterMarks';
+import { ShapeHandles } from './ShapeHandles';
 import type { GroupLayer } from '../../core/document';
 import { boardsOf } from '../doc/artboards';
 
@@ -1512,6 +1514,22 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       <canvas ref={gpuCanvas} className="gpu-canvas" />
       <canvas ref={overlay} className="overlay-canvas" />
       <TextBox doc={doc} size={state.current.size} />
+      <FilterMarks
+        doc={doc}
+        size={state.current.size}
+        toDoc={(e) => {
+          const r = overlay.current!.getBoundingClientRect();
+          return toDoc([e.clientX - r.left, e.clientY - r.top]);
+        }}
+      />
+      <ShapeHandles
+        doc={doc}
+        size={state.current.size}
+        toDoc={(e) => {
+          const r = overlay.current!.getBoundingClientRect();
+          return magnet(toDoc([e.clientX - r.left, e.clientY - r.top]));
+        }}
+      />
       {(doc.state.quickMask || doc.beforeView || clipWarn || proof.on || chan > 0) && (
         <div className="view-badges">
           {doc.state.quickMask && <span title="Quick Mask Mode">{doc.state.quickMask.filter ? 'Filtermasker: rood is zonder filter.' : 'Snelmasker: rood is niet geselecteerd.'} Schilder met zwart om weg te nemen, met wit om toe te voegen (Q = klaar)</span>}

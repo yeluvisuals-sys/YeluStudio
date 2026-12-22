@@ -8,6 +8,8 @@ import { mapFromFile, portable, prepareValues } from '../app/displace';
 import { filteredLayer, renderSmart } from '../doc/filterOps';
 import { find, updateLayer, type PixelLayer, type SmartObject } from '../../core/document';
 import { Floating, Slider } from './SelectionDialogs';
+import { readMarks } from '../app/filtersMore';
+import { GalleryEditor, KernelEditor, MarksEditor } from './FilterParts';
 import { rememberFilter } from '../app/actions';
 
 type Values = Record<string, number | boolean | string>;
@@ -92,6 +94,28 @@ export function FilterDialog() {
     };
   }, [values, preview]);
 
+  // merktekens op de foto en de waarden in dit venster lopen gelijk
+  const marks = spec?.params.find((p) => p.kind === 'marks');
+  const [sel, setSel] = useState(0);
+  const point = !!spec?.point;
+  useEffect(() => {
+    if (!doc || (!marks && !point)) return;
+    setUi({
+      filterMarks: {
+        docId: doc.id,
+        sel,
+        kind: marks?.kind === 'marks' ? marks.mark : 'point',
+        items: marks ? readMarks(values.marks) : [{ x: Number(values.cx ?? 50) / 100, y: Number(values.cy) / 100 }],
+        change: (items, i) => {
+          setSel(i);
+          const m = items[0];
+          setValues((o) => (marks ? { ...o, marks: JSON.stringify(items) } : { ...o, ...('cx' in o ? { cx: Math.round(Number(m.x) * 1000) / 10 } : {}), cy: Math.round(Number(m.y) * 1000) / 10 }));
+        },
+      },
+    });
+  }, [values, sel]);
+  useEffect(() => () => setUi({ filterMarks: null }), []);
+
   if (!doc || !spec) return null;
   const close = () => {
     stopPreview();
@@ -130,7 +154,18 @@ export function FilterDialog() {
     <Floating title={spec.nl} en={spec.en} onClose={close}>
       <div className="form">
         {spec.params.map((p) =>
-          p.kind === 'map' ? (
+          p.kind === 'marks' ? (
+            <MarksEditor key={p.key} kind={p.mark} value={String(values[p.key])} sel={sel} onSelect={setSel} onChange={(v, i) => { set(p.key, v); if (i !== undefined) setSel(i); }} />
+          ) : p.kind === 'gallery' ? (
+            <GalleryEditor key={p.key} value={String(values[p.key])} onChange={(v) => set(p.key, v)} />
+          ) : p.kind === 'kernel' ? (
+            <KernelEditor key={p.key} value={String(values[p.key])} onChange={(v) => set(p.key, v)} />
+          ) : p.kind === 'color' ? (
+            <label key={p.key} className="slider" title={`${p.nl} (${p.en})`}>
+              <span className="slider-label">{p.nl}</span>
+              <input type="color" value={String(values[p.key])} onChange={(e) => set(p.key, e.target.value)} />
+            </label>
+          ) : p.kind === 'map' ? (
             values.source === 'file' && (
               <div key={p.key} className="btn-row">
                 <button type="button" className="map-pick" title="Kies een afbeelding: middengrijs verschuift niet, donker en licht verschuiven elk een kant op (Choose Displacement Map)" onClick={pickMap}>

@@ -36,6 +36,9 @@ import { SMART_MSG } from '../../core/document';
 import { FILTER_BY_ID } from './filters';
 import { applySpec } from './displace';
 import { openSmartContent, saveSmartContent } from '../doc/smartContent';
+import { commitTextEdit } from '../components/textTool';
+import { combineShapes, layerToPath, pathToShape, textToShape, toPathShape } from '../doc/shapeOps';
+import { SHAPE_PATH } from '../doc/shapePoints';
 import { startPerspective } from '../components/perspectiveTool';
 import { activeTransform, quickTransform, startTransform } from '../components/transformTool';
 import type { LayerStyle } from '../../core/document';
@@ -643,6 +646,38 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     if (d.state.editMask) return toast('Marionet verdraaien werkt op de pixels, niet op een masker. Klik op de laagminiatuur.', 'warning');
     setUi({ dialog: 'puppet' });
   }),
+  'shape.unite': requireDoc((d) => runTask('Vormen samenvoegen', () => combineShapes(d, [d.state.activeLayerId!, ...(d.state.selectedIds ?? [])], 'unite', 'Vormen samenvoegen'))),
+  'shape.subtract': requireDoc((d) => runTask('Vorm aftrekken', () => combineShapes(d, [d.state.activeLayerId!, ...(d.state.selectedIds ?? [])], 'subtract', 'Vorm aftrekken'))),
+  'shape.intersect': requireDoc((d) => runTask('Overlap van vormen', () => combineShapes(d, [d.state.activeLayerId!, ...(d.state.selectedIds ?? [])], 'intersect', 'Overlap van vormen'))),
+  'shape.exclude': requireDoc((d) => runTask('Vormen zonder overlap', () => combineShapes(d, [d.state.activeLayerId!, ...(d.state.selectedIds ?? [])], 'exclude', 'Vormen zonder overlap'))),
+  'shape.points': requireDoc((d) => {
+    const l = d.activeLayer;
+    if (l?.kind !== 'pixel' || !l.shape) return toast('Kies eerst een vormlaag.', 'info');
+    if (l.smart?.filters.length) return toast('Deze vorm heeft slimme filters. Zet de laag eerst om naar pixels of haal de filters weg om de punten te bewerken.', 'warning', 7000);
+    return runTask('Punten van de vorm', async () => {
+      if (l.shape!.kind !== 'path' || (l.smart?.transform && !('quad' in l.smart.transform))) await toPathShape(d, l);
+      d.setUiState({ activePathId: SHAPE_PATH + l.id });
+      chooseTool('direct');
+    });
+  }),
+  'layer.toPath': requireDoc((d) => {
+    const l = d.activeLayer;
+    if (l?.kind !== 'pixel' || (!l.shape && !l.text)) return toast('Kies eerst een tekstlaag of een vormlaag.', 'info');
+    return runTask('Pad maken', () => layerToPath(d, l));
+  }),
+  'path.toShape': requireDoc((d) => {
+    const { fillFromFg, ...style } = ui().shapeStyle;
+    return runTask('Vorm maken van pad', () => pathToShape(d, { ...style, fill: fillFromFg ? ui().fg : style.fill }));
+  }),
+  'text.toShape': requireDoc((d) => {
+    const l = d.activeLayer;
+    if (l?.kind !== 'pixel' || !l.text) return toast('Kies eerst een tekstlaag.', 'info');
+    return runTask('Tekst naar vorm', () => textToShape(d, l));
+  }),
+  'text.spell': requireDoc(async () => {
+    await commitTextEdit();
+    setUi({ dialog: 'spell' });
+  }),
   'layer.decontaminate': requireDoc((d) => {
     if (paintCheck(d)) setUi({ dialog: 'fringe' });
   }),
@@ -716,7 +751,7 @@ function openFilter(id: string) {
   if (!d) return;
   if (!FILTER_BY_ID[id]) return;
   try {
-    activePixelLayer(d);
+    activePixelLayer(d, id);
   } catch (e: any) {
     return toast(String(e?.message ?? e), 'warning');
   }

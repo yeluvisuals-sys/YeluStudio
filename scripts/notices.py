@@ -13,6 +13,8 @@ out = [
     "(Academy Software Foundation, Apache-2.0; CIE 1931 kleurafstemmingsfuncties CC-BY-4.0).",
     "Logo-letters naar TeX Gyre Heros (GUST Font License).",
     "Meegeleverde lettertypes: uit Google Fonts en TeX Gyre, ongewijzigd (SIL Open Font License, Apache-2.0 of GUST Font License, teksten hieronder).",
+    "Afbreekpatronen (pakket hyphen): uit het TeX-project hyph-utf8, onder de vrije licenties van hun auteurs (o.a. LPPL en MIT).",
+    "Woordenlijsten voor de spelling: OpenTaal (nl), SCOWL (en) en Grammalecte/Dicollecte (fr), ongewijzigd.",
     "Magnetische lasso en snelle selectie: photocraft-algo (MIT OR Apache-2.0); de naam en het merk",
     "ArtCraft/PhotoCraft worden niet gebruikt.",
     "Drukproef-profiel: craft-coated-fogra39.icc uit craft-libs/crates/cms (MIT OR Apache-2.0), gegenereerd",
@@ -41,7 +43,7 @@ meta = json.loads(subprocess.check_output(['cargo', 'metadata', '--format-versio
 ids = {n['id'] for n in meta['resolve']['nodes']}
 pkgs = sorted((p for p in meta['packages'] if p['id'] in ids and p['name'] != 'yelu-engine'), key=lambda p: (p['name'], p['version']))
 # npm-onderdelen die in de app gebundeld zitten
-npm = ['react', 'react-dom', 'scheduler', 'zustand', 'dockview-react', 'dockview', 'dockview-core', 'ag-psd', 'pako', 'base64-js', 'electron']
+npm = ['react', 'react-dom', 'scheduler', 'zustand', 'dockview-react', 'dockview', 'dockview-core', 'ag-psd', 'pako', 'base64-js', 'electron', 'harfbuzzjs', 'hyphen', 'nspell', 'is-buffer', 'dictionary-nl', 'dictionary-en', 'dictionary-fr', 'paper']
 
 out.append("== Overzicht ==")
 for p in pkgs:
