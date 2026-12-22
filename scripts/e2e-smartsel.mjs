@@ -48,7 +48,7 @@ try {
   await win.keyboard.press('l');
   ok((await tool()) === 'maglasso', 'L, L, L: magnetische lasso');
   await win.keyboard.press('w');
-  ok((await tool()) === 'quicksel' || (await tool()) === 'wand', 'W: toverstafgroep');
+  ok(['objsel', 'quicksel', 'wand'].includes(await tool()), 'W: toverstafgroep');
   if ((await tool()) !== 'quicksel') await win.keyboard.press('w');
   ok((await tool()) === 'quicksel', 'W: snelle selectie');
 

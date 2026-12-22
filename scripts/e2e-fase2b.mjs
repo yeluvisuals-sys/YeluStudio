@@ -63,9 +63,9 @@ await win.waitForFunction(() => window.__yelu.ui().docs.length === 1, null, { ti
 await waitIdle(win);
 
 // ---------- toverstaf ----------
-await win.keyboard.press('w'); // fase 4: W = snelle selectie, nog eens W = toverstaf
-await win.keyboard.press('w');
-ok((await ev(() => window.__yelu.ui().tool)) === 'wand', 'W W kiest de toverstaf');
+// sinds fase 6: W wisselt objectselectie → snelle selectie → toverstaf
+for (let i = 0; i < 4 && (await ev(() => window.__yelu.ui().tool)) !== 'wand'; i++) await win.keyboard.press('w');
+ok((await ev(() => window.__yelu.ui().tool)) === 'wand', 'W (herhaald) kiest de toverstaf');
 let t = Date.now();
 await clickDoc(2000, 200);
 await win.waitForFunction(() => window.__yelu.activeDoc().history.entries.at(-1).label === 'Toverstaf', null, { timeout: 120000 });
