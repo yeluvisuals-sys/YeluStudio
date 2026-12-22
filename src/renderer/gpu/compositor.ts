@@ -16,15 +16,25 @@ import { ADJUST_KIND } from './shaders';
 import { lodForZoom, screenToDoc, type View } from '../../core/viewport';
 import type { FxRender } from '../doc/layerStyles';
 import type { SpaceId } from '../../shared/api';
+import { packBlendIf } from '../../core/blendIf';
+
+/** Wat er naast het gewone masker meespeelt: dichtheid, vectormasker en overvloeien op helderheid. */
+interface Extra {
+  density: number;
+  v: Mask | null;
+  vd: number;
+  bi: Float32Array | null;
+  sig: string;
+}
 
 type Op =
-  | { k: 'layer'; l: PixelLayer; clipped: boolean; mode: number; opacity: number; mask: Mask | null }
+  | { k: 'layer'; l: PixelLayer; clipped: boolean; mode: number; opacity: number; mask: Mask | null; x?: Extra | null }
   | { k: 'push' }
   | { k: 'pushCopy' }
-  | { k: 'merge'; mode: number; opacity: number; mask: Mask | null; sig: string }
-  | { k: 'lerp'; opacity: number; mask: Mask | null; sig: string }
+  | { k: 'merge'; mode: number; opacity: number; mask: Mask | null; x?: Extra | null; sig: string }
+  | { k: 'lerp'; opacity: number; mask: Mask | null; x?: Extra | null; sig: string }
   | { k: 'maskView'; mask: Mask }
-  | { k: 'adjust'; l: AdjustLayer; space: SpaceId; lutKey: string; mode: number; opacity: number; mask: Mask | null; sig: string; /** alleen voor vullagen: binnen de basis van een uitknipgroep blijven */ clipped: boolean };
+  | { k: 'adjust'; l: AdjustLayer; space: SpaceId; lutKey: string; mode: number; opacity: number; mask: Mask | null; x?: Extra | null; sig: string; /** alleen voor vullagen: binnen de basis van een uitknipgroep blijven */ clipped: boolean };
 type AdjustOp = Extract<Op, { k: 'adjust' }>;
 
 export interface Program {
@@ -35,7 +45,17 @@ export interface Program {
 }
 
 const modeCode = (b: string) => (b === 'passThrough' ? 0 : BLEND_BY_ID[b as keyof typeof BLEND_BY_ID].code);
-const activeMask = (l: Layer) => (l.mask && l.mask.enabled ? l.mask : null);
+const activeMask = (l: Layer) => (emitFx ? emitFx.mask(l) : l.mask && l.mask.enabled ? l.mask : null);
+
+/** Dichtheid, vectormasker en (met `bi`) overvloeien op helderheid van een laag; null = niets bijzonders. */
+function extraOf(l: Layer, what: 'all' | 'mask' | 'bi' = 'all'): Extra | null {
+  const density = what === 'bi' || !l.mask?.enabled ? 1 : (l.mask.density ?? 1);
+  const v = what === 'bi' || !l.vectorMask?.enabled ? null : (emitFx?.vector(l) ?? null);
+  const bi = what === 'mask' || !l.blendIf ? null : packBlendIf(l.blendIf);
+  if (density >= 1 && !v && !bi) return null;
+  const vd = l.vectorMask?.density ?? 1;
+  return { density, v, vd, bi, sig: `${density}:${v ? vd : ''}:${bi ? bi.join() : ''}` };
+}
 
 /** Korte, stabiele hash van een tekst (FNV-1a), voor de cachesleutels van aanpassingen. */
 function hash(s: string): string {
@@ -61,43 +81,50 @@ let emitSpace: SpaceId = 'srgb';
 export interface FxSource {
   version: number;
   get(l: PixelLayer): FxRender | null;
+  /** het werkende laagmasker, met zachte rand */
+  mask(l: Layer): Mask | null;
+  /** het vectormasker als tegels (of null zolang het berekend wordt) */
+  vector(l: Layer): Mask | null;
 }
 let emitFx: FxSource | null = null;
 
 function emitLayer(l: Layer, ops: Op[], over?: { mode: number; opacity: number; noMask?: boolean }, clipped = false) {
   const mask = over?.noMask ? null : activeMask(l);
+  // als basis van een uitknipgroep geldt overvloeien op helderheid voor de hele groep
+  const x = over?.noMask ? null : extraOf(l, over ? 'mask' : 'all');
+  const fill = over?.noMask || l.kind === 'group' ? 1 : (l.fillOpacity ?? 1);
   if (l.kind === 'adjust') {
     const mode = over?.mode ?? modeCode(l.blend);
-    const opacity = over?.opacity ?? l.opacity;
+    const opacity = (over?.opacity ?? l.opacity) * fill;
     const lutKey = `${emitSpace}:${adjustHash(l.adjust)}`;
-    ops.push({ k: 'adjust', l, space: emitSpace, lutKey, mode, opacity, mask, clipped, sig: `${lutKey}:${mode}:${opacity}:${clipped ? 1 : 0}${usesLut(l.adjust) ? '' : ':' + emitSize}` });
+    ops.push({ k: 'adjust', l, space: emitSpace, lutKey, mode, opacity, mask, x, clipped, sig: `${lutKey}:${mode}:${opacity}:${clipped ? 1 : 0}${usesLut(l.adjust) ? '' : ':' + emitSize}` });
     return;
   }
   if (l.kind === 'pixel') {
     const fx = l.style && emitFx ? emitFx.get(l) : null;
     if (fx && (fx.below.length || fx.inner.length || fx.above.length)) {
-      emitStyled(l, fx, ops, over?.mode ?? modeCode(l.blend), over?.opacity ?? l.opacity, mask, clipped);
+      emitStyled(l, fx, ops, over?.mode ?? modeCode(l.blend), over?.opacity ?? l.opacity, mask, clipped, fill, !over);
       return;
     }
-    ops.push({ k: 'layer', l, clipped, mode: over?.mode ?? modeCode(l.blend), opacity: over?.opacity ?? l.opacity, mask });
+    ops.push({ k: 'layer', l, clipped, mode: over?.mode ?? modeCode(l.blend), opacity: (over?.opacity ?? l.opacity) * fill, mask, x });
     return;
   }
   const g = l as GroupLayer;
   const opacity = over?.opacity ?? g.opacity;
-  if (g.blend === 'passThrough' && !clipped && !over) {
-    if (opacity >= 1 && !mask) {
+  if (g.blend === 'passThrough' && !clipped && !over && !x?.bi) {
+    if (opacity >= 1 && !mask && !x) {
       emitList(g.children, ops);
       return;
     }
     ops.push({ k: 'pushCopy' });
     emitList(g.children, ops);
-    ops.push({ k: 'lerp', opacity, mask, sig: `${g.id}:${opacity}` });
+    ops.push({ k: 'lerp', opacity, mask, x, sig: `${g.id}:${opacity}` });
     return;
   }
   ops.push({ k: 'push' });
   emitList(g.children, ops);
   const mode = over?.mode ?? (g.blend === 'passThrough' ? 0 : modeCode(g.blend));
-  ops.push({ k: 'merge', mode: clipped ? -1 - mode : mode, opacity, mask, sig: `${g.id}:${mode}:${opacity}:${clipped}` });
+  ops.push({ k: 'merge', mode: clipped ? -1 - mode : mode, opacity, mask, x, sig: `${g.id}:${mode}:${opacity}:${clipped}` });
 }
 
 /**
@@ -105,14 +132,19 @@ function emitLayer(l: Layer, ops: Op[], over?: { mode: number; opacity: number; 
  * met de effecten erin (uitgeknipt op haar vorm) als groep, en de lijn erboven. De dekking van de
  * laag geldt voor alles.
  */
-function emitStyled(l: PixelLayer, fx: FxRender, ops: Op[], mode: number, opacity: number, mask: Mask | null, clipped: boolean) {
+function emitStyled(l: PixelLayer, fx: FxRender, ops: Op[], mode: number, opacity: number, mask: Mask | null, clipped: boolean, fill: number, bi: boolean) {
+  const x = extraOf(l, bi ? 'all' : 'mask');
   for (const p of fx.below) ops.push({ k: 'layer', l: p, clipped, mode: modeCode(p.blend), opacity: p.opacity * opacity, mask: null });
-  if (fx.inner.length) {
+  if (fx.shaped) {
+    // vuldekking: de pixels zelf vervagen, de effecten (al op de vorm geknipt) niet
+    ops.push({ k: 'layer', l, clipped, mode, opacity: opacity * fill, mask, x });
+    for (const p of fx.inner) ops.push({ k: 'layer', l: p, clipped, mode: modeCode(p.blend), opacity: p.opacity * opacity, mask: null });
+  } else if (fx.inner.length) {
     ops.push({ k: 'push' });
-    ops.push({ k: 'layer', l, clipped: false, mode: 0, opacity: 1, mask });
+    ops.push({ k: 'layer', l, clipped: false, mode: 0, opacity: 1, mask, x: extraOf(l, 'mask') });
     for (const p of fx.inner) ops.push({ k: 'layer', l: p, clipped: true, mode: modeCode(p.blend), opacity: p.opacity, mask: null });
-    ops.push({ k: 'merge', mode: clipped ? -1 - mode : mode, opacity, mask: null, sig: `fx:${l.id}:${fx.sig}:${mode}:${opacity}:${clipped}` });
-  } else ops.push({ k: 'layer', l, clipped, mode, opacity, mask });
+    ops.push({ k: 'merge', mode: clipped ? -1 - mode : mode, opacity, mask: null, x: bi ? extraOf(l, 'bi') : null, sig: `fx:${l.id}:${fx.sig}:${mode}:${opacity}:${clipped}` });
+  } else ops.push({ k: 'layer', l, clipped, mode, opacity, mask, x });
   for (const p of fx.above) ops.push({ k: 'layer', l: p, clipped, mode: modeCode(p.blend), opacity: p.opacity * opacity, mask: null });
 }
 
@@ -132,7 +164,7 @@ function emitList(layers: Layer[], ops: Op[]) {
     ops.push({ k: 'push' });
     emitLayer(l, ops, { mode: 0, opacity: 1 });
     for (const c of visibleClippers) emitLayer(c, ops, undefined, true);
-    ops.push({ k: 'merge', mode: l.kind === 'group' && l.blend === 'passThrough' ? 0 : modeCode(l.blend), opacity: l.opacity, mask: null, sig: `clip:${l.id}:${l.blend}:${l.opacity}` });
+    ops.push({ k: 'merge', mode: l.kind === 'group' && l.blend === 'passThrough' ? 0 : modeCode(l.blend), opacity: l.opacity, mask: null, x: extraOf(l, 'bi'), sig: `clip:${l.id}:${l.blend}:${l.opacity}` });
   }
 }
 function hasBase(layers: Layer[], i: number) {
@@ -196,6 +228,7 @@ export function compile(state: DocState, opts: { maskView?: string | null; solo?
 type Ver = (id: string) => number;
 const refStr = (r: unknown, ver?: Ver) => (r === undefined ? '-' : typeof r === 'string' ? (ver ? `${r}@${ver(r)}` : r) : JSON.stringify(r));
 const maskRef = (m: Mask | null, key: string, ver?: Ver) => (m ? refStr(m.tiles[key] ?? { solid: m.fill }, ver) : '');
+const extraRef = (x: Extra | null | undefined, key: string, ver?: Ver) => (x ? `|${x.sig}|${maskRef(x.v, key, ver)}` : '');
 
 /** Een sleutel die verandert zodra iets dat deze tegel beïnvloedt verandert (ook de inhoud van een tegel tijdens een streek). */
 export function tileSignature(p: Program, key: string, ver?: Ver, lut?: (op: AdjustOp) => string): string {
@@ -205,15 +238,15 @@ export function tileSignature(p: Program, key: string, ver?: Ver, lut?: (op: Adj
       case 'layer': {
         const t = op.l.tiles[key];
         if (t === undefined) continue;
-        s += `L${refStr(t, ver)}|${op.mode}|${op.opacity}|${op.clipped ? 1 : 0}|${maskRef(op.mask, key, ver)};`;
+        s += `L${refStr(t, ver)}|${op.mode}|${op.opacity}|${op.clipped ? 1 : 0}|${maskRef(op.mask, key, ver)}${extraRef(op.x, key, ver)};`;
         break;
       }
       case 'push': s += 'P;'; break;
       case 'pushCopy': s += 'C;'; break;
-      case 'merge': s += `M${op.sig}|${maskRef(op.mask, key, ver)};`; break;
-      case 'lerp': s += `X${op.sig}|${maskRef(op.mask, key, ver)};`; break;
+      case 'merge': s += `M${op.sig}|${maskRef(op.mask, key, ver)}${extraRef(op.x, key, ver)};`; break;
+      case 'lerp': s += `X${op.sig}|${maskRef(op.mask, key, ver)}${extraRef(op.x, key, ver)};`; break;
       case 'maskView': s += `V${maskRef(op.mask, key, ver)};`; break;
-      case 'adjust': s += `A${op.sig}${lut ? lut(op) : ''}|${maskRef(op.mask, key, ver)};`; break;
+      case 'adjust': s += `A${op.sig}${lut ? lut(op) : ''}|${maskRef(op.mask, key, ver)}${extraRef(op.x, key, ver)};`; break;
     }
   }
   return s;
@@ -232,7 +265,11 @@ export function tilesNeeded(p: Program, key: string): string[] {
       if (t === undefined) continue;
       if (typeof t === 'string') out.push(t);
       addMask(op.mask);
-    } else if (op.k === 'merge' || op.k === 'lerp' || op.k === 'adjust') addMask(op.mask);
+      addMask(op.x?.v ?? null);
+    } else if (op.k === 'merge' || op.k === 'lerp' || op.k === 'adjust') {
+      addMask(op.mask);
+      addMask(op.x?.v ?? null);
+    }
     else if (op.k === 'maskView') addMask(op.mask);
   }
   return out;
@@ -633,7 +670,18 @@ export class Compositor {
       return { view: t.createView(), has: 1, solid: 0 };
     };
 
-    const pass = (o: { op: number; mode: number; srcLevel?: number; acc: GPUTexture; src?: GPUTextureView; srcSolid?: number[]; hasSrc: number; mask: { view: GPUTextureView; has: number; solid: number }; opacity: number; below?: GPUTexture }) => {
+    /** Vult de extra maskergegevens in vanaf getal `at`; geeft het vectormasker, of null als dat nog laadt. */
+    const putExtra = (f: Float32Array, at: number, x: Extra | null | undefined): GPUTextureView | null => {
+      const v = maskBinding(x?.v ?? null);
+      if (!v) return null;
+      f.set([x?.density ?? 1, v.has ? -1 : v.solid, x?.vd ?? 1, x?.bi ? 1 : 0], at);
+      if (x?.bi) f.set(x.bi, at + 4);
+      return v.view;
+    };
+    /** Zijn de tegels van alle maskers van deze stap er? */
+    const ready = (x: Extra | null | undefined) => !x?.v || !!maskBinding(x.v);
+
+    const pass = (o: { x?: Extra | null; op: number; mode: number; srcLevel?: number; acc: GPUTexture; src?: GPUTextureView; srcSolid?: number[]; hasSrc: number; mask: { view: GPUTextureView; has: number; solid: number }; opacity: number; below?: GPUTexture }) => {
       if (this.ring.full) throw new Error('ring');
       const out = this.acquire(size);
       const u = this.ring.alloc();
@@ -653,14 +701,16 @@ export class Compositor {
       u.f32[12] = o.opacity;
       u.f32[13] = o.mask.solid;
       u.f32[14] = 1 << lod;
+      const vview = putExtra(u.f32, 16, o.x)!;
       const bg = d.createBindGroup({
         layout: this.gpu.compositePipeline.getBindGroupLayout(0),
         entries: [
-          { binding: 0, resource: { buffer: this.ring.buffer, offset: u.offset, size: 64 } },
+          { binding: 0, resource: { buffer: this.ring.buffer, offset: u.offset, size: 208 } },
           { binding: 1, resource: o.acc.createView() },
           { binding: 2, resource: o.src ?? this.gpu.dummyColor.createView() },
           { binding: 3, resource: o.mask.view },
           { binding: 4, resource: (o.below ?? this.gpu.dummyAcc).createView() },
+          { binding: 5, resource: vview },
         ],
       });
       const rp = enc.beginRenderPass({ colorAttachments: [{ view: out.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] });
@@ -681,7 +731,7 @@ export class Compositor {
         const r = op.l.tiles[key];
         if (r === undefined) continue;
         const m = maskBinding(op.mask);
-        if (!m) return this.abort(stack);
+        if (!m || !ready(op.x)) return this.abort(stack);
         let src: GPUTextureView | undefined;
         let solid: number[] | undefined;
         if (typeof r === 'string') {
@@ -690,26 +740,26 @@ export class Compositor {
           src = t.createView();
         } else solid = r.solid;
         const top = stack.pop()!;
-        stack.push(pass({ op: op.clipped ? 1 : 0, mode: op.mode, acc: top, src, srcSolid: solid, hasSrc: src ? 1 : 0, mask: m, opacity: op.opacity }));
+        stack.push(pass({ op: op.clipped ? 1 : 0, mode: op.mode, acc: top, src, srcSolid: solid, hasSrc: src ? 1 : 0, mask: m, opacity: op.opacity, x: op.x }));
         this.releaseAcc(top);
       } else if (op.k === 'merge' || op.k === 'lerp') {
         const m = maskBinding(op.mask);
-        if (!m) return this.abort(stack);
+        if (!m || !ready(op.x)) return this.abort(stack);
         const top = stack.pop()!;
         const below = stack.pop()!;
         let out: GPUTexture;
-        if (op.k === 'lerp') out = pass({ op: 3, mode: 0, acc: top, hasSrc: 0, mask: m, opacity: op.opacity, below });
+        if (op.k === 'lerp') out = pass({ op: 3, mode: 0, acc: top, hasSrc: 0, mask: m, opacity: op.opacity, x: op.x, below });
         else if (op.mode < 0) {
           // geknipte groep: resultaat als geknipte laag over de achtergrond
           const mode = -1 - op.mode;
-          out = pass({ op: 1, mode, srcLevel: 0, acc: below, src: top.createView(), hasSrc: 1, mask: m, opacity: op.opacity });
-        } else out = pass({ op: 2, mode: op.mode, acc: top, hasSrc: 0, mask: m, opacity: op.opacity, below });
+          out = pass({ op: 1, mode, srcLevel: 0, acc: below, src: top.createView(), hasSrc: 1, mask: m, opacity: op.opacity, x: op.x });
+        } else out = pass({ op: 2, mode: op.mode, acc: top, hasSrc: 0, mask: m, opacity: op.opacity, x: op.x, below });
         this.releaseAcc(top);
         this.releaseAcc(below);
         stack.push(out);
       } else if (op.k === 'adjust') {
         const m = maskBinding(op.mask);
-        if (!m) return this.abort(stack);
+        if (!m || !ready(op.x)) return this.abort(stack);
         if (this.ring.full) throw new Error('ring');
         const top = stack.pop()!;
         const out = this.acquire(size);
@@ -729,15 +779,17 @@ export class Compositor {
         u.f32[7] = 1 << lod;
         u.f32.set([tx * TILE, ty * TILE, p.w, p.h], 8);
         this.adjustUniforms(op, p, u.f32, lod, guide);
+        const vview = putExtra(u.f32, 24, op.x)!;
         const bg = d.createBindGroup({
           layout: pipe.getBindGroupLayout(0),
           entries: [
-            { binding: 0, resource: { buffer: this.ring.buffer, offset: u.offset, size: 96 } },
+            { binding: 0, resource: { buffer: this.ring.buffer, offset: u.offset, size: 240 } },
             { binding: 1, resource: top.createView() },
             { binding: 2, resource: m.view },
             { binding: 3, resource: (lut ? this.lutTexture(op) : this.gpu.dummyLut).createView({ dimension: '3d' }) },
             { binding: 4, resource: kind === ADJUST_KIND.fillPattern ? this.gpu.repeatSampler : this.gpu.lutSampler },
             { binding: 5, resource: (guide?.tex ?? this.auxTexture(op) ?? this.gpu.dummyColor).createView() },
+            { binding: 6, resource: vview },
           ],
         });
         const rp = enc.beginRenderPass({ colorAttachments: [{ view: out.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] });

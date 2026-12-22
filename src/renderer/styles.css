@@ -1554,13 +1554,43 @@ button.link { all: unset; cursor: pointer; color: var(--accent, #4a90e2); font-s
   width: 150px;
 }
 .modal.floating:has(.fx-dialog) {
-  width: 600px;
+  width: 640px;
+}
+.modal.floating:has(.fx-dialog.only-blend) {
+  width: 420px;
 }
 .fx-dialog {
   display: grid;
-  grid-template-columns: 190px minmax(0, 1fr);
+  grid-template-columns: 210px minmax(0, 1fr);
   gap: 12px;
 }
+.fx-dialog.only-blend {
+  grid-template-columns: minmax(0, 1fr);
+}
+.fx-list li > span { flex: 1; }
+.fx-list li .icon-btn { width: 20px; height: 20px; opacity: 0; }
+.fx-list li:hover .icon-btn, .fx-list li.active .icon-btn, .fx-list li .icon-btn:focus-visible { opacity: 1; }
+.fx-list .fx-blend { margin-bottom: 4px; border-bottom: 1px solid var(--border, #3a3a3a); border-radius: 4px 4px 0 0; }
+.fx-presets { margin-bottom: 10px; }
+.fx-presets select, .fx-presets input { flex: 1; min-width: 0; }
+.fx-colors { display: flex; gap: 8px; }
+.fx-stops { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 4px; }
+.fx-stops .grad-bar { flex: 1 1 100%; width: auto; }
+.fx-form .contour svg { color: var(--text); }
+.fx-form h4 { margin: 8px 0 2px; font-size: 12px; }
+.blendif { display: flex; flex-direction: column; gap: 8px; }
+.blendif-head { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 4px; }
+.blendif-head output { font-variant-numeric: tabular-nums; opacity: 0.8; }
+.blendif-bar { position: relative; height: 12px; margin: 0 8px 14px; border: 1px solid var(--border, #3a3a3a); }
+.blendif-handle { position: absolute; top: 12px; width: 8px; height: 11px; cursor: ew-resize; touch-action: none; }
+.blendif-handle::before { content: ''; position: absolute; inset: 0; background: #8a8a8a; }
+.blendif-handle::after { content: ''; position: absolute; inset: 0; transform: scale(0.72); }
+.blendif-handle.left { margin-left: -8px; }
+.blendif-handle.left::before, .blendif-handle.left::after { clip-path: polygon(100% 0, 100% 100%, 0 100%); transform-origin: 88% 75%; }
+.blendif-handle.right::before, .blendif-handle.right::after { clip-path: polygon(0 0, 100% 100%, 0 100%); transform-origin: 12% 75%; }
+.blendif-handle.dark::after { background: #111; }
+.blendif-handle.light::after { background: #fff; }
+.blendif-handle:focus-visible { outline: 2px solid rgb(90 150 255); outline-offset: 1px; }
 .fx-list {
   list-style: none;
   margin: 0;

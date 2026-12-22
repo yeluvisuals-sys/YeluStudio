@@ -1,6 +1,7 @@
 // Lagen verplaatsen, uitlijnen en verdelen, en de begrenzing van wat erop staat.
 import type { DocSession } from './session';
 import { TILE, find, flatList, locksOf, mapLayer, parseKey, type Layer, type MaskTileRef, type SmartObject, type TileRef } from '../../core/document';
+import { mapSubPath } from '../../core/crop';
 import { gatherColor, gatherMask, regionAround, scatterColor, scatterMask, type Region } from './region';
 import { renderSmart } from './filterOps';
 import { opaqueBounds } from './clipOps';
@@ -63,6 +64,11 @@ export function mapSmart(s: SmartObject, f: (p: [number, number]) => [number, nu
   return { ...s, transform: 'quad' in t ? { quad: t.quad.map(f) } : 'mesh' in t ? { mesh: t.mesh.map(f) } : { pins: t.pins.map((p) => [p[0], p[1], ...f([p[2], p[3]]), ...p.slice(4)]) } };
 }
 
+/** Het vectormasker (als dat er is) door `f`, als deel van een nieuwe laag. */
+export function mapVector(l: Layer, f: (p: [number, number]) => [number, number]): { vectorMask?: Layer['vectorMask'] } {
+  return l.vectorMask ? { vectorMask: { ...l.vectorMask, subpaths: l.vectorMask.subpaths.map((s) => mapSubPath(s, f)) } } : {};
+}
+
 export function assertMovable(d: DocSession, ids: string[]) {
   for (const id of ids) {
     const f = find(d.state.layers, id);
@@ -105,12 +111,13 @@ export async function moveLayers(d: DocSession, moves: Map<string, [number, numb
   await editLayers(d, todo, label, async (l, id) => {
     const [dx, dy] = moves.get(id)!.map(Math.round);
     const mask = l.mask ? { ...l.mask, tiles: await shiftMask(d, l.mask.tiles, l.mask.fill, dx, dy, signal) } : null;
-    if (l.kind !== 'pixel') return { ...l, mask };
+    const vec = mapVector(l, (p) => [p[0] + dx, p[1] + dy]);
+    if (l.kind !== 'pixel') return { ...l, mask, ...vec };
     if (l.smart) {
       const smart = mapSmart(l.smart, (p) => [p[0] + dx, p[1] + dy]);
-      return { ...l, mask, smart, tiles: await renderSmart(d, smart, undefined, signal) };
+      return { ...l, mask, ...vec, smart, tiles: await renderSmart(d, smart, undefined, signal) };
     }
-    return { ...l, mask, tiles: await shiftColor(d, l.tiles, dx, dy, signal) };
+    return { ...l, mask, ...vec, tiles: await shiftColor(d, l.tiles, dx, dy, signal) };
   }, onProgress, merge);
 }
 

@@ -7,6 +7,9 @@ import type { SpaceId } from '../../shared/api';
 import { ui } from './store';
 import { compile } from '../gpu/compositor';
 import { isFill } from '../../core/adjust';
+import { hasEffects } from '../doc/layerStyles';
+import { halfTable } from '../doc/transformOps';
+import { toHalf } from '../../core/half';
 
 const api = () => window.yelu;
 
@@ -141,7 +144,7 @@ function tileRegion(d: DocSession, keys: string[]): Region | null {
 /** Slaat het document op als PSD (16 bit, met het profiel van de werkruimte). */
 export async function savePsd(d: DocSession, path: string, progress: (f: number) => void, signal?: AbortSignal): Promise<PsdSaveReport> {
   const st = d.state;
-  let adjust = 0, fills = 0, styles = 0, groupMasks = 0;
+  let adjust = 0, fills = 0, styles = 0, groupMasks = 0, vectors = 0, ranges = 0;
   const all: Layer[] = [];
   const walk = (ls: Layer[]) => ls.forEach((l) => (all.push(l), l.kind === 'group' && walk(l.children)));
   walk(st.layers);
@@ -150,7 +153,16 @@ export async function savePsd(d: DocSession, path: string, progress: (f: number)
   const step = () => progress(Math.min(0.99, ++done / total));
   await api().engineCall('psd_begin', { w: st.width, h: st.height, space: st.space }, new ArrayBuffer(0));
   try {
-    const maskOf = async (m: Mask | null | undefined): Promise<[Record<string, number> | undefined, Uint16Array]> => {
+    const maskOf = async (l: Layer): Promise<[Record<string, number> | undefined, Uint16Array]> => {
+      const m: Mask | null = l.mask;
+      if (l.vectorMask?.enabled || (m?.enabled && (m.feather || (m.density ?? 1) < 1))) {
+        // vectormasker, dichtheid en zachte rand gaan samen als één gewoon masker mee
+        const R = { x: 0, y: 0, w: st.width, h: st.height };
+        const cov = await d.fx.masks.coverage(l, R, halfTable());
+        abortCheck(signal);
+        if (l.vectorMask?.enabled) vectors++;
+        if (cov) return [{ ...R, fill: 0 }, Uint16Array.from(cov, toHalf)];
+      }
       if (!m) return [undefined, new Uint16Array(0)];
       const R = tileRegion(d, Object.keys(m.tiles));
       if (!R) return [{ x: 0, y: 0, w: 0, h: 0, fill: m.fill }, new Uint16Array(0)];
@@ -166,9 +178,10 @@ export async function savePsd(d: DocSession, path: string, progress: (f: number)
       // de PSD wil de onderste laag eerst
       for (const l of [...ls].reverse()) {
         abortCheck(signal);
-        const common = { name: l.name, blend: l.blend, opacity: l.opacity, visible: l.visible, clipped: l.clipped, maskEnabled: l.mask?.enabled ?? true };
+        const common = { name: l.name, blend: l.blend, opacity: l.opacity * (l.fillOpacity ?? 1), visible: l.visible, clipped: l.clipped, maskEnabled: l.vectorMask?.enabled || (l.mask?.enabled ?? true) };
+        if (l.blendIf) ranges++;
         if (l.kind === 'group') {
-          if (l.mask) groupMasks++;
+          if (l.mask || l.vectorMask) groupMasks++;
           await api().engineCall('psd_group_begin', { ...common, expanded: l.expanded }, new ArrayBuffer(0));
           step();
           await send(l.children);
@@ -179,7 +192,7 @@ export async function savePsd(d: DocSession, path: string, progress: (f: number)
           // vullaag: als pixels, met haar masker als masker
           const solo = { ...st, selection: null };
           const px = new Uint8Array(await d.compositor.readComposite(solo, compile(solo, { solo: l.id }), undefined, signal));
-          const [mask, maskPx] = await maskOf(l.mask);
+          const [mask, maskPx] = await maskOf(l);
           await sendLayer(common, l.blend, { x: 0, y: 0, w: st.width, h: st.height }, px, mask, maskPx);
           fills++;
           step();
@@ -190,10 +203,10 @@ export async function savePsd(d: DocSession, path: string, progress: (f: number)
           step();
           continue;
         }
-        if (l.style && Object.values(l.style).some((s: any) => s?.enabled)) styles++;
+        if (hasEffects(l.style)) styles++;
         const R = tileRegion(d, Object.keys(l.tiles));
         const px = R ? await gatherColor(d, l.tiles, R, signal) : new Uint16Array(0);
-        const [mask, maskPx] = await maskOf(l.mask);
+        const [mask, maskPx] = await maskOf(l);
         await sendLayer(common, l.blend, R, new Uint8Array(px.buffer, px.byteOffset, px.byteLength), mask, maskPx);
         step();
       }
@@ -207,6 +220,8 @@ export async function savePsd(d: DocSession, path: string, progress: (f: number)
     if (fills) notes.push(`${fills} vulla${fills > 1 ? 'gen' : 'ag'} (als gewone pixels)`);
     if (adjust) notes.push(`${adjust} aanpassingslaag${adjust > 1 ? 'en' : ''}`);
     if (styles) notes.push(`laagstijlen op ${styles} laag${styles > 1 ? 'en' : ''}`);
+    if (vectors) notes.push(`${vectors} vectormasker${vectors > 1 ? 's' : ''} (als gewoon masker)`);
+    if (ranges) notes.push(`overvloeien op helderheid op ${ranges} laag${ranges > 1 ? 'en' : ''}`);
     if (groupMasks) notes.push(`maskers op ${groupMasks} groep${groupMasks > 1 ? 'en' : ''}`);
     return { bytes: r.head.bytes, layers: r.head.layers, notes };
   } catch (e) {

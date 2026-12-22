@@ -202,22 +202,30 @@ function PatternThumb({ p }: { p: PatternRef }) {
   return <canvas ref={ref} width={44} height={44} />;
 }
 
+/** Alle patronen om uit te kiezen: ingebouwde en eigen. */
+export function PatternGrid({ cur, onPick }: { cur: PatternRef; onPick: (p: PatternRef) => void }) {
+  const own = useUi((s) => s.patterns);
+  // een patroon uit een document dat (nog) niet in de eigen verzameling zit, blijft gewoon werken
+  const list = [...BUILTIN_PATTERNS.map((p) => builtinPattern(p.id)), ...own, ...(cur.data && !own.some((p) => p.id === cur.id) ? [cur] : [])];
+  return (
+    <div className="pattern-grid" role="listbox" aria-label="Patroon">
+      {list.map((p) => (
+        <button key={p.id} role="option" aria-selected={p.id === cur.id} className={p.id === cur.id ? 'on' : ''} title={`${p.name}${p.data ? '' : ` (${BUILTIN_PATTERNS.find((b) => b.id === p.id)!.en})`}`} onClick={() => onPick(p)}>
+          <PatternThumb p={p} />
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function FillPattern({ a, set, doc, id }: Props<'fillPattern'> & { doc: DocSession; id: string }) {
   const own = useUi((s) => s.patterns);
   const cur = a.pattern;
   const [name, setName] = useState<string | null>(null);
   const saved = own.find((p) => p.id === cur.id);
-  // een patroon uit een document dat (nog) niet in de eigen verzameling zit, blijft gewoon werken
-  const list = [...BUILTIN_PATTERNS.map((p) => builtinPattern(p.id)), ...own, ...(cur.data && !saved ? [cur] : [])];
   return (
     <>
-      <div className="pattern-grid" role="listbox" aria-label="Patroon">
-        {list.map((p) => (
-          <button key={p.id} role="option" aria-selected={p.id === cur.id} className={p.id === cur.id ? 'on' : ''} title={`${p.name}${p.data ? '' : ` (${BUILTIN_PATTERNS.find((b) => b.id === p.id)!.en})`}`} onClick={() => set({ ...a, pattern: p })}>
-            <PatternThumb p={p} />
-          </button>
-        ))}
-      </div>
+      <PatternGrid cur={cur} onPick={(p) => set({ ...a, pattern: p })} />
       <div className="btn-row">
         <button title="Maakt een patroon van de selectie, of van de hele foto (Define Pattern)" onClick={() => void runTask('Patroon maken', async () => set({ ...a, pattern: await definePattern(doc, id) }))}>Nieuw uit foto</button>
         {saved && name === null && <button title="Rename" onClick={() => setName(saved.name)}>Naam…</button>}

@@ -8,7 +8,7 @@ import { convertColor } from '../../core/color';
 import { MaskOps } from '../gpu/maskops';
 import { UNBOUNDED, gatherColor, gatherMask, regionAround, scatterColor, scatterMask, type Region } from './region';
 import type { Rect } from './retouchOps';
-import { assertMovable, editLayers, inverseTable, mapSmart, moveLayers } from './layerOps';
+import { assertMovable, editLayers, inverseTable, mapSmart, mapVector, moveLayers } from './layerOps';
 import { opaqueBounds } from './clipOps';
 import { corners, quadToQuad, translation, type Pt } from '../../core/homography';
 
@@ -82,16 +82,17 @@ async function applyMany(d: DocSession, src: FloatSource, map: TransformMap, int
   if (!f) throw new Error('Dit kader is platgedrukt; zo blijft er niets over.');
   await editLayers(d, src.many!, label, async (l) => {
     const mask: Mask | null = l.mask && { ...l.mask, tiles: await warpMask(d, l.mask.tiles, l.mask.fill, null, f, signal) };
-    if (l.kind !== 'pixel') return { ...l, mask };
+    const vec = mapVector(l, f);
+    if (l.kind !== 'pixel') return { ...l, mask, ...vec };
     if (l.smart) {
       const smart = mapSmart(l.smart, f);
-      return { ...l, mask, smart, tiles: await renderSmart(d, smart, undefined, signal) };
+      return { ...l, mask, ...vec, smart, tiles: await renderSmart(d, smart, undefined, signal) };
     }
     const R = regionAround(d.history.current, Object.keys(l.tiles), 0);
-    if (!R) return { ...l, mask };
+    if (!R) return { ...l, mask, ...vec };
     const o = await runEngine(d, await gatherColor(d, l.tiles, R, signal), R, R, { quad: corners(R).map(f) }, interp);
     const tiles = o ? (Object.fromEntries(Object.entries(scatterColor(d, o.px, o.rect)).filter(([, v]) => v)) as Record<string, TileRef>) : {};
-    return { ...l, mask, tiles };
+    return { ...l, mask, ...vec, tiles };
   }, onProgress);
 }
 
@@ -105,6 +106,15 @@ export async function beginSelectionTransform(d: DocSession, signal?: AbortSigna
   const bounds = opaqueBounds(px, R);
   if (!bounds) throw new Error('De selectie is leeg.');
   return { layerId: '', R, px, bounds, rest: {}, whole: true, selection: sel, previewLayers: st.layers, selectionOnly: true };
+}
+
+/** Het vectormasker gaat mee met een verschuiving, draaiing, schaal of perspectief; bij verdraaien blijft het staan. */
+function moveVector(l: Layer, src: FloatSource, map: TransformMap) {
+  if (!('quad' in map)) return {};
+  const prev = src.smart?.transform as TransformMap | null | undefined;
+  const from = prev ? ('quad' in prev ? prev.quad : null) : corners(src.bounds);
+  const f = from && quadToQuad(from, map.quad);
+  return f ? mapVector(l, f) : {};
 }
 
 /** Het masker van een laag die in haar geheel getransformeerd is, gaat mee. */
@@ -265,10 +275,11 @@ export async function applyTransform(d: DocSession, src: FloatSource, map: Trans
     if (t && t.every((v) => Math.abs(v - Math.round(v)) < 1e-6)) return moveLayers(d, new Map([[src.layerId, t]]), label, onProgress, signal);
   }
   const mask = src.whole ? await moveMask(d, cur, src, map, signal) : cur.mask;
+  const vec = src.whole ? moveVector(cur, src, map) : {};
   if (src.smart) {
     const smart: SmartObject = { ...src.smart, transform: map as SmartObject['transform'] };
     const tiles = await renderSmart(d, smart, onProgress, signal);
-    d.commit(updateLayer(d.history.current, src.layerId, { smart, tiles, mask } as Partial<PixelLayer>), label, undefined, 'move');
+    d.commit(updateLayer(d.history.current, src.layerId, { smart, tiles, mask, ...vec } as Partial<PixelLayer>), label, undefined, 'move');
     return;
   }
   onProgress?.(0.1);
@@ -302,7 +313,7 @@ export async function applyTransform(d: DocSession, src: FloatSource, map: Trans
       else tiles[k] = v;
     }
   }
-  let next = updateLayer(st, src.layerId, { tiles, mask } as Partial<PixelLayer>);
+  let next = updateLayer(st, src.layerId, { tiles, mask, ...vec } as Partial<PixelLayer>);
   // de selectie gaat mee
   if (src.selection) {
     const t = await warpMask(d, src.selection.tiles, 0, src.bounds, map, signal);

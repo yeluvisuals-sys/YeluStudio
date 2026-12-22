@@ -2,11 +2,13 @@
 // toestand die ongewijzigde delen deelt met de vorige. Pixeltegels hebben een uniek id en
 // worden nooit overschreven, zodat de geschiedenis alleen verwijzingen hoeft te bewaren.
 import type { SpaceId } from '../shared/api';
-import type { VectorPath } from './path';
+import type { SubPath, VectorPath } from './path';
+import type { BlendIf } from './blendIf';
 import type { CropStep } from './crop';
 import type { BlendMode } from './blend';
 import type { RawSettings } from '../shared/api';
-import type { Adjustment } from './adjust';
+import type { Adjustment, FillShape, PatternRef } from './adjust';
+import type { GradientStop } from './gradient';
 
 export const TILE = 512;
 
@@ -20,6 +22,20 @@ export interface Mask {
   /** waarde buiten bestaande tegels: 1 = wit (alles zichtbaar), 0 = zwart */
   fill: number;
   enabled: boolean;
+  /** hoe sterk het masker werkt, 0..1; ontbreekt = 1 */
+  density?: number;
+  /** zachte rand in pixels, altijd terug te draaien; ontbreekt = 0 */
+  feather?: number;
+}
+
+/** Vectormasker: de laag is te zien binnen de (gesloten) paden; altijd scherp en aan te passen. */
+export interface VectorMask {
+  subpaths: SubPath[];
+  enabled: boolean;
+  /** buiten de paden tonen in plaats van erbinnen */
+  invert?: boolean;
+  density?: number;
+  feather?: number;
 }
 
 interface LayerBase {
@@ -30,6 +46,11 @@ interface LayerBase {
   blend: BlendMode | 'passThrough';
   clipped: boolean;
   mask: Mask | null;
+  vectorMask?: VectorMask;
+  /** vuldekking 0..1: alleen de pixels zelf, niet de laagstijl; ontbreekt = 1 */
+  fillOpacity?: number;
+  /** alleen tonen binnen een bereik van helderheid of kleur */
+  blendIf?: BlendIf;
   locks?: Locks;
 }
 
@@ -138,12 +159,22 @@ export interface ShapeInfo extends ShapeStyle {
 }
 
 /** Laagstijl: effecten die uit de vorm (alfa) van de laag berekend worden en altijd aan te passen blijven. */
-export interface FxShadow { enabled: boolean; color: string; opacity: number; blend: BlendMode; angle: number; distance: number; spread: number; size: number }
-export interface FxGlow { enabled: boolean; color: string; opacity: number; blend: BlendMode; spread: number; size: number }
+export interface FxShadow { enabled: boolean; color: string; opacity: number; blend: BlendMode; angle: number; distance: number; spread: number; size: number; contour?: string }
+export interface FxGlow { enabled: boolean; color: string; opacity: number; blend: BlendMode; spread: number; size: number; contour?: string }
 export interface FxStroke { enabled: boolean; color: string; opacity: number; blend: BlendMode; size: number; position: 'outside' | 'inside' | 'center' }
 export interface FxOverlay { enabled: boolean; color: string; opacity: number; blend: BlendMode }
-export interface FxGradient { enabled: boolean; from: string; to: string; opacity: number; blend: BlendMode; angle: number; reverse: boolean }
-export interface FxBevel { enabled: boolean; size: number; depth: number; angle: number; altitude: number; soften: number; highlight: number; shadow: number; down: boolean }
+export interface FxGradient { enabled: boolean; from: string; to: string; opacity: number; blend: BlendMode; angle: number; reverse: boolean; /** kleurpunten; ontbreekt = van `from` naar `to` */ stops?: GradientStop[]; shape?: FillShape; /** % van de laag; ontbreekt = 100 */ scale?: number }
+export interface FxSatin { enabled: boolean; color: string; opacity: number; blend: BlendMode; angle: number; distance: number; size: number; invert: boolean; contour?: string }
+export interface FxPattern { enabled: boolean; pattern: PatternRef; opacity: number; blend: BlendMode; scale: number; angle: number }
+export interface FxBevel { enabled: boolean; size: number; depth: number; angle: number; altitude: number; soften: number; highlight: number; shadow: number; down: boolean;
+  /** waar de rand komt; ontbreekt = binnen */
+  kind?: 'inner' | 'outer' | 'emboss' | 'pillow';
+  /** zacht afgerond of strak gebeiteld; ontbreekt = zacht */
+  technique?: 'smooth' | 'chisel';
+  hiColor?: string;
+  loColor?: string;
+  contour?: string;
+}
 export interface LayerStyle {
   dropShadow?: FxShadow;
   innerShadow?: FxShadow;
@@ -152,8 +183,14 @@ export interface LayerStyle {
   bevel?: FxBevel;
   colorOverlay?: FxOverlay;
   gradientOverlay?: FxGradient;
+  patternOverlay?: FxPattern;
+  satin?: FxSatin;
   stroke?: FxStroke;
+  /** extra effecten van dezelfde soort, elk met eigen instellingen */
+  more?: { [K in MultiFx]?: NonNullable<LayerStyle[K]>[] };
 }
+/** effecten die meer dan één keer op een laag kunnen */
+export type MultiFx = 'dropShadow' | 'innerShadow' | 'colorOverlay' | 'gradientOverlay' | 'stroke';
 
 export interface PixelLayer extends LayerBase {
   kind: 'pixel';

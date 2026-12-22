@@ -233,6 +233,8 @@ interface UiState {
   /** eigen verzamelingen, zie library.ts */
   adjustPresets: AdjustPreset[];
   patterns: PatternRef[];
+  /** eigen bewaarde laagstijlen */
+  styles: import('../doc/stylePresets').StylePreset[];
   /** werkruimte: bewerken of bibliotheek */
   view: 'edit' | 'library';
   /** bestanden die het batchvenster meekrijgt (uit de bibliotheek) */
@@ -241,7 +243,7 @@ interface UiState {
   tether?: { dir: string; count: number; last: string | null; raw: { mode: 'default' | 'sidecar' | 'preset'; presetId?: string }; closePrev: boolean } | null;
   /** het filter in het venster Filter; met filterId: een bestaand slim filter aanpassen */
   /** venster Laagstijl: welke laag en welk effect eerst */
-  styleDialog: { layerId?: string; focus?: import('../doc/layerStyles').FxKey } | null;
+  styleDialog: { layerId?: string; focus?: import('../doc/layerStyles').FxKey | 'blend' } | null;
   /** actie die nu opgenomen wordt (naam en aantal stappen) */
   recording: { name: string; steps: number } | null;
   /** bij Opnemen: aanvullen van deze actie (anders een nieuwe) */
@@ -318,6 +320,7 @@ export const useUi = create<UiState>(() => ({
   dialog: null,
   adjustPresets: [],
   patterns: [],
+  styles: [],
   filterDialog: null,
   styleDialog: null,
   recording: null,

@@ -6,6 +6,7 @@ import { PATTERN_MAX, patternRef } from '../../core/pattern';
 import { compile } from '../gpu/compositor';
 import type { DocSession } from '../doc/session';
 import { selectionBounds } from '../doc/retouchOps';
+import type { StylePreset } from '../doc/stylePresets';
 import { setUi, toast, ui } from './store';
 
 export interface AdjustPreset {
@@ -15,13 +16,18 @@ export interface AdjustPreset {
 }
 
 export async function loadLibraries() {
-  const [adjustPresets, patterns] = await Promise.all([window.yelu.getLibrary('adjustPresets'), window.yelu.getLibrary('patterns')]);
-  setUi({ adjustPresets: (adjustPresets as AdjustPreset[]).filter((p) => p?.id && p.adjust?.type), patterns: (patterns as PatternRef[]).filter((p) => p?.id && p.data) });
+  const [adjustPresets, patterns, styles] = await Promise.all([window.yelu.getLibrary('adjustPresets'), window.yelu.getLibrary('patterns'), window.yelu.getLibrary('styles')]);
+  setUi({ adjustPresets: (adjustPresets as AdjustPreset[]).filter((p) => p?.id && p.adjust?.type), patterns: (patterns as PatternRef[]).filter((p) => p?.id && p.data), styles: (styles as StylePreset[]).filter((p) => p?.id && p.style) });
 }
 
 export async function saveAdjustPresets(list: AdjustPreset[]) {
   await window.yelu.setLibrary('adjustPresets', list);
   setUi({ adjustPresets: list });
+}
+
+export async function saveStyles(list: StylePreset[]) {
+  await window.yelu.setLibrary('styles', list);
+  setUi({ styles: list });
 }
 
 export async function savePatterns(list: PatternRef[]) {

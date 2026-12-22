@@ -155,7 +155,7 @@ export interface RecordedAction {
   steps: ActionStep[];
 }
 
-export const LIBRARIES = ['adjustPresets', 'patterns'] as const;
+export const LIBRARIES = ['adjustPresets', 'patterns', 'styles'] as const;
 export type LibraryName = (typeof LIBRARIES)[number];
 
 export interface Prefs {

@@ -8,7 +8,7 @@ import { FILTER_BY_ID } from '../app/filters';
 import { toHalf } from '../../core/half';
 import { renderSmart, runTransform } from './filterOps';
 import { cover } from './retouchOps';
-import { inverseTable } from './layerOps';
+import { inverseTable, mapVector } from './layerOps';
 import { textSource } from './textOps';
 import { shapeSource } from './shapeOps';
 
@@ -104,9 +104,11 @@ function scaleFilter(f: SmartFilter, k: number): SmartFilter {
 }
 
 function scaleStyle(s: LayerStyle, k: number): LayerStyle {
-  const out = structuredClone(s) as Record<string, Record<string, unknown>>;
-  for (const fx of Object.values(out)) for (const key of ['distance', 'size', 'soften']) if (typeof fx[key] === 'number') fx[key] = (fx[key] as number) * k;
-  return out as LayerStyle;
+  const { more, ...rest } = structuredClone(s);
+  const out = { ...rest, ...(more ? { more } : {}) } as LayerStyle;
+  const all = [...Object.values(rest), ...Object.values(more ?? {}).flat()] as unknown as Record<string, unknown>[];
+  for (const fx of all) for (const key of ['distance', 'size', 'soften']) if (typeof fx[key] === 'number') fx[key] = (fx[key] as number) * k;
+  return out;
 }
 
 function scaleText(t: TextInfo, k: number, f: (p: Pt) => Pt): TextInfo {
@@ -221,15 +223,19 @@ export async function stepDocument(d: DocSession, c: CropStep, label: string, on
   count(st.layers);
   const one = async (l: Layer): Promise<Layer> => {
     if (signal?.aborted) throw new DOMException('Geannuleerd', 'AbortError');
-    const mask = l.mask && { ...l.mask, tiles: await cropMask(d, l.mask.tiles, l.mask.fill, c, signal) };
+    const k = c.scale ? Math.sqrt((c.w * c.h) / (c.W * c.H)) : 1;
+    const soft = <T extends { feather?: number }>(m: T): T => (m.feather ? { ...m, feather: m.feather * k } : m);
+    const mask = l.mask && soft({ ...l.mask, tiles: await cropMask(d, l.mask.tiles, l.mask.fill, c, signal) });
     let out: Layer;
     if (l.kind === 'group') out = { ...l, mask, children: await all(l.children) };
     else if (l.kind === 'adjust') out = { ...l, mask };
     else {
       const px = l.smart ? await cropSmart(d, l, c, signal) : { tiles: await cropColor(d, l.tiles, c, signal) };
-      const fx = c.scale && l.style ? { style: scaleStyle(l.style, Math.sqrt((c.w * c.h) / (c.W * c.H))) } : {};
+      const fx = c.scale && l.style ? { style: scaleStyle(l.style, k) } : {};
       out = { ...l, mask, ...px, ...fx, ...(l.raw ? { raw: { ...l.raw, crops: [...(l.raw.crops ?? []), c] } } : {}) };
     }
+    const vec = mapVector(l, (p) => cropPoint(c, p)).vectorMask;
+    if (vec) out = { ...out, vectorMask: soft(vec) };
     onProgress?.(++done / total);
     return out;
   };

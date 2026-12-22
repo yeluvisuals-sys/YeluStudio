@@ -42,6 +42,9 @@ export interface StrokeRecord {
 /** Boven zoveel videogeheugen gaan tegels die al even niet getoond zijn (en al op schijf staan) eruit. */
 const TILE_BUDGET = 3 * 1024 ** 3;
 
+/** Begin van het id van het pad dat een vectormasker voorstelt. */
+export const VMASK = 'vmasker:';
+
 /** Zoals bewaard in een project en in de automatische kopie: de toestand met de momentopnames erbij. */
 type StoredState = DocState & { snapshots?: { label: string; time: number; state: DocState }[] };
 
@@ -326,7 +329,10 @@ export class DocSession {
     return this.history.current !== this.savedState || this.snapKey() !== this.savedSnaps;
   }
   get paths(): VectorPath[] {
-    return this.state.paths ?? [];
+    const l = this.activeLayer;
+    const own = this.state.paths ?? [];
+    // het vectormasker van de actieve laag is een pad als elk ander: de pen bewerkt het rechtstreeks
+    return l?.vectorMask ? [...own, { id: VMASK + l.id, name: `Vectormasker van ${l.name}`, subpaths: l.vectorMask.subpaths }] : own;
   }
   get activePath(): VectorPath | null {
     const id = this.state.activePathId;
@@ -334,7 +340,14 @@ export class DocSession {
   }
   /** Paden vervangen als één geschiedenisstap. */
   setPaths(paths: VectorPath[], activePathId: string | null, label: string, merge?: string) {
-    this.commit({ ...this.history.current, paths, activePathId }, label, merge);
+    let st = this.history.current;
+    const l = this.activeLayer;
+    if (l?.vectorMask) {
+      const v = paths.find((p) => p.id === VMASK + l.id);
+      if (!v) st = updateLayer(st, l.id, { vectorMask: undefined });
+      else if (v.subpaths !== l.vectorMask.subpaths) st = updateLayer(st, l.id, { vectorMask: { ...l.vectorMask, subpaths: v.subpaths } });
+    }
+    this.commit({ ...st, paths: paths.filter((p) => !p.id.startsWith(VMASK)), activePathId }, label, merge);
   }
 
   get activeLayer(): Layer | null {
@@ -1023,6 +1036,14 @@ export class DocSession {
     const st = this.state;
     const next = updateLayer(st, l.id, { mask: { tiles: {}, fill: hideAll ? 0 : 1, enabled: true } });
     this.commit({ ...next, editMask: true }, hideAll ? 'Masker toevoegen (alles verbergen)' : 'Masker toevoegen');
+  }
+
+  /** Vectormasker uit het actieve pad, of leeg om met de pen te tekenen. */
+  addVectorMask(hide = false) {
+    const l = this.activeLayer;
+    if (!l || l.vectorMask) return;
+    const p = this.activePath;
+    this.commit({ ...updateLayer(this.state, l.id, { vectorMask: { subpaths: p?.subpaths ?? [], enabled: true, ...(hide ? { invert: true } : {}) } }), activePathId: VMASK + l.id }, 'Vectormasker toevoegen');
   }
 
   deleteMask() {

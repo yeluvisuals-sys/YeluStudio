@@ -96,6 +96,29 @@ fn hash2(p: vec2u) -> f32 {
 }
 `;
 
+/** Dichtheid van de maskers, vectormasker en overvloeien op helderheid; na de bindingen en `u` te gebruiken. */
+const EXTRA_WGSL = /* wgsl */ `
+fn maskOf(m: f32, p: vec2i) -> f32 {
+  var v = u.ex.y;
+  if (v < 0.0) { v = textureLoad(vmsk, p, i32(u.maskLevel)).r; }
+  return clamp(1.0 - u.ex.x * (1.0 - m), 0.0, 1.0) * clamp(1.0 - u.ex.z * (1.0 - v), 0.0, 1.0);
+}
+fn range4(r: vec4f, v0: f32) -> f32 {
+  let v = clamp(v0, 0.0, 1.0);
+  if (v < r.x || v > r.w) { return 0.0; }
+  var lo = 1.0;
+  if (v < r.y) { lo = (v - r.x) / (r.y - r.x); }
+  var hi = 1.0;
+  if (v > r.z) { hi = (r.w - v) / (r.w - r.z); }
+  return min(lo, hi);
+}
+fn blendIf(s: vec3f, b: vec3f) -> f32 {
+  if (u.ex.w < 0.5) { return 1.0; }
+  let a = range4(u.bi[0], lum3(s)) * range4(u.bi[2], s.r) * range4(u.bi[4], s.g) * range4(u.bi[6], s.b);
+  return a * range4(u.bi[1], lum3(b)) * range4(u.bi[3], b.r) * range4(u.bi[5], b.g) * range4(u.bi[7], b.b);
+}
+`;
+
 // Eén compositiestap voor één tegel. op: 0 = laag, 1 = geknipte laag, 2 = groep samenvoegen,
 // 3 = doorlaat-groep mengen, 4 = masker als grijswaarden tonen.
 export const COMPOSITE_WGSL = /* wgsl */ `
@@ -104,13 +127,16 @@ struct U {
   hasSrc: u32, hasMask: u32, tileX: u32, tileY: u32,
   srcSolid: vec4f,
   opacity: f32, maskSolid: f32, lodScale: f32, _p: f32,
+  ex: vec4f, // dichtheid masker, effen vectormasker (of -1 = textuur), dichtheid vectormasker, overvloeien op helderheid
+  bi: array<vec4f, 8>,
 };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var acc: texture_2d<f32>;
 @group(0) @binding(2) var src: texture_2d<f32>;
 @group(0) @binding(3) var msk: texture_2d<f32>;
 @group(0) @binding(4) var below: texture_2d<f32>;
-${BLEND_WGSL}
+@group(0) @binding(5) var vmsk: texture_2d<f32>;
+${BLEND_WGSL}${EXTRA_WGSL}
 @fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let p = vec2i(pos.xy);
   let b = textureLoad(acc, p, 0);
@@ -118,7 +144,7 @@ ${BLEND_WGSL}
   if (u.hasSrc == 1u) { s = textureLoad(src, p, i32(u.srcLevel)); }
   var m = u.maskSolid;
   if (u.hasMask == 1u) { m = textureLoad(msk, p, i32(u.maskLevel)).r; }
-  let k = clamp(u.opacity * m, 0.0, 1.0);
+  let k = clamp(u.opacity * maskOf(m, p), 0.0, 1.0);
   if (u.op == 4u) { return vec4f(vec3f(m), 1.0); }
   if (u.op == 3u) {
     // doorlaat-groep: mengen tussen de achtergrond van voor de groep en het resultaat erna
@@ -130,9 +156,9 @@ ${BLEND_WGSL}
   if (u.op == 2u) {
     // groep samenvoegen: acc = achtergrond, src = groepsresultaat
     let base = textureLoad(below, p, 0);
-    return compositeOver(u.mode, base.rgb, base.a, b.rgb, b.a * k);
+    return compositeOver(u.mode, base.rgb, base.a, b.rgb, b.a * k * blendIf(b.rgb, base.rgb));
   }
-  var as_ = s.a * k;
+  var as_ = s.a * k * blendIf(s.rgb, b.rgb);
   if (u.mode == 1u) {
     let g = vec2u(u.tileX * 512u + u32(f32(p.x) * u.lodScale), u.tileY * 512u + u32(f32(p.y) * u.lodScale));
     if (hash2(g) < as_) { as_ = 1.0; } else { as_ = 0.0; }
@@ -369,6 +395,7 @@ struct U {
   opacity: f32, maskSolid: f32, lutN: f32, lodScale: f32,
   origin: vec4f, // tegeloorsprong en documentmaat
   p0: vec4f, p1: vec4f, p2: vec4f,
+  ex: vec4f, bi: array<vec4f, 8>,
 };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var acc: texture_2d<f32>;
@@ -376,7 +403,8 @@ struct U {
 @group(0) @binding(3) var lut: texture_3d<f32>;
 @group(0) @binding(4) var smp: sampler;
 @group(0) @binding(5) var aux: texture_2d<f32>;
-${BLEND_WGSL}
+@group(0) @binding(6) var vmsk: texture_2d<f32>;
+${BLEND_WGSL}${EXTRA_WGSL}
 `;
 const ADJUST_BEGIN = /* wgsl */ `
 @fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
@@ -384,7 +412,7 @@ const ADJUST_BEGIN = /* wgsl */ `
   let b = textureLoad(acc, p, 0);
   var m = u.maskSolid;
   if (u.hasMask == 1u) { m = textureLoad(msk, p, i32(u.maskLevel)).r; }
-  let k = clamp(u.opacity * m, 0.0, 1.0);
+  let k = clamp(u.opacity * maskOf(m, p), 0.0, 1.0);
   let c = clamp(b.rgb, vec3f(0.0), vec3f(1.0));
   var mode = u.mode;
   if (mode == 1u) { mode = 0u; }
@@ -393,7 +421,7 @@ const ADJUST_BEGIN = /* wgsl */ `
 /** Alleen de opzoektabel: de meeste aanpassingen, dus zo kort mogelijk. */
 export const ADJUST_LUT_WGSL = /* wgsl */ `${ADJUST_DECL}${ADJUST_BEGIN}
   let adj = textureSampleLevel(lut, smp, c * ((u.lutN - 1.0) / u.lutN) + vec3f(0.5 / u.lutN), 0.0).rgb;
-  return vec4f(mix(b.rgb, blendColor(mode, b.rgb, adj), k), b.a);
+  return vec4f(mix(b.rgb, blendColor(mode, b.rgb, adj), k * blendIf(adj, b.rgb)), b.a);
 }
 `;
 
@@ -459,7 +487,7 @@ ${ADJUST_BEGIN}
       f = textureSampleLevel(aux, smp, uv, u.p0.z);
       if (f.a > 0.0) { f = vec4f(f.rgb / f.a, f.a); }
     }
-    let a = clamp(f.a, 0.0, 1.0) * k;
+    let a = clamp(f.a, 0.0, 1.0) * k * blendIf(f.rgb, b.rgb);
     if (u.p2.x > 0.5) { return vec4f(mix(b.rgb, blendColor(mode, b.rgb, f.rgb), a), b.a); } // uitgeknipt
     return compositeOver(mode, b.rgb, b.a, f.rgb, a);
   }
@@ -518,7 +546,7 @@ ${ADJUST_BEGIN}
     }
   }
   let bl = blendColor(mode, b.rgb, adj);
-  return vec4f(mix(b.rgb, bl, k * w), b.a);
+  return vec4f(mix(b.rgb, bl, k * w * blendIf(adj, b.rgb)), b.a);
 }
 `;
 /** Nummer van elke formule in ADJUST_WGSL (0 = opzoektabel). */
