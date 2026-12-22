@@ -73,9 +73,12 @@ try {
     await shot(win, 'prompt9-raw');
   } else await win.keyboard.press('Control+Alt+p');
   // taalmodel
-  fs.writeFileSync(path.join(models, 'taalmodel', 'test.gguf'), 'x');
+  const def = /name: '(Qwen[^']+)'[^}]*bytes: (\d+)/.exec(fs.readFileSync(path.join(root, 'src/main/models.ts'), 'utf8'));
+  fs.writeFileSync(path.join(models, 'taalmodel', def[1]), '');
+  fs.truncateSync(path.join(models, 'taalmodel', def[1]), Number(def[2])); // leeg bestand met de juiste grootte
   fs.writeFileSync(path.join(models, 'taalmodel', 'mmproj-test.gguf'), 'x');
   r = await ask('geef de foto een koude sfeer');
+  console.log('     antwoord: ' + r.replace(/\n/g, ' / ') + ' ' + errors.slice(0, 3).join(' | '));
   const q = JSON.parse(fs.readFileSync(log, 'utf8'));
   const last = q.messages.at(-1).content;
   ok(q.response_format.json_schema.schema.required.includes('stappen') && last[0].image_url.url.startsWith('data:image/jpeg') && /koude sfeer/.test(last[1].text) && /helderheid \d+%/.test(last[1].text), 'taalmodel krijgt schema, foto en gegevens');

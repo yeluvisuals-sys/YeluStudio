@@ -162,7 +162,7 @@ try {
     return pts.map(([x, y]) => { const i = (y * r.info.width + x) * 4; return [f(h[i]), f(h[i + 1]), f(h[i + 2])]; });
   }, [out, pts]);
   let maxFlat = 0;
-  for (let i = 0; i < pts.length; i++) maxFlat = Math.max(maxFlat, ...[0, 1, 2].map((c) => Math.abs(flat[i][c] - withAdjust[i][c])));
+  for (let i = 0; i < pts.length; i++) maxFlat = Math.max(maxFlat, ...[0, 1, 2].map((c) => Math.abs(flat[i][c] - Math.min(1, withAdjust[i][c]))));
   ok(maxFlat < 0.01, `samengevoegd beeld in de PSD = origineel met aanpassing (grootste verschil ${(maxFlat * 255).toFixed(2)}/255)`);
   await shot(win, 'psd5-na');
 
