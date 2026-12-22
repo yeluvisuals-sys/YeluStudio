@@ -230,6 +230,18 @@ Toevoegingen (tekst, acties, ogen dicht), betere maskers en portretten, sneller 
 rechtzetten en bijsnijden, trefwoorden, en bewerken met een tekstopdracht via een lokaal taalmodel. Niet in deze fase:
 terugschrijven naar Lightroom, video, ondertekende installer en automatische updates.
 
+### Fase 10: Wat nog ontbreekt tegenover Photoshop
+
+Goedgekeurd op 22 december 2026, in zeven blokken met na elk blok een testversie:
+
+1. Dagelijkse basis: beeld- en canvasgrootte, kopiëren en plakken, selectie transformeren, snelmasker, lagen vergrendelen, uitlijnen en zoeken, magnetische hulplijnen en raster, historiepenseel (gebouwd, versie 0.10.0)
+2. Kleur
+3. Lagen en maskers
+4. Penselen en retoucheren
+5. Tekst, vormen en filters
+6. Bestanden, druk en werkruimte
+7. AI, lokaal (elke functie eerst kort uitproberen)
+
 ## 5. Hoe het bij jou komt en hoe ik test
 
 - **Code**: privé GitHub-repository `yeluvisuals-sys/YeluStudio`. Elke werkende stap is een commit.

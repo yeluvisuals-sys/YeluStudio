@@ -3,7 +3,7 @@
 // en als extra tegels onder, in (uitgeknipt) en boven de laag getekend. Ze staan niet in de
 // geschiedenis: alleen de instellingen. Na elke wijziging van de laag worden ze opnieuw berekend.
 import type { DocSession } from './session';
-import { TILE, parseKey, tileKey, walk, type FxBevel, type FxGlow, type FxGradient, type FxOverlay, type FxShadow, type FxStroke, type Layer, type LayerStyle, type PixelLayer, type TileRef } from '../../core/document';
+import { TILE, find, parseKey, tileKey, walk, type FxBevel, type FxGlow, type FxGradient, type FxOverlay, type FxShadow, type FxStroke, type Layer, type LayerStyle, type PixelLayer, type TileRef } from '../../core/document';
 import type { BlendMode } from '../../core/blend';
 import { convertColor, hexToRgb } from '../../core/color';
 import { fromHalf, toHalf } from '../../core/half';
@@ -464,6 +464,9 @@ export class FxStore {
         this.version++;
         this.d.emit();
       } catch (err) {
+        // intussen gesloten of de laag is al vervangen: dit resultaat is niet meer nodig
+        const cur = find(this.d.state.layers, id)?.layer;
+        if (this.d.closed || cur?.kind !== 'pixel' || cur.tiles !== l.tiles) continue;
         console.error(err);
         this.d.onError?.(err instanceof Error ? err.message : String(err));
         this.cache.set(id, { key, tiles: l.tiles, out: { below: [], inner: [], above: [], sig: 'fout' } });

@@ -199,7 +199,9 @@ export const ACTION_BY_ID: Record<string, ActionDef> = Object.fromEntries(ACTION
 export function eventToChord(e: { key: string; code?: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean }): string | null {
   let key = e.key;
   if (['Control', 'Shift', 'Alt', 'Meta', 'AltGraph'].includes(key)) return null;
-  if (e.code?.startsWith('Key')) key = e.code.slice(3);
+  // de letter die op de toets staat telt (azerty!); met Alt kan dat een ander teken zijn, dan de plaats van de toets
+  if (/^[a-z]$/i.test(key)) key = key.toUpperCase();
+  else if (e.code?.startsWith('Key')) key = e.code.slice(3);
   else if (e.code?.startsWith('Digit')) key = e.code.slice(5);
   else if (e.code === 'BracketLeft') key = '[';
   else if (e.code === 'BracketRight') key = ']';

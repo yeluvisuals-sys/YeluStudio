@@ -64,7 +64,7 @@ export class DocSession {
   private mergeTime = 0;
   private autosaveTimer: number | null = null;
   private autosaving: Promise<void> | null = null;
-  private closed = false;
+  closed = false;
   historyBudgetMB = 2048;
   autosaveSeconds = 5;
   lastAutosave = 0;
