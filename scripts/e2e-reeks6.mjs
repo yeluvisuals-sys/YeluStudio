@@ -29,7 +29,8 @@ await suite('reeks6', async ({ app, win, ev, open, change, photo }) => {
   await pickDir(tmp);
   await win.getByRole('textbox', { name: 'Lijst' }).fill('Naam\tFunctie\tFoto\nAn\tKok\tan.png\nBo\t\tbo\nCas\tBakker\tkwijt.png');
   await win.getByRole('button', { name: "Map met foto's…" }).click();
-  await win.waitForTimeout(3000);
+  await win.waitForFunction(() => { const c = document.querySelector('.series-preview canvas'); return c && c.width !== 300; }, null, { timeout: 60000 });
+  await win.waitForTimeout(300);
   ok((await win.getByLabel('Inhoud van Foto').inputValue()) === 'Foto' && (await win.getByLabel('Inhoud van Functie').inputValue()) === 'Functie', 'kolommen met dezelfde naam vanzelf gekoppeld');
   await shot(win, 'reeks6-venster');
   const foot = await win.locator('.series-dialog footer').boundingBox();
@@ -38,7 +39,7 @@ await suite('reeks6', async ({ app, win, ev, open, change, photo }) => {
   ok(mid[0] > 240 && mid[1] < 15, `voorbeeld toont de foto van An (${mid})`);
   await win.locator('[title="Next Data Set"]').click();
   await win.locator('[title="Next Data Set"]').click();
-  await win.locator('.series-right .error').waitFor();
+  await win.locator('.series-right .error').waitFor({ timeout: 60000 });
   ok((await win.locator('.series-right .error').innerText()).includes('kwijt.png'), 'ontbrekende foto wordt gemeld');
 
   const out = path.join(tmp, 'uit');

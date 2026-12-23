@@ -48,6 +48,8 @@ export function SeriesDialog() {
     if (!doc || !n) return;
     let alive = true;
     const ctl = new AbortController();
+    // een melding van de vorige rij of map mag niet blijven staan
+    setNote('');
     const timer = setTimeout(async () => {
       try {
         const layers = await rowLayers(doc, binds, rowData(table, i), dir, ctl.signal);
