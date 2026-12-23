@@ -24,7 +24,8 @@ const STATIONARY = new Set<LiquifyToolId>(['reconstruct', 'smooth', 'twirlCw', '
 
 // laatste instellingen onthouden zolang de app open is
 let lastTool: LiquifyToolId = 'forwardWarp';
-let lastBrush: LiquifyBrush = { size: 200, density: 50, pressure: 100, rate: 80 };
+const START_BRUSH: LiquifyBrush = { size: 200, density: 50, pressure: 100, rate: 80 };
+let lastBrush = START_BRUSH;
 
 export function LiquifyDialog() {
   const doc = activeDoc();
@@ -281,10 +282,10 @@ export function LiquifyDialog() {
             <div className="raw-controls">
               <h3 title={cur.en}>{cur.nl}</h3>
               <p className="hint">{cur.hint}</p>
-              <Slider label="Grootte" en="Brush Size" value={brush.size} min={1} max={3000} unit="px" onChange={(v) => setB({ size: v })} />
-              <Slider label="Dichtheid" en="Brush Density" value={brush.density} min={0} max={100} unit="" onChange={(v) => setB({ density: v })} />
-              <Slider label="Druk" en="Brush Pressure" value={brush.pressure} min={1} max={100} unit="" onChange={(v) => setB({ pressure: v })} />
-              {STATIONARY.has(tool) && <Slider label="Snelheid" en="Brush Rate" value={brush.rate} min={0} max={100} unit="" onChange={(v) => setB({ rate: v })} />}
+              <Slider label="Grootte" en="Brush Size" value={brush.size} def={START_BRUSH.size} min={1} max={3000} unit="px" onChange={(v) => setB({ size: v })} />
+              <Slider label="Dichtheid" en="Brush Density" value={brush.density} def={START_BRUSH.density} min={0} max={100} unit="" onChange={(v) => setB({ density: v })} />
+              <Slider label="Druk" en="Brush Pressure" value={brush.pressure} def={START_BRUSH.pressure} min={1} max={100} unit="" onChange={(v) => setB({ pressure: v })} />
+              {STATIONARY.has(tool) && <Slider label="Snelheid" en="Brush Rate" value={brush.rate} def={START_BRUSH.rate} min={0} max={100} unit="" onChange={(v) => setB({ rate: v })} />}
               {!!faces?.length && (
                 <div className="liquify-face">
                   <h3 title="Face-Aware Liquify">Gezicht</h3>
@@ -294,7 +295,7 @@ export function LiquifyDialog() {
                     </div>
                   )}
                   {FACE_SLIDERS.map((f) => (
-                    <Slider key={f.key} label={f.nl} en={f.en} value={faces[face]?.v[f.key] ?? 0} min={-100} max={100} unit="" onChange={(v) => void setFaceValue(faces.map((x, i) => (i === face ? { ...x, v: { ...x.v, [f.key]: v } } : x)))} />
+                    <Slider key={f.key} label={f.nl} en={f.en} value={faces[face]?.v[f.key] ?? 0} def={0} min={-100} max={100} unit="" onChange={(v) => void setFaceValue(faces.map((x, i) => (i === face ? { ...x, v: { ...x.v, [f.key]: v } } : x)))} />
                   ))}
                   <div className="row-buttons">
                     <button disabled={!faceChanged(faces)} title="Alle gezichtsschuiven terug op nul (Reset)" onClick={() => void setFaceValue(faces.map((x) => ({ ...x, v: {} })))}>Gezicht terugzetten</button>
@@ -302,7 +303,7 @@ export function LiquifyDialog() {
                 </div>
               )}
               <h3 title="Reconstruct Options">Herstellen</h3>
-              <Slider label="Hoeveel" en="Amount" value={restore} min={0} max={100} unit="%" onChange={setRestore} />
+              <Slider label="Hoeveel" en="Amount" value={restore} def={100} min={0} max={100} unit="%" onChange={setRestore} />
               <div className="row-buttons">
                 <button title="Zet de hele vervorming (deels) terug (Reconstruct)" onClick={() => global('reconstructAll', restore)}>
                   Herstellen

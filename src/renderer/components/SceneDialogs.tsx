@@ -93,15 +93,15 @@ export function MatchDialog() {
           <div className="scene-view" style={fit(d.state.width, d.state.height)}><canvas ref={canvas} /></div>
           <div className="scene-side">
             <h3>Voorwerp</h3>
-            <Slider label="Kleur" en="Color Match" value={color} min={0} max={100} unit="%" onChange={setColor} />
-            <Slider label="Licht" en="Tone Match" value={tone} min={0} max={100} unit="%" onChange={setTone} />
+            <Slider label="Kleur" en="Color Match" value={color} def={70} min={0} max={100} unit="%" onChange={setColor} />
+            <Slider label="Licht" en="Tone Match" value={tone} def={60} min={0} max={100} unit="%" onChange={setTone} />
             <label className="check" title="Drop shadow on the ground"><input type="checkbox" checked={shadow} onChange={(e) => setShadow(e.target.checked)} />Schaduw op de grond</label>
             {shadow && (
               <>
-                <Slider label="Richting" en="Direction" value={angle} min={0} max={359} unit="°" onChange={setAngle} />
-                <Slider label="Lengte" en="Length" value={length} min={0} max={150} unit="%" onChange={setLength} />
-                <Slider label="Zachtheid" en="Softness" value={soft} min={20} max={300} unit="%" onChange={setSoft} />
-                <Slider label="Sterkte" en="Opacity" value={opacity} min={0} max={100} unit="%" onChange={setOpacity} />
+                <Slider label="Richting" en="Direction" value={angle} def={135} min={0} max={359} unit="°" onChange={setAngle} />
+                <Slider label="Lengte" en="Length" value={length} def={35} min={0} max={150} unit="%" onChange={setLength} />
+                <Slider label="Zachtheid" en="Softness" value={soft} def={100} min={20} max={300} unit="%" onChange={setSoft} />
+                <Slider label="Sterkte" en="Opacity" value={opacity} def={50} min={0} max={100} unit="%" onChange={setOpacity} />
                 <p className="hint">Richting: 0° naar rechts, 90° naar jou toe, 180° naar links, 270° naar achter. Kijk hoe andere schaduwen op de foto vallen.</p>
               </>
             )}
@@ -222,14 +222,14 @@ export function LampsDialog() {
                   {TINTS.map(([n, c]) => <button key={n} type="button" className={l.color === c ? 'on' : ''} onClick={() => set({ color: c })}>{n}</button>)}
                   <input type="color" aria-label="Eigen kleur" title="Custom color" value={l.color} onChange={(e) => set({ color: e.target.value })} />
                 </div>
-                <Slider label="Sterkte" en="Intensity" value={Math.round(l.power * 20)} min={0} max={100} unit="%" onChange={(v) => set({ power: v / 20 })} />
-                <Slider label="Bereik" en="Reach" value={Math.round(l.reach * 100)} min={5} max={150} unit="%" onChange={(v) => set({ reach: v / 100 })} />
-                <Slider label="Afstand" en="Height above the scene" value={Math.round(l.z * 100)} min={0} max={100} unit="%" onChange={(v) => set({ z: v / 100 })} />
+                <Slider label="Sterkte" en="Intensity" value={Math.round(l.power * 20)} def={40} min={0} max={100} unit="%" onChange={(v) => set({ power: v / 20 })} />
+                <Slider label="Bereik" en="Reach" value={Math.round(l.reach * 100)} def={45} min={5} max={150} unit="%" onChange={(v) => set({ reach: v / 100 })} />
+                <Slider label="Afstand" en="Height above the scene" value={Math.round(l.z * 100)} def={50} min={0} max={100} unit="%" onChange={(v) => set({ z: v / 100 })} />
               </>
             )}
             <h3>Foto</h3>
-            <Slider label="Gewoon licht" en="Ambient" value={ambient} min={0} max={150} unit="%" onChange={setAmbient} />
-            <Slider label="Reliëf" en="Relief" value={relief} min={20} max={200} unit="%" onChange={setRelief} />
+            <Slider label="Gewoon licht" en="Ambient" value={ambient} def={70} min={0} max={150} unit="%" onChange={setAmbient} />
+            <Slider label="Reliëf" en="Relief" value={relief} def={100} min={20} max={200} unit="%" onChange={setRelief} />
           </div>
         </div>
         <p className="hint">{src ? 'Sleep de lampen in het beeld. Afstand 0% zet een lamp tussen de dingen op de foto, 100% ver ervoor. Zet Gewoon licht lager voor een avondsfeer. Het resultaat komt op een nieuwe laag. Echte schaduwen van voorwerpen op elkaar worden niet nagemaakt.' : 'Dieptekaart wordt gemaakt…'}</p>

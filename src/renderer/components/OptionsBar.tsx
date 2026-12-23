@@ -8,6 +8,7 @@ import { ACTION_BY_ID } from '../../core/keymap';
 import { useRef, useState } from 'react';
 // Optiebalk boven het canvas: instellingen van het gekozen gereedschap.
 import { useUi, setUi, ui, activeDoc, panels, BRUSH_KEY, isBrushTool, type GradientStop } from '../app/store';
+import { resetOn } from '../panels/NumSlider';
 import { run } from '../app/actions';
 import { definePattern } from '../app/library';
 import { PatternGrid } from '../panels/AdjustEditors';
@@ -31,6 +32,10 @@ import type { ShapeStyle } from '../../core/document';
 import { runTask } from '../app/store';
 
 const MODE_ICON: Record<string, string> = { replace: '▭', add: '+', subtract: '−', intersect: '∩' };
+
+/** beginwaarden van alle gereedschappen, om naar terug te zetten */
+const START = useUi.getInitialState();
+const pct = (v: number) => Math.round(v * 100);
 
 function SelectOptions() {
   const tool = useUi((s) => s.tool);
@@ -63,19 +68,19 @@ function SelectOptions() {
       </div>
       {tool === 'maglasso' ? (
         <>
-          <Num label="Breedte" en="Width" value={mag.width} min={1} max={256} unit="px" onChange={(v) => setMag({ width: v })} />
-          <Num label="Contrast" en="Contrast" value={mag.contrast} min={1} max={100} unit="%" onChange={(v) => setMag({ contrast: v })} />
-          <Num label="Frequentie" en="Frequency" value={mag.frequency} min={0} max={100} unit="" onChange={(v) => setMag({ frequency: v })} />
+          <Num label="Breedte" en="Width" value={mag.width} def={START.magnetic.width} min={1} max={256} unit="px" onChange={(v) => setMag({ width: v })} />
+          <Num label="Contrast" en="Contrast" value={mag.contrast} def={START.magnetic.contrast} min={1} max={100} unit="%" onChange={(v) => setMag({ contrast: v })} />
+          <Num label="Frequentie" en="Frequency" value={mag.frequency} def={START.magnetic.frequency} min={0} max={100} unit="" onChange={(v) => setMag({ frequency: v })} />
           <label className="opt" title="Vloeiende randen (Anti-alias)">
             <input type="checkbox" checked={sel.antiAlias} onChange={(e) => setUi({ select: { ...sel, antiAlias: e.target.checked } })} />
             <span>Vloeiende randen</span>
           </label>
         </>
       ) : tool === 'quicksel' ? (
-        <Num label="Grootte" en="Size" value={qs.size} min={1} max={1000} unit="px" onChange={(v) => setUi({ quickSel: { size: v } })} />
+        <Num label="Grootte" en="Size" value={qs.size} def={START.quickSel.size} min={1} max={1000} unit="px" onChange={(v) => setUi({ quickSel: { size: v } })} />
       ) : tool === 'wand' ? (
         <>
-          <Num label="Tolerantie" en="Tolerance" value={wand.tolerance} min={0} max={255} unit="" onChange={(v) => setWand({ tolerance: v })} />
+          <Num label="Tolerantie" en="Tolerance" value={wand.tolerance} def={START.wand.tolerance} min={0} max={255} unit="" onChange={(v) => setWand({ tolerance: v })} />
           <label className="opt" title="Vloeiende randen (Anti-alias)">
             <input type="checkbox" checked={wand.antiAlias} onChange={(e) => setWand({ antiAlias: e.target.checked })} />
             <span>Vloeiende randen</span>
@@ -171,7 +176,7 @@ export function StopsEditor({ stops, onChange }: { stops: GradientStop[]; onChan
       {cur && (
         <>
           <input type="color" title="Kleur van het punt (Stop Color)" value={cur.hex} onChange={(e) => upd(sel, { hex: e.target.value })} />
-          <Num label="Dekking punt" en="Stop Opacity" value={Math.round(cur.alpha * 100)} min={0} max={100} unit="%" onChange={(v) => upd(sel, { alpha: v / 100 })} />
+          <Num label="Dekking punt" en="Stop Opacity" value={Math.round(cur.alpha * 100)} def={100} min={0} max={100} unit="%" onChange={(v) => upd(sel, { alpha: v / 100 })} />
         </>
       )}
     </>
@@ -201,7 +206,7 @@ function GradientOptions() {
           </button>
         ))}
       </div>
-      <Num label="Dekking" en="Opacity" value={Math.round(g.opacity * 100)} min={1} max={100} unit="%" onChange={(v) => set({ opacity: v / 100 })} />
+      <Num label="Dekking" en="Opacity" value={Math.round(g.opacity * 100)} def={pct(START.gradient.opacity)} min={1} max={100} unit="%" onChange={(v) => set({ opacity: v / 100 })} />
       <label className="opt" title="Omkeren (Reverse)">
         <input type="checkbox" checked={g.reverse} onChange={(e) => set({ reverse: e.target.checked })} />
         <span>Omkeren</span>
@@ -221,8 +226,8 @@ function BucketOptions() {
   return (
     <div className="options-bar">
       <span className="opt-title">Emmer</span>
-      <Num label="Tolerantie" en="Tolerance" value={b.tolerance} min={0} max={255} unit="" onChange={(v) => set({ tolerance: v })} />
-      <Num label="Dekking" en="Opacity" value={Math.round(b.opacity * 100)} min={1} max={100} unit="%" onChange={(v) => set({ opacity: v / 100 })} />
+      <Num label="Tolerantie" en="Tolerance" value={b.tolerance} def={START.bucket.tolerance} min={0} max={255} unit="" onChange={(v) => set({ tolerance: v })} />
+      <Num label="Dekking" en="Opacity" value={Math.round(b.opacity * 100)} def={pct(START.bucket.opacity)} min={1} max={100} unit="%" onChange={(v) => set({ opacity: v / 100 })} />
       <label className="opt" title="Vloeiende randen (Anti-alias)">
         <input type="checkbox" checked={b.antiAlias} onChange={(e) => set({ antiAlias: e.target.checked })} />
         <span>Vloeiende randen</span>
@@ -260,8 +265,8 @@ function RetouchMoveOptions() {
     return (
       <div className="options-bar">
         <span className="opt-title">Rode ogen</span>
-        <Num label="Pupilgrootte" en="Pupil Size" value={r.pupil} min={1} max={100} unit="%" onChange={(v) => setUi({ redEye: { ...r, pupil: v } })} />
-        <Num label="Verduisteren" en="Darken Amount" value={r.darken} min={1} max={100} unit="%" onChange={(v) => setUi({ redEye: { ...r, darken: v } })} />
+        <Num label="Pupilgrootte" en="Pupil Size" value={r.pupil} def={START.redEye.pupil} min={1} max={100} unit="%" onChange={(v) => setUi({ redEye: { ...r, pupil: v } })} />
+        <Num label="Verduisteren" en="Darken Amount" value={r.darken} def={START.redEye.darken} min={1} max={100} unit="%" onChange={(v) => setUi({ redEye: { ...r, darken: v } })} />
         <span className="opt-note">Klik op een rode pupil. Werkt op de actieve laag.</span>
       </div>
     );
@@ -300,7 +305,7 @@ function MagicEraserOptions() {
   return (
     <div className="options-bar">
       <span className="opt-title">Tovergum</span>
-      <Num label="Tolerantie" en="Tolerance" value={m.tolerance} min={0} max={255} unit="" onChange={(v) => set({ tolerance: v })} />
+      <Num label="Tolerantie" en="Tolerance" value={m.tolerance} def={START.magicEraser.tolerance} min={0} max={255} unit="" onChange={(v) => set({ tolerance: v })} />
       <label className="opt" title="Vloeiende randen (Anti-alias)">
         <input type="checkbox" checked={m.antiAlias} onChange={(e) => set({ antiAlias: e.target.checked })} />
         <span>Vloeiende randen</span>
@@ -318,9 +323,9 @@ function MagicEraserOptions() {
   );
 }
 
-function Num({ label, en, value, min, max, unit, onChange }: { label: string; en: string; value: number; min: number; max: number; unit: string; onChange: (v: number) => void }) {
+function Num({ label, en, value, def, min, max, unit, onChange }: { label: string; en: string; value: number; def: number; min: number; max: number; unit: string; onChange: (v: number) => void }) {
   return (
-    <label className="opt" title={`${label} (${en})`}>
+    <label className="opt" title={`${label} (${en}). Dubbelklik om terug te zetten.`} onDoubleClick={resetOn(() => onChange(def))}>
       <span>{label}</span>
       <input type="range" min={min} max={max} value={value} onChange={(e) => onChange(Number(e.target.value))} />
       <input
@@ -582,9 +587,9 @@ function TransformOptions() {
           </label>
           {wp && (
             <>
-              <Num label="Buiging" en="Bend" value={Math.round(wp.bend * 100)} min={-100} max={100} unit="%" onChange={(v) => c.setPreset({ ...wp, bend: v / 100 })} />
-              <Num label="Breedte" en="Horizontal Distortion: links of rechts groter" value={Math.round(wp.h * 100)} min={-100} max={100} unit="%" onChange={(v) => c.setPreset({ ...wp, h: v / 100 })} />
-              <Num label="Hoogte" en="Vertical Distortion: boven of onder groter" value={Math.round(wp.v * 100)} min={-100} max={100} unit="%" onChange={(v) => c.setPreset({ ...wp, v: v / 100 })} />
+              <Num label="Buiging" en="Bend" value={Math.round(wp.bend * 100)} def={50} min={-100} max={100} unit="%" onChange={(v) => c.setPreset({ ...wp, bend: v / 100 })} />
+              <Num label="Breedte" en="Horizontal Distortion: links of rechts groter" value={Math.round(wp.h * 100)} def={0} min={-100} max={100} unit="%" onChange={(v) => c.setPreset({ ...wp, h: v / 100 })} />
+              <Num label="Hoogte" en="Vertical Distortion: boven of onder groter" value={Math.round(wp.v * 100)} def={0} min={-100} max={100} unit="%" onChange={(v) => c.setPreset({ ...wp, v: v / 100 })} />
               <button className={wp.vertical ? 'active' : ''} title="De buiging van boven naar onder laten lopen (Change the warp orientation)" onClick={() => c.setPreset({ ...wp, vertical: !wp.vertical })}>Rechtop</button>
             </>
           )}
@@ -626,7 +631,7 @@ function PatternStampOptions() {
           <button onClick={() => { const d = activeDoc(); if (d) void runTask('Patroon maken', async () => { set({ pattern: await definePattern(d) }); setOpen(null); }); }}>Nieuw uit selectie of foto</button>
         </div>
       )}
-      <Num label="Schaal" en="Scale" value={Math.round(p.scale * 100)} min={5} max={400} unit="%" onChange={(v) => set({ scale: v / 100 })} />
+      <Num label="Schaal" en="Scale" value={Math.round(p.scale * 100)} def={pct(START.patternStamp.scale)} min={5} max={400} unit="%" onChange={(v) => set({ scale: v / 100 })} />
       <label className="opt" title="Uitgelijnd (Aligned): het patroon ligt vast op de foto; uit = het begint bij elke streek opnieuw">
         <input type="checkbox" checked={p.aligned} onChange={(e) => set({ aligned: e.target.checked })} />
         <span>Uitgelijnd</span>
@@ -693,8 +698,8 @@ export function OptionsBar() {
             <BrushThumb tip={b.tip} hardness={b.hardness} dyn={b.dyn} size={24} />
           </button>
         )}
-        <Num label="Grootte" en="Size" value={b.size} min={1} max={2500} unit="px" onChange={(v) => set({ size: v })} />
-        {!isPencil && !b.tip && <Num label="Hardheid" en="Hardness" value={Math.round(b.hardness * 100)} min={0} max={100} unit="%" onChange={(v) => set({ hardness: v / 100 })} />}
+        <Num label="Grootte" en="Size" value={b.size} def={START[key].size} min={1} max={2500} unit="px" onChange={(v) => set({ size: v })} />
+        {!isPencil && !b.tip && <Num label="Hardheid" en="Hardness" value={Math.round(b.hardness * 100)} def={pct(START[key].hardness)} min={0} max={100} unit="%" onChange={(v) => set({ hardness: v / 100 })} />}
         {isSponge && (
           <>
             <label className="opt" title="Modus (Mode)">
@@ -704,7 +709,7 @@ export function OptionsBar() {
                 <option value="saturate">Meer verzadigd</option>
               </select>
             </label>
-            <Num label="Sterkte" en="Flow" value={Math.round(sp.strength * 100)} min={1} max={100} unit="%" onChange={(v) => setUi({ sponge: { ...sp, strength: v / 100 } })} />
+            <Num label="Sterkte" en="Flow" value={Math.round(sp.strength * 100)} def={pct(START.sponge.strength)} min={1} max={100} unit="%" onChange={(v) => setUi({ sponge: { ...sp, strength: v / 100 } })} />
           </>
         )}
         {tool === 'colorreplace' && (
@@ -718,21 +723,21 @@ export function OptionsBar() {
                 <option value={3}>Lichtsterkte</option>
               </select>
             </label>
-            <Num label="Tolerantie" en="Tolerance" value={rp.tolerance} min={1} max={255} unit="" onChange={(v) => setUi({ replace: { ...rp, tolerance: v } })} />
+            <Num label="Tolerantie" en="Tolerance" value={rp.tolerance} def={START.replace.tolerance} min={1} max={255} unit="" onChange={(v) => setUi({ replace: { ...rp, tolerance: v } })} />
           </>
         )}
         {tool === 'bgeraser' && (
           <>
-            <Num label="Tolerantie" en="Tolerance" value={be.tolerance} min={1} max={255} unit="" onChange={(v) => setUi({ bgErase: { ...be, tolerance: v } })} />
+            <Num label="Tolerantie" en="Tolerance" value={be.tolerance} def={START.bgErase.tolerance} min={1} max={255} unit="" onChange={(v) => setUi({ bgErase: { ...be, tolerance: v } })} />
             <label className="opt" title="Voorgrondkleur beschermen (Protect Foreground Color)">
               <input type="checkbox" checked={be.protectFg} onChange={(e) => setUi({ bgErase: { ...be, protectFg: e.target.checked } })} />
               <span>Voorgrondkleur sparen</span>
             </label>
           </>
         )}
-        {isFx && <Num label="Sterkte" en="Strength" value={Math.round(all.fxStrength * 100)} min={1} max={100} unit="%" onChange={(v) => setUi({ fxStrength: v / 100 })} />}
-        {!isTone && !isSponge && !isFx && !isMixer && tool !== 'remove' && <Num label="Dekking" en="Opacity" value={Math.round(b.opacity * 100)} min={1} max={100} unit="%" onChange={(v) => set({ opacity: v / 100 })} />}
-        {!isTone && !isSponge && !isFx && tool !== 'heal' && tool !== 'spot' && tool !== 'remove' && <Num label="Stroom" en="Flow" value={Math.round(b.flow * 100)} min={1} max={100} unit="%" onChange={(v) => set({ flow: v / 100 })} />}
+        {isFx && <Num label="Sterkte" en="Strength" value={Math.round(all.fxStrength * 100)} def={pct(START.fxStrength)} min={1} max={100} unit="%" onChange={(v) => setUi({ fxStrength: v / 100 })} />}
+        {!isTone && !isSponge && !isFx && !isMixer && tool !== 'remove' && <Num label="Dekking" en="Opacity" value={Math.round(b.opacity * 100)} def={pct(START[key].opacity)} min={1} max={100} unit="%" onChange={(v) => set({ opacity: v / 100 })} />}
+        {!isTone && !isSponge && !isFx && tool !== 'heal' && tool !== 'spot' && tool !== 'remove' && <Num label="Stroom" en="Flow" value={Math.round(b.flow * 100)} def={pct(START[key].flow)} min={1} max={100} unit="%" onChange={(v) => set({ flow: v / 100 })} />}
         {isTone && (
           <>
             <label className="opt" title="Bereik (Range)">
@@ -743,10 +748,10 @@ export function OptionsBar() {
                 <option value={2}>Hooglichten</option>
               </select>
             </label>
-            <Num label="Belichting" en="Exposure" value={Math.round(tn.exposure * 100)} min={1} max={100} unit="%" onChange={(v) => setUi({ tone: { ...tn, exposure: v / 100 } })} />
+            <Num label="Belichting" en="Exposure" value={Math.round(tn.exposure * 100)} def={pct(START.tone.exposure)} min={1} max={100} unit="%" onChange={(v) => setUi({ tone: { ...tn, exposure: v / 100 } })} />
           </>
         )}
-        {!isMixer && tool !== 'patternstamp' && <Num label="Vloeiing" en="Smoothing" value={Math.round((b.smoothing ?? 0) * 100)} min={0} max={100} unit="%" onChange={(v) => set({ smoothing: v / 100 })} />}
+        {!isMixer && tool !== 'patternstamp' && <Num label="Vloeiing" en="Smoothing" value={Math.round((b.smoothing ?? 0) * 100)} def={pct(START[key].smoothing ?? 0)} min={0} max={100} unit="%" onChange={(v) => set({ smoothing: v / 100 })} />}
         {isStamp && (
           <>
             <label className="opt" title="Uitgelijnd (Aligned)">
@@ -762,7 +767,7 @@ export function OptionsBar() {
         {isMixer && (
           <>
             {([['wet', 'Nat', 'Wet: hoeveel verf het penseel van het doek opneemt'], ['load', 'Lading', 'Load: weinig verf droogt snel op'], ['mix', 'Mengen', 'Mix: verf van het doek tegenover je eigen kleur']] as const).map(([k, nl, en]) => (
-              <Num key={k} label={nl} en={en} value={Math.round(all.mixer[k] * 100)} min={k === 'load' ? 1 : 0} max={100} unit="%" onChange={(v) => setUi({ mixer: { ...all.mixer, [k]: v / 100 } })} />
+              <Num key={k} label={nl} en={en} value={Math.round(all.mixer[k] * 100)} def={pct(START.mixer[k])} min={k === 'load' ? 1 : 0} max={100} unit="%" onChange={(v) => setUi({ mixer: { ...all.mixer, [k]: v / 100 } })} />
             ))}
             <SampleSelect value={all.mixer.sample ?? 'layer'} onChange={(v) => setUi({ mixer: { ...all.mixer, sample: v } })} />
           </>

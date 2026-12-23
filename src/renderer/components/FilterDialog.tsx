@@ -191,7 +191,7 @@ export function FilterDialog() {
               </select>
             </label>
           ) : (
-            <Slider key={p.key} label={p.nl} en={p.en} value={Number(values[p.key])} min={p.min} max={p.max} step={p.step ?? 1} unit={p.unit} onChange={(v) => set(p.key, v)} />
+            <Slider key={p.key} label={p.nl} en={p.en} value={Number(values[p.key])} def={Number(p.def)} min={p.min} max={p.max} step={p.step ?? 1} unit={p.unit} onChange={(v) => set(p.key, v)} />
           ),
         )}
         <label className="check" title="Voorvertoning (Preview)">

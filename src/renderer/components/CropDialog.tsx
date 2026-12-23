@@ -1,6 +1,7 @@
 // Bijsnijden en rechtzetten: kader slepen over de foto, hoek instellen (of een lijn trekken), of het voorstel nemen.
 import { useEffect, useRef, useState } from 'react';
 import { activeDoc, runTask, setUi, toast } from '../app/store';
+import { resetOn } from '../panels/NumSlider';
 import { docPreview, findFocus, levelAngle, suggest } from '../app/crop';
 import { recordStep } from '../app/automation';
 import { cropDocument } from '../doc/cropOps';
@@ -289,7 +290,7 @@ export function CropDialog() {
               </section>
               <section>
                 <h3 title="Straighten">Rechtzetten</h3>
-                <label className="slider raw-slider" title="Hoek (Angle). Dubbelklik om terug te zetten." onDoubleClick={() => turn(0)}>
+                <label className="slider raw-slider" title="Hoek (Angle). Dubbelklik om terug te zetten." onDoubleClick={resetOn(() => turn(0))}>
                   <span className="slider-label">Hoek</span>
                   <input type="range" min={-15} max={15} step={0.05} value={angle} onChange={(e) => turn(Number(e.target.value))} />
                   <input type="number" min={-45} max={45} step={0.1} value={angle} onChange={(e) => Number.isFinite(e.target.valueAsNumber) && turn(e.target.valueAsNumber)} />

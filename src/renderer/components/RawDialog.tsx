@@ -4,8 +4,9 @@
 import { recordStep } from '../app/automation';
 import { ensureRawClean, makeRawClean, rawCleanReady } from '../app/rawAi';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { LocalOverlay, LocalPanel, frameOf, type BrushState } from './LocalPanel';
+import { LocalOverlay, LocalPanel, frameOf, type BrushState, BRUSH_START } from './LocalPanel';
 import { activeDoc, runTask, setUi, toast, ui, useUi } from '../app/store';
+import { resetOn } from '../panels/NumSlider';
 import { addDoc } from '../app/actions';
 import { DocSession } from '../doc/session';
 import { find } from '../../core/document';
@@ -179,7 +180,7 @@ function RawSlider({ d, value, onChange }: { d: SliderDef; value: number; onChan
   const def = RAW_DEFAULTS[d.key];
   const step = d.step ?? 1;
   return (
-    <label className="slider raw-slider" title={`${d.label} (${d.en}). Dubbelklik om terug te zetten.`} onDoubleClick={() => onChange(def)}>
+    <label className="slider raw-slider" title={`${d.label} (${d.en}). Dubbelklik om terug te zetten.`} onDoubleClick={resetOn(() => onChange(def))}>
       <span className="slider-label">{d.label}</span>
       <input type="range" min={d.min} max={d.max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} />
       <input
@@ -229,7 +230,7 @@ export function RawDialog() {
   const cleanFrom = useRef({ t: 0, f: 0 });
   const cleanStop = useRef<AbortController | null>(null);
   useEffect(() => () => cleanStop.current?.abort(), []);
-  const [brush, setBrush] = useState<BrushState>({ radius: 0.05, feather: 0.5, flow: 1, erase: false });
+  const [brush, setBrush] = useState<BrushState>(BRUSH_START);
   const localBase = (settings.local ?? []).find((l) => l.id === localSel) ?? null;
   const localCur = localBase?.parts?.find((p) => p.id === localPart) ?? localBase;
   const [picker, setPicker] = useState<((lch: [number, number, number]) => void) | null>(null);

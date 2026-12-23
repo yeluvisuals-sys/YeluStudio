@@ -1,5 +1,10 @@
 // Schuifregelaar met getalvak, gedeeld door de panelen en vensters.
-import { useState } from 'react';
+import { useState, type MouseEvent } from 'react';
+
+/** Dubbelklik op een regelaar of zijn naam zet terug; in het getalvak blijft het gewoon tekst selecteren. */
+export const resetOn = (reset: () => void) => (e: MouseEvent) => {
+  if ((e.target as HTMLInputElement).type !== 'number') reset();
+};
 
 interface SliderProps {
   label: string;
@@ -12,12 +17,14 @@ interface SliderProps {
   unit?: string;
   track?: string;
   onChange: (v: number) => void;
+  /** wat dubbelklikken doet, als dat meer is dan onChange(def) */
+  onReset?: () => void;
 }
 
-export function NumSlider({ label, en, min, max, step = 1, value, def, unit, track, onChange }: SliderProps) {
+export function NumSlider({ label, en, min, max, step = 1, value, def, unit, track, onChange, onReset = () => onChange(def) }: SliderProps) {
   const digits = step < 0.1 ? 2 : step < 1 ? 1 : 0;
   return (
-    <label className="slider raw-slider adj-slider" title={`${label} (${en}). Dubbelklik om terug te zetten.`} onDoubleClick={() => onChange(def)}>
+    <label className="slider raw-slider adj-slider" title={`${label} (${en}). Dubbelklik om terug te zetten.`} onDoubleClick={resetOn(onReset)}>
       <span className="slider-label">{label}</span>
       <input type="range" min={min} max={max} step={step} value={value} style={track ? { background: track } : undefined} className={track ? 'colored' : undefined} onChange={(e) => onChange(Number(e.target.value))} />
       <input
@@ -44,9 +51,14 @@ export function LazySlider(p: SliderProps) {
     setV(null);
     if (v !== p.value) p.onChange(v);
   };
+  // na het loslaten, dus meteen doorgeven
+  const reset = () => {
+    setV(null);
+    if (p.value !== p.def) p.onChange(p.def);
+  };
   return (
     <div onPointerUp={done} onKeyUp={(e) => { if (e.key === 'Enter' || (e.target as HTMLInputElement).type === 'range') done(); }} onBlur={done}>
-      <NumSlider {...p} value={v ?? p.value} onChange={setV} />
+      <NumSlider {...p} value={v ?? p.value} onChange={setV} onReset={reset} />
     </div>
   );
 }

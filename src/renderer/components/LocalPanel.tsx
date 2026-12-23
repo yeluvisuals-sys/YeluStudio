@@ -5,6 +5,7 @@ import { frameMap } from '../../core/frame';
 import { toHalf } from '../../core/half';
 import { ensureModel } from '../app/ai';
 import { runTask, toast } from '../app/store';
+import { resetOn } from '../panels/NumSlider';
 
 const api = () => window.yelu;
 const KINDS: { kind: LocalKind; nl: string; en: string }[] = [
@@ -26,6 +27,7 @@ const SLIDERS: { key: keyof LocalAdjust; nl: string; en: string; min: number; ma
 ];
 
 export interface BrushState { radius: number; feather: number; flow: number; erase: boolean }
+export const BRUSH_START: BrushState = { radius: 0.05, feather: 0.5, flow: 1, erase: false };
 
 export const frameOf = (g: GeometrySummary | null | undefined): LocalFrame | null => (g ? { h: g.h, zoom: g.zoom, center: g.center, aspect: g.aspect, k: g.k, lens: g.lens } : null);
 
@@ -148,12 +150,12 @@ export function LocalPanel({ s, set, sel, setSel, part, setPart, frame, img, bru
           <label className="check" title="Invert">
             <input type="checkbox" checked={leaf.invert} onChange={(e) => updLeaf({ invert: e.target.checked })} /> Omkeren
           </label>
-          {leaf.kind === 'radial' && <Slide nl="Zachte rand" en="Feather" min={0} max={100} value={Math.round(leaf.feather * 100)} onChange={(v) => updLeaf({ feather: v / 100 })} />}
+          {leaf.kind === 'radial' && <Slide nl="Zachte rand" en="Feather" def={50} min={0} max={100} value={Math.round(leaf.feather * 100)} onChange={(v) => updLeaf({ feather: v / 100 })} />}
           {leaf.kind === 'brush' && (
             <>
-              <Slide nl="Grootte" en="Size" min={1} max={30} value={Math.round(brush.radius * 100)} onChange={(v) => setBrush({ ...brush, radius: v / 100 })} />
-              <Slide nl="Zachte rand" en="Feather" min={0} max={100} value={Math.round(brush.feather * 100)} onChange={(v) => setBrush({ ...brush, feather: v / 100 })} />
-              <Slide nl="Doorvloei" en="Flow" min={1} max={100} value={Math.round(brush.flow * 100)} onChange={(v) => setBrush({ ...brush, flow: v / 100 })} />
+              <Slide nl="Grootte" en="Size" def={BRUSH_START.radius * 100} min={1} max={30} value={Math.round(brush.radius * 100)} onChange={(v) => setBrush({ ...brush, radius: v / 100 })} />
+              <Slide nl="Zachte rand" en="Feather" def={BRUSH_START.feather * 100} min={0} max={100} value={Math.round(brush.feather * 100)} onChange={(v) => setBrush({ ...brush, feather: v / 100 })} />
+              <Slide nl="Doorvloei" en="Flow" def={BRUSH_START.flow * 100} min={1} max={100} value={Math.round(brush.flow * 100)} onChange={(v) => setBrush({ ...brush, flow: v / 100 })} />
               <label className="check" title="Erase">
                 <input type="checkbox" checked={brush.erase} onChange={(e) => setBrush({ ...brush, erase: e.target.checked })} /> Gum
               </label>
@@ -168,9 +170,9 @@ export function LocalPanel({ s, set, sel, setSel, part, setPart, frame, img, bru
   );
 }
 
-function Slide({ nl, en, min, max, step = 1, value, onChange }: { nl: string; en: string; min: number; max: number; step?: number; value: number; onChange: (v: number) => void }) {
+function Slide({ nl, en, def = 0, min, max, step = 1, value, onChange }: { nl: string; en: string; def?: number; min: number; max: number; step?: number; value: number; onChange: (v: number) => void }) {
   return (
-    <label className="slider raw-slider" title={`${nl} (${en}). Dubbelklik om terug te zetten.`} onDoubleClick={() => onChange(0)}>
+    <label className="slider raw-slider" title={`${nl} (${en}). Dubbelklik om terug te zetten.`} onDoubleClick={resetOn(() => onChange(def))}>
       <span className="slider-label">{nl}</span>
       <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} />
       <input type="number" min={min} max={max} step={step} value={Number(value.toFixed(step < 1 ? 2 : 0))} onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) onChange(Math.max(min, Math.min(max, v))); }} />
