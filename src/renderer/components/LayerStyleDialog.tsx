@@ -197,7 +197,7 @@ export function LayerStyleDialog() {
           <h3 title={info.en}>{info.nl}{sel.i ? ` ${sel.i + 1}` : ''}</h3>
           {k === 'blend' && (
             <>
-              {orig.kind !== 'group' && <Slider label="Vuldekking" en="Fill Opacity" value={Math.round(fill * 100)} min={0} max={100} unit="%" onChange={(v) => setFill(v / 100)} />}
+              {orig.kind !== 'group' && <Slider label="Vuldekking" en="Fill Opacity" value={Math.round(fill * 100)} def={100} min={0} max={100} unit="%" onChange={(v) => setFill(v / 100)} />}
               {pixel && <p className="hint">Vuldekking maakt alleen de laag zelf doorzichtig; de effecten blijven staan.</p>}
               <h4 title="Blend If">Overvloeien op helderheid</h4>
               <BlendIfEditor value={range} onChange={setRange} />
@@ -246,7 +246,7 @@ export function LayerStyleDialog() {
               </select>
             </label>
           )}
-          {has('opacity') && <Slider label="Dekking" en="Opacity" value={Math.round(num('opacity') * 100)} min={0} max={100} unit="%" onChange={(v) => set('opacity', v / 100)} />}
+          {has('opacity') && <Slider label="Dekking" en="Opacity" value={Math.round(num('opacity') * 100)} def={Math.round(Number(def.opacity) * 100)} min={0} max={100} unit="%" onChange={(v) => set('opacity', v / 100)} />}
           {has('position') && (
             <label className="slider" title="Positie (Position)">
               <span className="slider-label">Positie</span>
@@ -257,16 +257,16 @@ export function LayerStyleDialog() {
               </select>
             </label>
           )}
-          {has('angle') && <Slider label="Hoek" en="Angle" value={num('angle')} min={-180} max={180} unit="°" onChange={(v) => set('angle', v)} />}
-          {has('scale') && <Slider label="Schaal" en="Scale" value={num('scale')} min={k === 'patternOverlay' ? 5 : 10} max={k === 'patternOverlay' ? 1000 : 150} unit="%" onChange={(v) => set('scale', v)} />}
-          {has('altitude') && <Slider label="Hoogte" en="Altitude" value={num('altitude')} min={0} max={90} unit="°" onChange={(v) => set('altitude', v)} />}
-          {has('distance') && <Slider label="Afstand" en="Distance" value={num('distance')} min={0} max={500} unit="px" onChange={(v) => set('distance', v)} />}
-          {has('spread') && <Slider label={k.startsWith('inner') ? 'Smoren' : 'Spreiden'} en={k.startsWith('inner') ? 'Choke' : 'Spread'} value={Math.round(num('spread') * 100)} min={0} max={100} unit="%" onChange={(v) => set('spread', v / 100)} />}
-          {has('depth') && <Slider label="Diepte" en="Depth" value={num('depth')} min={1} max={1000} unit="%" onChange={(v) => set('depth', v)} />}
-          {has('size') && <Slider label="Grootte" en="Size" value={num('size')} min={k === 'stroke' ? 1 : 0} max={250} unit="px" onChange={(v) => set('size', v)} />}
-          {has('soften') && <Slider label="Verzachten" en="Soften" value={num('soften')} min={0} max={16} unit="px" onChange={(v) => set('soften', v)} />}
-          {has('highlight') && <Slider label="Licht" en="Highlight Opacity" value={Math.round(num('highlight') * 100)} min={0} max={100} unit="%" onChange={(v) => set('highlight', v / 100)} />}
-          {has('shadow') && <Slider label="Schaduw" en="Shadow Opacity" value={Math.round(num('shadow') * 100)} min={0} max={100} unit="%" onChange={(v) => set('shadow', v / 100)} />}
+          {has('angle') && <Slider label="Hoek" en="Angle" value={num('angle')} def={Number(def.angle)} min={-180} max={180} unit="°" onChange={(v) => set('angle', v)} />}
+          {has('scale') && <Slider label="Schaal" en="Scale" value={num('scale')} def={Number(def.scale)} min={k === 'patternOverlay' ? 5 : 10} max={k === 'patternOverlay' ? 1000 : 150} unit="%" onChange={(v) => set('scale', v)} />}
+          {has('altitude') && <Slider label="Hoogte" en="Altitude" value={num('altitude')} def={Number(def.altitude)} min={0} max={90} unit="°" onChange={(v) => set('altitude', v)} />}
+          {has('distance') && <Slider label="Afstand" en="Distance" value={num('distance')} def={Number(def.distance)} min={0} max={500} unit="px" onChange={(v) => set('distance', v)} />}
+          {has('spread') && <Slider label={k.startsWith('inner') ? 'Smoren' : 'Spreiden'} en={k.startsWith('inner') ? 'Choke' : 'Spread'} value={Math.round(num('spread') * 100)} def={Math.round(Number(def.spread) * 100)} min={0} max={100} unit="%" onChange={(v) => set('spread', v / 100)} />}
+          {has('depth') && <Slider label="Diepte" en="Depth" value={num('depth')} def={Number(def.depth)} min={1} max={1000} unit="%" onChange={(v) => set('depth', v)} />}
+          {has('size') && <Slider label="Grootte" en="Size" value={num('size')} def={Number(def.size)} min={k === 'stroke' ? 1 : 0} max={250} unit="px" onChange={(v) => set('size', v)} />}
+          {has('soften') && <Slider label="Verzachten" en="Soften" value={num('soften')} def={Number(def.soften)} min={0} max={16} unit="px" onChange={(v) => set('soften', v)} />}
+          {has('highlight') && <Slider label="Licht" en="Highlight Opacity" value={Math.round(num('highlight') * 100)} def={Math.round(Number(def.highlight) * 100)} min={0} max={100} unit="%" onChange={(v) => set('highlight', v / 100)} />}
+          {has('shadow') && <Slider label="Schaduw" en="Shadow Opacity" value={Math.round(num('shadow') * 100)} def={Math.round(Number(def.shadow) * 100)} min={0} max={100} unit="%" onChange={(v) => set('shadow', v / 100)} />}
           {has('hiColor') && (
             <label className="slider" title="Kleur van het licht en van de schaduw (Highlight / Shadow Color)">
               <span className="slider-label">Licht, schaduw</span>

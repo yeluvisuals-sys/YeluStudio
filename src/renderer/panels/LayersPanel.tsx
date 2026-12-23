@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { recordSelectLayer } from '../app/automation';
 import { useRef, useEffect, useState, type DragEvent } from 'react';
 import { setUi, useActiveDoc, useUi } from '../app/store';
+import { resetOn } from './NumSlider';
 import { hasEffects } from '../doc/layerStyles';
 import { run } from '../app/actions';
 import { linkState } from '../doc/linkOps';
@@ -379,7 +380,7 @@ export function LayersPanel() {
             </optgroup>
           ))}
         </select>
-        <label className="opacity" title="Dekking (Opacity)">
+        <label className="opacity" title="Dekking (Opacity). Dubbelklik om terug te zetten." onDoubleClick={resetOn(() => l && doc.setLayerProps(l.id, { opacity: 1 }, 'Dekking', 'opacity:' + l.id))}>
           Dekking
           <input
             type="range"
@@ -399,7 +400,7 @@ export function LayersPanel() {
           />
           %
         </label>
-        <label className="opacity" title="Vuldekking (Fill): alleen de laag zelf, de laagstijl blijft staan">
+        <label className="opacity" title="Vuldekking (Fill): alleen de laag zelf, de laagstijl blijft staan. Dubbelklik om terug te zetten." onDoubleClick={resetOn(() => l && l.kind !== 'group' && fill(100))}>
           Vulling
           <input type="range" min={0} max={100} value={Math.round((l?.fillOpacity ?? 1) * 100)} disabled={!l || l.kind === 'group'} onChange={(e) => fill(Number(e.target.value))} />
           <input type="number" min={0} max={100} value={Math.round((l?.fillOpacity ?? 1) * 100)} disabled={!l || l.kind === 'group'} onChange={(e) => fill(Number(e.target.value))} />

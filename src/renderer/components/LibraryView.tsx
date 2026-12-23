@@ -296,7 +296,7 @@ export function LibraryView() {
           <label title="Color label filter">Label <select value={label ?? 'all'} onChange={(e) => setLabel(e.target.value as typeof label)}><option value="all">Alle</option>{LABELS.map((l) => <option key={l.id} value={l.id}>{l.nl}</option>)}</select></label>
           <input type="search" placeholder="Zoeken: naam, trefwoord, camera, lens" value={text} onChange={(e) => setText(e.target.value)} title="Search" />
           <label title="Sort">Sorteren <select value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}><option value="date">Opnamedatum</option><option value="name">Bestandsnaam</option><option value="rating">Sterren</option></select></label>
-          <input type="range" min={100} max={320} value={size} onChange={(e) => setSize(+e.target.value)} title="Thumbnail size" />
+          <input type="range" min={100} max={320} value={size} onChange={(e) => setSize(+e.target.value)} title="Thumbnail size. Dubbelklik om terug te zetten." onDoubleClick={() => setSize(170)} />
           <span className="lib-count">{shown.length} foto's{sel.length > 1 ? ` · ${sel.length} gekozen` : ''}</span>
           <button onClick={() => void runCull()} disabled={!shown.length} title="Culling Assistant: sharpness, exposure and near-duplicates">Selectiehulp</button>
           {cull && (

@@ -27,7 +27,7 @@ export function MarksEditor({ kind, value, sel, onChange, onSelect }: { kind: Ex
           <label className="slider"><span className="slider-label" title="Color">Kleur</span><input type="color" value={String(cur.color)} onChange={(e) => put({ color: e.target.value })} /></label>
         </>
       )}
-      {cur && def.params(cur).map((p) => <Slider key={p.key} label={p.nl} en={p.en} value={Math.round(Number(cur[p.key]) / (p.k ?? 1))} min={p.min} max={p.max} step={1} unit={p.unit} onChange={(v) => put({ [p.key]: v * (p.k ?? 1) })} />)}
+      {cur && def.params(cur).map((p) => <Slider key={p.key} label={p.nl} en={p.en} value={Math.round(Number(cur[p.key]) / (p.k ?? 1))} def={Math.round(Number(def.fresh(0.5, 0.5)[p.key]) / (p.k ?? 1))} min={p.min} max={p.max} step={1} unit={p.unit} onChange={(v) => put({ [p.key]: v * (p.k ?? 1) })} />)}
       <p className="hint">Versleep de tekens op de foto, of klik in de foto om er een bij te zetten.</p>
     </>
   );
@@ -72,7 +72,7 @@ export function GalleryEditor({ value, onChange }: { value: string; onChange: (v
           <label key={k} className="slider" title={en}><span className="slider-label">{nl}</span>
             <select value={cur.values[k] ?? 0} onChange={(e) => put({ values: { ...cur.values, [k]: Number(e.target.value) } })}>{(t as string[]).map((o, i) => <option key={o} value={i}>{o}</option>)}</select>
           </label>
-        ) : <Slider key={k} label={nl} en={en} value={cur.values[k] ?? (t[2] as number)} min={t[0] as number} max={t[1] as number} step={1} unit="" onChange={(v) => put({ values: { ...cur.values, [k]: v } })} />,
+        ) : <Slider key={k} label={nl} en={en} value={cur.values[k] ?? (t[2] as number)} def={t[2] as number} min={t[0] as number} max={t[1] as number} step={1} unit="" onChange={(v) => put({ values: { ...cur.values, [k]: v } })} />,
       )}
       {def?.colors && (
         <div className="btn-row">

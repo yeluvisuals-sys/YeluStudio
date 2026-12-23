@@ -59,11 +59,11 @@ function MathFields({ doc, value, onChange }: { doc: DocSession; value: MathOpti
           </optgroup>
         </select>
       </label>
-      <Slider label="Dekking" en="Opacity" value={Math.round(value.opacity * 100)} min={0} max={100} unit="%" onChange={(v) => onChange({ opacity: v / 100 })} />
+      <Slider label="Dekking" en="Opacity" value={Math.round(value.opacity * 100)} def={100} min={0} max={100} unit="%" onChange={(v) => onChange({ opacity: v / 100 })} />
       {(value.blend === 'add' || value.blend === 'sub') && (
         <>
-          <Slider label="Schaal" en="Scale" value={value.scale} min={1} max={2} step={0.1} unit="×" onChange={(v) => onChange({ scale: v })} />
-          <Slider label="Verschuiving" en="Offset" value={value.offset} min={-255} max={255} unit="" onChange={(v) => onChange({ offset: v })} />
+          <Slider label="Schaal" en="Scale" value={value.scale} def={MATH.scale} min={1} max={2} step={0.1} unit="×" onChange={(v) => onChange({ scale: v })} />
+          <Slider label="Verschuiving" en="Offset" value={value.offset} def={MATH.offset} min={-255} max={255} unit="" onChange={(v) => onChange({ offset: v })} />
         </>
       )}
       <label className="check" title="Mask"><input type="checkbox" checked={!!value.mask} onChange={(e) => onChange({ mask: e.target.checked ? { docId: doc.id, layerId: null, channel: 'gray', invert: false } : null })} />Masker gebruiken</label>

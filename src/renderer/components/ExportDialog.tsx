@@ -1,6 +1,7 @@
 // Exporteren met voorinstellingen: bestandstype, grootte, verscherpen, watermerk en kleurprofiel.
 import { useMemo, useState } from 'react';
 import { activeDoc, setUi, toast, ui, useUi } from '../app/store';
+import { resetOn } from '../panels/NumSlider';
 import { exportWithPreset, spaceName } from '../app/actions';
 import { BUILTIN_EXPORT_PRESETS, DEFAULT_WATERMARK, exportMode, FORMAT_DEPTHS, FORMAT_EXT, FORMAT_MODES, FORMAT_NAMES, exportFileName, newPresetId, planSize } from '../app/exportPresets';
 import { MODE_NAMES } from '../app/inks';
@@ -155,7 +156,7 @@ export function ExportDialog() {
                 </select>
               </label>
               {(p.format === 'jpeg' || p.format === 'webp' || p.format === 'avif' || p.format === 'pdf') && (
-                <label title="Quality">
+                <label title="Quality. Dubbelklik om terug te zetten." onDoubleClick={resetOn(() => set({ quality: BUILTIN_EXPORT_PRESETS.find((b) => b.id === p.id)?.quality ?? 90 }))}>
                   Kwaliteit
                   <span className="range-row">
                     <input type="range" min={1} max={100} value={p.quality} onChange={(e) => set({ quality: Number(e.target.value) })} />
@@ -292,15 +293,15 @@ export function ExportDialog() {
                       {POSITIONS.map((x) => <option key={x.id} value={x.id}>{x.nl}</option>)}
                     </select>
                   </label>
-                  <label title="Size (% of the short edge)">
+                  <label title="Size (% of the short edge). Dubbelklik om terug te zetten." onDoubleClick={resetOn(() => setWm({ size: DEFAULT_WATERMARK.size }))}>
                     Grootte
                     <span className="range-row"><input type="range" min={1} max={25} step={0.5} value={wm.size} onChange={(e) => setWm({ size: Number(e.target.value) })} /><b>{wm.size} %</b></span>
                   </label>
-                  <label title="Opacity">
+                  <label title="Opacity. Dubbelklik om terug te zetten." onDoubleClick={resetOn(() => setWm({ opacity: DEFAULT_WATERMARK.opacity }))}>
                     Dekking
                     <span className="range-row"><input type="range" min={5} max={100} value={wm.opacity} onChange={(e) => setWm({ opacity: Number(e.target.value) })} /><b>{wm.opacity} %</b></span>
                   </label>
-                  <label title="Margin (% of the short edge)">
+                  <label title="Margin (% of the short edge). Dubbelklik om terug te zetten." onDoubleClick={resetOn(() => setWm({ margin: DEFAULT_WATERMARK.margin }))}>
                     Marge
                     <span className="range-row"><input type="range" min={0} max={15} step={0.5} value={wm.margin} onChange={(e) => setWm({ margin: Number(e.target.value) })} /><b>{wm.margin} %</b></span>
                   </label>

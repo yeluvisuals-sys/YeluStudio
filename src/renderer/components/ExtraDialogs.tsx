@@ -26,8 +26,8 @@ export function GlareDialog() {
   return (
     <Floating title="Schittering en weerspiegeling verminderen" en="Reduce Glare / Reflection" onClose={close}>
       <div className="form">
-        <Slider label="Fijne structuur" en="Detail Size" value={detail} min={1} max={12} unit="px" onChange={setDetail} />
-        <Slider label="Sterkte" en="Amount" value={amount} min={0} max={100} unit="%" onChange={setAmount} />
+        <Slider label="Fijne structuur" en="Detail Size" value={detail} def={3} min={1} max={12} unit="px" onChange={setDetail} />
+        <Slider label="Sterkte" en="Amount" value={amount} def={100} min={0} max={100} unit="%" onChange={setAmount} />
         <p className="hint">Selecteer de glans, vlek of weerspiegeling (op lak, glas, een raam of een scherm) met een zachte rand. Het licht en de kleur worden aangevuld vanuit de omgeving; korrel, lak en textuur blijven. Grotere fijne structuur houdt meer van het origineel.</p>
         <footer>
           <button type="button" onClick={close}>Annuleren</button>
@@ -113,8 +113,8 @@ export function FringeDialog() {
             <option value="white" title="Remove White Matte">Lichte waas (was wit)</option>
           </select>
         </label>
-        {p.matte === 'none' && <Slider label="Breedte" en="Width" value={p.width} min={1} max={100} unit="px" onChange={(v) => setP({ ...p, width: v })} />}
-        <Slider label="Sterkte" en="Amount" value={Math.round(p.amount * 100)} min={0} max={100} unit="%" onChange={(v) => setP({ ...p, amount: v / 100 })} />
+        {p.matte === 'none' && <Slider label="Breedte" en="Width" value={p.width} def={3} min={1} max={100} unit="px" onChange={(v) => setP({ ...p, width: v })} />}
+        <Slider label="Sterkte" en="Amount" value={Math.round(p.amount * 100)} def={100} min={0} max={100} unit="%" onChange={(v) => setP({ ...p, amount: v / 100 })} />
         <label className="check" title="Voor en na vergelijken (Preview)"><input type="checkbox" checked={show} onChange={(e) => setShow(e.target.checked)} /> Voorvertoning</label>
         <p className="hint">{note || 'De kleur langs de rand komt van verder binnenin. De vorm van de rand en het masker blijven zoals ze zijn.'}</p>
         <footer>
@@ -158,7 +158,7 @@ export function TextSelectDialog() {
           />
         </label>
         {prompt.trim() && en !== prompt.trim().toLowerCase() && <p className="hint">Het model leest: “{en}”</p>}
-        <Slider label="Gevoeligheid" en="Sensitivity" value={sens} min={0} max={100} unit="%" onChange={setSens} />
+        <Slider label="Gevoeligheid" en="Sensitivity" value={sens} def={60} min={0} max={100} unit="%" onChange={setSens} />
         <label className="check" title="Add to Selection">
           <input type="checkbox" checked={add} onChange={(e) => setAdd(e.target.checked)} /> Toevoegen aan de huidige selectie
         </label>
@@ -190,7 +190,7 @@ export function PortraitDialog() {
   return (
     <Floating title="Portretretouche" en="Portrait Retouch" onClose={close}>
       <div className="form">
-        <Slider label="Huid gladmaken" en="Skin Smoothing" value={smooth} min={0} max={100} unit="%" onChange={setSmooth} />
+        <Slider label="Huid gladmaken" en="Skin Smoothing" value={smooth} def={60} min={0} max={100} unit="%" onChange={setSmooth} />
         <label title="Brighten Eyes">
           <input type="checkbox" checked={eyes} onChange={(e) => setEyes(e.target.checked)} /> Ogen ophelderen
         </label>
@@ -255,7 +255,8 @@ export function ReflectionDialog() {
   const d = activeDoc();
   const [horizon, setHorizon] = useState(60);
   const [darken, setDarken] = useState(25);
-  const [blur, setBlur] = useState(() => (d ? Math.max(4, Math.round(d.state.height / 300)) : 10));
+  const [defBlur] = useState(() => (d ? Math.max(4, Math.round(d.state.height / 300)) : 10));
+  const [blur, setBlur] = useState(defBlur);
   const [ripple, setRipple] = useState(3);
   if (!d) return null;
   const close = () => setUi({ dialog: null });
@@ -270,10 +271,10 @@ export function ReflectionDialog() {
   return (
     <Floating title="Weerspiegeling in water" en="Water Reflection" onClose={close}>
       <div className="form">
-        <Slider label="Waterlijn (van boven)" en="Waterline" value={horizon} min={5} max={95} unit="%" onChange={setHorizon} />
-        <Slider label="Donkerder" en="Darken" value={darken} min={0} max={90} unit="%" onChange={setDarken} />
-        <Slider label="Vervaging" en="Blur" value={blur} min={0} max={200} unit="px" onChange={setBlur} />
-        <Slider label="Golfjes" en="Ripple" value={ripple} min={0} max={40} unit="px" onChange={setRipple} />
+        <Slider label="Waterlijn (van boven)" en="Waterline" value={horizon} def={60} min={5} max={95} unit="%" onChange={setHorizon} />
+        <Slider label="Donkerder" en="Darken" value={darken} def={25} min={0} max={90} unit="%" onChange={setDarken} />
+        <Slider label="Vervaging" en="Blur" value={blur} def={defBlur} min={0} max={200} unit="px" onChange={setBlur} />
+        <Slider label="Golfjes" en="Ripple" value={ripple} def={3} min={0} max={40} unit="px" onChange={setRipple} />
         <p className="hint">Spiegelt wat boven de waterlijn staat naar beneden, als nieuwe laag met een masker dat naar onder uitloopt. Handig voor een vijver, nat asfalt of een glanzende vloer.</p>
         <footer>
           <button type="button" onClick={close}>Annuleren</button>

@@ -186,6 +186,13 @@ export function defaultAdjustment(type: AdjustType): Adjustment {
 
 // ---------- curven: monotone kubische interpolatie (Fritsch-Carlson) ----------
 
+/** Zet één curvepunt terug: een tussenpunt verdwijnt, een uiteinde gaat terug naar zijn hoek. */
+export function resetCurvePoint(pts: Pt[], i: number): Pt[] {
+  if (i === 0) return [[0, 0], ...pts.slice(1)];
+  if (i === pts.length - 1) return [...pts.slice(0, -1), [1, 1]];
+  return pts.filter((_, k) => k !== i);
+}
+
 /** Maakt een functie van een lijst punten (x oplopend, 0..1). Buiten de punten: vlak. */
 export function curveFn(pts: Pt[]): (x: number) => number {
   const p = [...pts].sort((a, b) => a[0] - b[0]).filter((q, i, a) => i === 0 || q[0] > a[i - 1][0] + 1e-6);

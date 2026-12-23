@@ -7,7 +7,8 @@ import { Floating, Slider } from './SelectionDialogs';
 export function FreqSepDialog() {
   const doc = activeDoc();
   const [src, setSrc] = useState<FreqSource | null>(null);
-  const [radius, setRadius] = useState(() => (doc ? Math.max(2, Math.round(Math.min(doc.state.width, doc.state.height) / 600)) : 4));
+  const [defRadius] = useState(() => (doc ? Math.max(2, Math.round(Math.min(doc.state.width, doc.state.height) / 600)) : 4));
+  const [radius, setRadius] = useState(defRadius);
   const [preview, setPreview] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -79,7 +80,7 @@ export function FreqSepDialog() {
   return (
     <Floating title="Frequentiescheiding" en="Frequency Separation" onClose={close}>
       <div className="form">
-        <Slider label="Straal" en="Radius" value={radius} min={1} max={100} step={0.5} unit="px" onChange={setRadius} />
+        <Slider label="Straal" en="Radius" value={radius} def={defRadius} min={1} max={100} step={0.5} unit="px" onChange={setRadius} />
         <label className="check" title="Voorvertoning (Preview)">
           <input type="checkbox" checked={preview} onChange={(e) => setPreview(e.target.checked)} />
           Voorvertoning van de lage frequentie

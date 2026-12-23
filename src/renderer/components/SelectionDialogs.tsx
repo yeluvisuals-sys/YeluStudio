@@ -3,6 +3,7 @@
 // De vensters liggen naast het beeld (geen donkere achtergrond), zodat je het resultaat ziet.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { activeDoc, runTask, setUi, toast, ui, useUi } from '../app/store';
+import { resetOn } from '../panels/NumSlider';
 import type { DocSession } from '../doc/session';
 import type { Selection } from '../../core/document';
 import { SELECT_MODES, type SelectMode } from '../../core/selection';
@@ -48,9 +49,9 @@ export function Floating({ title, en, children, onClose }: { title: string; en: 
   );
 }
 
-export function Slider({ label, en, value, min, max, step = 1, unit, onChange }: { label: string; en: string; value: number; min: number; max: number; step?: number; unit: string; onChange: (v: number) => void }) {
+export function Slider({ label, en, value, def, min, max, step = 1, unit, onChange }: { label: string; en: string; value: number; def: number; min: number; max: number; step?: number; unit: string; onChange: (v: number) => void }) {
   return (
-    <label className="slider" title={`${label} (${en})`}>
+    <label className="slider" title={`${label} (${en}). Dubbelklik om terug te zetten.`} onDoubleClick={resetOn(() => onChange(def))}>
       <span className="slider-label">{label}</span>
       <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} />
       <input
@@ -146,7 +147,7 @@ export function ModifyDialog() {
   return (
     <Floating title={`Selectie: ${m.nl.toLowerCase()}`} en={m.en} onClose={close}>
       <div className="form">
-        <Slider label={m.unit} en={kind === 'feather' ? 'Feather Radius' : kind === 'border' ? 'Width' : kind === 'smooth' ? 'Sample Radius' : `${m.en} By`} value={radius} min={kind === 'feather' ? 0.1 : 1} max={m.max} step={kind === 'feather' ? 0.1 : 1} unit="px" onChange={setRadius} />
+        <Slider label={m.unit} en={kind === 'feather' ? 'Feather Radius' : kind === 'border' ? 'Width' : kind === 'smooth' ? 'Sample Radius' : `${m.en} By`} value={radius} def={m.def} min={kind === 'feather' ? 0.1 : 1} max={m.max} step={kind === 'feather' ? 0.1 : 1} unit="px" onChange={setRadius} />
         <p className="hint">{busy ? 'Voorvertoning wordt berekend…' : error ? `Niet gelukt: ${error}` : 'De mieren tonen het resultaat.'}</p>
         <footer>
           <button type="button" onClick={close}>Annuleren</button>
@@ -196,11 +197,11 @@ export function RefineDialog() {
             <button className={view === 'ants' ? 'active' : ''} onClick={() => setView('ants')} title="Foto met mieren (Marching Ants)">Foto</button>
           </div>
         </div>
-        <Slider label="Straal" en="Radius" value={p.radius} min={1} max={250} unit="px" onChange={(v) => set({ radius: v })} />
-        <Slider label="Vloeiend" en="Smooth" value={p.smooth} min={0} max={100} unit="" onChange={(v) => set({ smooth: v })} />
-        <Slider label="Doezelen" en="Feather" value={p.feather} min={0} max={250} step={0.5} unit="px" onChange={(v) => set({ feather: v })} />
-        <Slider label="Contrast" en="Contrast" value={p.contrast} min={0} max={100} unit="%" onChange={(v) => set({ contrast: v })} />
-        <Slider label="Rand verschuiven" en="Shift Edge" value={p.shift} min={-100} max={100} unit="%" onChange={(v) => set({ shift: v })} />
+        <Slider label="Straal" en="Radius" value={p.radius} def={REFINE_DEFAULTS.radius} min={1} max={250} unit="px" onChange={(v) => set({ radius: v })} />
+        <Slider label="Vloeiend" en="Smooth" value={p.smooth} def={REFINE_DEFAULTS.smooth} min={0} max={100} unit="" onChange={(v) => set({ smooth: v })} />
+        <Slider label="Doezelen" en="Feather" value={p.feather} def={REFINE_DEFAULTS.feather} min={0} max={250} step={0.5} unit="px" onChange={(v) => set({ feather: v })} />
+        <Slider label="Contrast" en="Contrast" value={p.contrast} def={REFINE_DEFAULTS.contrast} min={0} max={100} unit="%" onChange={(v) => set({ contrast: v })} />
+        <Slider label="Rand verschuiven" en="Shift Edge" value={p.shift} def={REFINE_DEFAULTS.shift} min={-100} max={100} unit="%" onChange={(v) => set({ shift: v })} />
         <label title="Uitvoer naar (Output To)">
           Uitvoer naar
           <select value={output} onChange={(e) => setOutput(e.target.value as 'selection' | 'mask')}>
@@ -301,7 +302,7 @@ export function ColorRangeDialog() {
             />
           ))}
         </div>
-        <Slider label="Overeenkomst" en="Fuzziness" value={fuzz} min={0} max={200} unit="" onChange={setFuzz} />
+        <Slider label="Overeenkomst" en="Fuzziness" value={fuzz} def={40} min={0} max={200} unit="" onChange={setFuzz} />
         <label title="Selectiemodus (Selection Mode)">
           Met huidige selectie
           <select value={mode} onChange={(e) => setMode(e.target.value as SelectMode)} disabled={!base}>
@@ -365,7 +366,7 @@ export function MakePathDialog() {
   return (
     <Floating title="Pad maken van selectie" en="Make Work Path" onClose={close}>
       <div className="form">
-        <Slider label="Tolerantie" en="Tolerance" value={tol} min={0.5} max={10} step={0.5} unit="px" onChange={setTol} />
+        <Slider label="Tolerantie" en="Tolerance" value={tol} def={2} min={0.5} max={10} step={0.5} unit="px" onChange={setTol} />
         <p className="hint">Kleiner = nauwkeuriger maar meer punten. De rand ligt waar de selectie voor de helft geselecteerd is.</p>
         <footer>
           <button type="button" onClick={close}>Annuleren</button>

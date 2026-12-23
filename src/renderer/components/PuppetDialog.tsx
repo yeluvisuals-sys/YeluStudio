@@ -302,8 +302,8 @@ export function CaScaleDialog() {
   return (
     <Floating title="Inhoudbewust schalen" en="Content-Aware Scale" onClose={close}>
       <div className="form">
-        <Slider label="Breedte" en="Width" value={pw} min={30} max={190} unit="%" onChange={setPw} />
-        <Slider label="Hoogte" en="Height" value={ph} min={30} max={190} unit="%" onChange={setPh} />
+        <Slider label="Breedte" en="Width" value={pw} def={70} min={30} max={190} unit="%" onChange={setPw} />
+        <Slider label="Hoogte" en="Height" value={ph} def={100} min={30} max={190} unit="%" onChange={setPh} />
         <p className="hint">
           {st.width} × {st.height} → {nw} × {nh} px. Effen stukken (lucht, muur, weg) worden gekrompen of uitgerekt, details blijven zoals ze zijn.
         </p>

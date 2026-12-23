@@ -3,7 +3,7 @@
 import { useRef, useState } from 'react';
 import type { DocSession } from '../doc/session';
 import type { AdjustLayer } from '../../core/document';
-import { ADJUST_INFO, isFill, BW_NAMES, BW_NAMES_EN, HSL_BANDS, HSL_BANDS_EN, curveFn, defaultAdjustment, type Adjustment, type Channel, type Levels, type Pt } from '../../core/adjust';
+import { ADJUST_INFO, isFill, BW_NAMES, BW_NAMES_EN, HSL_BANDS, HSL_BANDS_EN, curveFn, defaultAdjustment, resetCurvePoint, type Adjustment, type Channel, type Levels, type Pt } from '../../core/adjust';
 import { loadCube } from '../app/actions';
 import { AdjustIcon } from '../components/icons';
 import { NumSlider } from './NumSlider';
@@ -71,6 +71,8 @@ export function CurveBox<K extends string>({ curves, onChange, onGestureEnd, cha
   const tint = def.id !== 'rgb' && def.id !== 'all' && def.id !== 'l';
   const [sel, setSel] = useState<number | null>(null);
   const svg = useRef<SVGSVGElement>(null);
+  /** de laatste twee keer dat de muis neerging: welk punt, en of het toen pas gezet werd */
+  const downs = useRef<{ i: number; added: boolean }[]>([]);
   const pts = curves[ch];
   const put = (p: Pt[]) => onChange({ ...curves, [ch]: p });
   const toPt = (e: { clientX: number; clientY: number }): Pt => {
@@ -80,10 +82,11 @@ export function CurveBox<K extends string>({ curves, onChange, onGestureEnd, cha
   const clamp = (v: number) => Math.min(1, Math.max(0, v));
 
   /** Sleept punt i; `start` is de puntenlijst bij het begin (ook net na het toevoegen van een punt). */
-  const drag = (i: number, e: React.PointerEvent, start: Pt[]) => {
+  const drag = (i: number, e: React.PointerEvent, start: Pt[], added = false) => {
     e.stopPropagation();
     e.preventDefault();
     setSel(i);
+    downs.current = [...downs.current.slice(-1), { i, added }];
     const el = svg.current!;
     el.setPointerCapture(e.pointerId);
     el.focus({ preventScroll: true });
@@ -118,7 +121,16 @@ export function CurveBox<K extends string>({ curves, onChange, onGestureEnd, cha
     const y = clamp(curveFn(pts)(x));
     const np = [...pts.map((p) => [...p] as Pt), [x, y] as Pt].sort((p, q) => p[0] - q[0]);
     put(np);
-    drag(np.findIndex((p) => p[0] === x), e, np);
+    drag(np.findIndex((p) => p[0] === x), e, np, true);
+  };
+
+  /** Dubbelklik op een punt zet het terug. Een punt dat met de eerste klik pas gezet werd, blijft staan. */
+  const resetPoint = () => {
+    const [first, last] = downs.current;
+    if (!last || first.added || !pts[last.i]) return;
+    put(resetCurvePoint(pts, last.i));
+    setSel(null);
+    onGestureEnd?.();
   };
 
   const f = curveFn(pts);
@@ -142,6 +154,7 @@ export function CurveBox<K extends string>({ curves, onChange, onGestureEnd, cha
         viewBox={`0 0 ${SZ} ${SZ}`}
         tabIndex={0}
         onPointerDown={addAt}
+        onDoubleClick={resetPoint}
         onKeyDown={(e) => {
           if ((e.key === 'Delete' || e.key === 'Backspace') && sel != null && sel > 0 && sel < pts.length - 1) {
             put(pts.filter((_, k) => k !== sel));
@@ -189,7 +202,7 @@ export function CurveBox<K extends string>({ curves, onChange, onGestureEnd, cha
       <div />
       <div className="curve-ramp-h" title="Invoer (Input)" />
       </div>
-      <p className="hint">Klik op de lijn om een punt te zetten en sleep het. Sleep een punt uit het vak of druk op Delete om het weg te halen.</p>
+      <p className="hint">Klik op de lijn om een punt te zetten en sleep het. Dubbelklik op een punt om het terug te zetten. Een punt uit het vak slepen of Delete haalt het ook weg.</p>
       {sel != null && pts[sel] && (
         <div className="adj-io">
           <span title="Input">Invoer {Math.round(pts[sel][0] * unit)}{unit === 100 ? ' %' : ''}</span>
