@@ -51,6 +51,14 @@ jobs:
           $r = Get-Content $env:YELU_SELFTEST_OUT -Raw
           Write-Output $r
           if (-not $r.StartsWith('OK')) { throw 'Zelftest mislukt' }
+          # opnieuw installeren terwijl de app draait: het installatieprogramma moet ze zelf afsluiten
+          Remove-Item Env:YELU_SELFTEST_OUT
+          $app = Start-Process -FilePath $exe -PassThru
+          Start-Sleep -Seconds 15
+          if ($app.HasExited) { throw 'De app bleef niet open' }
+          $again = Start-Process -FilePath $setup.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          if ($again.ExitCode -ne 0) { throw "Opnieuw installeren mislukt: $($again.ExitCode)" }
+          if (Get-Process YeluStudio,yelu-engine -ErrorAction SilentlyContinue) { throw 'Er draait nog iets van de oude versie' }
       - uses: actions/upload-artifact@v6
         with:
           name: YeluStudio-Windows
