@@ -13,7 +13,10 @@ import { run } from '../app/actions';
 import { definePattern } from '../app/library';
 import { PatternGrid } from '../panels/AdjustEditors';
 import { SampleSelect } from '../panels/ClonePanel';
-import { tipTool } from '../app/brushes';
+import { BLEND_TOOLS, tipTool } from '../app/brushes';
+import { BlendSelect } from './BlendSelect';
+import { ToolPresets } from './ToolPresets';
+import type { PatternRef } from '../../core/adjust';
 import { BrushThumb } from '../panels/BrushesPanel';
 import type { BrushSettings } from '../gpu/brush';
 import { GRADIENT_TYPES, type GradientType } from '../gpu/maskops';
@@ -229,6 +232,7 @@ function GradientOptions() {
           </button>
         ))}
       </div>
+      <BlendSelect value={g.blend} onChange={(blend) => set({ blend })} />
       <Num label="Dekking" en="Opacity" value={Math.round(g.opacity * 100)} def={pct(START.gradient.opacity)} min={1} max={100} unit="%" onChange={(v) => set({ opacity: v / 100 })} />
       <label className="opt" title="Omkeren (Reverse)">
         <input type="checkbox" checked={g.reverse} onChange={(e) => set({ reverse: e.target.checked })} />
@@ -249,6 +253,15 @@ function BucketOptions() {
   return (
     <div className="options-bar">
       <span className="opt-title">Emmer</span>
+      <label className="opt" title="Waarmee gevuld wordt (Set Source for Fill Area)">
+        <span>Vullen met</span>
+        <select value={b.fill} onChange={(e) => set({ fill: e.target.value as typeof b.fill })}>
+          <option value="fg">Voorgrondkleur</option>
+          <option value="pattern">Patroon</option>
+        </select>
+      </label>
+      {b.fill === 'pattern' && <PatternButton cur={b.pattern} onPick={(pattern) => set({ pattern })} />}
+      <BlendSelect value={b.blend} onChange={(blend) => set({ blend })} />
       <Num label="Tolerantie" en="Tolerance" value={b.tolerance} def={START.bucket.tolerance} min={0} max={255} unit="" onChange={(v) => set({ tolerance: v })} />
       <Num label="Dekking" en="Opacity" value={Math.round(b.opacity * 100)} def={pct(START.bucket.opacity)} min={1} max={100} unit="%" onChange={(v) => set({ opacity: v / 100 })} />
       <label className="opt" title="Vloeiende randen (Anti-alias)">
@@ -263,7 +276,7 @@ function BucketOptions() {
         <input type="checkbox" checked={b.allLayers} onChange={(e) => set({ allLayers: e.target.checked })} />
         <span>Alle lagen</span>
       </label>
-      <span className="opt-note">Klik om gelijkaardige kleuren te vullen met de voorgrondkleur.</span>
+      <span className="opt-note">Klik om gelijkaardige kleuren te vullen.</span>
     </div>
   );
 }
@@ -647,19 +660,27 @@ function TransformOptions() {
 }
 
 /** Patroon kiezen in een uitklapper onder de optiebalk. */
+function PatternButton({ cur, onPick }: { cur: PatternRef; onPick: (p: PatternRef) => void }) {
+  const [open, setOpen] = useState<DOMRect | null>(null);
+  return (
+    <>
+      <button className={open ? 'active' : ''} title="Patroon (Pattern)" onClick={(e) => setOpen(open ? null : e.currentTarget.getBoundingClientRect())}>{cur.name} ▾</button>
+      {open && (
+        <div className="opt-pop" style={{ left: open.left, top: open.bottom + 4 }} role="dialog" aria-label="Patroon kiezen">
+          <PatternGrid cur={cur} onPick={(pattern) => { onPick(pattern); setOpen(null); }} />
+          <button onClick={() => { const d = activeDoc(); if (d) void runTask('Patroon maken', async () => { onPick(await definePattern(d)); setOpen(null); }); }}>Nieuw uit selectie of foto</button>
+        </div>
+      )}
+    </>
+  );
+}
+
 function PatternStampOptions() {
   const p = useUi((s) => s.patternStamp);
-  const [open, setOpen] = useState<DOMRect | null>(null);
   const set = (v: Partial<typeof p>) => setUi({ patternStamp: { ...p, ...v } });
   return (
     <>
-      <button className={open ? 'active' : ''} title="Patroon (Pattern)" onClick={(e) => setOpen(open ? null : e.currentTarget.getBoundingClientRect())}>{p.pattern.name} ▾</button>
-      {open && (
-        <div className="opt-pop" style={{ left: open.left, top: open.bottom + 4 }} role="dialog" aria-label="Patroon kiezen">
-          <PatternGrid cur={p.pattern} onPick={(pattern) => { set({ pattern }); setOpen(null); }} />
-          <button onClick={() => { const d = activeDoc(); if (d) void runTask('Patroon maken', async () => { set({ pattern: await definePattern(d) }); setOpen(null); }); }}>Nieuw uit selectie of foto</button>
-        </div>
-      )}
+      <PatternButton cur={p.pattern} onPick={(pattern) => set({ pattern })} />
       <Num label="Schaal" en="Scale" value={Math.round(p.scale * 100)} def={pct(START.patternStamp.scale)} min={5} max={400} unit="%" onChange={(v) => set({ scale: v / 100 })} />
       <label className="opt" title="Uitgelijnd (Aligned): het patroon ligt vast op de foto; uit = het begint bij elke streek opnieuw">
         <input type="checkbox" checked={p.aligned} onChange={(e) => set({ aligned: e.target.checked })} />
@@ -670,6 +691,18 @@ function PatternStampOptions() {
 }
 
 export function OptionsBar() {
+  const xform = useUi((s) => s.xform);
+  return (
+    <div className="options-row">
+      {!xform && <ToolPresets />}
+      <ToolOptions />
+    </div>
+  );
+}
+
+const SAMPLE_SIZES = [[1, 'Eén pixel', 'Point Sample'], [3, '3 × 3 gemiddeld', '3 by 3 Average'], [5, '5 × 5 gemiddeld', '5 by 5 Average'], [11, '11 × 11 gemiddeld', '11 by 11 Average'], [31, '31 × 31 gemiddeld', '31 by 31 Average'], [101, '101 × 101 gemiddeld', '101 by 101 Average']] as const;
+
+function ToolOptions() {
   const tool = useUi((s) => s.tool);
   const autoSelect = useUi((s) => s.autoSelect);
   const all = {
@@ -699,6 +732,7 @@ export function OptionsBar() {
   useUi((s) => s.rev);
   const xform = useUi((s) => s.xform);
   const snap = useUi((s) => s.snap);
+  const sampleSize = useUi((s) => s.sampleSize);
   const alignToDoc = useUi((s) => s.alignToDoc);
   const docs = useUi((s) => s.docs);
   const doc = activeDoc();
@@ -721,13 +755,14 @@ export function OptionsBar() {
     const c = all.clone;
     const tn = all.tone;
     return (
-      <div className="options-bar">
+      <div className={`options-bar${isStamp ? ' tight' : ''}`}>
         <span className="opt-title">{TOOL_BY_ID[tool].nl}</span>
         {tipTool(tool) && (
           <button className="brush-btn" title={`Penselen: ${b.tip?.name ?? 'Rond'} (Brushes), F5`} onClick={() => run('view.brushes')}>
             <BrushThumb tip={b.tip} hardness={b.hardness} dyn={b.dyn} size={24} />
           </button>
         )}
+        {BLEND_TOOLS.includes(tool) && <BlendSelect value={b.blend ?? 'normal'} onChange={(blend) => set({ blend })} />}
         <Num label="Grootte" en="Size" value={b.size} def={START[key].size} min={1} max={2500} unit="px" onChange={(v) => set({ size: v })} />
         {!isPencil && !b.tip && <Num label="Hardheid" en="Hardness" value={Math.round(b.hardness * 100)} def={pct(START[key].hardness)} min={0} max={100} unit="%" onChange={(v) => set({ hardness: v / 100 })} />}
         {isSponge && (
@@ -903,6 +938,12 @@ export function OptionsBar() {
   return (
     <div className="options-bar">
       <span className="opt-title">Pipet</span>
+      <label className="opt" title="Hoeveel pixels samen de kleur bepalen (Sample Size). Een gemiddelde heeft geen last van ruis.">
+        <span>Meten over</span>
+        <select value={sampleSize} onChange={(e) => setUi({ sampleSize: Number(e.target.value) })}>
+          {SAMPLE_SIZES.map(([n, nl, en]) => <option key={n} value={n} title={en}>{nl}</option>)}
+        </select>
+      </label>
       <span className="opt-note">Klik om de voorgrondkleur uit de foto te nemen (alle zichtbare lagen samen). Shift+klik zet een vast meetpunt.</span>
       <button title="Color Samplers and Info" onClick={() => panels.show('info')}>Info openen</button>
       {!!doc?.state.samplers?.length && <button title="Clear Color Samplers" onClick={() => doc.commit({ ...doc.history.current, samplers: [] }, 'Meetpunten wissen')}>Meetpunten wissen</button>}

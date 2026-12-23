@@ -8,11 +8,11 @@ import { docToScreen, screenToDoc, zoomAt, clampZoom } from '../../core/viewport
 import { convertColor, hexToRgb, rgbToHex } from '../../core/color';
 import { ellipsePoly, rectPoly, type Pt, type SelectMode } from '../../core/selection';
 import { selectShape, deselect, moveSelection, magicWand, bucketFill, magicErase, applyGradient } from '../doc/selectionOps';
-import { applyH, squareToQuad } from '../../core/homography';
+import { applyH, invertH, squareToQuad } from '../../core/homography';
 import { cloneMatrix } from '../../core/cloneMap';
 import { convex, setCloneSlot } from '../app/cloneSource';
 import { prepareRemove, removeBusy, removeReady, removeStroke } from '../app/removeBrush';
-import { SYMMETRY_TOOLS, symmetryFor, tipTool } from '../app/brushes';
+import { BLEND_TOOLS, SYMMETRY_TOOLS, symmetryFor, tipTool } from '../app/brushes';
 import { symmetryAxes } from '../../core/brushDabs';
 import { tipOutline } from '../../core/brushPresets';
 import { compile, type DisplayTarget } from '../gpu/compositor';
@@ -518,6 +518,24 @@ export function CanvasView({ doc }: { doc: DocSession }) {
         const m = cloneMatrix({ src: cs.point, dst: anchor, scale: cs.scale, angle: cs.angle, flipX: cs.flipX, flipY: cs.flipY, quad: plane?.length === 4 ? plane : null });
         src = m && applyH(m, toDoc(st.mouse));
       } else if (!anchor) src = cs.point;
+      // de bron alvast in het penseel tonen, zodat je lijnen kunt laten aansluiten
+      if (ui().clone.overlay && st.mouse && !plane && st.drag?.kind !== 'paint' && gpuCanvas.current) {
+        const at = toDoc(st.mouse);
+        const m = cloneMatrix({ src: cs.point, dst: anchor ?? at, scale: cs.scale, angle: cs.angle, flipX: cs.flipX, flipY: cs.flipY, quad: null });
+        const I = m && invertH(m);
+        if (I) {
+          // scherm (bron) naar scherm (doel), uit drie punten
+          const to = (x: number, y: number) => docToScreen(v, w, h, ...(applyH(I, toDoc([x, y])) as [number, number]));
+          const o = to(0, 0), ex = to(1, 0), ey = to(0, 1);
+          g.save();
+          g.beginPath();
+          g.arc(st.mouse[0], st.mouse[1], Math.max(2, (brushSize / 2) * v.zoom), 0, Math.PI * 2);
+          g.clip();
+          g.transform(ex[0] - o[0], ex[1] - o[1], ey[0] - o[0], ey[1] - o[1], o[0], o[1]);
+          g.drawImage(gpuCanvas.current, 0, 0, w, h);
+          g.restore();
+        }
+      }
       if (src) {
         const [sx, sy] = docToScreen(v, w, h, src[0], src[1]);
         const r = Math.max(4, ((brushSize / 2) * v.zoom) / (plane ? 1 : cs.scale));
@@ -569,7 +587,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       g.lineWidth = 1;
       g.lineCap = 'butt';
     }
-    if ((isBrushTool(t) || t === 'quicksel') && st.mouse && !st.space) {
+    if ((isBrushTool(t) || t === 'quicksel') && st.mouse && !st.space && !ui().pickHandler) {
       const r = (brushSize / 2) * v.zoom;
       const bs = tipTool(t) ? ui()[BRUSH_KEY[t]] : null;
       const round = bs?.dyn?.roundness ?? 1;
@@ -1050,7 +1068,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       const dp = toDoc(p);
       if (t === 'bucket') {
         const b = ui().bucket;
-        runTask('Emmer', (pr, signal) => bucketFill(doc, dp[0], dp[1], b, fgWorking(), b.opacity, pr, signal));
+        runTask('Emmer', (pr, signal) => bucketFill(doc, dp[0], dp[1], b, b.fill === 'pattern' ? { pattern: b.pattern, scale: 1 } : { color: fgWorking() }, b.opacity, b.blend, pr, signal));
         return;
       }
       st.modifiers = { shift: e.shiftKey, alt: false };
@@ -1154,6 +1172,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
           extra = { bgErase: { sample, tol: b.tolerance / 255, protect: b.protectFg ? fgWorking() : null }, label: 'Achtergrondgum' };
         }
       }
+      if (settings.blend && !BLEND_TOOLS.includes(t)) settings = { ...settings, blend: undefined };
       if (t === 'pencil') extra = { label: 'Potlood' };
       const sym = SYMMETRY_TOOLS.includes(t) ? symmetryFor(doc) : null;
       if (sym) settings = { ...settings, sym };
@@ -1385,7 +1404,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
         const [c0, c1] = gs.colors === 'bw' ? [[0, 0, 0, 1], [1, 1, 1, 1]] : gs.colors === 'fgtrans' ? [[...fg, 1], [...fg, 0]] : [[...fg, 1], [...bg, 1]];
         const sp = doc.state.space;
         const stops = gs.colors === 'custom' && gs.stops && gs.stops.length >= 2 ? gs.stops.map((s) => ({ pos: s.pos, color: [...convertColor(hexToRgb(s.hex), 'srgb', sp), s.alpha] })) : undefined;
-        runTask('Verloop', () => applyGradient(doc, { type: gs.type, from: a, to: b, c0, c1, stops, opacity: gs.opacity, reverse: gs.reverse, dither: gs.dither }), false);
+        runTask('Verloop', () => applyGradient(doc, { type: gs.type, from: a, to: b, c0, c1, stops, opacity: gs.opacity, reverse: gs.reverse, dither: gs.dither, blend: gs.blend }), false);
       }
     }
     else if (d.kind === 'marquee') {

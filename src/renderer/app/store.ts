@@ -19,6 +19,7 @@ import type { GradientType } from '../gpu/maskops';
 import type { GradientStop } from '../../core/gradient';
 import type { AdjustPreset } from './library';
 import type { PatternRef } from '../../core/adjust';
+import type { BlendMode } from '../../core/blend';
 
 export type { GradientStop };
 
@@ -30,6 +31,7 @@ export interface GradientSettings {
   reverse: boolean;
   opacity: number; // 0..1
   dither: boolean;
+  blend: BlendMode;
 }
 
 /** gereedschappen die met een penseelpunt werken, en waar hun penseelinstellingen staan */
@@ -64,6 +66,8 @@ export interface CloneSettings {
   skipAdjust: boolean;
   /** klonen binnen het getekende vlak */
   perspective: boolean;
+  /** de bron in het penseel tonen vóór je schildert */
+  overlay: boolean;
 }
 
 /** Eén van de vijf bronnen van de kloonstempel en het retoucheerpenseel. */
@@ -85,6 +89,9 @@ export interface ToneSettings {
 }
 
 export interface BucketSettings extends WandSettings {
+  fill: 'fg' | 'pattern';
+  pattern: PatternRef;
+  blend: BlendMode;
   opacity: number; // 0..1
 }
 
@@ -170,7 +177,7 @@ export interface ProofSettings {
   bpc: boolean;
 }
 
-export type DialogId = null | 'focusArea' | 'trim' | 'imageSize' | 'artboard' | 'exportMany' | 'applyImage' | 'calculations' | 'canvasSize' | 'grid' | 'social' | 'gallery' | 'tether' | 'portrait' | 'lensBlur' | 'sky' | 'reflection' | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange' | 'freqSep' | 'makePath' | 'raw' | 'crop' | 'geometry' | 'liquify' | 'filter' | 'layerStyle' | 'batch' | 'recordAction' | 'merge' | 'panorama' | 'genFill' | 'genExpand' | 'puppet' | 'caScale' | 'proof' | 'print' | 'glare' | 'fringe' | 'spell' | 'textSelect' | 'prompt' | 'inkProfile' | 'pages' | 'workspace' | 'series' | 'sheet' | 'match' | 'lamps' | 'distractions' | 'variants';
+export type DialogId = null | 'fill' | 'strokeSel' | 'fade' | 'focusArea' | 'trim' | 'imageSize' | 'artboard' | 'exportMany' | 'applyImage' | 'calculations' | 'canvasSize' | 'grid' | 'social' | 'gallery' | 'tether' | 'portrait' | 'lensBlur' | 'sky' | 'reflection' | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange' | 'freqSep' | 'makePath' | 'raw' | 'crop' | 'geometry' | 'liquify' | 'filter' | 'layerStyle' | 'batch' | 'recordAction' | 'merge' | 'panorama' | 'genFill' | 'genExpand' | 'puppet' | 'caScale' | 'proof' | 'print' | 'glare' | 'fringe' | 'spell' | 'textSelect' | 'prompt' | 'inkProfile' | 'pages' | 'workspace' | 'series' | 'sheet' | 'match' | 'lamps' | 'distractions' | 'variants';
 
 export interface ConfirmRequest {
   title: string;
@@ -295,6 +302,11 @@ interface UiState {
   patterns: PatternRef[];
   /** eigen penselen */
   brushes: import('../../core/brushPresets').BrushPreset[];
+  /** bewaarde gereedschapsinstellingen (Tool Presets) */
+  toolPresets: import('./toolPresets').ToolPreset[];
+  /** laatste instellingen van Vullen en Omlijnen */
+  fillOpts: { with: 'fg' | 'bg' | 'color' | 'white' | 'black' | 'gray' | 'pattern'; color: string; pattern: PatternRef; scale: number; mode: BlendMode; opacity: number; keepAlpha: boolean };
+  strokeOpts: { width: number; color: string | null; where: 'inside' | 'center' | 'outside'; mode: BlendMode; opacity: number; newLayer: boolean };
   /** gespiegeld schilderen; midden null = midden van het document */
   symmetry: { type: import('../../core/brushDabs').SymmetryType | null; n: number; center: { docId: string; x: number; y: number } | null };
   /** eigen bewaarde laagstijlen */
@@ -372,7 +384,7 @@ export const useUi = create<UiState>(() => ({
   smudgeOpts: { finger: false, sample: 'layer' },
   healSample: 'layer',
   patternStamp: { pattern: builtinPattern('canvas'), scale: 1, aligned: true },
-  clone: { aligned: true, sample: 'layer', skipAdjust: false, perspective: false },
+  clone: { aligned: true, sample: 'layer', skipAdjust: false, perspective: false, overlay: true },
   cloneSlots: [EMPTY_SLOT, EMPTY_SLOT, EMPTY_SLOT, EMPTY_SLOT, EMPTY_SLOT],
   cloneSlot: 0,
   clonePlane: null,
@@ -382,8 +394,8 @@ export const useUi = create<UiState>(() => ({
   magnetic: { width: 10, contrast: 10, frequency: 57 },
   quickSel: { size: 30 },
   xform: null,
-  gradient: { type: 'linear', colors: 'fgbg', reverse: false, opacity: 1, dither: true },
-  bucket: { tolerance: 32, contiguous: true, antiAlias: true, allLayers: false, opacity: 1 },
+  gradient: { type: 'linear', colors: 'fgbg', reverse: false, opacity: 1, dither: true, blend: 'normal' },
+  bucket: { tolerance: 32, contiguous: true, antiAlias: true, allLayers: false, opacity: 1, fill: 'fg', pattern: builtinPattern('canvas'), blend: 'normal' },
   modifyKind: 'feather',
   pickHandler: null,
   split: null,
@@ -419,6 +431,9 @@ export const useUi = create<UiState>(() => ({
   adjustPresets: [],
   patterns: [],
   brushes: [],
+  toolPresets: [],
+  fillOpts: { with: 'fg', color: '#ffffff', pattern: builtinPattern('canvas'), scale: 1, mode: 'normal', opacity: 1, keepAlpha: false },
+  strokeOpts: { width: 3, color: null, where: 'inside', mode: 'normal', opacity: 1, newLayer: false },
   symmetry: { type: null, n: 6, center: null },
   styles: [],
   links: {},

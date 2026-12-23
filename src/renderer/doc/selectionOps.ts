@@ -1,6 +1,8 @@
 // Selecties maken, combineren en gebruiken (vullen, wissen, kopiëren, masker).
 // Alle bewerkingen maken nieuwe tegels; de oude blijven bestaan voor ongedaan maken.
 import { cellsToMask, focusCells, growSimilar, rangeMask, type FocusMap, type RangeKind } from '../../core/rangeMask';
+import type { BlendMode } from '../../core/blend';
+import { fillArea, type FillWith } from './fillOps';
 import type { DocSession } from './session';
 import { MaskOps, type GradientSpec, type MaskMode } from '../gpu/maskops';
 import { rasterize, type Pt, type SelectMode } from '../../core/selection';
@@ -424,14 +426,14 @@ export async function magicWand(d: DocSession, x: number, y: number, s: WandSett
 }
 
 /** Emmer: vult aaneengesloten pixels met een gelijkaardige kleur (binnen een eventuele selectie). */
-export async function bucketFill(d: DocSession, x: number, y: number, s: WandSettings, color: [number, number, number], opacity: number, onProgress?: (f: number) => void, signal?: AbortSignal) {
+export async function bucketFill(d: DocSession, x: number, y: number, s: WandSettings, src: FillWith, opacity: number, mode: BlendMode, onProgress?: (f: number) => void, signal?: AbortSignal) {
   if (!d.history.current.quickMask) assertNotSmart(d.activeLayer, d.history.current.editMask && !!d.activeLayer?.mask);
   let area = await wandArea(d, x, y, s, onProgress, signal);
   if (!area) return;
   const sel = d.history.current.selection;
   if (sel) area = await combine(d, sel, area, 'intersect');
   if (!area) return;
-  await fillSelection(d, color, 'Emmer', area, opacity);
+  await fillArea(d, src, { area, opacity, mode, label: 'Emmer' });
 }
 
 /** Tovergum: wist aaneengesloten pixels met een gelijkaardige kleur (binnen een eventuele selectie). */

@@ -2,7 +2,8 @@
 // vullen/wissen binnen een selectie, en de "marcherende mieren" rond een selectie tekenen.
 import { toHalfArray } from '../../core/half';
 import { Gpu, COLOR_FORMAT, MASK_FORMAT, TILE } from './gpu';
-import { FULLSCREEN_VS as FULLSCREEN_VS_CODE } from './shaders';
+import { BLEND_BY_ID, type BlendMode } from '../../core/blend';
+import { BLEND_WGSL, FULLSCREEN_VS as FULLSCREEN_VS_CODE } from './shaders';
 import type { TileStore } from './tiles';
 import type { MaskTileRef, TileRef } from '../../core/document';
 
@@ -17,6 +18,7 @@ struct U {
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var ta: texture_2d<f32>;
 @group(0) @binding(2) var tb: texture_2d<f32>;
+${BLEND_WGSL}
 fn hash(p: vec2f) -> f32 {
   return fract(sin(dot(p, vec2f(12.9898, 78.233))) * 43758.5453);
 }
@@ -98,7 +100,13 @@ fn gradient(q: vec2f) -> vec4f {
     }
     case 13u: { // verloop, "normaal" erover, binnen de selectie
       let g = gradient(u.info.xy + pos.xy);
-      let k = clamp(b * u.info.w * g.a, 0.0, 1.0);
+      var k = clamp(b * u.info.w * g.a, 0.0, 1.0);
+      let bm = u32(u.info2.z);
+      if (bm == 1u) { k = select(0.0, 1.0, hash2(vec2u(p)) < k); }
+      if (bm > 0u) {
+        if (u._p == 1u) { return vec4f(mix(a.rgb, blendColor(bm, a.rgb, g.rgb), k), a.a); }
+        return compositeOver(bm, a.rgb, a.a, g.rgb, k);
+      }
       if (u._p == 1u) { return vec4f(mix(a.rgb, g.rgb, k), a.a); }
       let ao = k + a.a * (1.0 - k);
       if (ao <= 0.0) { return vec4f(0.0); }
@@ -179,6 +187,7 @@ export interface GradientSpec {
   opacity: number;
   reverse: boolean;
   dither: boolean;
+  blend?: BlendMode;
 }
 const MODE: Record<MaskMode | ColorMode, number> = { copy: 0, max: 1, subtract: 2, min: 3, invert: 4, paint: 5, gradientMask: 6, fill: 10, clear: 11, keep: 12, gradient: 13 };
 
@@ -281,7 +290,7 @@ export class MaskOps {
         f.set(grad.c1, 16);
         f.set([grad.from[0], grad.from[1], grad.to[0], grad.to[1]], 20);
         f.set([j.origin?.[0] ?? 0, j.origin?.[1] ?? 0, GRADIENT_TYPES.indexOf(grad.type), grad.opacity], 24);
-        f.set([grad.reverse ? 1 : 0, grad.dither ? 1 : 0, 0, 0], 28);
+        f.set([grad.reverse ? 1 : 0, grad.dither ? 1 : 0, grad.blend ? BLEND_BY_ID[grad.blend].code : 0, 0], 28);
         const st = (grad.stops ?? []).slice(0, 8).sort((a, b) => a.pos - b.pos);
         f[32] = st.length >= 2 ? st.length : 0;
         st.forEach((s, k) => { f[36 + k] = s.pos; f.set(s.color, 44 + k * 4); });

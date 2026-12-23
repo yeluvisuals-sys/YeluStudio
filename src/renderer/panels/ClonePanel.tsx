@@ -53,6 +53,9 @@ export function ClonePanel() {
         </fieldset>
       </section>
       <section>
+        <label className="adj-check" title="Show Overlay"><input type="checkbox" checked={c.overlay} onChange={(e) => setUi({ clone: { ...c, overlay: e.target.checked } })} /> De bron in het penseel tonen</label>
+      </section>
+      <section>
         <h3>Lezen uit</h3>
         <SampleSelect value={c.sample} onChange={(sample) => setUi({ clone: { ...c, sample } })} />
         <label className="adj-check" title="Ignore Adjustment Layers"><input type="checkbox" disabled={c.sample === 'layer'} checked={c.skipAdjust} onChange={(e) => setUi({ clone: { ...c, skipAdjust: e.target.checked } })} /> Aanpassingslagen overslaan</label>

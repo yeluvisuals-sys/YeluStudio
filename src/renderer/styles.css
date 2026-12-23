@@ -2404,8 +2404,8 @@ fieldset.plain:disabled { opacity: 0.45; }
 .variant.on { border-color: var(--accent); }
 
 /* Tab: alleen de foto en het menu; F: alleen de foto */
-.app.no-panels .options-bar, .app.no-panels .toolbar, .app.no-panels .right-dock, .app.no-panels .flyout-strip, .app.no-panels .flyout,
-.app.full > .menubar, .app.full .options-bar, .app.full .toolbar, .app.full .right-dock, .app.full .flyout-strip, .app.full .flyout, .app.full .doc-tabs, .app.full .statusbar { display: none; }
+.app.no-panels .options-row, .app.no-panels .toolbar, .app.no-panels .right-dock, .app.no-panels .flyout-strip, .app.no-panels .flyout,
+.app.full > .menubar, .app.full .options-row, .app.full .toolbar, .app.full .right-dock, .app.full .flyout-strip, .app.full .flyout, .app.full .doc-tabs, .app.full .statusbar { display: none; }
 .drop-hint { text-align: center; line-height: 1.5; }
 .ctx-menu { position: fixed; z-index: 130; }
 .ctx-menu > .menu-pop { position: static; }
@@ -2434,3 +2434,13 @@ fieldset.plain:disabled { opacity: 0.45; }
 .pivot-grid { display: grid; grid-template-columns: repeat(3, 9px); gap: 2px; }
 .options-bar .pivot-grid button { width: 9px; height: 9px; min-width: 0; min-height: 0; padding: 0; border-radius: 1px; }
 .options-bar .pivot-grid button.on { background: var(--accent); border-color: var(--accent); }
+
+/* vullen, gereedschapsinstellingen */
+.options-row { display: flex; flex-shrink: 0; }
+.options-row > .options-bar { flex: 1; min-width: 0; }
+.tool-presets { display: flex; align-items: center; padding-left: 8px; background: var(--bg-1); border-bottom: 1px solid var(--line); }
+.tool-presets > button { padding: 2px 6px; }
+.preset-row { display: flex; gap: 6px; margin: 4px 0; }
+.preset-row > :first-child { flex: 1; min-width: 0; text-align: left; }
+.options-bar .opt[title^="Overvloeimodus"] select { width: 128px; }
+.options-bar.tight .opt input[type='range'] { display: none; }

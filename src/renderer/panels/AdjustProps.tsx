@@ -283,8 +283,25 @@ function HslEditor({ a, set }: { a: Of<'hsl'>; set: (a: Adjustment) => void }) {
   };
   const hueTrack = 'linear-gradient(to right, hsl(180 70% 50%), hsl(270 70% 50%), hsl(0 70% 50%), hsl(90 70% 50%), hsl(180 70% 50%))';
   const h = BAND_HUES[band] ?? 0;
+  const tint = (
+    <label className="adj-check" title="De hele foto in één tint (Colorize)">
+      <input type="checkbox" checked={!!a.tint} onChange={(e) => set({ ...a, tint: e.target.checked ? { hue: 35, sat: 25, lum: 0 } : null })} /> Inkleuren in één tint
+    </label>
+  );
+  if (a.tint) {
+    const t = a.tint, put = (p: Partial<typeof t>) => set({ ...a, tint: { ...t, ...p } });
+    return (
+      <>
+        {tint}
+        <NumSlider label="Kleurtoon" en="Hue" min={0} max={360} value={t.hue} def={35} unit="°" track="linear-gradient(to right, hsl(0 80% 50%), hsl(60 80% 50%), hsl(120 80% 50%), hsl(180 80% 50%), hsl(240 80% 50%), hsl(300 80% 50%), hsl(360 80% 50%))" onChange={(hue) => put({ hue })} />
+        <NumSlider label="Verzadiging" en="Saturation" min={0} max={100} value={t.sat} def={25} track={`linear-gradient(to right, hsl(${t.hue} 0% 50%), hsl(${t.hue} 90% 50%))`} onChange={(sat) => put({ sat })} />
+        <NumSlider label="Lichtheid" en="Lightness" min={-100} max={100} value={t.lum} def={0} onChange={(lum) => put({ lum })} />
+      </>
+    );
+  }
   return (
     <>
+      {tint}
       <div className="band-chips" role="tablist">
         <button className={band < 0 ? 'on' : ''} onClick={() => setBand(-1)} title="Master">Alle</button>
         {HSL_BANDS.map((n, i) => (

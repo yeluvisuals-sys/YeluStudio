@@ -316,21 +316,7 @@ struct O { @builtin(position) pos: vec4f, @location(0) local: vec2f, @location(1
 // Streekbuffer toepassen op een tegel: verven, gummen of maskerwaarde zetten.
 export const APPLY_WGSL = /* wgsl */ `
 struct A { color: vec4f, mode: u32, hasOrig: u32, opacity: f32, hasSel: u32, solid: vec4f, selSolid: f32, exposure: f32, range: f32, tol: f32, sample: vec4f, protect: vec4f, lockAlpha: f32, wet: f32, texK: f32, texDepth: f32, texOrg: vec2f, texMode: f32, texLod: f32 };
-fn lumOf(c: vec3f) -> f32 { return dot(c, vec3f(0.3, 0.59, 0.11)); }
-fn clipColor(c: vec3f) -> vec3f {
-  let l = lumOf(c); let n = min(c.r, min(c.g, c.b)); let x = max(c.r, max(c.g, c.b));
-  var o = c;
-  if (n < 0.0) { o = l + (o - l) * l / max(l - n, 1e-6); }
-  if (x > 1.0) { o = l + (o - l) * (1.0 - l) / max(x - l, 1e-6); }
-  return o;
-}
-fn setLum(c: vec3f, l: f32) -> vec3f { return clipColor(c + (l - lumOf(c))); }
-fn satOf(c: vec3f) -> f32 { return max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b)); }
-fn setSat(c: vec3f, s: f32) -> vec3f {
-  let mx = max(c.r, max(c.g, c.b)); let mn = min(c.r, min(c.g, c.b));
-  if (mx - mn <= 1e-6) { return vec3f(0.0); }
-  return (c - mn) * s / (mx - mn);
-}
+${BLEND_WGSL}
 // hoe sterk een pixel op de bemonsterde kleur lijkt (1 = gelijk, 0 = buiten de tolerantie)
 fn likeness(c: vec3f, smp: vec3f, tol: f32) -> f32 {
   let d = max(abs(c.r - smp.r), max(abs(c.g - smp.g), abs(c.b - smp.b)));
@@ -362,8 +348,14 @@ fn strokeAt(p: vec2i) -> f32 {
   if (a.hasOrig == 1u) { o = textureLoad(orig, p, 0); }
   var sv = a.selSolid;
   if (a.hasSel == 1u) { sv = textureLoad(sel, p, 0).r; }
-  let k = strokeAt(p) * a.opacity * clamp(sv, 0.0, 1.0);
+  var k = strokeAt(p) * a.opacity * clamp(sv, 0.0, 1.0);
+  let bm = u32(a.range + 0.5); // overvloeimodus, alleen bij verven en klonen
   let lockA = a.lockAlpha > 0.5;
+  if (a.mode == 0u && bm > 0u) {
+    if (bm == 1u) { k = select(0.0, 1.0, hash2(vec2u(p)) < k); }
+    if (lockA) { return vec4f(mix(o.rgb, blendColor(bm, o.rgb, a.color.rgb), k), o.a); }
+    return compositeOver(bm, o.rgb, o.a, a.color.rgb, k);
+  }
   if (a.mode == 0u) { // verven
     if (lockA) { return vec4f(mix(o.rgb, a.color.rgb, k), o.a); }
     let ao = k + o.a * (1.0 - k);
@@ -378,7 +370,12 @@ fn strokeAt(p: vec2i) -> f32 {
   }
   if (a.mode == 4u) { // klonen: bronpixel "normaal" erover
     let s = textureLoad(src, p, 0);
-    let ks = k * s.a;
+    var ks = k * s.a;
+    if (bm == 1u) { ks = select(0.0, 1.0, hash2(vec2u(p)) < ks); }
+    if (bm > 0u) {
+      if (lockA) { return vec4f(mix(o.rgb, blendColor(bm, o.rgb, s.rgb), ks), o.a); }
+      return compositeOver(bm, o.rgb, o.a, s.rgb, ks);
+    }
     if (lockA) { return vec4f(mix(o.rgb, s.rgb, ks), o.a); }
     let ao = ks + o.a * (1.0 - ks);
     if (ao <= 0.0) { return vec4f(0.0); }
@@ -396,7 +393,7 @@ fn strokeAt(p: vec2i) -> f32 {
   }
   if (a.mode == 7u) { // spons: verzadiging erbij (range 1) of eraf (range 0)
     let c = clamp(o.rgb, vec3f(0.0), vec3f(1.0));
-    let l = lumOf(c);
+    let l = lum3(c);
     var f = 1.0 - k * a.exposure;
     if (a.range > 0.5) { f = 1.0 + k * a.exposure * 1.5; }
     return vec4f(clipColor(l + (c - l) * f), o.a);
@@ -404,10 +401,10 @@ fn strokeAt(p: vec2i) -> f32 {
   if (a.mode == 8u) { // kleur vervangen: kleur(toon) van de voorgrondkleur, licht van het origineel
     let c = clamp(o.rgb, vec3f(0.0), vec3f(1.0));
     let w = k * likeness(c, a.sample.rgb, a.tol);
-    var r = setLum(a.color.rgb, lumOf(c));                                   // kleur
-    if (a.range > 0.5 && a.range < 1.5) { r = setLum(setSat(a.color.rgb, satOf(c)), lumOf(c)); } // kleurtoon
-    if (a.range > 1.5 && a.range < 2.5) { r = setLum(setSat(c, satOf(a.color.rgb)), lumOf(c)); } // verzadiging
-    if (a.range > 2.5) { r = setLum(c, lumOf(a.color.rgb)); }                // lichtsterkte
+    var r = setLum(a.color.rgb, lum3(c));                                   // kleur
+    if (a.range > 0.5 && a.range < 1.5) { r = setLum(setSat(a.color.rgb, sat3(c)), lum3(c)); } // kleurtoon
+    if (a.range > 1.5 && a.range < 2.5) { r = setLum(setSat(c, sat3(a.color.rgb)), lum3(c)); } // verzadiging
+    if (a.range > 2.5) { r = setLum(c, lum3(a.color.rgb)); }                // lichtsterkte
     return vec4f(mix(o.rgb, r, w), o.a);
   }
   if (a.mode == 9u) { // achtergrondgum: alleen pixels die op de bemonsterde kleur lijken

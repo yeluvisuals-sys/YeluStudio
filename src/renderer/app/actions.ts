@@ -13,6 +13,7 @@ import { defineBrush } from './brushes';
 import type { AutoKind } from '../../core/adjustColor';
 import { toHalf } from '../../core/half';
 import { DocSession } from '../doc/session';
+import { fadeSource } from '../doc/fillOps';
 import { convertColor, hexToRgb } from '../../core/color';
 import { nextZoom, zoomAt } from '../../core/viewport';
 import { mapLayer, newId, updateLayer, type Layer, type PixelLayer, type Rgba } from '../../core/document';
@@ -368,6 +369,13 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   }),
   'edit.fillBg': requireDoc((d) => {
     if (paintCheck(d)) return runTask('Vullen', () => d.fill(bgWorking(), 'Vullen met achtergrondkleur'), false);
+  }),
+  'edit.fill': requireDoc((d) => { if (paintCheck(d)) setUi({ dialog: 'fill' }); }),
+  'edit.strokeSelection': requireDoc(() => setUi({ dialog: 'strokeSel' })),
+  'edit.fade': requireDoc((d) => {
+    const s = fadeSource(d);
+    if (typeof s === 'string') return toast(s, 'warning');
+    setUi({ dialog: 'fade' });
   }),
   'edit.freeTransform': requireDoc((d) => startTransform(d)),
   'edit.warp': requireDoc((d) => startTransform(d, true)),
