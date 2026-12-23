@@ -21,6 +21,7 @@ import { FringeDialog, GlareDialog, PortraitDialog, ReflectionDialog, SkyDialog,
 import { LensBlurDialog } from './LensBlurDialog';
 import { CropDialog } from './CropDialog';
 import { TrimDialog } from './TrimDialog';
+import { FileInfoDialog } from './FileInfoDialog';
 import { FadeDialog, FillDialog, StrokeDialog } from './FillDialogs';
 import { GeometryDialog } from './GeometryDialog';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -521,6 +522,7 @@ export function Dialogs() {
       {d === 'workspace' && <WorkspaceDialog />}
       {d === 'crop' && <CropDialog />}
       {d === 'trim' && <TrimDialog />}
+      {d === 'fileInfo' && <FileInfoDialog />}
       {d === 'fill' && <FillDialog />}
       {d === 'strokeSel' && <StrokeDialog />}
       {d === 'fade' && <FadeDialog />}

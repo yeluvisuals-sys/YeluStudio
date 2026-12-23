@@ -335,7 +335,34 @@ export class DocSession {
   markSaved() {
     this.savedState = this.history.current;
     this.savedSnaps = this.snapKey();
+    this.history.hold();
     this.emit();
+  }
+
+  /** Terug naar hoe het document geopend of laatst bewaard werd; blijft ongedaan te maken. */
+  revert(): boolean {
+    const b = this.history.base;
+    if (!b || this.history.current === b.state || this.history.current === this.savedState) return false;
+    const next = { ...b.state };
+    this.commit(next, this.filePath ? 'Terug naar laatst bewaard' : 'Terug naar de geopende foto');
+    if (this.filePath) {
+      this.savedState = this.history.current;
+      this.emit();
+    }
+    return true;
+  }
+
+  /** Een tweede, los document met dezelfde lagen, instellingen en bron. */
+  async duplicate(title: string): Promise<DocSession> {
+    const id = newId('s'), st = { ...this.history.current, title };
+    const keep = this.stored(st);
+    await this.tiles.persist(keep.ids);
+    await this.api.sessionCopy(this.id, id, { title, width: st.width, height: st.height }, keep.ids);
+    const s = await DocSession.fromState(this.gpu, this.api, id, keep.state as DocState, 'Document dupliceren');
+    s.sourcePath = this.sourcePath;
+    s.savedState = null;
+    s.scheduleAutosave();
+    return s;
   }
 
   /** Dit document is de inhoud van een slim object in een ander document: bewaren werkt dat bij. */
@@ -577,6 +604,7 @@ export class DocSession {
     this.filePath = path;
     this.history.entries[this.history.index] = { ...this.history.entries[this.history.index], state: named };
     this.savedState = named;
+    this.history.hold();
     this.savedSnaps = snaps;
     this.emit();
     await this.autosave();

@@ -1,4 +1,5 @@
 // Hoofdproces van YeluStudio: venster, bestandsdialogen, beeldmotor en sessie-opslag.
+import { fitQuality, withInfo, xmpPacket } from '../core/fileInfo';
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, nativeTheme, screen, shell } from 'electron';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -312,8 +313,32 @@ if (process.argv.includes('--self-test')) {
     return null;
   });
   handle('encodeImage', async (opts: EncodeOptions, pixels: ArrayBuffer) => {
-    const { head } = await engine.request({ op: 'encode', options: opts }, Buffer.from(pixels));
-    return { ...head.info, ...head.ink };
+    const { maxKb, info, ...options } = opts;
+    const buf = Buffer.from(pixels), fits = ['jpeg', 'webp', 'avif'].includes(opts.format) && !opts.lossless;
+    let head!: { info: any; ink: any };
+    const encode = async (quality: number) => {
+      ({ head } = await engine.request({ op: 'encode', options: { ...options, quality } }, buf) as any);
+      return head.info.bytes as number;
+    };
+    const more: string[] = [];
+    let quality: number | undefined;
+    if (maxKb && fits) {
+      const r = await fitQuality(opts.quality, maxKb * 1024 - (info ? xmpPacket(info).length + 80 : 0), encode);
+      if (!r) more.push(`Kleiner dan ${maxKb} kB lukt niet op deze afmetingen, zelfs met de laagste kwaliteit. Kies kleinere afmetingen.`);
+      else {
+        quality = r.quality;
+        if (r.last !== r.quality) await encode(r.quality);
+      }
+    } else await encode(opts.quality);
+    let bytes = head.info.bytes;
+    if (info && !opts.paged) {
+      const out = withInfo(await fs.promises.readFile(opts.path), opts.format, info, opts.width, opts.height);
+      if (out) {
+        await fs.promises.writeFile(opts.path, out);
+        bytes = out.length;
+      } else more.push('Maker en copyright kunnen niet in dit bestandstype. JPEG, PNG, WebP en TIFF kunnen dat wel.');
+    }
+    return { ...head.info, ...head.ink, bytes, quality, warnings: [...head.info.warnings, ...more] };
   });
   handle('printImage', async (opts: Omit<EncodeOptions, 'path'>, pixels: ArrayBuffer, layout: PrintLayout) => {
     const base = path.join(os.tmpdir(), `yelu-afdruk-${Date.now()}`);
@@ -478,6 +503,7 @@ if (process.argv.includes('--self-test')) {
   handle('sessionReadTile', (id, tid) => sessions.readTile(id, tid));
   handle('sessionHasTiles', (id, ids) => sessions.hasTiles(id, ids));
   handle('sessionWriteState', (id, state, meta) => sessions.writeState(id, state, meta));
+  handle('sessionCopy', (from, to, meta, tiles) => sessions.copy(from, to, meta, tiles));
   handle('sessionAttachSource', (id, p) => sessions.attachSource(id, p));
   handle('sessionClose', (id) => sessions.close(id));
   handle('sessionListRecoverable', () => sessions.listRecoverable());

@@ -242,6 +242,11 @@ export async function closeDoc(id?: string): Promise<boolean> {
   return true;
 }
 
+export async function closeOthers(id: string) {
+  for (const d of [...ui().docs]) if (d.id !== id && !(await closeDoc(d.id))) return;
+  setUi({ activeId: id });
+}
+
 export async function quitApp() {
   for (const d of [...ui().docs]) if (!(await closeDoc(d.id))) return;
   api().confirmClose();
@@ -355,6 +360,14 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   'file.focusStack': () => setUi({ dialog: 'merge', mergeStart: 'focus' }),
   'file.panorama': () => setUi({ dialog: 'panorama' }),
   'file.close': () => closeDoc(),
+  'file.closeAll': async () => { for (const d of [...ui().docs]) if (!(await closeDoc(d.id))) return; },
+  'file.closeOthers': requireDoc((d) => closeOthers(d.id)),
+  'file.revert': requireDoc((d) => { if (!d.revert()) toast('Er is niets veranderd om naar terug te keren.', 'info'); }),
+  'file.info': requireDoc(() => setUi({ dialog: 'fileInfo' })),
+  'image.duplicate': requireDoc((d) => runTask('Document dupliceren', async () => {
+    const m = /^(.*?)(\.[^.]+)?$/.exec(d.title)!;
+    addDoc(await d.duplicate(`${m[1]} kopie`));
+  }, false)),
   'edit.undo': requireDoc((d) => d.undo()),
   'edit.redo': requireDoc((d) => d.redo()),
   'edit.cut': () => cut(),
@@ -978,6 +991,8 @@ export async function newDocument(opts: { title: string; width: number; height: 
   addDoc(d);
 }
 
+const sizeText = (b: number) => (b < 1e6 ? `${Math.round(b / 1024)} kB` : `${(b / 1e6).toFixed(1)} MB`);
+
 /** Exporteert met een exportvoorinstelling (grootte, verscherpen, watermerk). */
 export async function exportWithPreset(d: DocSession, preset: ExportPreset, path: string) {
   if (await api().isSourceFile(d.id, path)) {
@@ -996,7 +1011,7 @@ export async function exportWithPreset(d: DocSession, preset: ExportPreset, path
     return { ...res, w: out.width, h: out.height };
   });
   if (!r) return null;
-  toast(`Geëxporteerd: ${r.path.split(/[\\/]/).pop()} (${r.w} × ${r.h} px, ${(r.bytes / 1e6).toFixed(1)} MB)`);
+  toast(`Geëxporteerd: ${r.path.split(/[\\/]/).pop()} (${r.w} × ${r.h} px, ${sizeText(r.bytes)}${r.quality ? `, kwaliteit ${r.quality}` : ''})`);
   if (r.inkMax) toast(`Inktdekking: hoogstens ${Math.round(r.inkMax)} %, gemiddeld ${Math.round(r.inkMean ?? 0)} %. ${r.inkMax > 330 ? 'Veel drukkers willen hoogstens 300 tot 330 %: vraag het na.' : ''}`, r.inkMax > 330 ? 'warning' : 'info', 9000);
   for (const w of r.warnings) toast(w, 'warning', 9000);
   return r;

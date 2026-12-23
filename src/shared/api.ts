@@ -1,4 +1,5 @@
 // Gedeelde types tussen het hoofdproces en de interface (alleen types en constanten).
+import type { FileInfo } from '../core/fileInfo';
 
 export type SpaceId = 'srgb' | 'adobergb' | 'displayp3' | 'prophoto';
 
@@ -57,6 +58,10 @@ export interface EncodeOptions {
   paged?: boolean;
   first?: boolean;
   more?: boolean;
+  /** bestand hoogstens zo groot (kB): de kwaliteit zakt tot het past */
+  maxKb?: number;
+  /** maker, copyright, omschrijving in het bestand */
+  info?: FileInfo;
 }
 
 /** Afdrukken: maten in millimeter; x/y = linkerbovenhoek van de foto op het blad. */
@@ -74,6 +79,8 @@ export interface EncodeResult {
   bytes: number;
   bitDepth: number;
   warnings: string[];
+  /** met welke kwaliteit het binnen de gevraagde bestandsgrootte paste */
+  quality?: number;
   /** CMYK: hoogste en gemiddelde inktdekking in procent */
   inkMax?: number | null;
   inkMean?: number | null;
@@ -146,6 +153,8 @@ export interface ExportPreset {
   sharpen: 0 | 1 | 2 | 3;
   medium: 'screen' | 'print';
   watermark: Watermark | null;
+  /** bestand hoogstens zo groot (kB) */
+  maxKb?: number;
   /** achter de bestandsnaam, bv. "_web" */
   suffix: string;
 }
@@ -193,6 +202,8 @@ export interface Prefs {
   autosaveSeconds: number;
   keymap: Record<string, string[]>;
   recentFiles: string[];
+  /** maker en copyright die in elke export komen */
+  info?: FileInfo;
   /** AI-modellen op de videokaart (DirectML): zelf meten (standaard), altijd of nooit */
   aiGpuMode?: 'auto' | 'on' | 'off';
   aiGpuTest?: AiGpuTest;
@@ -651,6 +662,8 @@ export interface YeluApi {
   sessionReadTile(sessionId: string, id: string): Promise<ArrayBuffer>;
   sessionHasTiles(sessionId: string, ids: string[]): Promise<boolean[]>;
   sessionWriteState(sessionId: string, state: unknown, meta: { title: string; width: number; height: number }): Promise<void>;
+  /** kopie van een open document: zelfde tegels en bronbestand onder een nieuw id */
+  sessionCopy(from: string, to: string, meta: { title: string; width: number; height: number }, tiles: string[]): Promise<void>;
   sessionAttachSource(sessionId: string, sourcePath: string): Promise<void>;
   sessionClose(sessionId: string): Promise<void>;
   sessionListRecoverable(): Promise<RecoverableSession[]>;

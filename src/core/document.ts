@@ -332,6 +332,8 @@ export interface DocState {
   height: number;
   /** resolutie voor afdrukken (pixels per inch); ontbreekt = 300 */
   ppi?: number;
+  /** titel, maker, copyright ... die in het uitvoerbestand komen */
+  info?: import('./fileInfo').FileInfo;
   space: SpaceId;
   /** kleurmodus voor weergave en export; ontbreekt = RGB. De pixels blijven RGB in de werkruimte. */
   mode?: import('./inks').ColorMode;
