@@ -199,6 +199,8 @@ export interface Prefs {
   exportPresets: ExportPreset[];
   actions: RecordedAction[];
   historyMemoryMB: number;
+  /** de geheugengrens is afgestemd op het werkgeheugen van deze computer */
+  memoryChecked?: boolean;
   autosaveSeconds: number;
   keymap: Record<string, string[]>;
   recentFiles: string[];

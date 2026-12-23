@@ -49,7 +49,7 @@ export interface StrokeRecord {
 }
 
 /** Boven zoveel videogeheugen gaan tegels die al even niet getoond zijn (en al op schijf staan) eruit. */
-const TILE_BUDGET = 3 * 1024 ** 3;
+const MIN_TILE_BUDGET = 1.75 * 1024 ** 3;
 
 /** Begin van het id van het pad dat een vectormasker voorstelt. */
 export const VMASK = 'vmasker:';
@@ -487,7 +487,7 @@ export class DocSession {
     const budget = this.historyBudgetMB * 1024 * 1024;
     const only = this.history.historyOnlyTiles();
     if (this.tiles.residentBytes((id) => only.has(id)) > budget) this.tiles.evict(only, budget).catch((e) => console.error(e));
-    if (!this.stroke) this.tiles.evictIdle(TILE_BUDGET);
+    if (!this.stroke) this.tiles.evictIdle(Math.max(MIN_TILE_BUDGET, budget * 1.5));
   }
 
   undo() {

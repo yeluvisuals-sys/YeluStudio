@@ -69,14 +69,20 @@ app.on('second-instance', (_e, argv) => {
   if (files.length) win.webContents.send('open-files', files);
 });
 
+/** Op computers tot 16 GB houdt de geschiedenis minder in het geheugen (de rest staat op schijf). */
+const defaults: Prefs = { ...DEFAULT_PREFS, historyMemoryMB: os.totalmem() < 20 * 1024 ** 3 ? 1024 : DEFAULT_PREFS.historyMemoryMB, memoryChecked: true };
+
 function prefsFile() {
   return path.join(app.getPath('userData'), 'prefs.json');
 }
 function readPrefs(): Prefs {
   try {
-    return { ...DEFAULT_PREFS, ...JSON.parse(fs.readFileSync(prefsFile(), 'utf8')) };
+    const saved = JSON.parse(fs.readFileSync(prefsFile(), 'utf8'));
+    // eenmalig: de oude standaard (2 GB geschiedenis) was te veel voor een computer met 16 GB
+    if (!saved.memoryChecked && saved.historyMemoryMB === DEFAULT_PREFS.historyMemoryMB) delete saved.historyMemoryMB;
+    return { ...defaults, ...saved, memoryChecked: true };
   } catch {
-    return { ...DEFAULT_PREFS };
+    return { ...defaults };
   }
 }
 function writePrefs(p: Prefs) {
