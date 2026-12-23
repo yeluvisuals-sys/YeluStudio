@@ -1,5 +1,6 @@
 // Selecties maken, combineren en gebruiken (vullen, wissen, kopiëren, masker).
 // Alle bewerkingen maken nieuwe tegels; de oude blijven bestaan voor ongedaan maken.
+import { cellsToMask, focusCells, growSimilar, rangeMask, type FocusMap, type RangeKind } from '../../core/rangeMask';
 import type { DocSession } from './session';
 import { MaskOps, type GradientSpec, type MaskMode } from '../gpu/maskops';
 import { rasterize, type Pt, type SelectMode } from '../../core/selection';
@@ -502,6 +503,34 @@ export async function colorRangeSelection(d: DocSession, src: Uint16Array, color
   if (!colors.length) return null;
   const R = wholeDoc(d.history.current);
   const res = await engine(d, 'color_range', { colors, fuzz: Math.max(1, fuzz) / 400 }, src, signal);
+  abort(signal);
+  return normalize(scatterMask(d, res, R));
+}
+
+/** Selectie van een kleurgroep, een toonbereik of huidtinten. */
+export async function rangeSelection(d: DocSession, src: Uint16Array, kind: RangeKind, soft: number, edge: number | undefined, signal?: AbortSignal): Promise<Selection | null> {
+  const m = await rangeMask(src, kind, soft, edge, () => !!signal?.aborted);
+  abort(signal);
+  return m && normalize(scatterMask(d, m, wholeDoc(d.history.current)));
+}
+
+/** De selectie groter maken met gelijke kleuren, aansluitend of in de hele foto (Grow / Similar). */
+export async function growSelection(d: DocSession, everywhere: boolean, tolerance: number, onProgress?: (f: number) => void, signal?: AbortSignal) {
+  const st = d.history.current, R = wholeDoc(st);
+  const src = await samplePixels(d, true, (f) => onProgress?.(f * 0.5), signal);
+  const sel = await gatherMask(d, st.selection!.tiles, 0, R, signal);
+  abort(signal);
+  setSelection(d, normalize(scatterMask(d, growSimilar(src, sel, R.w, R.h, tolerance, everywhere), R)), everywhere ? 'Gelijke kleuren selecteren' : 'Selectie laten groeien');
+}
+
+/** Selectie van wat scherp is; de rand wordt op de randen in de foto gelegd. */
+export async function focusSelection(d: DocSession, src: Uint16Array, m: FocusMap, limit: number, fill: boolean, signal?: AbortSignal): Promise<Selection | null> {
+  const R = wholeDoc(d.history.current);
+  const mask = cellsToMask(m, focusCells(m, limit, fill), R.w, R.h);
+  const payload = new Uint16Array(mask.length * 5);
+  payload.set(mask);
+  payload.set(src, mask.length);
+  const res = await engine(d, 'mask_refine', { w: R.w, h: R.h, radius: Math.min(MAX_REFINE_RADIUS, m.cell * 4), eps: 1e-4, contrast: 0.35, shift: 0 }, payload, signal);
   abort(signal);
   return normalize(scatterMask(d, res, R));
 }

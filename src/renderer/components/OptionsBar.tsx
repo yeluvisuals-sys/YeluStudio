@@ -594,6 +594,12 @@ function TransformOptions() {
           <button title="Horizontaal spiegelen (Flip Horizontal)" onClick={() => c.flip('h')}>⇋</button>
           <button title="Verticaal spiegelen (Flip Vertical)" onClick={() => c.flip('v')}>⇵</button>
           <button title="90° rechtsom draaien (Rotate 90° Clockwise)" onClick={() => c.rotate(90)}>↻ 90°</button>
+          <button className={x.pivot ? 'active' : ''} aria-pressed={!!x.pivot} title="Eigen draaipunt (Reference Point): sleep het blauwe punt in de foto, of kies hiernaast een hoek. Draaien, spiegelen en schalen met Alt gebeurt rond dat punt." onClick={() => c.setPivot(x.pivot ? null : [0.5, 0.5])}>Draaipunt</button>
+          {x.pivot && (
+            <span className="pivot-grid" role="group" aria-label="Draaipunt kiezen">
+              {[0, 0.5, 1].map((t) => [0, 0.5, 1].map((s) => <button key={`${s},${t}`} className={x.pivot![0] === s && x.pivot![1] === t ? 'on' : ''} aria-label={`${['links', 'midden', 'rechts'][s * 2]} ${['boven', 'midden', 'onder'][t * 2]}`} title={`${['Links', 'Midden', 'Rechts'][s * 2]} ${['boven', 'midden', 'onder'][t * 2]}`} onClick={() => c.setPivot([s, t])} />))}
+            </span>
+          )}
         </>
       )}
       <button className={x.warp ? 'active' : ''} disabled={!!c.src.many} title="Wisselen tussen vrije transformatie en verdraaien (Switch between free transform and warp modes)" onClick={() => c.toggleWarp()}>

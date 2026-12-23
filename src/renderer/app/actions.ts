@@ -29,7 +29,7 @@ import { applyPreset } from '../../core/presets';
 import { RAW_DEFAULTS, type RawSettings } from '../../shared/api';
 import { chooseTool, groupKey } from './tools';
 import { fillPath, pathToSelection, strokePath } from '../doc/paths';
-import { toggleQuickMask, deselect, invertSelection, reselect, selectAll, selectionToLayer, type ModifyKind } from '../doc/selectionOps';
+import { growSelection, toggleQuickMask, deselect, invertSelection, reselect, selectAll, selectionToLayer, type ModifyKind } from '../doc/selectionOps';
 import { ALIGN_NL, DISTRIBUTE_NL, alignLayers, distributeLayers } from '../doc/layerOps';
 import type { AlignKind, DistributeKind } from '../../core/snap';
 import { contentAwareFill, selectionBounds } from '../doc/retouchOps';
@@ -49,7 +49,7 @@ import { inkCurves } from '../../core/adjust';
 import { combineShapes, layerToPath, pathToShape, textToShape, toPathShape } from '../doc/shapeOps';
 import { SHAPE_PATH } from '../doc/shapePoints';
 import { startPerspective } from '../components/perspectiveTool';
-import { activeTransform, quickTransform, startTransform } from '../components/transformTool';
+import { activeTransform, quickTransform, startTransform, transformAgain } from '../components/transformTool';
 import type { LayerStyle } from '../../core/document';
 import type { BlendIf } from '../../core/blendIf';
 import { variantGroup } from './genfill';
@@ -274,6 +274,9 @@ export async function loadCube() {
     return null;
   }
 }
+
+const growFrom = (d: DocSession, everywhere: boolean) =>
+  d.state.selection ? runTask('Gelijke kleuren zoeken', (pr, signal) => growSelection(d, everywhere, ui().wand.tolerance, pr, signal)) : toast('Maak eerst een selectie.', 'warning');
 
 function requireDoc(fn: (d: DocSession) => unknown) {
   return () => {
@@ -808,6 +811,11 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   'select.feather': requireDoc((d) => modify(d, 'feather')),
   'select.expand': requireDoc((d) => modify(d, 'expand')),
   'select.contract': requireDoc((d) => modify(d, 'contract')),
+  'select.focus': requireDoc(() => setUi({ dialog: 'focusArea' })),
+  'select.grow': requireDoc((d) => growFrom(d, false)),
+  'select.similar': requireDoc((d) => growFrom(d, true)),
+  'edit.transformAgain': requireDoc((d) => transformAgain(d, false)),
+  'edit.transformCopy': requireDoc((d) => transformAgain(d, true)),
   'select.border': requireDoc((d) => modify(d, 'border')),
   'select.smooth': requireDoc((d) => modify(d, 'smooth')),
   'layer.cutToLayer': requireDoc(async (d) => {

@@ -2431,3 +2431,6 @@ fieldset.plain:disabled { opacity: 0.45; }
 .crop-size label { flex: 1; display: grid; gap: 3px; font-size: 12px; }
 .crop-size input { width: 100%; }
 .crop-dialog label.check { display: flex; gap: 8px; align-items: center; margin: 6px 0; font-size: 12px; }
+.pivot-grid { display: grid; grid-template-columns: repeat(3, 9px); gap: 2px; }
+.options-bar .pivot-grid button { width: 9px; height: 9px; min-width: 0; min-height: 0; padding: 0; border-radius: 1px; }
+.options-bar .pivot-grid button.on { background: var(--accent); border-color: var(--accent); }

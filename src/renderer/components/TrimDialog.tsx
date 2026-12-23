@@ -46,10 +46,10 @@ export function TrimDialog() {
             </label>
           ))}
         </div>
-        <div className="btn-row end">
+        <footer>
           <button onClick={close}>Annuleren</button>
           <button className="primary" disabled={!Object.values(sides).some(Boolean)} onClick={apply}>Wegknippen</button>
-        </div>
+        </footer>
       </div>
     </Floating>
   );
