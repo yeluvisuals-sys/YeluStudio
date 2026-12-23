@@ -240,7 +240,7 @@ Goedgekeurd op 22 december 2026, in zeven blokken met na elk blok een testversie
 4. Penselen en retoucheren: eigen penselen met variatie en textuur, .abr inlezen, klonen met vijf bronnen en in perspectief, mengpenseel, patroonstempel, verwijderpenseel, vaste vervormingen, vervormen in perspectief, kleurranden (gebouwd, versie 0.13.0)
 5. Tekst, vormen en filters: tekenopmaak, alinea's, letterfuncties, tekst buigen, stijlen, spelling, grepen op vormen, samenvoegen, streepjeslijnen, vervagingsgalerie, filtergalerie en de overige filters (gebouwd, versie 0.14.0)
 6. Bestanden, druk en werkruimte: PSD in beide richtingen, CMYK, grijs en Lab, HEIC, AVIF, GIF, SVG en PDF, werkruimtes, navigator, info, stalen, meetlat, notities, tweede venster, reeksen en contactbladen (gebouwd, versie 0.15.0)
-7. AI, lokaal (elke functie eerst kort uitproberen)
+7. AI, lokaal (elke functie eerst kort uitgeprobeerd): schaduw en spiegeling mee verwijderen, storende dingen zoeken, samenstelling gelijktrekken, eigen lampen, varianten bij generatief vullen (gebouwd, versie 0.16.0). Weerspiegelingen in glas weghalen is niet gebouwd: geen model met een zekere commerciële licentie
 
 ## 5. Hoe het bij jou komt en hoe ik test
 
