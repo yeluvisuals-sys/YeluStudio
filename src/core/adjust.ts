@@ -24,7 +24,7 @@ export type Adjustment =
   | { type: 'curves'; curves: Record<Channel, Pt[]> }
   | { type: 'levels'; levels: Record<Channel, Levels> }
   | { type: 'exposure'; exposure: number; offset: number; gamma: number }
-  | { type: 'hsl'; master: { hue: number; sat: number; lum: number }; hue: number[]; sat: number[]; lum: number[] }
+  | { type: 'hsl'; master: { hue: number; sat: number; lum: number }; hue: number[]; sat: number[]; lum: number[]; /** alles in één tint (Colorize) */ tint?: { hue: number; sat: number; lum: number } | null }
   | { type: 'colorBalance'; shadows: [number, number, number]; midtones: [number, number, number]; highlights: [number, number, number]; preserveLum: boolean }
   | { type: 'blackWhite'; weights: [number, number, number, number, number, number]; tint: boolean; tintHue: number; tintSat: number }
   | { type: 'lut'; name: string; size: number; /** base64 van half floats, RGB, r het snelst */ data: string }
@@ -371,6 +371,13 @@ export function adjustFn(a: Adjustment, space: SpaceId): (c: [number, number, nu
         }) as [number, number, number];
     }
     case 'hsl': {
+      if (a.tint) {
+        const t = a.tint, k = t.lum / 100;
+        return (c) => {
+          const l = clamp01(lum(...c));
+          return hslToRgb(t.hue, clamp01(t.sat / 100), k < 0 ? l * (1 + k) : l + (1 - l) * k);
+        };
+      }
       return (c) => {
         let [h, s, l] = rgbToHsl(...c);
         const w = s > 1e-5 ? bandWeights(h) : Array(8).fill(0);

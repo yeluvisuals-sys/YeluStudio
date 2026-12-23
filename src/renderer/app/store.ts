@@ -18,7 +18,9 @@ import type { TransformInfo } from '../components/transformTool';
 import type { GradientType } from '../gpu/maskops';
 import type { GradientStop } from '../../core/gradient';
 import type { AdjustPreset } from './library';
+import { loadChoices, saveChoices, type UiChoices } from './uiChoices';
 import type { PatternRef } from '../../core/adjust';
+import type { BlendMode } from '../../core/blend';
 
 export type { GradientStop };
 
@@ -30,6 +32,7 @@ export interface GradientSettings {
   reverse: boolean;
   opacity: number; // 0..1
   dither: boolean;
+  blend: BlendMode;
 }
 
 /** gereedschappen die met een penseelpunt werken, en waar hun penseelinstellingen staan */
@@ -64,6 +67,8 @@ export interface CloneSettings {
   skipAdjust: boolean;
   /** klonen binnen het getekende vlak */
   perspective: boolean;
+  /** de bron in het penseel tonen vóór je schildert */
+  overlay: boolean;
 }
 
 /** Eén van de vijf bronnen van de kloonstempel en het retoucheerpenseel. */
@@ -85,6 +90,9 @@ export interface ToneSettings {
 }
 
 export interface BucketSettings extends WandSettings {
+  fill: 'fg' | 'pattern';
+  pattern: PatternRef;
+  blend: BlendMode;
   opacity: number; // 0..1
 }
 
@@ -170,7 +178,7 @@ export interface ProofSettings {
   bpc: boolean;
 }
 
-export type DialogId = null | 'imageSize' | 'artboard' | 'exportMany' | 'applyImage' | 'calculations' | 'canvasSize' | 'grid' | 'social' | 'gallery' | 'tether' | 'portrait' | 'lensBlur' | 'sky' | 'reflection' | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange' | 'freqSep' | 'makePath' | 'raw' | 'crop' | 'geometry' | 'liquify' | 'filter' | 'layerStyle' | 'batch' | 'recordAction' | 'merge' | 'panorama' | 'genFill' | 'genExpand' | 'puppet' | 'caScale' | 'proof' | 'print' | 'glare' | 'fringe' | 'spell' | 'textSelect' | 'prompt' | 'inkProfile' | 'pages' | 'workspace' | 'series' | 'sheet' | 'match' | 'lamps' | 'distractions' | 'variants';
+export type DialogId = null | 'guide' | 'guideLayout' | 'findText' | 'toolbar' | 'fileInfo' | 'fill' | 'strokeSel' | 'fade' | 'focusArea' | 'trim' | 'imageSize' | 'artboard' | 'exportMany' | 'applyImage' | 'calculations' | 'canvasSize' | 'grid' | 'social' | 'gallery' | 'tether' | 'portrait' | 'lensBlur' | 'sky' | 'reflection' | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange' | 'freqSep' | 'makePath' | 'raw' | 'crop' | 'geometry' | 'liquify' | 'filter' | 'layerStyle' | 'batch' | 'recordAction' | 'merge' | 'panorama' | 'genFill' | 'genExpand' | 'puppet' | 'caScale' | 'proof' | 'print' | 'glare' | 'fringe' | 'spell' | 'textSelect' | 'prompt' | 'inkProfile' | 'pages' | 'workspace' | 'series' | 'sheet' | 'match' | 'lamps' | 'distractions' | 'variants';
 
 export interface ConfirmRequest {
   title: string;
@@ -179,7 +187,13 @@ export interface ConfirmRequest {
   resolve: (v: string) => void;
 }
 
-interface UiState {
+/** Wat een venster doet als er na het aanklikken van de foto doorgesleept wordt (schermpixels). */
+export interface PickDrag { move(dx: number, dy: number): void; up(): void }
+
+interface UiState extends UiChoices {
+  /** document dat naast het actieve staat, en of het zoom en plek volgt */
+  compare: string | null;
+  compareLink: boolean;
   gpu: Gpu | null;
   gpuError: string | null;
   docs: DocSession[];
@@ -239,7 +253,13 @@ interface UiState {
   /** welke wijziging het venster Selectie wijzigen toont */
   modifyKind: ModifyKind;
   /** als een venster pixels uit de foto wil kiezen: klik in het beeld gaat hierheen */
-  pickHandler: ((x: number, y: number, e: { shiftKey: boolean; altKey: boolean }) => void) | null;
+  pickHandler: ((x: number, y: number, e: { shiftKey: boolean; altKey: boolean }) => PickDrag | void) | null;
+  /** voor/na naast elkaar: plaats van de lijn (0…1), null = uit */
+  split: number | null;
+  /** bijsnijden: weggesneden pixels bij de lagen bewaren */
+  cropKeep: boolean;
+  /** pipet: gemiddelde van zoveel bij zoveel pixels */
+  sampleSize: number;
   /** per gereedschapsgroep het laatst gekozen gereedschap */
   toolInGroup: Record<string, ToolId>;
   fg: string; // sRGB hex
@@ -286,6 +306,11 @@ interface UiState {
   patterns: PatternRef[];
   /** eigen penselen */
   brushes: import('../../core/brushPresets').BrushPreset[];
+  /** bewaarde gereedschapsinstellingen (Tool Presets) */
+  toolPresets: import('./toolPresets').ToolPreset[];
+  /** laatste instellingen van Vullen en Omlijnen */
+  fillOpts: { with: 'fg' | 'bg' | 'color' | 'white' | 'black' | 'gray' | 'pattern'; color: string; pattern: PatternRef; scale: number; mode: BlendMode; opacity: number; keepAlpha: boolean };
+  strokeOpts: { width: number; color: string | null; where: 'inside' | 'center' | 'outside'; mode: BlendMode; opacity: number; newLayer: boolean };
   /** gespiegeld schilderen; midden null = midden van het document */
   symmetry: { type: import('../../core/brushDabs').SymmetryType | null; n: number; center: { docId: string; x: number; y: number } | null };
   /** eigen bewaarde laagstijlen */
@@ -293,7 +318,7 @@ interface UiState {
   /** toestand van gekoppelde bestanden, per document en pad; null = niet gevonden */
   links: Record<string, (import('../../shared/api').FileStat & { path: string }) | null>;
   /** wat apart geëxporteerd wordt: laagcomposities of tekengebieden */
-  exportMany: 'comps' | 'boards';
+  exportMany: 'comps' | 'boards' | 'layers';
   /** werkruimte: bewerken of bibliotheek */
   view: 'edit' | 'library';
   /** bestanden die het batchvenster meekrijgt (uit de bibliotheek) */
@@ -313,11 +338,26 @@ interface UiState {
   /** wat het RAW-venster moet doen */
   rawJob: RawJob | null;
   confirm: ConfirmRequest | null;
+  /** rechtsklikmenu: plaats op het scherm, regels, en eventueel schuifregelaars van een penseel bovenaan */
+  menu: { x: number; y: number; items: import('../components/MenuBar').Item[]; brush?: BrushTool } | null;
+  /** Tab: gereedschappen, opties en panelen weg */
+  hidePanels: boolean;
+  /** F: alleen de foto, over het hele scherm */
+  fullscreen: boolean;
+  /** de lopende stippellijn van de selectie tonen */
+  showEdges: boolean;
+  /** Verplaatsen: klikken kiest de laag onder de muis (anders alleen met Ctrl) */
+  autoSelect: boolean;
+  /** selectiekader: vrij, vaste verhouding of vaste grootte */
+  marquee: { mode: 'free' | 'ratio' | 'size'; w: number; h: number };
   cursorDoc: [number, number] | null;
   recoverable: RecoverableSession[];
 }
 
 export const useUi = create<UiState>(() => ({
+  ...loadChoices(),
+  compare: null,
+  compareLink: true,
   gpu: null,
   gpuError: null,
   docs: [],
@@ -351,7 +391,7 @@ export const useUi = create<UiState>(() => ({
   smudgeOpts: { finger: false, sample: 'layer' },
   healSample: 'layer',
   patternStamp: { pattern: builtinPattern('canvas'), scale: 1, aligned: true },
-  clone: { aligned: true, sample: 'layer', skipAdjust: false, perspective: false },
+  clone: { aligned: true, sample: 'layer', skipAdjust: false, perspective: false, overlay: true },
   cloneSlots: [EMPTY_SLOT, EMPTY_SLOT, EMPTY_SLOT, EMPTY_SLOT, EMPTY_SLOT],
   cloneSlot: 0,
   clonePlane: null,
@@ -361,10 +401,13 @@ export const useUi = create<UiState>(() => ({
   magnetic: { width: 10, contrast: 10, frequency: 57 },
   quickSel: { size: 30 },
   xform: null,
-  gradient: { type: 'linear', colors: 'fgbg', reverse: false, opacity: 1, dither: true },
-  bucket: { tolerance: 32, contiguous: true, antiAlias: true, allLayers: false, opacity: 1 },
+  gradient: { type: 'linear', colors: 'fgbg', reverse: false, opacity: 1, dither: true, blend: 'normal' },
+  bucket: { tolerance: 32, contiguous: true, antiAlias: true, allLayers: false, opacity: 1, fill: 'fg', pattern: builtinPattern('canvas'), blend: 'normal' },
   modifyKind: 'feather',
   pickHandler: null,
+  split: null,
+  cropKeep: false,
+  sampleSize: 1,
   toolInGroup: {},
   fg: '#000000',
   bg: '#ffffff',
@@ -395,6 +438,9 @@ export const useUi = create<UiState>(() => ({
   adjustPresets: [],
   patterns: [],
   brushes: [],
+  toolPresets: [],
+  fillOpts: { with: 'fg', color: '#ffffff', pattern: builtinPattern('canvas'), scale: 1, mode: 'normal', opacity: 1, keepAlpha: false },
+  strokeOpts: { width: 3, color: null, where: 'inside', mode: 'normal', opacity: 1, newLayer: false },
   symmetry: { type: null, n: 6, center: null },
   styles: [],
   links: {},
@@ -407,6 +453,12 @@ export const useUi = create<UiState>(() => ({
   rawJob: null,
   view: 'edit',
   confirm: null,
+  menu: null,
+  hidePanels: false,
+  fullscreen: false,
+  showEdges: true,
+  autoSelect: false,
+  marquee: { mode: 'free', w: 3, h: 2 },
   cursorDoc: null,
   recoverable: [],
 }));
@@ -423,6 +475,13 @@ export const panels = {
   snapshot: (): { layout: unknown; width: number } | null => null,
 };
 export const setUi = (p: Partial<UiState>) => useUi.setState(p);
+
+/** Keuze van de interface die op deze computer bewaard blijft. */
+export function choose(p: Partial<UiChoices>) {
+  setUi(p);
+  const { rulerUnit, textUnit, hiddenTools, toolOrder } = ui();
+  saveChoices({ rulerUnit, textUnit, hiddenTools, toolOrder });
+}
 
 export function activeDoc(): DocSession | null {
   const s = ui();

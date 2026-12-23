@@ -163,6 +163,12 @@ export const SHAPE_TOOLS: Partial<Record<ToolId, import('../../core/document').S
 
 export const SELECTION_TOOLS: ToolId[] = ['marquee', 'ellipse', 'circle', 'lasso', 'polylasso', 'maglasso', 'quicksel', 'objsel', 'wand'];
 
+/** De groepen in de volgorde die de gebruiker koos; nieuwe groepen komen achteraan. */
+export function orderedGroups(order: string[]): ToolGroup[] {
+  const at = (g: ToolGroup) => { const i = order.indexOf(g.id); return i < 0 ? order.length : i; };
+  return [...TOOL_GROUPS].sort((a, b) => at(a) - at(b));
+}
+
 /** Het gereedschap dat een groep nu toont. */
 export function currentOf(g: ToolGroup): ToolDef {
   const id = ui().toolInGroup[g.id];

@@ -49,6 +49,7 @@ const api: YeluApi = {
   sessionReadTile: invoke('sessionReadTile') as YeluApi['sessionReadTile'],
   sessionHasTiles: invoke('sessionHasTiles') as YeluApi['sessionHasTiles'],
   sessionWriteState: invoke('sessionWriteState') as YeluApi['sessionWriteState'],
+  sessionCopy: invoke('sessionCopy') as YeluApi['sessionCopy'],
   sessionAttachSource: invoke('sessionAttachSource') as YeluApi['sessionAttachSource'],
   sessionClose: invoke('sessionClose') as YeluApi['sessionClose'],
   sessionListRecoverable: invoke('sessionListRecoverable') as YeluApi['sessionListRecoverable'],

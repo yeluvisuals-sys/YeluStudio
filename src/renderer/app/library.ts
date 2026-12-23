@@ -9,6 +9,7 @@ import { selectionBounds } from '../doc/retouchOps';
 import type { StylePreset } from '../doc/stylePresets';
 import type { BrushPreset } from '../../core/brushPresets';
 import { cleanSwatches, type Swatch } from '../../core/swatches';
+import type { ToolPreset } from './toolPresets';
 import { setUi, toast, ui } from './store';
 
 export interface AdjustPreset {
@@ -18,8 +19,8 @@ export interface AdjustPreset {
 }
 
 export async function loadLibraries() {
-  const [adjustPresets, patterns, styles, brushes, swatches] = await Promise.all([window.yelu.getLibrary('adjustPresets'), window.yelu.getLibrary('patterns'), window.yelu.getLibrary('styles'), window.yelu.getLibrary('brushes'), window.yelu.getLibrary('swatches')]);
-  setUi({ adjustPresets: (adjustPresets as AdjustPreset[]).filter((p) => p?.id && p.adjust?.type), patterns: (patterns as PatternRef[]).filter((p) => p?.id && p.data), styles: (styles as StylePreset[]).filter((p) => p?.id && p.style), brushes: (brushes as BrushPreset[]).filter((p) => p?.id && p.size > 0), swatches: cleanSwatches(swatches) });
+  const [adjustPresets, patterns, styles, brushes, swatches, toolPresets] = await Promise.all([window.yelu.getLibrary('adjustPresets'), window.yelu.getLibrary('patterns'), window.yelu.getLibrary('styles'), window.yelu.getLibrary('brushes'), window.yelu.getLibrary('swatches'), window.yelu.getLibrary('toolPresets')]);
+  setUi({ adjustPresets: (adjustPresets as AdjustPreset[]).filter((p) => p?.id && p.adjust?.type), patterns: (patterns as PatternRef[]).filter((p) => p?.id && p.data), styles: (styles as StylePreset[]).filter((p) => p?.id && p.style), brushes: (brushes as BrushPreset[]).filter((p) => p?.id && p.size > 0), swatches: cleanSwatches(swatches), toolPresets: (toolPresets as ToolPreset[]).filter((p) => p?.id && p.tool && p.values) });
 }
 
 export async function saveAdjustPresets(list: AdjustPreset[]) {

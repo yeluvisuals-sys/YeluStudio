@@ -24,6 +24,10 @@ export function DocTabs() {
               closeDoc(d.id);
             } else setUi({ activeId: d.id });
           }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setUi({ activeId: d.id, menu: { x: e.clientX, y: e.clientY, items: [{ id: 'file.close' }, { id: 'file.closeOthers' }, { id: 'file.closeAll' }, 'sep', { id: 'image.duplicate' }, { id: 'file.revert' }, { id: 'file.info' }] } });
+          }}
           title={d.filePath ?? d.sourcePath ?? d.title}
         >
           <span className="doc-tab-name">

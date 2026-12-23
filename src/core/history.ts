@@ -20,6 +20,8 @@ export class History {
   /** momentopnames: vastgehouden toestanden met een eigen naam (Snapshots) */
   snapshots: HistoryEntry[] = [];
   index = -1;
+  /** toestand om naar terug te keren (geopend of laatst bewaard); haar tegels blijven bestaan */
+  base: HistoryEntry | null = null;
   private refs = new Map<string, number>();
 
   constructor(private listener: HistoryListener) {}
@@ -45,6 +47,15 @@ export class History {
         released.push(t);
       } else this.refs.set(t, n);
     }
+  }
+
+  /** Onthoudt de huidige toestand als die om naar terug te keren. */
+  hold() {
+    const old = this.base, cur = this.entries[this.index], released: string[] = [];
+    this.base = { label: cur.label, state: cur.state, time: Date.now(), tiles: cur.tiles };
+    this.addRefs(this.base);
+    if (old) this.dropRefs(old, released);
+    if (released.length) this.listener.release(released);
   }
 
   /** Houdt de huidige toestand vast als momentopname. */
@@ -73,11 +84,13 @@ export class History {
     const released: string[] = [];
     for (const e of this.entries) this.dropRefs(e, released);
     for (const e of this.snapshots) this.dropRefs(e, released);
+    this.base = null;
     this.entries = [];
     this.snapshots = [];
     this.refs.clear();
     this.index = -1;
     this.push(state, label);
+    this.hold();
     const live = new Set(this.refs.keys());
     const rel = released.filter((t) => !live.has(t));
     if (rel.length) this.listener.release(rel);
@@ -105,6 +118,17 @@ export class History {
     this.entries[this.index] = e;
     const rel = released.filter((t) => !this.refs.has(t));
     if (rel.length) this.listener.release(rel);
+  }
+
+  /** Haalt de stap vóór de huidige weg, zodat beide samen één stap zijn. */
+  squash(label: string) {
+    if (this.index < 1) return;
+    const released: string[] = [];
+    const [old] = this.entries.splice(this.index - 1, 1);
+    this.index--;
+    this.dropRefs(old, released);
+    this.entries[this.index] = { ...this.entries[this.index], label };
+    if (released.length) this.listener.release(released);
   }
 
   undo(): boolean {

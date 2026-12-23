@@ -1,7 +1,7 @@
 // Alle acties van menu's, knoppen en sneltoetsen op één plek.
 import { saveSelectionAsChannel } from '../doc/channelOps';
 import { autoAlignLayers } from './merge';
-import { checkLinks, linkKey, linkState, linkedLayers, placeLinked, updateLinked } from '../doc/linkOps';
+import { checkLinks, linkKey, linkState, linkedLayers, placeLinked, readSource, updateLinked } from '../doc/linkOps';
 import { artboardFromLayers, boardsOf, releaseArtboard } from '../doc/artboards';
 import { copy, cut, paste, pasteNew } from './clipboard';
 import { openPsd, savePsd } from './psd';
@@ -13,6 +13,7 @@ import { defineBrush } from './brushes';
 import type { AutoKind } from '../../core/adjustColor';
 import { toHalf } from '../../core/half';
 import { DocSession } from '../doc/session';
+import { fadeSource } from '../doc/fillOps';
 import { convertColor, hexToRgb } from '../../core/color';
 import { nextZoom, zoomAt } from '../../core/viewport';
 import { mapLayer, newId, updateLayer, type Layer, type PixelLayer, type Rgba } from '../../core/document';
@@ -20,22 +21,26 @@ import { copyRawSettings, pasteRawSettings, pasteRawSettingsAll, virtualCopy } f
 import { isRawPath, type EncodeOptions, type ExportPreset, type SpaceId } from '../../shared/api';
 import { batchRawSize, encodeOptionsFor, FORMAT_EXT, prepareExport } from './exportPresets';
 import { autoCrop } from './crop';
+import { cropDocument, turnDocument } from '../doc/cropOps';
+import { revealAll } from '../doc/outside';
+import type { Turn } from '../../core/crop';
 import { ensureRawClean } from './rawAi';
 import { freePath, playAction, recordRun, recordStep, safeName, setBatchRunning, type BatchOptions, type BatchResult } from './automation';
 import { applyPreset } from '../../core/presets';
 import { RAW_DEFAULTS, type RawSettings } from '../../shared/api';
 import { chooseTool, groupKey } from './tools';
 import { fillPath, pathToSelection, strokePath } from '../doc/paths';
-import { toggleQuickMask, deselect, invertSelection, reselect, selectAll, selectionToLayer, type ModifyKind } from '../doc/selectionOps';
+import { growSelection, toggleQuickMask, deselect, invertSelection, reselect, selectAll, selectionToLayer, type ModifyKind } from '../doc/selectionOps';
 import { ALIGN_NL, DISTRIBUTE_NL, alignLayers, distributeLayers } from '../doc/layerOps';
 import type { AlignKind, DistributeKind } from '../../core/snap';
-import { contentAwareFill } from '../doc/retouchOps';
+import { contentAwareFill, selectionBounds } from '../doc/retouchOps';
 import { isPenToolId } from '../components/penTool';
 import { activePixelLayer, applyFilter, convertToSmart, finishFilterMask, rasterize } from '../doc/filterOps';
 import { SMART_MSG } from '../../core/document';
 import { FILTER_BY_ID } from './filters';
 import { applySpec } from './displace';
-import { openSmartContent, saveSmartContent } from '../doc/smartContent';
+import { openSmartContent, replaceContent, saveSmartContent } from '../doc/smartContent';
+import { applyMask, copyLayersTo, deleteHidden, layerToSelection, selectAllLayers, styleToLayers, toEdge, toggleLink } from '../doc/layerTools';
 import { commitTextEdit } from '../components/textTool';
 import { setMode } from './inks';
 import { toggleSecond } from './secondView';
@@ -45,7 +50,7 @@ import { inkCurves } from '../../core/adjust';
 import { combineShapes, layerToPath, pathToShape, textToShape, toPathShape } from '../doc/shapeOps';
 import { SHAPE_PATH } from '../doc/shapePoints';
 import { startPerspective } from '../components/perspectiveTool';
-import { activeTransform, quickTransform, startTransform } from '../components/transformTool';
+import { activeTransform, quickTransform, startTransform, transformAgain } from '../components/transformTool';
 import type { LayerStyle } from '../../core/document';
 import type { BlendIf } from '../../core/blendIf';
 import { variantGroup } from './genfill';
@@ -142,10 +147,15 @@ async function refreshLinksTo(path: string) {
 }
 
 async function placeImage() {
+  if (!activeDoc()) return;
+  const paths = await api().openImageDialog();
+  if (paths?.length) await placePaths(paths);
+}
+
+/** Zet foto's als laag in het open document (menu, of een foto die je op het canvas sleept). */
+export async function placePaths(paths: string[]) {
   const d = activeDoc();
   if (!d) return;
-  const paths = await api().openImageDialog();
-  if (!paths?.length) return;
   for (const p of paths) {
     const img = await runTask('Afbeelding plaatsen', async (pr, signal) => {
       const im = await api().decodeImage(p, d.state.space);
@@ -232,6 +242,11 @@ export async function closeDoc(id?: string): Promise<boolean> {
   return true;
 }
 
+export async function closeOthers(id: string) {
+  for (const d of [...ui().docs]) if (d.id !== id && !(await closeDoc(d.id))) return;
+  setUi({ activeId: id });
+}
+
 export async function quitApp() {
   for (const d of [...ui().docs]) if (!(await closeDoc(d.id))) return;
   api().confirmClose();
@@ -265,6 +280,9 @@ export async function loadCube() {
     return null;
   }
 }
+
+const growFrom = (d: DocSession, everywhere: boolean) =>
+  d.state.selection ? runTask('Gelijke kleuren zoeken', (pr, signal) => growSelection(d, everywhere, ui().wand.tolerance, pr, signal)) : toast('Maak eerst een selectie.', 'warning');
 
 function requireDoc(fn: (d: DocSession) => unknown) {
   return () => {
@@ -342,6 +360,14 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   'file.focusStack': () => setUi({ dialog: 'merge', mergeStart: 'focus' }),
   'file.panorama': () => setUi({ dialog: 'panorama' }),
   'file.close': () => closeDoc(),
+  'file.closeAll': async () => { for (const d of [...ui().docs]) if (!(await closeDoc(d.id))) return; },
+  'file.closeOthers': requireDoc((d) => closeOthers(d.id)),
+  'file.revert': requireDoc((d) => { if (!d.revert()) toast('Er is niets veranderd om naar terug te keren.', 'info'); }),
+  'file.info': requireDoc(() => setUi({ dialog: 'fileInfo' })),
+  'image.duplicate': requireDoc((d) => runTask('Document dupliceren', async () => {
+    const m = /^(.*?)(\.[^.]+)?$/.exec(d.title)!;
+    addDoc(await d.duplicate(`${m[1]} kopie`));
+  }, false)),
   'edit.undo': requireDoc((d) => d.undo()),
   'edit.redo': requireDoc((d) => d.redo()),
   'edit.cut': () => cut(),
@@ -356,6 +382,13 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   }),
   'edit.fillBg': requireDoc((d) => {
     if (paintCheck(d)) return runTask('Vullen', () => d.fill(bgWorking(), 'Vullen met achtergrondkleur'), false);
+  }),
+  'edit.fill': requireDoc((d) => { if (paintCheck(d)) setUi({ dialog: 'fill' }); }),
+  'edit.strokeSelection': requireDoc(() => setUi({ dialog: 'strokeSel' })),
+  'edit.fade': requireDoc((d) => {
+    const s = fadeSource(d);
+    if (typeof s === 'string') return toast(s, 'warning');
+    setUi({ dialog: 'fade' });
   }),
   'edit.freeTransform': requireDoc((d) => startTransform(d)),
   'edit.warp': requireDoc((d) => startTransform(d, true)),
@@ -425,6 +458,41 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     if (l?.mask) d.setUiState({ editMask: !d.state.editMask });
   }),
   'layer.autoAlign': requireDoc((d) => runTask('Lagen automatisch uitlijnen', (p, signal) => autoAlignLayers(d, 'auto', p, signal))),
+  'layer.toFront': requireDoc((d) => toEdge(d, true)),
+  'layer.toBack': requireDoc((d) => toEdge(d, false)),
+  'layer.selectAll': requireDoc((d) => selectAllLayers(d)),
+  'layer.link': requireDoc((d) => guard(() => toggleLink(d))),
+  'layer.deleteHidden': requireDoc((d) => {
+    if (!deleteHidden(d)) toast('Er zijn geen verborgen lagen.', 'info');
+  }),
+  'layer.applyMask': requireDoc((d) => runTask('Masker toepassen', (_p, signal) => applyMask(d, signal))),
+  'layer.linkMask': requireDoc((d) => {
+    const l = d.activeLayer;
+    if (!l?.mask) return toast('Deze laag heeft geen masker.', 'info');
+    d.setLayerProps(l.id, { maskLoose: l.maskLoose ? undefined : true }, l.maskLoose ? 'Masker koppelen' : 'Masker loskoppelen');
+  }),
+  'layer.toSelection': requireDoc((d) => runTask('Selectie laden', async (_p, signal) => {
+    if (!d.activeLayer) throw new Error('Kies eerst een laag.');
+    await layerToSelection(d, d.activeLayer.id, 'layer', 'replace', signal);
+  })),
+  'layer.copyToDoc': requireDoc((d) => {
+    const others = ui().docs.filter((x) => x.id !== d.id);
+    if (!d.activeLayer) return toast('Kies eerst een laag.', 'warning');
+    if (!others.length) return toast('Open eerst nog een foto of document om naar te kopiëren.', 'info');
+    if (others.length === 1) return copyTo(d, others[0]);
+    setUi({ menu: { x: innerWidth / 2 - 140, y: innerHeight / 3, items: others.map((o) => ({ label: `Naar ${o.title}`, act: () => void copyTo(d, o) })) } });
+  }),
+  'layer.exportEach': requireDoc((d) => (d.state.layers.length ? setUi({ dialog: 'exportMany', exportMany: 'layers' }) : undefined)),
+  'layer.replaceContents': requireDoc(async (d) => {
+    const l = d.activeLayer;
+    if (!l || l.kind !== 'pixel' || !l.smart || l.text || l.shape) return toast('Kies eerst een slim object. Een geplaatste foto is er een.', 'info');
+    const path = (await api().openImageDialog(true))?.[0];
+    if (path) await runTask('Inhoud vervangen', async (p, signal) => {
+      const src = await readSource(d, path, d.state.space);
+      await replaceContent(d, l.id, new Uint16Array(src.pixels), src.w, src.h, 'Inhoud vervangen', { linked: undefined }, p, signal, true);
+    });
+  }),
+  'layer.styleToLayers': requireDoc((d) => runTask('Laagstijl naar lagen', (p, signal) => styleToLayers(d, p, signal))),
   'layer.raise': requireDoc((d) => d.raiseLower(-1)),
   'layer.lower': requireDoc((d) => d.raiseLower(1)),
   'layer.selectUp': requireDoc((d) => d.selectNeighbour(-1)),
@@ -514,6 +582,22 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     setUi({ clipWarn: !ui().clipWarn });
     if (ui().clipWarn) toast('Clippingwaarschuwing aan: rood is uitgebeten wit, blauw is dichtgelopen zwart. Druk J om uit te zetten.');
   },
+  'image.trim': requireDoc(() => setUi({ dialog: 'trim' })),
+  'image.revealAll': requireDoc((d) => runTask('Alles tonen', async (pr, signal) => {
+    if (!(await revealAll(d, pr, signal))) toast('Er valt niets buiten het beeld. Vink bij Bijsnijden "Weggesneden delen bewaren" aan om later terug te kunnen.');
+  })),
+  'image.cropSelection': requireDoc((d) => {
+    const sel = d.state.selection;
+    if (!sel) return toast('Maak eerst een selectie.', 'warning');
+    return runTask('Bijsnijden', async (pr, signal) => {
+      const r = await selectionBounds(d, sel, signal);
+      if (r) await cropDocument(d, { angle: 0, ...r }, 'Bijsnijden tot de selectie', pr, signal, { keep: ui().cropKeep });
+    });
+  }),
+  'view.split': requireDoc(() => setUi({ split: ui().split === null ? 0.5 : null })),
+  ...Object.fromEntries((Object.entries({ 'image.rot90': 'cw', 'image.rot-90': 'ccw', 'image.rot180': 'half', 'image.flipH': 'flipH', 'image.flipV': 'flipV' }) as [string, Turn][]).map(([id, turn]) => [id, requireDoc(async (d) => {
+    await runTask('Foto draaien', (pr, signal) => turnDocument(d, turn, pr, signal));
+  })])),
   'view.before': requireDoc((d) => {
     d.beforeView = !d.beforeView;
     d.emit();
@@ -521,6 +605,15 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   }),
   'view.guides': () => setUi({ showGuides: !ui().showGuides }),
   'view.lockGuides': () => setUi({ lockGuides: !ui().lockGuides }),
+  'view.newGuide': requireDoc(() => setUi({ dialog: 'guide' })),
+  'view.guideLayout': requireDoc(() => setUi({ dialog: 'guideLayout' })),
+  'edit.toolbar': () => setUi({ dialog: 'toolbar' }),
+  'view.sideBySide': requireDoc((d) => {
+    if (ui().compare) return setUi({ compare: null });
+    const other = ui().docs.filter((x) => x !== d).at(-1);
+    if (!other) return toast('Open eerst een tweede foto, dan kunnen ze naast elkaar.');
+    setUi({ compare: other.id });
+  }),
   'view.clearGuides': requireDoc((d) => {
     if (d.state.guides.h.length || d.state.guides.v.length) d.setGuides([], [], 'Hulplijnen wissen');
   }),
@@ -709,6 +802,7 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     if (l?.kind !== 'pixel' || !l.text) return toast('Kies eerst een tekstlaag.', 'info');
     return runTask('Tekst naar vorm', () => textToShape(d, l));
   }),
+  'text.find': requireDoc(() => setUi({ dialog: 'findText' })),
   'text.spell': requireDoc(async () => {
     await commitTextEdit();
     setUi({ dialog: 'spell' });
@@ -748,6 +842,11 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   'select.feather': requireDoc((d) => modify(d, 'feather')),
   'select.expand': requireDoc((d) => modify(d, 'expand')),
   'select.contract': requireDoc((d) => modify(d, 'contract')),
+  'select.focus': requireDoc(() => setUi({ dialog: 'focusArea' })),
+  'select.grow': requireDoc((d) => growFrom(d, false)),
+  'select.similar': requireDoc((d) => growFrom(d, true)),
+  'edit.transformAgain': requireDoc((d) => transformAgain(d, false)),
+  'edit.transformCopy': requireDoc((d) => transformAgain(d, true)),
   'select.border': requireDoc((d) => modify(d, 'border')),
   'select.smooth': requireDoc((d) => modify(d, 'smooth')),
   'layer.cutToLayer': requireDoc(async (d) => {
@@ -758,13 +857,73 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   'color.reset': () => setUi({ fg: '#000000', bg: '#ffffff' }),
   'brush.smaller': () => resizeBrush(-1),
   'brush.larger': () => resizeBrush(1),
+  'brush.softer': () => hardenBrush(-0.25),
+  'brush.harder': () => hardenBrush(0.25),
+  'view.panels': () => setUi({ hidePanels: !ui().hidePanels }),
+  'view.fullscreen': () => toggleFullscreen(),
+  'view.nextDoc': () => nextDoc(1),
+  'view.prevDoc': () => nextDoc(-1),
+  'view.edges': () => setUi({ showEdges: !ui().showEdges }),
   'help.about': () => setUi({ dialog: 'about' }),
   'file.quit': () => quitApp(),
 };
 
+/** Een fout van een snelle handeling als melding tonen. */
+function guard(fn: () => void) {
+  try {
+    fn();
+  } catch (e) {
+    toast((e as Error).message, 'warning');
+  }
+}
+
+export async function copyTo(d: DocSession, to: DocSession) {
+  if (await runTask('Lagen kopiëren', (p) => copyLayersTo(d, to, p).then(() => true), false)) toast(`Gekopieerd naar "${to.title}".`);
+}
+
 function modify(d: DocSession, kind: ModifyKind) {
   if (!d.state.selection) return toast('Maak eerst een selectie.', 'warning');
   setUi({ dialog: 'selModify', modifyKind: kind });
+}
+
+/** Het penseel van het gekozen gereedschap, of null. */
+const brushKey = () => (isBrushTool(ui().tool) ? BRUSH_KEY[ui().tool as keyof typeof BRUSH_KEY] : null);
+
+function hardenBrush(by: number) {
+  const key = brushKey();
+  if (key) setUi({ [key]: { ...ui()[key], hardness: Math.max(0, Math.min(1, Math.round((ui()[key].hardness + by) * 4) / 4)) } } as any);
+}
+
+function toggleFullscreen() {
+  const on = !ui().fullscreen;
+  setUi({ fullscreen: on });
+  if (on) void document.documentElement.requestFullscreen().catch(() => undefined);
+  else if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+}
+
+function nextDoc(dir: 1 | -1) {
+  const { docs, activeId } = ui();
+  if (docs.length < 2) return;
+  const i = docs.findIndex((d) => d.id === activeId);
+  setUi({ activeId: docs[(i + dir + docs.length) % docs.length].id, rev: ui().rev + 1 });
+}
+
+let digits = { text: '', at: 0, what: '' };
+/** Cijfertoetsen: dekking van het penseel (Shift = stroom), anders van de laag. 5 = 50 %, vlug 2 en 5 = 25 %. */
+export function digitKey(n: string, shift: boolean) {
+  const t = ui().tool, key = brushKey();
+  const now = performance.now(), what = `${t}${shift}`;
+  const second = digits.text.length === 1 && digits.what === what && now - digits.at < 700;
+  digits = { text: second ? digits.text + n : n, at: now, what };
+  const v = second ? Math.max(0.01, Number(digits.text) / 100) : n === '0' ? 1 : Number(n) / 10;
+  if (key) return setUi({ [key]: { ...ui()[key], [shift ? 'flow' : 'opacity']: v } } as any);
+  if (t === 'gradient') return setUi({ gradient: { ...ui().gradient, opacity: v } });
+  if (t === 'bucket') return setUi({ bucket: { ...ui().bucket, opacity: v } });
+  const d = activeDoc();
+  if (!d?.activeLayer) return;
+  let next = d.state;
+  for (const id of d.selectedLayerIds()) next = updateLayer(next, id, shift ? { fillOpacity: v } : { opacity: v });
+  d.commit(next, shift ? 'Vulling' : 'Dekking', 'digits' + shift);
 }
 
 function resizeBrush(dir: 1 | -1) {
@@ -842,6 +1001,8 @@ export async function newDocument(opts: { title: string; width: number; height: 
   addDoc(d);
 }
 
+const sizeText = (b: number) => (b < 1e6 ? `${Math.round(b / 1024)} kB` : `${(b / 1e6).toFixed(1)} MB`);
+
 /** Exporteert met een exportvoorinstelling (grootte, verscherpen, watermerk). */
 export async function exportWithPreset(d: DocSession, preset: ExportPreset, path: string) {
   if (await api().isSourceFile(d.id, path)) {
@@ -860,7 +1021,7 @@ export async function exportWithPreset(d: DocSession, preset: ExportPreset, path
     return { ...res, w: out.width, h: out.height };
   });
   if (!r) return null;
-  toast(`Geëxporteerd: ${r.path.split(/[\\/]/).pop()} (${r.w} × ${r.h} px, ${(r.bytes / 1e6).toFixed(1)} MB)`);
+  toast(`Geëxporteerd: ${r.path.split(/[\\/]/).pop()} (${r.w} × ${r.h} px, ${sizeText(r.bytes)}${r.quality ? `, kwaliteit ${r.quality}` : ''})`);
   if (r.inkMax) toast(`Inktdekking: hoogstens ${Math.round(r.inkMax)} %, gemiddeld ${Math.round(r.inkMean ?? 0)} %. ${r.inkMax > 330 ? 'Veel drukkers willen hoogstens 300 tot 330 %: vraag het na.' : ''}`, r.inkMax > 330 ? 'warning' : 'info', 9000);
   for (const w of r.warnings) toast(w, 'warning', 9000);
   return r;

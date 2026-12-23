@@ -114,6 +114,22 @@ export class SessionStore {
     await this.writeJsonAtomic(path.join(d, 'meta.json'), { ...old, ...meta, pid: process.pid, savedAt: Date.now() });
   }
 
+  /** Kopie van een sessie; tegels veranderen nooit, dus een koppeling op schijf volstaat. */
+  async copy(from: string, to: string, meta: { title: string; width: number; height: number }, tiles: string[]) {
+    await this.create(to, meta);
+    const a = this.dir(from), b = this.dir(to);
+    for (let i = 0; i < tiles.length; i += GROUP) await Promise.all(tiles.slice(i, i + GROUP).map(async (t) => {
+      checkId(t);
+      const src = path.join(a, 'tiles', t + '.zst'), dst = path.join(b, 'tiles', t + '.zst');
+      await fsp.link(src, dst).catch(() => fsp.copyFile(src, dst));
+    }));
+    const old = await this.readMeta(from);
+    if (!old?.sourceName) return;
+    await fsp.mkdir(path.join(b, 'source'), { recursive: true });
+    await fsp.copyFile(path.join(a, 'source', old.sourceName), path.join(b, 'source', old.sourceName));
+    await this.writeJsonAtomic(path.join(b, 'meta.json'), { ...(await this.readMeta(to))!, sourcePath: old.sourcePath, sourceName: old.sourceName });
+  }
+
   async attachSource(id: string, sourcePath: string) {
     const d = path.join(this.dir(id), 'source');
     await fsp.mkdir(d, { recursive: true });

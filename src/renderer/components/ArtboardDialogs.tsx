@@ -7,6 +7,9 @@ import { freePath, safeName } from '../app/automation';
 import { addArtboard, boardsOf } from '../doc/artboards';
 import { compLayers, pixelsOf } from '../doc/compOps';
 import { Floating } from './SelectionDialogs';
+import { opaqueBounds } from '../doc/clipOps';
+import type { DocSession } from '../doc/session';
+import type { Layer } from '../../core/document';
 
 export function ArtboardDialog() {
   const doc = activeDoc();
@@ -47,6 +50,12 @@ export function ArtboardDialog() {
 }
 
 const PRESET_KEY = 'yelu.exportMany';
+
+/** Begrenzing van een laag met haar laagstijl en masker, of null als ze leeg is. */
+async function styledBounds(d: DocSession, l: Layer, signal: AbortSignal) {
+  const st = d.history.current, R = { x: 0, y: 0, w: st.width, h: st.height };
+  return opaqueBounds(new Uint16Array(await pixelsOf(d, [{ ...l, visible: true, clipped: false }], R, undefined, signal)), R);
+}
 const PNG = { ...BUILTIN_EXPORT_PRESETS.find((p) => p.id === 'b-client')!, id: 'png', name: 'PNG op ware grootte (met transparantie)', format: 'png' as const, sharpen: 0 as const };
 
 export function ExportManyDialog() {
@@ -54,8 +63,11 @@ export function ExportManyDialog() {
   const what = useUi((s) => s.exportMany);
   const own = useUi((s) => s.prefs.exportPresets);
   const presets = [PNG, ...BUILTIN_EXPORT_PRESETS, ...own];
-  const items: { id: string; name: string }[] = !doc ? [] : what === 'comps' ? (doc.state.comps ?? []) : boardsOf(doc.state.layers);
-  const [off, setOff] = useState<Set<string>>(new Set());
+  const items: { id: string; name: string }[] = !doc ? [] : what === 'comps' ? (doc.state.comps ?? []) : what === 'layers' ? doc.state.layers.filter((l) => l.kind !== 'adjust') : boardsOf(doc.state.layers);
+  // met een meerkeuze in het lagenpaneel staan alleen die lagen aan
+  const chosen = what === 'layers' && doc ? doc.selectedLayerIds() : [];
+  const [off, setOff] = useState<Set<string>>(() => new Set(chosen.length > 1 ? items.filter((i) => !chosen.includes(i.id)).map((i) => i.id) : []));
+  const [trim, setTrim] = useState(true);
   const [one, setOne] = useState(true);
   const [pid, setPid] = useState(() => localStorage.getItem(PRESET_KEY) ?? 'png');
   if (!doc) return null;
@@ -78,9 +90,11 @@ export function ExportManyDialog() {
       for (const [i, it] of todo.entries()) {
         progress(i / todo.length);
         const board = what === 'boards' ? boardsOf(st.layers).find((b) => b.id === it.id)! : null;
-        const layers = board ? [{ ...board, visible: true }] : await compLayers(doc, st.comps!.find((c) => c.id === it.id)!, undefined, signal);
-        const px = await pixelsOf(doc, layers, board?.artboard, undefined, signal);
-        const { w, h } = board?.artboard ?? { w: st.width, h: st.height };
+        const lay = what === 'layers' ? st.layers.find((l) => l.id === it.id)! : null;
+        const box = lay && trim ? await styledBounds(doc, lay, signal) : board?.artboard;
+        const layers = lay ? [{ ...lay, visible: true, clipped: false }] : board ? [{ ...board, visible: true }] : await compLayers(doc, st.comps!.find((c) => c.id === it.id)!, undefined, signal);
+        const px = await pixelsOf(doc, layers, box ?? undefined, undefined, signal);
+        const { w, h } = box ?? { w: st.width, h: st.height };
         const out = await prepareExport(window.yelu, px, w, h, st.space, preset);
         if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
         if (!single || !i) path = await freePath(dir, single ? `${base}${preset.suffix}` : `${base}_${safeName(it.name)}${preset.suffix}`, FORMAT_EXT[preset.format], taken);
@@ -93,7 +107,7 @@ export function ExportManyDialog() {
     if (n) toast(single ? `Eén bestand met ${n} bladzijden geëxporteerd naar ${dir}.` : `${n} ${n === 1 ? 'bestand' : 'bestanden'} geëxporteerd naar ${dir}.`);
   };
   return (
-    <Floating title={what === 'comps' ? 'Laagcomposities exporteren' : 'Tekengebieden exporteren'} en={what === 'comps' ? 'Layer Comps to Files' : 'Artboards to Files'} onClose={close}>
+    <Floating title={{ comps: 'Laagcomposities exporteren', layers: 'Lagen exporteren', boards: 'Tekengebieden exporteren' }[what]} en={{ comps: 'Layer Comps to Files', layers: 'Layers to Files', boards: 'Artboards to Files' }[what]} onClose={close}>
       <div className="form export-many">
         <ul>
           {items.map((i) => (
@@ -107,6 +121,7 @@ export function ExportManyDialog() {
           <select value={preset.id} onChange={(e) => setPid(e.target.value)}>{presets.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
         </label>
         {canOne && <label className="check" title="Multi-Page File"><input type="checkbox" checked={one} onChange={(e) => setOne(e.target.checked)} />Alles als bladzijden in één {preset.format === 'pdf' ? 'PDF' : 'TIFF'}</label>}
+        {what === 'layers' && <label className="check" title="Trim Layers"><input type="checkbox" checked={trim} onChange={(e) => setTrim(e.target.checked)} />Bijsnijden tot de rand van elke laag</label>}
         <p className="hint">{single ? 'Elk onderdeel wordt een bladzijde.' : 'Elk onderdeel wordt een eigen bestand.'} Bestaande bestanden worden niet overschreven.</p>
         <footer>
           <button type="button" onClick={close}>Annuleren</button>

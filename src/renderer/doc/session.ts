@@ -26,6 +26,7 @@ import { toHalfArray } from '../../core/half';
 import { recrop } from './cropOps';
 import { SHAPE_PATH, shapePoints } from './shapePoints';
 import { copyPixels, pasteClip } from './clipOps';
+import { withLinked } from './layerTools';
 import { ALPHA_MSG, clearSelection, fillSelection, maskFromSelection, selectionToLayer } from './selectionOps';
 import type { OpenedImage, RawRender, RawSettings, SpaceId, YeluApi } from '../../shared/api';
 
@@ -219,8 +220,11 @@ export class DocSession {
     const [w0, h0] = crops.length ? [crops[0].W, crops[0].H] : [cur.width, cur.height];
     if (r.w !== w0 || r.h !== h0) throw new Error('het RAW-beeld heeft een ander formaat dan het document');
     let { tiles } = this.importPixels(f.layer.name, new Uint8Array(r.pixels), r.w, r.h, 0, 0, { width: r.w, height: r.h });
+    const all = tiles, o = f.layer.outside;
     if (crops.length) tiles = await recrop(this, tiles, crops, signal);
-    this.commit(updateLayer(this.history.current, layerId, { tiles, raw: { settings, ...(crops.length ? { crops } : {}) } } as Partial<PixelLayer>), 'RAW-instellingen');
+    // ook het weggesneden deel dat bewaard is, krijgt de nieuwe ontwikkeling
+    const outside = o?.crops && { ...o, tiles: await recrop(this, all, o.crops, signal) };
+    this.commit(updateLayer(this.history.current, layerId, { tiles, ...(outside ? { outside } : {}), raw: { settings, ...(crops.length ? { crops } : {}) } } as Partial<PixelLayer>), 'RAW-instellingen');
   }
 
   static async fromProject(gpu: Gpu, api: YeluApi, path: string) {
@@ -331,7 +335,34 @@ export class DocSession {
   markSaved() {
     this.savedState = this.history.current;
     this.savedSnaps = this.snapKey();
+    this.history.hold();
     this.emit();
+  }
+
+  /** Terug naar hoe het document geopend of laatst bewaard werd; blijft ongedaan te maken. */
+  revert(): boolean {
+    const b = this.history.base;
+    if (!b || this.history.current === b.state || this.history.current === this.savedState) return false;
+    const next = { ...b.state };
+    this.commit(next, this.filePath ? 'Terug naar laatst bewaard' : 'Terug naar de geopende foto');
+    if (this.filePath) {
+      this.savedState = this.history.current;
+      this.emit();
+    }
+    return true;
+  }
+
+  /** Een tweede, los document met dezelfde lagen, instellingen en bron. */
+  async duplicate(title: string): Promise<DocSession> {
+    const id = newId('s'), st = { ...this.history.current, title };
+    const keep = this.stored(st);
+    await this.tiles.persist(keep.ids);
+    await this.api.sessionCopy(this.id, id, { title, width: st.width, height: st.height }, keep.ids);
+    const s = await DocSession.fromState(this.gpu, this.api, id, keep.state as DocState, 'Document dupliceren');
+    s.sourcePath = this.sourcePath;
+    s.savedState = null;
+    s.scheduleAutosave();
+    return s;
   }
 
   /** Dit document is de inhoud van een slim object in een ander document: bewaren werkt dat bij. */
@@ -573,6 +604,7 @@ export class DocSession {
     this.filePath = path;
     this.history.entries[this.history.index] = { ...this.history.entries[this.history.index], state: named };
     this.savedState = named;
+    this.history.hold();
     this.savedSnaps = snaps;
     this.emit();
     await this.autosave();
@@ -898,6 +930,7 @@ export class DocSession {
   }
 
   private cloneLayer(l: Layer): Layer {
+    if (l.link) l = { ...l, link: undefined };
     if (l.kind === 'pixel') return { ...l, id: newId('l'), name: l.name + ' kopie' };
     if (l.kind === 'adjust') return { ...l, id: newId('a'), name: l.name + ' kopie' };
     return { ...l, id: newId('g'), name: l.name + ' kopie', children: l.children.map((c) => ({ ...this.cloneLayer(c), name: c.name })) } as GroupLayer;
@@ -932,6 +965,11 @@ export class DocSession {
     };
     walk(st.layers);
     return out;
+  }
+
+  /** De lagen die samen bewegen: de gekozen lagen en wat eraan gekoppeld is. */
+  movingLayerIds(): string[] {
+    return withLinked(this.state.layers, this.selectedLayerIds());
   }
 
   /** Verwijdert alle geselecteerde lagen in één stap. */
@@ -1197,7 +1235,7 @@ export class DocSession {
     const map = await invertMaskTiles(this.gpu, this.tiles, ids);
     const tiles: typeof l.mask.tiles = {};
     for (const [k, t] of Object.entries(l.mask.tiles)) tiles[k] = typeof t === 'string' ? map.get(t)! : { solid: 1 - t.solid };
-    this.setLayerProps(l.id, { mask: { ...l.mask, tiles, fill: 1 - l.mask.fill } }, 'Masker omkeren');
+    this.setLayerProps(l.id, { mask: { ...l.mask, tiles, fill: 1 - l.mask.fill, outside: undefined } }, 'Masker omkeren');
   }
 
   async fill(color: [number, number, number], label: string) {

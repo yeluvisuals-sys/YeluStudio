@@ -4,6 +4,7 @@
 import { Gpu, MASK_FORMAT, TILE } from './gpu';
 import type { TileStore } from './tiles';
 import type { StrokeSource } from './clone';
+import { BLEND_BY_ID, type BlendMode } from '../../core/blend';
 import { toHalf } from '../../core/half';
 import { NO_DYN, applySymmetry, dabsAt, rng, type BrushDyn, type Dab, type Symmetry, type TipRef } from '../../core/brushDabs';
 import { TILE as DOC_TILE, tileKey, type MaskTileRef, type TileRef } from '../../core/document';
@@ -19,6 +20,8 @@ export interface BrushSettings {
   spacing: number; // fractie van de diameter
   /** vloeiing 0..1 (touwtje, alleen in de interface gebruikt) */
   smoothing?: number;
+  /** overvloeimodus van de streek (penseel, potlood, kloon- en patroonstempel) */
+  blend?: BlendMode;
   /** potlood: harde rand zonder vloeiende overgang */
   aliased?: boolean;
   /** eigen vorm van de penseelpunt (anders rond) */
@@ -114,6 +117,7 @@ export class Stroke {
         f[15] = target.bgErase.tol;
         if (target.bgErase.protect) f.set([...target.bgErase.protect, 1], 20);
       }
+      if (settings.blend && !target.spot && (u[4] === 0 || u[4] === 4)) f[14] = BLEND_BY_ID[settings.blend]?.code ?? 0;
       if (target.spot) f.set([0.45, 0.45, 0.45, 1], 0);
       if (target.tone) {
         f[13] = target.tone.exposure;

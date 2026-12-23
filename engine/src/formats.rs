@@ -505,20 +505,23 @@ pub fn encode(o: &Value, px: Px) -> Result<(EncodeInfo, Value)> {
         bail!("{} kan geen {} bewaren. Kies {}.", fmt.to_uppercase(), if model == "gray" { "grijswaarden".to_string() } else { model.to_uppercase() }, if model == "lab" { "TIFF" } else { "TIFF, JPEG of PDF" });
     }
     let mut warnings = Vec::new();
-    let mut slot = PAGES.lock().map_err(|_| anyhow!("exporteren bezet"))?;
-    // zonder "meer bladzijden" is het altijd een los bestand
-    if o["first"].as_bool() == Some(true) || o["paged"].as_bool() != Some(true) {
-        slot.clear();
-    }
     let (page, inks) = prepare(o, w, h, px, &mut warnings)?;
     let depth = if page.img.sample_type() == SampleType::U16 { 16 } else { 8 };
-    slot.push(page);
     let extra = json!({"inkMax": inks.map(|i| i.0), "inkMean": inks.map(|i| i.1)});
-    if o["more"].as_bool() == Some(true) {
-        return Ok((EncodeInfo { path, bytes: 0, bit_depth: depth, warnings }, extra));
-    }
-    let list = std::mem::take(&mut *slot);
-    drop(slot);
+    // Een los bestand blijft van de wachtende bladzijden af, anders verliest een lopende reeks haar pagina's.
+    let list = if o["paged"].as_bool() == Some(true) {
+        let mut slot = PAGES.lock().map_err(|_| anyhow!("exporteren bezet"))?;
+        if o["first"].as_bool() == Some(true) {
+            slot.clear();
+        }
+        slot.push(page);
+        if o["more"].as_bool() == Some(true) {
+            return Ok((EncodeInfo { path, bytes: 0, bit_depth: depth, warnings }, extra));
+        }
+        std::mem::take(&mut *slot)
+    } else {
+        vec![page]
+    };
     let q = o["quality"].as_u64().unwrap_or(92).clamp(1, 100) as u8;
     let bytes = match fmt {
         "pdf" => {
@@ -701,6 +704,9 @@ mod tests {
                 o["first"] = json!(i == 0);
                 o["more"] = json!(i < 2);
                 encode(&o, beeld(w, h)).unwrap();
+                // een los bestand tussendoor mag de reeks niet storen
+                let los = json!({"path": dir().join("los.png").to_str().unwrap(), "format": "png", "width": 8, "height": 8, "bitDepth": 8, "sourceSpace": "srgb", "targetSpace": "srgb"});
+                encode(&los, beeld(8, 8)).unwrap();
             }
             let v = pages(&p).unwrap();
             assert_eq!(v["pages"].as_array().unwrap().len(), 3, "{v}");

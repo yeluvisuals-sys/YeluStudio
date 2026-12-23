@@ -2,10 +2,10 @@
 // scherm, Enter = toepassen, Esc = annuleren. Het echte herberekenen gebeurt in de beeldmotor.
 import type { DocSession } from '../doc/session';
 import { applyTransform, beginSelectionTransform, beginTransform, previewBitmap, type FloatSource, type Pt, type TransformMap } from '../doc/transformOps';
-import { runTask, setUi, toast } from '../app/store';
+import { runTask, setUi, toast, ui } from '../app/store';
 import { squareToQuad } from '../../core/homography';
 import { inPoly, presetMesh, type WarpPreset } from '../../core/warps';
-import { applyH } from '../../core/homography';
+import { applyH, corners, quadToQuad } from '../../core/homography';
 import { snapBox, snapPoint, type SnapTargets } from '../../core/snap';
 
 export { squareToQuad };
@@ -19,6 +19,7 @@ export type Handle =
   | { kind: 'edge'; k: number }
   | { kind: 'move' }
   | { kind: 'rotate' }
+  | { kind: 'pivot' }
   | { kind: 'mesh'; k: number }
   | { kind: 'meshPull'; s: number; t: number };
 
@@ -38,6 +39,8 @@ export interface TransformInfo {
   h: number; // %
   angle: number; // graden
   interp: string;
+  /** draaipunt zichtbaar, en waar in het kader (0…1) */
+  pivot: Pt | null;
   /** gekozen vaste vervorming; null = zelf verdraaid */
   preset: WarpPreset | null;
   /** vervormen in perspectief: vlakken tekenen of vervormen */
@@ -97,6 +100,25 @@ export class TransformController {
     setUi({ xform: this.info() });
   }
 
+  /** Eigen draaipunt in het kader (0…1 langs breedte en hoogte); null = het midden. */
+  ref: Pt | null = null;
+
+  setPivot(ref: Pt | null) {
+    this.ref = ref;
+    this.changed();
+  }
+
+  /** Het punt waar draaien, spiegelen en schalen omheen gebeurt. */
+  private pivotOf(q: Pt[], mesh: Pt[] | null): Pt {
+    if (mesh || !this.ref) return centerOf(q, mesh);
+    const [s, t] = this.ref;
+    return add(add(q[0], mul(sub(q[1], q[0]), s)), mul(sub(q[3], q[0]), t));
+  }
+
+  pivot(): Pt {
+    return this.pivotOf(this.quad, this.mesh);
+  }
+
   center(): Pt {
     if (this.mesh) return this.at(0.5, 0.5);
     const q = this.quad;
@@ -106,8 +128,8 @@ export class TransformController {
   info(): TransformInfo {
     const q = this.quad, b = this.src.bounds;
     const u = sub(q[1], q[0]), v = sub(q[3], q[0]);
-    const c = this.center();
-    return { warp: this.warp, x: Math.round(c[0]), y: Math.round(c[1]), w: (len(u) / b.w) * 100 * Math.sign(u[0] * v[1] - u[1] * v[0] || 1), h: (len(v) / b.h) * 100, angle: (Math.atan2(u[1], u[0]) * 180) / Math.PI, interp: this.interp, preset: this.preset };
+    const c = this.pivot();
+    return { pivot: this.ref, warp: this.warp, x: Math.round(c[0]), y: Math.round(c[1]), w: (len(u) / b.w) * 100 * Math.sign(u[0] * v[1] - u[1] * v[0] || 1), h: (len(v) / b.h) * 100, angle: (Math.atan2(u[1], u[0]) * 180) / Math.PI, interp: this.interp, preset: this.preset };
   }
 
   map(): TransformMap {
@@ -170,7 +192,7 @@ export class TransformController {
   }
 
   flip(axis: 'h' | 'v') {
-    const c = this.center();
+    const c = this.pivot();
     const q = this.quad;
     const u = sub(q[1], q[0]), v = sub(q[3], q[0]);
     const dir = axis === 'h' ? u : v;
@@ -184,7 +206,7 @@ export class TransformController {
   }
 
   rotate(deg: number) {
-    const c = this.center();
+    const c = this.pivot();
     const a = (deg * Math.PI) / 180, cs = Math.cos(a), sn = Math.sin(a);
     this.affine((p) => {
       const r = sub(p, c);
@@ -197,7 +219,7 @@ export class TransformController {
     const cur = this.info();
     if (n.angle !== undefined) this.rotate(n.angle - cur.angle);
     if (n.w !== undefined || n.h !== undefined) {
-      const c = this.center();
+      const c = this.pivot();
       const q = this.quad;
       const u = sub(q[1], q[0]), v = sub(q[3], q[0]);
       const sx = n.w !== undefined && cur.w ? n.w / cur.w : 1;
@@ -205,7 +227,7 @@ export class TransformController {
       this.scaleAbout(c, u, v, sx, sy);
     }
     if (n.x !== undefined || n.y !== undefined) {
-      const c = this.center();
+      const c = this.pivot();
       const d: Pt = [(n.x ?? c[0]) - c[0], (n.y ?? c[1]) - c[1]];
       this.affine((p) => add(p, d));
     }
@@ -247,6 +269,7 @@ export class TransformController {
       return null;
     }
     const q = this.quad;
+    if (this.ref && near(this.pivot())) return { kind: 'pivot' };
     for (let k = 0; k < 4; k++) if (near(q[k])) return { kind: 'corner', k };
     for (let k = 0; k < 4; k++) if (near(mul(add(q[k], q[(k + 1) % 4]), 0.5))) return { kind: 'edge', k };
     if (inPoly(q.map(ts), sp)) return { kind: 'move' };
@@ -299,8 +322,19 @@ export class TransformController {
       if (g.mesh) this.mesh = g.mesh.map((p) => add(p, dd));
       return this.changed();
     }
+    if (h.kind === 'pivot') {
+      const u = sub(q0[1], q0[0]), v = sub(q0[3], q0[0]), det = u[0] * v[1] - u[1] * v[0];
+      if (Math.abs(det) < 1e-9) return;
+      const r = sub(dp, q0[0]);
+      let s = (r[0] * v[1] - r[1] * v[0]) / det, t = (u[0] * r[1] - u[1] * r[0]) / det;
+      // klikt vast op hoeken, randen en het midden
+      const near = (x: number, l: number) => [0, 0.5, 1].find((k) => Math.abs(x - k) * l < (m.snap?.tol ?? 0)) ?? x;
+      if (!m.ctrl) [s, t] = [near(s, len(u)), near(t, len(v))];
+      this.ref = [s, t];
+      return this.changed();
+    }
     if (h.kind === 'rotate') {
-      const c = centerOf(q0, g.mesh);
+      const c = this.pivotOf(q0, g.mesh);
       let a = Math.atan2(dp[1] - c[1], dp[0] - c[0]) - Math.atan2(g.start[1] - c[1], g.start[0] - c[0]);
       if (m.shift) a = Math.round(a / (Math.PI / 12)) * (Math.PI / 12);
       const cs = Math.cos(a), sn = Math.sin(a);
@@ -378,7 +412,7 @@ export class TransformController {
         this.quad = quad;
         return this.changed();
       }
-      const fixed = m.alt ? centerOf(q0, null) : q0[(k + 2) % 4];
+      const fixed = m.alt ? this.pivotOf(q0, null) : q0[(k + 2) % 4];
       const det = u[0] * v[1] - u[1] * v[0];
       if (Math.abs(det) < 1e-9) return;
       const loc = (p: Pt): Pt => {
@@ -410,7 +444,7 @@ export class TransformController {
       }
       const horizontal = k === 1 || k === 3; // rechter/linker rand: breedte
       const opp = mul(add(q0[(k + 2) % 4], q0[(k + 3) % 4]), 0.5);
-      const fixed = m.alt ? centerOf(q0, null) : opp;
+      const fixed = m.alt ? this.pivotOf(q0, null) : opp;
       const mid = mul(add(a, b), 0.5);
       const axis = horizontal ? u : v;
       const al = len(axis) || 1;
@@ -510,7 +544,13 @@ export class TransformController {
     line(q, true);
     q.forEach((p) => box(p));
     for (let k = 0; k < 4; k++) box(mul(add(q[k], q[(k + 1) % 4]), 0.5));
-    const c = ts(this.center());
+    const c = ts(this.pivot());
+    if (this.ref) {
+      g.fillStyle = '#1a6fd0';
+      g.beginPath();
+      g.arc(c[0], c[1], 6, 0, Math.PI * 2);
+      g.fill();
+    }
     g.strokeStyle = '#fff';
     g.beginPath();
     g.arc(c[0], c[1], 4, 0, Math.PI * 2);
@@ -638,6 +678,7 @@ export async function commitTransform() {
   const c = active;
   if (!c) return;
   if (c.identity()) return cancelTransform();
+  remember(c);
   active = null;
   setUi({ xform: null });
   notify();
@@ -654,6 +695,35 @@ export async function commitTransform() {
     c.doc.emit();
     done();
   }
+}
+
+// de laatste transformatie, om te herhalen op dezelfde of een andere laag
+let last: { from: Pt[]; to: Pt[]; label: string } | null = null;
+function remember(c: TransformController) {
+  if (c.mesh || c.info().planes || c.src.selectionOnly || c.src.maskOnly || c.label === 'Verplaatsen') return;
+  const b = c.src.bounds;
+  last = { from: c.startMap ? (JSON.parse(c.startMap).quad ?? corners(b)) : corners(b), to: c.quad.map((p) => [...p] as Pt), label: c.label };
+}
+
+/** De vorige transformatie nog eens (Transform Again); met `copy` op een kopie van de laag. */
+export async function transformAgain(d: DocSession, copy: boolean) {
+  if (active) return;
+  const f = last && quadToQuad(last.from, last.to);
+  if (!last || !f) return toast('Er is nog geen transformatie om te herhalen.');
+  const step = d.history.index + 1;
+  if (copy) await d.duplicateSelected();
+  const c = await startTransform(d, false, copy ? 'Kopie transformeren' : 'Transformatie herhalen');
+  if (!c) return;
+  if (c.mesh) {
+    cancelTransform();
+    return toast('Een verdraaide laag kan de vorige transformatie niet herhalen.', 'warning');
+  }
+  const keep = last, a = centerOf(last.from, null), b = centerOf(c.quad, null);
+  c.quad = c.quad.map((p) => add(f(add(sub(p, b), a)), sub(b, a)));
+  await commitTransform();
+  last = keep;
+  if (copy && d.history.index === step + 1) d.history.squash('Kopie transformeren');
+  setUi({ rev: ui().rev + 1 });
 }
 
 /** Snelle transformaties (spiegelen, draaien) zonder kader: meteen toepassen. */

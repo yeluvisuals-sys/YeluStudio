@@ -2,13 +2,14 @@
 // Slimme objecten, tekst en vormen houden hun volledige bron; RAW-lagen blijven opnieuw te ontwikkelen.
 import type { DocSession } from './session';
 import { TILE, allTileKeys, newPixelLayer, parseKey, type AlphaChannel, type DocState, type Layer, type LayerStyle, type MaskTileRef, type PixelLayer, type Selection, type ShapeInfo, type SmartFilter, type SmartObject, type TextInfo, type TileRef } from '../../core/document';
-import { cropPoint, mapSubPath, roundRect, uncropPoint, type Crop, type CropStep, type Pt, type Rect } from '../../core/crop';
+import { cropPoint, mapSubPath, roundRect, turnPixels, turnStep, uncropPoint, type Crop, type CropStep, type Turn, type Pt, type Rect } from '../../core/crop';
 import { engine, gatherColor, gatherMask, regionAround, scatterColor, scatterMask, type Region } from './region';
 import { FILTER_BY_ID } from '../app/filters';
 import { toHalf } from '../../core/half';
 import type { LayerComp } from '../../core/comps';
 import { renderSmart, runTransform } from './filterOps';
 import { cover } from './retouchOps';
+import { hasOutside, keepOutside, revealAll, stepOutside, weaveColor, weaveMask, wovenCrops } from './outside';
 import { inverseTable, mapBoard, mapFilterMasks, mapVector } from './layerOps';
 import { loadTextFonts, textSource } from './textOps';
 import { shapeSource } from './shapeOps';
@@ -39,6 +40,16 @@ function cut(src: Uint16Array, R: Region, c: CropStep, ch: number, fill = 0): Ui
   return out;
 }
 
+/** Gedraaide pixels liggen niet meer op tegelgrenzen: eerst in een gebied van hele tegels zetten. */
+function scatterAt<T>(src: Uint16Array, S: Region, c: CropStep, ch: number, fill: number, put: (px: Uint16Array, R: Region) => T): T {
+  const t = turnPixels(src, S, c, ch), R = cover({ width: c.w, height: c.h }, t.R)!;
+  if (R.x === t.R.x && R.y === t.R.y && R.w === t.R.w && R.h === t.R.h) return put(t.px, R);
+  const out = new Uint16Array(R.w * R.h * ch);
+  if (fill) out.fill(toHalf(fill));
+  for (let y = 0; y < t.R.h; y++) out.set(t.px.subarray(y * t.R.w * ch, (y + 1) * t.R.w * ch), ((y + t.R.y - R.y) * R.w + t.R.x - R.x) * ch);
+  return put(out, R);
+}
+
 const present = <T,>(o: Record<string, T | undefined>) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as Record<string, T>;
 
 /** Een laag (ch 4) of masker (ch 1) herberekenen naar de nieuwe documentmaat. */
@@ -55,6 +66,11 @@ export async function cropColor(d: DocSession, tiles: Record<string, TileRef>, c
     const o = await resample(d, await gatherColor(d, tiles, S, signal), S, c, 4, 0, signal);
     return present(scatterColor(d, o.px, o.rect));
   }
+  if (c.turn) {
+    const S = regionAround({ width: c.W, height: c.H }, Object.keys(tiles), 0);
+    if (!S) return {};
+    return present(scatterAt(await gatherColor(d, tiles, S, signal), S, c, 4, 0, (px, W) => scatterColor(d, px, W)));
+  }
   const R = sourceRegion(c);
   if (!R || !Object.keys(tiles).length) return {};
   const px = await gatherColor(d, tiles, R, signal);
@@ -69,6 +85,10 @@ export async function cropMask(d: DocSession, tiles: Record<string, MaskTileRef>
     if (!S) return {};
     const o = await resample(d, await gatherMask(d, tiles, fill, S, signal), S, c, 1, fill, signal);
     return scatterMask(d, o.px, o.rect);
+  }
+  if (c.turn) {
+    const S = regionAround({ width: c.W, height: c.H }, Object.keys(tiles), 0);
+    return S ? scatterAt(await gatherMask(d, tiles, fill, S, signal), S, c, 1, fill, (px, W) => scatterMask(d, px, W)) : {};
   }
   const R = sourceRegion(c);
   if (!R || !Object.keys(tiles).length) return {};
@@ -133,7 +153,7 @@ async function cropSmart(d: DocSession, l: PixelLayer, c: CropStep, signal?: Abo
   const s = await mapFilterMasks(c.scale ? { ...l.smart!, filters: l.smart!.filters.map((x) => scaleFilter(x, k)) } : l.smart!, (m) => cropMask(d, m.tiles, m.fill, c, signal));
   const f = (p: Pt) => cropPoint(c, p);
   const size = sizeOf(c);
-  if (!c.angle && near1(kx / ky) && !s.transform && (l.text || l.shape)) {
+  if (!c.angle && !c.turn && near1(kx / ky) && !s.transform && (l.text || l.shape)) {
     // tekst en vormen schuiven of schalen gewoon mee en blijven scherp
     const text: TextInfo | undefined = l.text && c.scale ? scaleText(l.text, k, f) : l.text && { ...l.text, x: l.text.x - c.x, y: l.text.y - c.y, ...(l.text.path ? { path: { ...l.text.path, sp: mapSubPath(l.text.path.sp, f) } } : {}) };
     const shape: ShapeInfo | undefined = l.shape && { ...l.shape, a: f(l.shape.a), b: f(l.shape.b), ...(c.scale ? { strokeWidth: l.shape.strokeWidth * k, radius: l.shape.radius * k } : {}) };
@@ -165,14 +185,73 @@ export async function recrop(d: DocSession, tiles: Record<string, TileRef>, step
 }
 
 /** Snijdt het document bij (één stap in de geschiedenis). false = er verandert niets. */
-export async function cropDocument(d: DocSession, crop: Crop, label = 'Bijsnijden', onProgress?: (f: number) => void, signal?: AbortSignal): Promise<boolean> {
+export interface CropOptions {
+  /** het kader mag buiten de foto steken: daar komt canvas bij */
+  free?: boolean;
+  /** kleur onder dat nieuwe canvas; null = doorzichtig */
+  fill?: [number, number, number] | null;
+  /** weggesneden pixels bij de lagen bewaren */
+  keep?: boolean;
+  /** daarna herberekenen naar precies deze maat */
+  size?: [number, number];
+}
+
+export async function cropDocument(d: DocSession, crop: Crop, label = 'Bijsnijden', onProgress?: (f: number) => void, signal?: AbortSignal, o: CropOptions = {}): Promise<boolean> {
   const st = d.history.current;
   const W = st.width, H = st.height;
   const angle = Math.abs(crop.angle) < 0.005 ? 0 : crop.angle;
+  if (o.free || o.keep || o.size) {
+    const r = o.free ? { x: Math.round(crop.x), y: Math.round(crop.y), w: Math.max(1, Math.round(crop.w)), h: Math.max(1, Math.round(crop.h)) } : roundRect(W, H, angle, crop);
+    const same = !angle && !r.x && !r.y && r.w === W && r.h === H;
+    if (same && (!o.size || (o.size[0] === W && o.size[1] === H))) return false;
+    await d.atomic(label, async () => {
+      if (!same) await cropSteps(d, { angle, ...r }, o, label, onProgress, signal);
+      if (o.size) await resizeDocument(d, o.size[0], o.size[1], 'auto', undefined, onProgress, signal);
+    });
+    return true;
+  }
   const c: CropStep = { angle, ...roundRect(W, H, angle, crop), W, H };
   if (!angle && !c.x && !c.y && c.w === W && c.h === H) return false;
   await stepDocument(d, c, label, onProgress, signal);
   return true;
+}
+
+async function cropSteps(d: DocSession, crop: Crop, o: CropOptions, label: string, onProgress?: (f: number) => void, signal?: AbortSignal) {
+  let { angle, x, y } = crop;
+  const { w, h } = crop;
+  const under = (ls: Layer[]) => {
+    if (!o.fill) return ls;
+    const tiles = Object.fromEntries(allTileKeys({ width: w, height: h }).map((k) => [k, { solid: [...o.fill!, 1] } as TileRef]));
+    return [...ls, newPixelLayer('Rand', tiles)];
+  };
+  if (!o.keep) {
+    const { width: W, height: H } = d.history.current;
+    return stepDocument(d, { angle, x, y, w, h, W, H }, label, onProgress, signal, {}, under);
+  }
+  if (hasOutside(d.history.current)) {
+    // wat vroeger al bewaard werd, eerst weer uitvouwen; het kader schuift mee met het grotere canvas
+    const { width: W, height: H } = d.history.current;
+    const u = await revealAll(d, undefined, signal, false);
+    if (u) {
+      const a = (angle * Math.PI) / 180, dx = W / 2 - u.x - u.w / 2, dy = H / 2 - u.y - u.h / 2;
+      x += dx * Math.cos(a) - dy * Math.sin(a) + u.w / 2 - W / 2;
+      y += dx * Math.sin(a) + dy * Math.cos(a) + u.h / 2 - H / 2;
+      x = Math.round(x);
+      y = Math.round(y);
+    }
+  }
+  if (angle) {
+    // eerst draaien op een canvas waar de hele foto op past, dan pas uitsnijden
+    const { width: W, height: H } = d.history.current;
+    const p = ([[0, 0], [W, 0], [W, H], [0, H]] as Pt[]).map((q) => cropPoint({ angle, x: 0, y: 0, w: W, h: H, W, H }, q));
+    const x0 = Math.floor(Math.min(x, ...p.map((q) => q[0]))), y0 = Math.floor(Math.min(y, ...p.map((q) => q[1])));
+    const x1 = Math.ceil(Math.max(x + w, ...p.map((q) => q[0]))), y1 = Math.ceil(Math.max(y + h, ...p.map((q) => q[1])));
+    await stepDocument(d, { angle, x: x0, y: y0, w: x1 - x0, h: y1 - y0, W, H }, label, onProgress, signal);
+    x -= x0;
+    y -= y0;
+  }
+  const { width: W, height: H } = d.history.current;
+  await stepDocument(d, { angle: 0, x, y, w, h, W, H }, label, onProgress, signal, {}, under, 'keep');
 }
 
 /** Beeldgrootte: alle lagen herberekenen naar w × h (en/of alleen de resolutie voor afdrukken wijzigen). */
@@ -222,11 +301,25 @@ function borderTiles(d: DocSession, w: number, h: number, hole: Rect, color: [nu
   return out;
 }
 
+/** Een verschuiving mee draaien of spiegelen. */
+export const turnAt = (c: CropStep, v: [number, number]): [number, number] => {
+  const o = cropPoint(c, [0, 0]), p = cropPoint(c, v);
+  return [p[0] - o[0], p[1] - o[1]];
+};
+
+const TURN_NL: Record<Turn, string> = { cw: 'Foto 90° rechtsom draaien', ccw: 'Foto 90° linksom draaien', half: 'Foto 180° draaien', flipH: 'Foto horizontaal spiegelen', flipV: 'Foto verticaal spiegelen' };
+
+/** De hele foto draaien of spiegelen, met alle lagen en het canvas mee; geen enkele pixel wordt herrekend. */
+export async function turnDocument(d: DocSession, turn: Turn, onProgress?: (f: number) => void, signal?: AbortSignal) {
+  const st = d.history.current;
+  await stepDocument(d, turnStep(st.width, st.height, turn), TURN_NL[turn], onProgress, signal);
+}
+
 /** Voert een wijziging van de documentmaat uit op alles wat erin zit (één stap in de geschiedenis). */
-export async function stepDocument(d: DocSession, c: CropStep, label: string, onProgress?: (f: number) => void, signal?: AbortSignal, extra: Partial<DocState> = {}, finish: (layers: Layer[]) => Layer[] = (l) => l): Promise<void> {
+export async function stepDocument(d: DocSession, c: CropStep, label: string, onProgress?: (f: number) => void, signal?: AbortSignal, extra: Partial<DocState> = {}, finish: (layers: Layer[]) => Layer[] = (l) => l, outside: 'keep' | 'reveal' | null = null): Promise<void> {
   const st = d.history.current;
   const angle = c.angle;
-  const isCrop = !c.scale && c.x >= 0 && c.y >= 0 && c.x + c.w <= c.W && c.y + c.h <= c.H;
+  const isCrop = !c.scale && !c.turn && c.x >= 0 && c.y >= 0 && c.x + c.w <= c.W && c.y + c.h <= c.H;
   let total = 0, done = 0;
   const count = (ls: Layer[]) => ls.forEach((l) => (total++, l.kind === 'group' && count(l.children)));
   count(st.layers);
@@ -234,18 +327,24 @@ export async function stepDocument(d: DocSession, c: CropStep, label: string, on
     if (signal?.aborted) throw new DOMException('Geannuleerd', 'AbortError');
     const k = c.scale ? Math.sqrt((c.w * c.h) / (c.W * c.H)) : 1;
     const soft = <T extends { feather?: number }>(m: T): T => (m.feather ? { ...m, feather: m.feather * k } : m);
-    const mask = l.mask && soft({ ...l.mask, tiles: await cropMask(d, l.mask.tiles, l.mask.fill, c, signal) });
+    const mask = l.mask && soft({
+      ...l.mask,
+      tiles: outside === 'reveal' && l.mask.outside ? await weaveMask(d, l, l.mask, c, signal) : await cropMask(d, l.mask.tiles, l.mask.fill, c, signal),
+      outside: outside === 'reveal' ? undefined : outside ? keepOutside(l.mask.tiles, c, l.at) : await stepOutside(l.mask.outside, c, (t, s) => cropMask(d, t, l.mask!.fill, s, signal)),
+    });
     let out: Layer;
     if (l.kind === 'group') out = { ...l, mask, children: await all(l.children) };
     else if (l.kind === 'adjust') out = { ...l, mask };
     else {
-      const px = l.smart ? await cropSmart(d, l, c, signal) : { tiles: await cropColor(d, l.tiles, c, signal) };
+      const back = outside === 'reveal' && l.outside && !l.smart;
+      const px = l.smart ? await cropSmart(d, l, c, signal) : { tiles: back ? await weaveColor(d, l, c, signal) : await cropColor(d, l.tiles, c, signal) };
+      const kept = l.smart || outside === 'reveal' ? undefined : outside ? keepOutside(l.tiles, c, l.at, l.raw?.crops ?? []) : await stepOutside(l.outside, c, (t, s) => cropColor(d, t, s, signal));
       const fx = c.scale && l.style ? { style: scaleStyle(l.style, k) } : {};
-      out = { ...l, mask, ...px, ...fx, ...(l.raw ? { raw: { ...l.raw, crops: [...(l.raw.crops ?? []), c] } } : {}) };
+      out = { ...l, mask, ...px, outside: kept, ...fx, ...(l.raw ? { raw: { ...l.raw, crops: back ? wovenCrops(l, c) : [...(l.raw.crops ?? []), c] } } : {}) };
     }
     const vec = mapVector(l, (p) => cropPoint(c, p)).vectorMask;
     if (vec) out = { ...out, vectorMask: soft(vec) };
-    out = { ...out, ...mapBoard(l, (p) => cropPoint(c, p)), ...(l.at && c.scale ? { at: [l.at[0] * k, l.at[1] * k] } : {}) } as Layer;
+    out = { ...out, ...mapBoard(l, (p) => cropPoint(c, p)), ...(l.at && c.scale ? { at: [l.at[0] * k, l.at[1] * k] } : l.at && c.turn ? { at: turnAt(c, l.at) } : {}) } as Layer;
     onProgress?.(++done / total);
     return out;
   };
@@ -275,9 +374,10 @@ export async function stepDocument(d: DocSession, c: CropStep, label: string, on
     ...(st.quickMask ? { quickMask: null } : {}),
     lastSelection: null,
     // na draaien liggen hulplijnen niet meer recht; ze verdwijnen dan
-    guides: angle ? { h: [], v: [] } : { h: st.guides.h.map((y) => f([0, y])[1]).filter((y) => y >= 0 && y <= c.h), v: st.guides.v.map((x) => f([x, 0])[0]).filter((x) => x >= 0 && x <= c.w) },
+    guides: angle ? { h: [], v: [] } : c.turn === 'cw' || c.turn === 'ccw' ? { h: st.guides.v.map((x) => f([x, 0])[1]), v: st.guides.h.map((y) => f([0, y])[0]) } : { h: st.guides.h.map((y) => f([0, y])[1]).filter((y) => y >= 0 && y <= c.h), v: st.guides.v.map((x) => f([x, 0])[0]).filter((x) => x >= 0 && x <= c.w) },
     ...(channels ? { channels } : {}),
     ...(st.comps && c.scale ? { comps: st.comps.map((x) => scaleComp(x, Math.sqrt((c.w * c.h) / (c.W * c.H)))) } : {}),
+    ...(st.comps && c.turn ? { comps: st.comps.map((x) => ({ ...x, layers: Object.fromEntries(Object.entries(x.layers).map(([id, l]) => [id, { ...l, at: turnAt(c, l.at) }])) })) } : {}),
     // meetpunten en notities die buiten de nieuwe foto vallen, verdwijnen (een notitie blijft dan aan de rand)
     ...(st.samplers ? { samplers: st.samplers.map((q) => f([q.x, q.y])).filter(([x, y]) => x >= 0 && y >= 0 && x < c.w && y < c.h).map(([x, y]) => ({ x, y })) } : {}),
     ...(st.notes ? { notes: st.notes.map((q) => { const [x, y] = f([q.x, q.y]); return { ...q, x: Math.max(0, Math.min(c.w - 1, x)), y: Math.max(0, Math.min(c.h - 1, y)) }; }) } : {}),

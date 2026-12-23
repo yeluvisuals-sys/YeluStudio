@@ -2,7 +2,7 @@
 // Doezelen/Uitbreiden/Inkrimpen/Rand/Vloeiend, Rand verfijnen en Kleurbereik.
 // De vensters liggen naast het beeld (geen donkere achtergrond), zodat je het resultaat ziet.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { activeDoc, runTask, setUi, toast, ui, useUi } from '../app/store';
+import { activeDoc, runTask, setUi, ui, useUi } from '../app/store';
 import { resetOn } from '../panels/NumSlider';
 import type { DocSession } from '../doc/session';
 import type { Selection } from '../../core/document';
@@ -10,9 +10,10 @@ import { SELECT_MODES, type SelectMode } from '../../core/selection';
 import { convertColor, rgbToHex } from '../../core/color';
 import {
   MODIFY, REFINE_DEFAULTS, colorRangeSelection, combine, maskFromSelection, modifiedSelection, pixelAt, refineSource, refinedSelection, samplePixels,
-  type RefineParams, type RefineSource,
+  focusSelection, rangeSelection, type RefineParams, type RefineSource,
 } from '../doc/selectionOps';
 import { commitDefringe, defringe, fringeSource } from '../doc/retouchOps';
+import { RANGES, TONE_EDGE, focusMap, type FocusMap, type RangeKind } from '../../core/rangeMask';
 import { Icon } from './icons';
 import { FreqSepDialog } from './FreqSepDialog';
 import { FilterDialog } from './FilterDialog';
@@ -273,15 +274,18 @@ export function ColorRangeDialog() {
       },
     });
   }, [src]);
+  // kleuren uit de foto, of een vaste groep (rood, hooglichten, huid…)
+  const [kind, setKind] = useState<RangeKind | 'sampled'>('sampled');
+  const [edge, setEdge] = useState(190);
   const { busy, error, settle } = usePreview(
     doc,
     src
       ? async (signal) => {
-          const sel = colors.length ? await colorRangeSelection(doc!, src, colors, fuzz, signal) : null;
+          const sel = kind !== 'sampled' ? await rangeSelection(doc!, src, kind, fuzz, edge, signal) : colors.length ? await colorRangeSelection(doc!, src, colors, fuzz, signal) : null;
           return mode === 'replace' ? sel : combine(doc!, base, sel, mode);
         }
       : null,
-    [src, colors, fuzz, mode],
+    [src, colors, fuzz, mode, kind, edge],
   );
   if (!doc) return null;
   const close = () => closeDialog(doc);
@@ -289,7 +293,23 @@ export function ColorRangeDialog() {
   return (
     <Floating title="Kleurbereik" en="Color Range" onClose={close}>
       <div className="form">
-        <p className="hint">Klik in de foto op de kleur die je wilt selecteren. Shift+klik: kleur toevoegen, Alt+klik: kleur weghalen.</p>
+        <label title="Select">
+          Kies
+          <select
+            value={kind}
+            onChange={(e) => {
+              const k = e.target.value as RangeKind | 'sampled';
+              setKind(k);
+              if (k !== 'sampled') setEdge(TONE_EDGE[k] ?? 0);
+            }}
+          >
+            <option value="sampled" title="Sampled Colors">Kleuren uit de foto</option>
+            {RANGES.map((r) => <option key={r.id} value={r.id} title={r.en}>{r.nl}</option>)}
+          </select>
+        </label>
+        {kind === 'sampled' && <p className="hint">Klik in de foto op de kleur die je wilt selecteren. Shift+klik: kleur toevoegen, Alt+klik: kleur weghalen.</p>}
+        {kind !== 'sampled' && TONE_EDGE[kind] !== undefined && <Slider label={kind === 'midtones' ? 'Vanaf' : 'Grens'} en="Range" value={edge} def={TONE_EDGE[kind]!} min={0} max={kind === 'midtones' ? 125 : 255} unit="" onChange={setEdge} />}
+        {kind === 'sampled' && (
         <div className="swatches" aria-label="Gekozen kleuren">
           {colors.length === 0 && <span className="hint">Nog geen kleur gekozen.</span>}
           {colors.map((c, i) => (
@@ -302,7 +322,8 @@ export function ColorRangeDialog() {
             />
           ))}
         </div>
-        <Slider label="Overeenkomst" en="Fuzziness" value={fuzz} def={40} min={0} max={200} unit="" onChange={setFuzz} />
+        )}
+        <Slider label={kind === 'sampled' ? 'Overeenkomst' : 'Zachtheid'} en="Fuzziness" value={fuzz} def={40} min={0} max={200} unit="" onChange={setFuzz} />
         <label title="Selectiemodus (Selection Mode)">
           Met huidige selectie
           <select value={mode} onChange={(e) => setMode(e.target.value as SelectMode)} disabled={!base}>
@@ -314,14 +335,65 @@ export function ColorRangeDialog() {
           <button type="button" onClick={close}>Annuleren</button>
           <button
             className="primary"
-            disabled={!src || !colors.length}
+            disabled={!src || (kind === 'sampled' && !colors.length)}
             onClick={() => {
-              if (!colors.length) return toast('Kies eerst een kleur in de foto.', 'warning');
               apply(doc, settle, 'Kleurbereik');
             }}
           >
             Toepassen
           </button>
+        </footer>
+      </div>
+    </Floating>
+  );
+}
+
+function FocusDialog() {
+  const doc = activeDoc();
+  const [src, setSrc] = useState<{ px: Uint16Array; map: FocusMap } | null>(null);
+  const [limit, setLimit] = useState(50);
+  const [fill, setFill] = useState(true);
+  const [mode, setMode] = useState<SelectMode>('replace');
+  const [base] = useState(() => doc?.history.current.selection ?? null);
+  useEffect(() => {
+    if (!doc) return;
+    runTask('Scherpte meten', async (pr, signal) => {
+      const px = await samplePixels(doc, true, pr, signal);
+      return { px, map: focusMap(px, doc.state.width, doc.state.height) };
+    }).then((s) => {
+      if (!s) return closeDialog(doc);
+      setLimit(Math.round(s.map.auto * 100));
+      setSrc(s);
+    });
+  }, []);
+  const { busy, error, settle } = usePreview(
+    doc,
+    src ? async (signal) => {
+      const sel = await focusSelection(doc!, src.px, src.map, limit / 100, fill, signal);
+      return mode === 'replace' ? sel : combine(doc!, base, sel, mode);
+    } : null,
+    [src, limit, fill, mode],
+  );
+  if (!doc) return null;
+  const auto = src ? Math.round(src.map.auto * 100) : 50;
+  return (
+    <Floating title="Scherpe delen selecteren" en="Focus Area" onClose={() => closeDialog(doc)}>
+      <div className="form">
+        <p className="hint">Selecteert wat scherp in beeld is. Dat werkt het best bij een duidelijk onscherpe achtergrond.</p>
+        <Slider label="Grens" en="In-Focus Range: lager neemt meer mee, hoger is strenger" value={limit} def={auto} min={2} max={98} unit="" onChange={setLimit} />
+        <label className="check" title="Ook gladde stukken (lak, huid, glas) die helemaal door scherpe delen omringd zijn">
+          <input type="checkbox" checked={fill} onChange={(e) => setFill(e.target.checked)} /> Gladde stukken binnenin meenemen
+        </label>
+        <label title="Selectiemodus (Selection Mode)">
+          Met huidige selectie
+          <select value={mode} onChange={(e) => setMode(e.target.value as SelectMode)} disabled={!base}>
+            {SELECT_MODES.map((m) => <option key={m.id} value={m.id}>{m.nl}</option>)}
+          </select>
+        </label>
+        <p className="hint">{!src ? 'Scherpte wordt gemeten…' : busy ? 'Voorvertoning wordt berekend…' : error ? `Niet gelukt: ${error}` : ''}</p>
+        <footer>
+          <button type="button" onClick={() => closeDialog(doc)}>Annuleren</button>
+          <button className="primary" disabled={!src} onClick={() => apply(doc, settle, 'Scherpe delen selecteren')}>Toepassen</button>
         </footer>
       </div>
     </Floating>
@@ -334,12 +406,13 @@ export function SelectionDialogs() {
   const active = useUi((s) => s.activeId);
   const opened = useRef(active);
   useEffect(() => {
-    if (opened.current !== active && (d === 'selModify' || d === 'refineEdge' || d === 'colorRange' || d === 'freqSep' || d === 'makePath')) setUi({ dialog: null, pickHandler: null });
+    if (opened.current !== active && (d === 'selModify' || d === 'refineEdge' || d === 'colorRange' || d === 'focusArea' || d === 'freqSep' || d === 'makePath')) setUi({ dialog: null, pickHandler: null });
     opened.current = active;
   }, [active]);
   if (d === 'selModify') return <ModifyDialog key={ui().modifyKind} />;
   if (d === 'refineEdge') return <RefineDialog />;
   if (d === 'colorRange') return <ColorRangeDialog />;
+  if (d === 'focusArea') return <FocusDialog />;
   if (d === 'freqSep') return <FreqSepDialog />;
   if (d === 'filter') return <FilterDialog />;
   if (d === 'layerStyle') return <LayerStyleDialog />;

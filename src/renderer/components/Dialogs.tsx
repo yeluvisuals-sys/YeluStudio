@@ -17,9 +17,15 @@ import { TetherDialog } from './TetherDialog';
 import { PromptDialog } from './PromptDialog';
 import { runGpuTest, setGpu } from '../app/aiBench';
 import { SpellDialog } from './SpellDialog';
+import { FindTextDialog } from './FindTextDialog';
+import { GuideDialog, GuideLayoutDialog } from './GuideDialogs';
+import { ToolbarDialog } from './ToolbarDialog';
 import { FringeDialog, GlareDialog, PortraitDialog, ReflectionDialog, SkyDialog, TextSelectDialog } from './ExtraDialogs';
 import { LensBlurDialog } from './LensBlurDialog';
 import { CropDialog } from './CropDialog';
+import { TrimDialog } from './TrimDialog';
+import { FileInfoDialog } from './FileInfoDialog';
+import { FadeDialog, FillDialog, StrokeDialog } from './FillDialogs';
 import { GeometryDialog } from './GeometryDialog';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useUi, setUi, ui, activeDoc, toast, runTask } from '../app/store';
@@ -518,6 +524,11 @@ export function Dialogs() {
       {d === 'variants' && <VariantsDialog />}
       {d === 'workspace' && <WorkspaceDialog />}
       {d === 'crop' && <CropDialog />}
+      {d === 'trim' && <TrimDialog />}
+      {d === 'fileInfo' && <FileInfoDialog />}
+      {d === 'fill' && <FillDialog />}
+      {d === 'strokeSel' && <StrokeDialog />}
+      {d === 'fade' && <FadeDialog />}
       {d === 'geometry' && <GeometryDialog />}
       {d === 'liquify' && <LiquifyDialog />}
       {d === 'puppet' && <PuppetDialog />}
@@ -528,6 +539,10 @@ export function Dialogs() {
       {d === 'print' && <PrintDialog />}
       {d === 'glare' && <GlareDialog />}
       {d === 'spell' && <SpellDialog />}
+      {d === 'findText' && <FindTextDialog />}
+      {d === 'guide' && <GuideDialog />}
+      {d === 'guideLayout' && <GuideLayoutDialog />}
+      {d === 'toolbar' && <ToolbarDialog />}
       {d === 'fringe' && <FringeDialog />}
       {d === 'portrait' && <PortraitDialog />}
       {d === 'lensBlur' && <LensBlurDialog />}

@@ -1,7 +1,7 @@
 // Vertaling tussen de lagen van YeluStudio en de instellingen in een PSD (aanpassingen, vullagen,
 // laagstijlen, tekst, vormen, maskers). De beeldmotor leest en schrijft de blokken in het bestand
 // (engine/src/psdmeta.rs); de veldnamen hier zijn die van photocraft-doc. Alleen rekenwerk, geen pixels.
-import { adjustFn, bandWeights, hslToRgb, lum, defaultAdjustment, type Adjustment, type Levels, type PatternRef, type Pt } from '../../core/adjust';
+import { adjustFn, bandWeights, hslToRgb, defaultAdjustment, type Adjustment, type Levels, type PatternRef, type Pt } from '../../core/adjust';
 import { BLEND_BY_ID, type BlendMode } from '../../core/blend';
 import { BLEND_IF_CHANNELS, cleanBlendIf, type BlendIf, type BlendRange } from '../../core/blendIf';
 import { convertColor, hexToRgb, rgbToHex } from '../../core/color';
@@ -111,6 +111,7 @@ export function adjustOut(a: Adjustment, c: MapCtx): J | null {
     case 'levels': return { Levels: { master: levelsOut(a.levels.rgb), per_channel: [levelsOut(a.levels.r), levelsOut(a.levels.g), levelsOut(a.levels.b)] } };
     case 'exposure': return { Exposure: { exposure: a.exposure, offset: a.offset, gamma: a.gamma } };
     case 'hsl': {
+      if (a.tint) return { HueSaturation: { hue: a.tint.hue, saturation: a.tint.sat, lightness: a.tint.lum, colorize: true, ranges: RANGES.map((_, i) => neutralRange(i)) } };
       const own = [1, 6].some((i) => a.hue[i] || a.sat[i] || a.lum[i]);
       if (own) return asTable(a, 'Kleurtoon per kleur', c);
       const ranges = RANGES.map((b, i) => ({ ...neutralRange(i), hue: a.hue[b] * 0.3, saturation: a.sat[b], lightness: a.lum[b] }));
@@ -150,16 +151,9 @@ export function adjustIn(v: J, c: MapCtx): Adjustment | null {
     case 'Exposure': return { type: 'exposure', exposure: a.exposure, offset: a.offset, gamma: a.gamma };
     case 'HueSaturation': {
       if (a.colorize) {
-        // alles in één kleur: YeluStudio kent dat niet als schuifjes, wel als kleurtabel
-        const n = 33, t: number[] = [];
-        for (let b = 0; b < n; b++) for (let g = 0; g < n; g++) for (let r = 0; r < n; r++) {
-          let l = lum(r / 32, g / 32, b / 32);
-          const d = a.lightness / 100;
-          l = d > 0 ? l + (1 - l) * d : l * (1 + d);
-          t.push(...hslToRgb(a.hue, a.saturation / 100, l));
-        }
-        c.notes.add('Kleurtoon met "Vullen met kleur" (als kleurtabel)');
-        return tableIn('Vullen met kleur', n, t);
+        const t = defaultAdjustment('hsl') as Extract<Adjustment, { type: 'hsl' }>;
+        t.tint = { hue: a.hue, sat: a.saturation, lum: a.lightness };
+        return t;
       }
       const d = defaultAdjustment('hsl') as Extract<Adjustment, { type: 'hsl' }>;
       d.master = { hue: a.hue, sat: a.saturation, lum: a.lightness };

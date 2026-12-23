@@ -32,6 +32,7 @@ export const RECORDABLE_RUN = new Set([
   'layer.new', 'layer.duplicate', 'layer.cutToLayer', 'layer.delete', 'layer.group', 'layer.ungroup', 'layer.clip',
   'layer.addMask', 'layer.addMaskHide', 'layer.invertMask', 'layer.deleteMask', 'layer.toggleMask',
   'layer.toSmart', 'layer.rasterize', 'layer.clearStyle', 'layer.raise', 'layer.lower', 'layer.selectUp', 'layer.selectDown',
+  'image.rot90', 'image.rot-90', 'image.rot180', 'image.flipH', 'image.flipV',
   'image.autoTone', 'image.autoContrast', 'image.autoColor',
   'select.all', 'select.deselect', 'select.reselect', 'select.invert',
 ]);
@@ -327,12 +328,14 @@ export async function playStep(d: DocSession, s: ActionStep, runAsync: (id: stri
       if (s.auto) return void (await autoCrop(d, s.auto, s.ratio, undefined, signal));
       const W = d.state.width, H = d.state.height;
       let r = { x: s.x * W, y: s.y * H, w: s.w * W, h: s.h * H };
+      const opts = { free: s.free, keep: s.keep, size: s.size, fill: s.fill ? convertColor(hexToRgb(s.fill), 'srgb', d.state.space) : null };
+      if (s.free && !s.ratio) return void (await cropDocument(d, { angle: s.angle, ...r }, s.nl, undefined, signal, opts));
       if (s.ratio) {
         // vaste verhouding: ook op een foto met andere maten precies die verhouding
         const w = Math.min(r.w, r.h * s.ratio), h = w / s.ratio;
         r = { x: r.x + (r.w - w) / 2, y: r.y + (r.h - h) / 2, w, h };
       }
-      return void (await cropDocument(d, { angle: s.angle, ...shrinkToFit(W, H, s.angle, r) }, s.nl, undefined, signal));
+      return void (await cropDocument(d, { angle: s.angle, ...(s.free ? r : shrinkToFit(W, H, s.angle, r)) }, s.nl, undefined, signal, opts));
     }
     case 'resize':
       return void (await runResize(d, s, undefined, signal));

@@ -13,6 +13,8 @@ import { BRUSH_KEY, isBrushTool, setUi, toast, ui, type BrushTool } from './stor
 
 /** Gereedschappen die een eigen penseelpunt en variatie kennen. */
 export const tipTool = (t: string): t is BrushTool => isBrushTool(t) && t !== 'smudge' && t !== 'mixer' && t !== 'remove';
+/** Gereedschappen met een overvloeimodus voor de streek. */
+export const BLEND_TOOLS = ['brush', 'pencil', 'clone', 'patternstamp', 'histbrush'];
 /** Gereedschappen waarop gespiegeld schilderen werkt. */
 export const SYMMETRY_TOOLS = ['brush', 'pencil', 'eraser', 'patternstamp', 'histbrush', 'dodge', 'burn', 'sponge', 'blur', 'sharpen'];
 

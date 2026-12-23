@@ -28,7 +28,7 @@ export function copyRawSettings() {
 export const hasRawClipboard = () => clip !== null;
 
 async function pasteInto(d: DocSession, signal?: AbortSignal) {
-  if (!clip) throw new Error('Kopieer eerst de instellingen van een foto (Ctrl+Shift+C).');
+  if (!clip) throw new Error('Kopieer eerst de instellingen van een foto (Alt+Shift+C).');
   const cur = settingsOf(d);
   await applyRawStep(d, { ...cur, ...structuredClone(clip), geometry: cur.geometry }, signal);
 }

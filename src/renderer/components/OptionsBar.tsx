@@ -1,4 +1,7 @@
 import { cm, measure } from '../../core/measure';
+import { evalSum } from '../../core/sum';
+import { pxPer, UNIT_NAMES, type Unit } from '../../core/units';
+import { choose } from '../app/store';
 import { largest } from '../../core/crop';
 import { cropDocument } from '../doc/cropOps';
 import { NOTE_COLORS } from '../doc/marks';
@@ -13,7 +16,10 @@ import { run } from '../app/actions';
 import { definePattern } from '../app/library';
 import { PatternGrid } from '../panels/AdjustEditors';
 import { SampleSelect } from '../panels/ClonePanel';
-import { tipTool } from '../app/brushes';
+import { BLEND_TOOLS, tipTool } from '../app/brushes';
+import { BlendSelect } from './BlendSelect';
+import { ToolPresets } from './ToolPresets';
+import type { PatternRef } from '../../core/adjust';
 import { BrushThumb } from '../panels/BrushesPanel';
 import type { BrushSettings } from '../gpu/brush';
 import { GRADIENT_TYPES, type GradientType } from '../gpu/maskops';
@@ -45,6 +51,7 @@ function SelectOptions() {
   const mag = useUi((s) => s.magnetic);
   const setMag = (p: Partial<typeof mag>) => setUi({ magnetic: { ...mag, ...p } });
   const qs = useUi((s) => s.quickSel);
+  const mq = useUi((s) => s.marquee);
   const hint: Record<string, string> = {
     marquee: 'Sleep een rechthoek. Shift tijdens het slepen: vierkant. Alt: vanuit het midden.',
     ellipse: 'Sleep een ovaal. Shift tijdens het slepen: cirkel. Alt: vanuit het midden.',
@@ -66,6 +73,28 @@ function SelectOptions() {
           </button>
         ))}
       </div>
+      {(tool === 'marquee' || tool === 'ellipse') && (
+        <>
+          <label className="opt" title="Vorm van het kader (Style)">
+            <span>Kader</span>
+            <select value={mq.mode} onChange={(e) => {
+              const mode = e.target.value as typeof mq.mode;
+              setUi({ marquee: mode === 'size' ? { mode, w: 1920, h: 1080 } : mode === 'ratio' ? { mode, w: 3, h: 2 } : { ...mq, mode } });
+            }}>
+              <option value="free">vrij</option>
+              <option value="ratio">vaste verhouding</option>
+              <option value="size">vaste grootte</option>
+            </select>
+          </label>
+          {mq.mode !== 'free' && (
+            <>
+              <Field label="B" en="Width" value={mq.w} unit={mq.mode === 'size' ? 'px' : ''} digits={2} onCommit={(w) => w > 0 && setUi({ marquee: { ...mq, w } })} />
+              <button title="Breedte en hoogte wisselen (Swap)" onClick={() => setUi({ marquee: { ...mq, w: mq.h, h: mq.w } })}>⇄</button>
+              <Field label="H" en="Height" value={mq.h} unit={mq.mode === 'size' ? 'px' : ''} digits={2} onCommit={(h) => h > 0 && setUi({ marquee: { ...mq, h } })} />
+            </>
+          )}
+        </>
+      )}
       {tool === 'maglasso' ? (
         <>
           <Num label="Breedte" en="Width" value={mag.width} def={START.magnetic.width} min={1} max={256} unit="px" onChange={(v) => setMag({ width: v })} />
@@ -206,6 +235,7 @@ function GradientOptions() {
           </button>
         ))}
       </div>
+      <BlendSelect value={g.blend} onChange={(blend) => set({ blend })} />
       <Num label="Dekking" en="Opacity" value={Math.round(g.opacity * 100)} def={pct(START.gradient.opacity)} min={1} max={100} unit="%" onChange={(v) => set({ opacity: v / 100 })} />
       <label className="opt" title="Omkeren (Reverse)">
         <input type="checkbox" checked={g.reverse} onChange={(e) => set({ reverse: e.target.checked })} />
@@ -226,6 +256,15 @@ function BucketOptions() {
   return (
     <div className="options-bar">
       <span className="opt-title">Emmer</span>
+      <label className="opt" title="Waarmee gevuld wordt (Set Source for Fill Area)">
+        <span>Vullen met</span>
+        <select value={b.fill} onChange={(e) => set({ fill: e.target.value as typeof b.fill })}>
+          <option value="fg">Voorgrondkleur</option>
+          <option value="pattern">Patroon</option>
+        </select>
+      </label>
+      {b.fill === 'pattern' && <PatternButton cur={b.pattern} onPick={(pattern) => set({ pattern })} />}
+      <BlendSelect value={b.blend} onChange={(blend) => set({ blend })} />
       <Num label="Tolerantie" en="Tolerance" value={b.tolerance} def={START.bucket.tolerance} min={0} max={255} unit="" onChange={(v) => set({ tolerance: v })} />
       <Num label="Dekking" en="Opacity" value={Math.round(b.opacity * 100)} def={pct(START.bucket.opacity)} min={1} max={100} unit="%" onChange={(v) => set({ opacity: v / 100 })} />
       <label className="opt" title="Vloeiende randen (Anti-alias)">
@@ -240,7 +279,7 @@ function BucketOptions() {
         <input type="checkbox" checked={b.allLayers} onChange={(e) => set({ allLayers: e.target.checked })} />
         <span>Alle lagen</span>
       </label>
-      <span className="opt-note">Klik om gelijkaardige kleuren te vullen met de voorgrondkleur.</span>
+      <span className="opt-note">Klik om gelijkaardige kleuren te vullen.</span>
     </div>
   );
 }
@@ -347,8 +386,8 @@ function Num({ label, en, value, def, min, max, unit, onChange }: { label: strin
 function Field({ label, en, value, unit, digits = 1, onCommit }: { label: string; en: string; value: number; unit: string; digits?: number; onCommit: (v: number) => void }) {
   const shown = Number(value.toFixed(digits));
   const apply = (el: HTMLInputElement) => {
-    const v = Number(el.value.replace(',', '.'));
-    if (Number.isFinite(v) && v !== shown) onCommit(v);
+    const v = evalSum(el.value);
+    if (v !== null && v !== shown) onCommit(v);
     else el.value = String(shown);
   };
   return (
@@ -446,6 +485,7 @@ function ShapeOptions() {
 function TextOptions() {
   const tool = useUi((s) => s.tool);
   const { te, layer, part, cur, set } = useText();
+  const unit = useUi((s) => s.textUnit), per = pxPer(unit, activeDoc()?.state.ppi ?? 300);
   return (
     <div className="options-bar">
       <span className="opt-title">{TOOL_BY_ID[tool]?.nl ?? 'Tekst'}</span>
@@ -476,7 +516,10 @@ function TextOptions() {
       <button className={cur.italic ? 'active' : ''} title="Cursief (Italic)" style={{ fontStyle: 'italic' }} onClick={() => set({ italic: !cur.italic })}>
         I
       </button>
-      <Field label="Grootte" en="Font Size" value={cur.size} unit="px" digits={0} onCommit={(v) => v >= 1 && v <= 5000 && set({ size: v })} />
+      <Field label="Grootte" en="Font Size" value={cur.size / per} unit="" digits={unit === 'px' ? 0 : 1} onCommit={(v) => v * per >= 1 && v * per <= 5000 && set({ size: v * per })} />
+      <select className="unit-pick" aria-label="Eenheid van de tekstgrootte" title="Eenheid van de tekstgrootte (Type Units)" value={unit} onChange={(e) => choose({ textUnit: e.target.value as Unit })}>
+        {(['px', 'pt', 'mm'] as const).map((u) => <option key={u} value={u} title={UNIT_NAMES[u][1]}>{u}</option>)}
+      </select>
       {!cur.vertical && (
         <div className="seg" role="group" aria-label="Uitlijning">
           {(cur.box ? (['left', 'center', 'right', 'justify'] as const) : (['left', 'center', 'right'] as const)).map((a) => (
@@ -571,6 +614,12 @@ function TransformOptions() {
           <button title="Horizontaal spiegelen (Flip Horizontal)" onClick={() => c.flip('h')}>⇋</button>
           <button title="Verticaal spiegelen (Flip Vertical)" onClick={() => c.flip('v')}>⇵</button>
           <button title="90° rechtsom draaien (Rotate 90° Clockwise)" onClick={() => c.rotate(90)}>↻ 90°</button>
+          <button className={x.pivot ? 'active' : ''} aria-pressed={!!x.pivot} title="Eigen draaipunt (Reference Point): sleep het blauwe punt in de foto, of kies hiernaast een hoek. Draaien, spiegelen en schalen met Alt gebeurt rond dat punt." onClick={() => c.setPivot(x.pivot ? null : [0.5, 0.5])}>Draaipunt</button>
+          {x.pivot && (
+            <span className="pivot-grid" role="group" aria-label="Draaipunt kiezen">
+              {[0, 0.5, 1].map((t) => [0, 0.5, 1].map((s) => <button key={`${s},${t}`} className={x.pivot![0] === s && x.pivot![1] === t ? 'on' : ''} aria-label={`${['links', 'midden', 'rechts'][s * 2]} ${['boven', 'midden', 'onder'][t * 2]}`} title={`${['Links', 'Midden', 'Rechts'][s * 2]} ${['boven', 'midden', 'onder'][t * 2]}`} onClick={() => c.setPivot([s, t])} />))}
+            </span>
+          )}
         </>
       )}
       <button className={x.warp ? 'active' : ''} disabled={!!c.src.many} title="Wisselen tussen vrije transformatie en verdraaien (Switch between free transform and warp modes)" onClick={() => c.toggleWarp()}>
@@ -618,19 +667,27 @@ function TransformOptions() {
 }
 
 /** Patroon kiezen in een uitklapper onder de optiebalk. */
+function PatternButton({ cur, onPick }: { cur: PatternRef; onPick: (p: PatternRef) => void }) {
+  const [open, setOpen] = useState<DOMRect | null>(null);
+  return (
+    <>
+      <button className={open ? 'active' : ''} title="Patroon (Pattern)" onClick={(e) => setOpen(open ? null : e.currentTarget.getBoundingClientRect())}>{cur.name} ▾</button>
+      {open && (
+        <div className="opt-pop" style={{ left: open.left, top: open.bottom + 4 }} role="dialog" aria-label="Patroon kiezen">
+          <PatternGrid cur={cur} onPick={(pattern) => { onPick(pattern); setOpen(null); }} />
+          <button onClick={() => { const d = activeDoc(); if (d) void runTask('Patroon maken', async () => { onPick(await definePattern(d)); setOpen(null); }); }}>Nieuw uit selectie of foto</button>
+        </div>
+      )}
+    </>
+  );
+}
+
 function PatternStampOptions() {
   const p = useUi((s) => s.patternStamp);
-  const [open, setOpen] = useState<DOMRect | null>(null);
   const set = (v: Partial<typeof p>) => setUi({ patternStamp: { ...p, ...v } });
   return (
     <>
-      <button className={open ? 'active' : ''} title="Patroon (Pattern)" onClick={(e) => setOpen(open ? null : e.currentTarget.getBoundingClientRect())}>{p.pattern.name} ▾</button>
-      {open && (
-        <div className="opt-pop" style={{ left: open.left, top: open.bottom + 4 }} role="dialog" aria-label="Patroon kiezen">
-          <PatternGrid cur={p.pattern} onPick={(pattern) => { set({ pattern }); setOpen(null); }} />
-          <button onClick={() => { const d = activeDoc(); if (d) void runTask('Patroon maken', async () => { set({ pattern: await definePattern(d) }); setOpen(null); }); }}>Nieuw uit selectie of foto</button>
-        </div>
-      )}
+      <PatternButton cur={p.pattern} onPick={(pattern) => set({ pattern })} />
       <Num label="Schaal" en="Scale" value={Math.round(p.scale * 100)} def={pct(START.patternStamp.scale)} min={5} max={400} unit="%" onChange={(v) => set({ scale: v / 100 })} />
       <label className="opt" title="Uitgelijnd (Aligned): het patroon ligt vast op de foto; uit = het begint bij elke streek opnieuw">
         <input type="checkbox" checked={p.aligned} onChange={(e) => set({ aligned: e.target.checked })} />
@@ -641,7 +698,20 @@ function PatternStampOptions() {
 }
 
 export function OptionsBar() {
+  const xform = useUi((s) => s.xform);
+  return (
+    <div className="options-row">
+      {!xform && <ToolPresets />}
+      <ToolOptions />
+    </div>
+  );
+}
+
+const SAMPLE_SIZES = [[1, 'Eén pixel', 'Point Sample'], [3, '3 × 3 gemiddeld', '3 by 3 Average'], [5, '5 × 5 gemiddeld', '5 by 5 Average'], [11, '11 × 11 gemiddeld', '11 by 11 Average'], [31, '31 × 31 gemiddeld', '31 by 31 Average'], [101, '101 × 101 gemiddeld', '101 by 101 Average']] as const;
+
+function ToolOptions() {
   const tool = useUi((s) => s.tool);
+  const autoSelect = useUi((s) => s.autoSelect);
   const all = {
     brush: useUi((s) => s.brush),
     eraser: useUi((s) => s.eraser),
@@ -669,6 +739,7 @@ export function OptionsBar() {
   useUi((s) => s.rev);
   const xform = useUi((s) => s.xform);
   const snap = useUi((s) => s.snap);
+  const sampleSize = useUi((s) => s.sampleSize);
   const alignToDoc = useUi((s) => s.alignToDoc);
   const docs = useUi((s) => s.docs);
   const doc = activeDoc();
@@ -691,13 +762,14 @@ export function OptionsBar() {
     const c = all.clone;
     const tn = all.tone;
     return (
-      <div className="options-bar">
+      <div className={`options-bar${isStamp || isMixer || tool === 'patternstamp' ? ' tight' : ''}`}>
         <span className="opt-title">{TOOL_BY_ID[tool].nl}</span>
         {tipTool(tool) && (
           <button className="brush-btn" title={`Penselen: ${b.tip?.name ?? 'Rond'} (Brushes), F5`} onClick={() => run('view.brushes')}>
             <BrushThumb tip={b.tip} hardness={b.hardness} dyn={b.dyn} size={24} />
           </button>
         )}
+        {BLEND_TOOLS.includes(tool) && <BlendSelect value={b.blend ?? 'normal'} onChange={(blend) => set({ blend })} />}
         <Num label="Grootte" en="Size" value={b.size} def={START[key].size} min={1} max={2500} unit="px" onChange={(v) => set({ size: v })} />
         {!isPencil && !b.tip && <Num label="Hardheid" en="Hardness" value={Math.round(b.hardness * 100)} def={pct(START[key].hardness)} min={0} max={100} unit="%" onChange={(v) => set({ hardness: v / 100 })} />}
         {isSponge && (
@@ -810,6 +882,10 @@ export function OptionsBar() {
     return (
       <div className="options-bar">
         <span className="opt-title">Verplaatsen</span>
+        <label className="opt" title="Klikken op de foto kiest de laag onder de muis (Auto-Select). Zonder dit vinkje doe je dat met Ctrl+klik.">
+          <input type="checkbox" checked={autoSelect} onChange={(e) => setUi({ autoSelect: e.target.checked })} />
+          <span>Laag kiezen</span>
+        </label>
         <button title="Vrije transformatie (Free Transform), Ctrl+T" onClick={() => run('edit.freeTransform')}>Transformeren…</button>
         <button title="Horizontaal spiegelen (Flip Horizontal)" onClick={() => run('edit.flipH')}>⇋</button>
         <button title="Verticaal spiegelen (Flip Vertical)" onClick={() => run('edit.flipV')}>⇵</button>
@@ -833,7 +909,7 @@ export function OptionsBar() {
         <button className={`icon-btn ${snap ? 'active' : ''}`} aria-pressed={snap} title="Magnetisch uitlijnen (Snap): Ctrl ingedrukt = even niet" onClick={() => run('view.snap')}>
           <Icon.magnet size={16} />
         </button>
-        <span className="opt-note">Sleep om de gekozen lagen te verplaatsen, of alleen de selectie als er een is. Shift = recht, pijltjes = per pixel.</span>
+        <span className="opt-note">Sleep om de gekozen lagen te verplaatsen, of alleen de selectie als er een is. Alt = een kopie, Shift = recht, pijltjes = per pixel.</span>
       </div>
     );
   }
@@ -869,6 +945,12 @@ export function OptionsBar() {
   return (
     <div className="options-bar">
       <span className="opt-title">Pipet</span>
+      <label className="opt" title="Hoeveel pixels samen de kleur bepalen (Sample Size). Een gemiddelde heeft geen last van ruis.">
+        <span>Meten over</span>
+        <select value={sampleSize} onChange={(e) => setUi({ sampleSize: Number(e.target.value) })}>
+          {SAMPLE_SIZES.map(([n, nl, en]) => <option key={n} value={n} title={en}>{nl}</option>)}
+        </select>
+      </label>
       <span className="opt-note">Klik om de voorgrondkleur uit de foto te nemen (alle zichtbare lagen samen). Shift+klik zet een vast meetpunt.</span>
       <button title="Color Samplers and Info" onClick={() => panels.show('info')}>Info openen</button>
       {!!doc?.state.samplers?.length && <button title="Clear Color Samplers" onClick={() => doc.commit({ ...doc.history.current, samplers: [] }, 'Meetpunten wissen')}>Meetpunten wissen</button>}

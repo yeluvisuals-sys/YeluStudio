@@ -17,8 +17,23 @@ export type Rgba = [number, number, number, number];
 export type TileRef = string | { solid: Rgba };
 export type MaskTileRef = string | { solid: number };
 
+/** Pixels van voor een uitsnede: een beeld van W × H waarin het canvas op (x, y) begint. */
+export interface Outside<T> {
+  tiles: Record<string, T>;
+  W: number;
+  H: number;
+  x: number;
+  y: number;
+  /** waar de laag toen stond; is ze later verschoven, dan schuift dit mee */
+  at: [number, number];
+  /** RAW-laag: de uitsneden die tot dit beeld leiden */
+  crops?: CropStep[];
+}
+
 export interface Mask {
   tiles: Record<string, MaskTileRef>;
+  /** weggesneden deel dat bewaard is */
+  outside?: Outside<MaskTileRef>;
   /** waarde buiten bestaande tegels: 1 = wit (alles zichtbaar), 0 = zwart */
   fill: number;
   enabled: boolean;
@@ -52,6 +67,12 @@ interface LayerBase {
   /** alleen tonen binnen een bereik van helderheid of kleur */
   blendIf?: BlendIf;
   locks?: Locks;
+  /** kleurlabel in het lagenpaneel */
+  label?: string;
+  /** lagen met hetzelfde koppelteken verplaatsen en transformeren samen */
+  link?: string;
+  /** het masker is losgekoppeld: het blijft staan als de laag verschuift */
+  maskLoose?: boolean;
   /** hoeveel de laag verschoven is sinds ze gemaakt werd; daarmee vinden laagcomposities haar plaats terug */
   at?: [number, number];
 }
@@ -220,7 +241,7 @@ export interface ShapeInfo extends ShapeStyle {
 }
 
 /** Laagstijl: effecten die uit de vorm (alfa) van de laag berekend worden en altijd aan te passen blijven. */
-export interface FxShadow { enabled: boolean; color: string; opacity: number; blend: BlendMode; angle: number; distance: number; spread: number; size: number; contour?: string }
+export interface FxShadow { enabled: boolean; color: string; opacity: number; blend: BlendMode; angle: number; distance: number; spread: number; size: number; contour?: string; /** zelfde lichthoek voor alle lagen */ global?: boolean }
 export interface FxGlow { enabled: boolean; color: string; opacity: number; blend: BlendMode; spread: number; size: number; contour?: string }
 export interface FxStroke { enabled: boolean; color: string; opacity: number; blend: BlendMode; size: number; position: 'outside' | 'inside' | 'center' }
 export interface FxOverlay { enabled: boolean; color: string; opacity: number; blend: BlendMode }
@@ -228,6 +249,8 @@ export interface FxGradient { enabled: boolean; from: string; to: string; opacit
 export interface FxSatin { enabled: boolean; color: string; opacity: number; blend: BlendMode; angle: number; distance: number; size: number; invert: boolean; contour?: string }
 export interface FxPattern { enabled: boolean; pattern: PatternRef; opacity: number; blend: BlendMode; scale: number; angle: number }
 export interface FxBevel { enabled: boolean; size: number; depth: number; angle: number; altitude: number; soften: number; highlight: number; shadow: number; down: boolean;
+  /** zelfde lichthoek voor alle lagen */
+  global?: boolean;
   /** waar de rand komt; ontbreekt = binnen */
   kind?: 'inner' | 'outer' | 'emboss' | 'pillow';
   /** zacht afgerond of strak gebeiteld; ontbreekt = zacht */
@@ -256,6 +279,8 @@ export type MultiFx = 'dropShadow' | 'innerShadow' | 'colorOverlay' | 'gradientO
 export interface PixelLayer extends LayerBase {
   kind: 'pixel';
   tiles: Record<string, TileRef>;
+  /** weggesneden deel dat bewaard is */
+  outside?: Outside<TileRef>;
   /** slim object: de bron en wat erop toegepast wordt (ontbreekt bij een gewone laag) */
   smart?: SmartObject;
   /** tekstlaag (altijd ook een slim object: de getekende tekst is de bron) */
@@ -307,6 +332,8 @@ export interface DocState {
   height: number;
   /** resolutie voor afdrukken (pixels per inch); ontbreekt = 300 */
   ppi?: number;
+  /** titel, maker, copyright ... die in het uitvoerbestand komen */
+  info?: import('./fileInfo').FileInfo;
   space: SpaceId;
   /** kleurmodus voor weergave en export; ontbreekt = RGB. De pixels blijven RGB in de werkruimte. */
   mode?: import('./inks').ColorMode;
@@ -329,6 +356,8 @@ export interface DocState {
   paths?: VectorPath[];
   /** het pad dat in beeld staat en bewerkt wordt */
   activePathId?: string | null;
+  /** lichthoek voor effecten met 'zelfde licht voor alle lagen'; ontbreekt = 120 */
+  lightAngle?: number;
   /** bewaarde selecties (alfakanalen) */
   channels?: AlphaChannel[];
   /** laagcomposities: bewaarde versies van zichtbaarheid, plaats en uiterlijk */
@@ -543,6 +572,7 @@ export function tileIdsOfLayer(l: Layer, out: Set<string>) {
   if (l.kind === 'pixel') for (const t of Object.values(l.tiles)) if (typeof t === 'string') out.add(t);
   if (l.kind === 'pixel' && l.smart) for (const ts of [l.smart.tiles, ...l.smart.filters.map((f) => f.mask?.tiles ?? {})]) for (const t of Object.values(ts)) if (typeof t === 'string') out.add(t);
   if (l.mask) for (const t of Object.values(l.mask.tiles)) if (typeof t === 'string') out.add(t);
+  for (const o of [l.mask?.outside, l.kind === 'pixel' ? l.outside : undefined]) if (o) for (const t of Object.values(o.tiles)) if (typeof t === 'string') out.add(t);
   if (l.kind === 'group') for (const c of l.children) tileIdsOfLayer(c, out);
 }
 
@@ -566,7 +596,7 @@ export function locksOf(layers: Layer[], id: string | null): Locks {
   return out;
 }
 
-const FREE_KEYS = new Set(['name', 'visible', 'locks', 'expanded', 'children']);
+const FREE_KEYS = new Set(['name', 'visible', 'locks', 'expanded', 'children', 'label', 'link', 'maskLoose']);
 
 /** Waarom deze wijziging niet mag door een vergrendelde laag, of null als ze mag. */
 export function lockViolation(prev: DocState, next: DocState, moved = false): string | null {

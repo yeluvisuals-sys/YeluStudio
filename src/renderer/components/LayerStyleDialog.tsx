@@ -16,6 +16,7 @@ import { StopsEditor } from './OptionsBar';
 import { BlendIfEditor } from './BlendIfEditor';
 import { Icon } from './icons';
 import { Floating, Slider } from './SelectionDialogs';
+import { lightStyle, shareLight } from '../doc/layerTools';
 
 type Sel = { k: FxKey; i: number } | { k: 'blend'; i: 0 };
 type Any = Record<string, unknown>;
@@ -140,7 +141,7 @@ export function LayerStyleDialog() {
     const p = patch();
     const before = JSON.stringify([pixel?.style ?? null, orig.fillOpacity ?? 1, cleanBlendIf(orig.blendIf) ?? null]);
     if (JSON.stringify([next ?? null, p.fillOpacity ?? 1, p.blendIf ?? null]) !== before)
-      doc.commit(updateLayer(doc.history.current, layerId, { ...(pixel ? { style: next } : {}), ...p } as Partial<PixelLayer>), !pixel ? 'Overvloeiopties' : !next && pixel.style ? 'Laagstijl wissen' : 'Laagstijl');
+      doc.commit(shareLight(updateLayer(doc.history.current, layerId, { ...(pixel ? { style: next } : {}), ...p } as Partial<PixelLayer>), next), !pixel ? 'Overvloeiopties' : !next && pixel.style ? 'Laagstijl wissen' : 'Laagstijl');
     else doc.emit();
     close();
   };
@@ -162,6 +163,13 @@ export function LayerStyleDialog() {
     setSel({ k: id, i: 0 });
   };
   const set = (key: string, v: unknown) => k !== 'blend' && setStyle((s) => putFx(s, k, sel.i, { ...(getFx(s, k, sel.i) ?? def), enabled: true, [key]: v }));
+  /** Met 'zelfde licht' draait elke hoek in deze stijl mee; bij Toepassen ook die van de andere lagen. */
+  const setAngle = (v: number) => (fx?.global ? k !== 'blend' && setStyle((s) => lightStyle(putFx(s, k, sel.i, { ...getFx(s, k, sel.i)!, angle: v }), v)) : set('angle', v));
+  const setGlobal = (on: boolean) => {
+    if (k === 'blend') return;
+    const angle = doc.state.lightAngle ?? num('angle');
+    setStyle((s) => { const n = putFx(s, k, sel.i, { ...(getFx(s, k, sel.i) ?? def), enabled: true, global: on || undefined, ...(on ? { angle } : {}) }); return on ? lightStyle(n, angle) : n; });
+  };
   const num = (key: string) => Number(fx?.[key] ?? def[key]);
   const val = (key: string) => (fx?.[key] ?? def[key]) as string | boolean;
   const has = (key: string) => key in def;
@@ -257,7 +265,10 @@ export function LayerStyleDialog() {
               </select>
             </label>
           )}
-          {has('angle') && <Slider label="Hoek" en="Angle" value={num('angle')} def={Number(def.angle)} min={-180} max={180} unit="°" onChange={(v) => set('angle', v)} />}
+          {has('angle') && <Slider label="Hoek" en="Angle" value={num('angle')} def={Number(def.angle)} min={-180} max={180} unit="°" onChange={setAngle} />}
+          {(k === 'dropShadow' || k === 'innerShadow' || k === 'bevel') && (
+            <label className="check" title="Use Global Light"><input type="checkbox" checked={!!fx?.global} onChange={(e) => setGlobal(e.target.checked)} />Zelfde lichthoek voor alle lagen</label>
+          )}
           {has('scale') && <Slider label="Schaal" en="Scale" value={num('scale')} def={Number(def.scale)} min={k === 'patternOverlay' ? 5 : 10} max={k === 'patternOverlay' ? 1000 : 150} unit="%" onChange={(v) => set('scale', v)} />}
           {has('altitude') && <Slider label="Hoogte" en="Altitude" value={num('altitude')} def={Number(def.altitude)} min={0} max={90} unit="°" onChange={(v) => set('altitude', v)} />}
           {has('distance') && <Slider label="Afstand" en="Distance" value={num('distance')} def={Number(def.distance)} min={0} max={500} unit="px" onChange={(v) => set('distance', v)} />}

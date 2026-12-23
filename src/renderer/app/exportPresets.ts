@@ -1,6 +1,8 @@
 // Exportvoorinstellingen (web, Instagram, druk, klant) met grootte, verscherpen en watermerk.
 // De samengevoegde afbeelding gaat naar de beeldmotor (bijsnijden, schalen, verscherpen), daarna
 // komt het watermerk erop en wordt het bestand gecodeerd in het gekozen kleurprofiel.
+import { cleanInfo, type FileInfo } from '../../core/fileInfo';
+import { ui } from './store';
 import { loadFont } from '../doc/fonts';
 import type { EncodeOptions, ExportPreset, ExportSize, SpaceId, Watermark, YeluApi } from '../../shared/api';
 import type { ColorMode } from '../../core/inks';
@@ -275,12 +277,13 @@ export async function prepareExport(api: YeluApi, pixels: ArrayBuffer, W: number
   return { pixels: out, width: plan.outW, height: plan.outH };
 }
 
-export function encodeOptionsFor(p: ExportPreset, path: string, width: number, height: number, sourceSpace: SpaceId, exifFrom?: string | null, doc?: { mode?: ColorMode; inkProfile?: string }): EncodeOptions {
+export function encodeOptionsFor(p: ExportPreset, path: string, width: number, height: number, sourceSpace: SpaceId, exifFrom?: string | null, doc?: { mode?: ColorMode; inkProfile?: string; info?: FileInfo }): EncodeOptions {
+  const info = cleanInfo({ ...ui().prefs.info, ...doc?.info });
   const colorMode = exportMode(p, doc?.mode);
   const ds = FORMAT_DEPTHS[p.format].filter((x) => x < 32 || colorMode === 'rgb');
   const bitDepth = ds.includes(p.bitDepth) ? p.bitDepth : ds[ds.length - 1];
   const cmykProfile = p.cmykProfile ?? doc?.inkProfile;
-  return { path, format: p.format, width, height, bitDepth, quality: p.quality, sourceSpace, targetSpace: p.targetSpace, embedIcc: p.embedIcc, lossless: false, exifFrom: p.keepExif === false || !exifFrom ? undefined : exifFrom, keepGps: !!p.keepGps, ...(colorMode !== 'rgb' && { colorMode }), ...(colorMode === 'cmyk' && { cmykProfile, perceptual: !!p.perceptual, bpc: true }), ...(p.format === 'pdf' && { cropMarks: !!p.cropMarks, bleedMm: p.bleedMm ?? 0 }) };
+  return { path, format: p.format, width, height, bitDepth, quality: p.quality, sourceSpace, targetSpace: p.targetSpace, embedIcc: p.embedIcc, lossless: false, exifFrom: p.keepExif === false || !exifFrom ? undefined : exifFrom, keepGps: !!p.keepGps, ...(colorMode !== 'rgb' && { colorMode }), ...(colorMode === 'cmyk' && { cmykProfile, perceptual: !!p.perceptual, bpc: true }), ...(p.format === 'pdf' && { cropMarks: !!p.cropMarks, bleedMm: p.bleedMm ?? 0 }), ...(p.maxKb && { maxKb: p.maxKb }), ...(info && { info }) };
 }
 
 export function newPresetId() {

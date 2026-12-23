@@ -7,6 +7,8 @@ import { ADJUST_INFO, isFill, BW_NAMES, BW_NAMES_EN, HSL_BANDS, HSL_BANDS_EN, cu
 import { loadCube } from '../app/actions';
 import { AdjustIcon } from '../components/icons';
 import { NumSlider } from './NumSlider';
+import { TonePick } from './TonePick';
+import { curveX, pickCurves, pickLevels, putPoint } from '../../core/tonePick';
 import { AdjustEditor, AdjustPresets } from './AdjustEditors';
 import { autoExisting } from '../doc/autoColor';
 import { runTask } from '../app/store';
@@ -60,12 +62,32 @@ function ChannelSelect<T extends string>({ value, onChange, list = CHANNELS as {
 
 const SZ = 236;
 
-function CurvesEditor({ a, set }: { a: Of<'curves'>; set: (a: Adjustment) => void }) {
-  return <CurveBox curves={a.curves} onChange={(curves) => set({ ...a, curves: curves as Record<Channel, Pt[]> })} onGestureEnd={() => gesture++} />;
+interface EditorProps<T extends Adjustment['type']> { a: Of<T>; set: (a: Adjustment) => void; doc: DocSession; layerId: string }
+
+function CurvesEditor({ a, set, doc, layerId }: EditorProps<'curves'>) {
+  const ch = useRef<Channel>('rgb');
+  return (
+    <>
+      <CurveBox curves={a.curves} onChange={(curves) => set({ ...a, curves: curves as Record<Channel, Pt[]> })} onGestureEnd={() => gesture++} onChannel={(c) => (ch.current = c)} />
+      <TonePick
+        doc={doc}
+        layerId={layerId}
+        onPick={(k, c) => {
+          gesture++;
+          set({ ...a, curves: pickCurves(a.curves, k, c) });
+        }}
+        onDrag={(c) => {
+          gesture++;
+          const k = ch.current, x = curveX(a.curves, k, c), y = Math.min(1, Math.max(0, curveFn(a.curves[k])(x)));
+          return { move: (dy) => set({ ...a, curves: { ...a.curves, [k]: putPoint(a.curves[k], x, y - dy / 255) } }), up: () => gesture++ };
+        }}
+      />
+    </>
+  );
 }
 
 /** Curve-editor met kanalen (standaard RGB, rood, groen, blauw); punten van 0…1. Ook gebruikt in het RAW-venster. */
-export function CurveBox<K extends string>({ curves, onChange, onGestureEnd, channels = RGB_CURVES, unit = 255 }: { curves: Record<K, Pt[]>; onChange: (c: Record<K, Pt[]>) => void; onGestureEnd?: () => void; channels?: CurveChannel[]; unit?: number }) {
+export function CurveBox<K extends string>({ curves, onChange, onGestureEnd, onChannel, channels = RGB_CURVES, unit = 255 }: { curves: Record<K, Pt[]>; onChange: (c: Record<K, Pt[]>) => void; onChannel?: (c: K) => void; onGestureEnd?: () => void; channels?: CurveChannel[]; unit?: number }) {
   const [ch, setCh] = useState<K>(channels[0].id as K);
   const def = channels.find((c) => c.id === ch)!;
   const tint = def.id !== 'rgb' && def.id !== 'all' && def.id !== 'l';
@@ -143,7 +165,7 @@ export function CurveBox<K extends string>({ curves, onChange, onGestureEnd, cha
   const others = channels.filter((c, i) => c.id !== ch && (i > 0 || c.id === 'l') && !isIdent(curves[c.id as K]));
   return (
     <>
-      <ChannelSelect list={channels as (CurveChannel & { id: K })[]} value={ch} onChange={(c) => { setCh(c); setSel(null); }} />
+      <ChannelSelect list={channels as (CurveChannel & { id: K })[]} value={ch} onChange={(c) => { setCh(c); setSel(null); onChannel?.(c); }} />
       <div className={'curve-wrap ch-' + ch} style={{ ['--ramp-lo' as any]: def.ramp[0], ['--ramp-hi' as any]: def.ramp[1] }}>
       <div className="curve-ramp-v" title="Uitvoer (Output)" />
       <svg
@@ -215,7 +237,7 @@ export function CurveBox<K extends string>({ curves, onChange, onGestureEnd, cha
 
 // ---------- niveaus ----------
 
-function LevelsEditor({ a, set }: { a: Of<'levels'>; set: (a: Adjustment) => void }) {
+function LevelsEditor({ a, set, doc, layerId }: EditorProps<'levels'>) {
   const [ch, setCh] = useState<Channel>('rgb');
   const l = a.levels[ch];
   const put = (p: Partial<Levels>) => {
@@ -236,6 +258,14 @@ function LevelsEditor({ a, set }: { a: Of<'levels'>; set: (a: Adjustment) => voi
       <h4 title="Output Levels">Uitvoer</h4>
       <NumSlider label="Zwart" en="Output Black" min={0} max={255} value={Math.round(l.outBlack * 255)} def={0} onChange={(v) => put({ outBlack: v / 255 })} />
       <NumSlider label="Wit" en="Output White" min={0} max={255} value={Math.round(l.outWhite * 255)} def={255} onChange={(v) => put({ outWhite: v / 255 })} />
+      <TonePick
+        doc={doc}
+        layerId={layerId}
+        onPick={(k, c) => {
+          gesture++;
+          set({ ...a, levels: pickLevels(a.levels, k, c) });
+        }}
+      />
     </>
   );
 }
@@ -253,8 +283,25 @@ function HslEditor({ a, set }: { a: Of<'hsl'>; set: (a: Adjustment) => void }) {
   };
   const hueTrack = 'linear-gradient(to right, hsl(180 70% 50%), hsl(270 70% 50%), hsl(0 70% 50%), hsl(90 70% 50%), hsl(180 70% 50%))';
   const h = BAND_HUES[band] ?? 0;
+  const tint = (
+    <label className="adj-check" title="De hele foto in één tint (Colorize)">
+      <input type="checkbox" checked={!!a.tint} onChange={(e) => set({ ...a, tint: e.target.checked ? { hue: 35, sat: 25, lum: 0 } : null })} /> Inkleuren in één tint
+    </label>
+  );
+  if (a.tint) {
+    const t = a.tint, put = (p: Partial<typeof t>) => set({ ...a, tint: { ...t, ...p } });
+    return (
+      <>
+        {tint}
+        <NumSlider label="Kleurtoon" en="Hue" min={0} max={360} value={t.hue} def={35} unit="°" track="linear-gradient(to right, hsl(0 80% 50%), hsl(60 80% 50%), hsl(120 80% 50%), hsl(180 80% 50%), hsl(240 80% 50%), hsl(300 80% 50%), hsl(360 80% 50%))" onChange={(hue) => put({ hue })} />
+        <NumSlider label="Verzadiging" en="Saturation" min={0} max={100} value={t.sat} def={25} track={`linear-gradient(to right, hsl(${t.hue} 0% 50%), hsl(${t.hue} 90% 50%))`} onChange={(sat) => put({ sat })} />
+        <NumSlider label="Lichtheid" en="Lightness" min={-100} max={100} value={t.lum} def={0} onChange={(lum) => put({ lum })} />
+      </>
+    );
+  }
   return (
     <>
+      {tint}
       <div className="band-chips" role="tablist">
         <button className={band < 0 ? 'on' : ''} onClick={() => setBand(-1)} title="Master">Alle</button>
         {HSL_BANDS.map((n, i) => (
@@ -389,10 +436,10 @@ export function AdjustProps({ doc, layer }: { doc: DocSession; layer: AdjustLaye
       <h3 title={info.en}>
         <AdjustIcon type={a.type} size={16} /> {info.nl}
       </h3>
-      {a.type === 'curves' && <CurvesEditor key={layer.id} a={a} set={set} />}
+      {a.type === 'curves' && <CurvesEditor key={layer.id} a={a} set={set} doc={doc} layerId={layer.id} />}
       {a.type === 'levels' && (
         <>
-          <LevelsEditor key={layer.id} a={a} set={set} />
+          <LevelsEditor key={layer.id} a={a} set={set} doc={doc} layerId={layer.id} />
           <h4 title="Auto">Automatisch</h4>
           <div className="btn-row">
             {([['tone', 'Toon', 'Auto Tone: elk kanaal apart uitrekken'], ['contrast', 'Contrast', 'Auto Contrast: alle kanalen samen, kleuren blijven'], ['color', 'Kleur', 'Auto Color: uitrekken en middentonen neutraal maken']] as const).map(([k, nl, t]) => (

@@ -12,13 +12,14 @@ import { fromHalf, toHalf } from '../../core/half';
 type Size = { width: number; height: number };
 
 /** Verschuift een vlak (ch kanalen) over hele pixels; geeft het tegelgebied dat de verschoven inhoud raakt. */
-function shiftPlane(st: Size, src: Uint16Array, R: Region, dx: number, dy: number, ch: number): { px: Uint16Array; T: Region } | null {
+export function shiftPlane(st: Size, src: Uint16Array, R: Region, dx: number, dy: number, ch: number, fill = 0): { px: Uint16Array; T: Region } | null {
   const x0 = Math.max(0, R.x + dx), y0 = Math.max(0, R.y + dy);
   const x1 = Math.min(st.width, R.x + R.w + dx), y1 = Math.min(st.height, R.y + R.h + dy);
   if (x1 <= x0 || y1 <= y0) return null;
   const tx = Math.floor(x0 / TILE) * TILE, ty = Math.floor(y0 / TILE) * TILE;
   const T = { x: tx, y: ty, w: Math.min(st.width, Math.ceil(x1 / TILE) * TILE) - tx, h: Math.min(st.height, Math.ceil(y1 / TILE) * TILE) - ty };
   const px = new Uint16Array(T.w * T.h * ch);
+  if (fill) px.fill(toHalf(fill));
   for (let y = y0; y < y1; y++) {
     const s = ((y - dy - R.y) * R.w + (x0 - dx - R.x)) * ch;
     px.set(src.subarray(s, s + (x1 - x0) * ch), ((y - T.y) * T.w + (x0 - T.x)) * ch);
@@ -124,7 +125,7 @@ export async function editLayers(d: DocSession, ids: string[], label: string, fn
 
 /** Eén laag (zonder wat erin zit) over hele pixels verschuiven, met haar maskers. */
 export async function shiftLayer(d: DocSession, l: Layer, dx: number, dy: number, signal?: AbortSignal): Promise<Layer> {
-  const mask = l.mask ? { ...l.mask, tiles: await shiftMask(d, l.mask.tiles, l.mask.fill, dx, dy, signal) } : null;
+  const mask = l.mask && l.maskLoose ? l.mask : l.mask ? { ...l.mask, tiles: await shiftMask(d, l.mask.tiles, l.mask.fill, dx, dy, signal) } : null;
   const vec: Partial<Layer> = {
     ...mapVector(l, (p) => [p[0] + dx, p[1] + dy]),
     at: [(l.at?.[0] ?? 0) + dx, (l.at?.[1] ?? 0) + dy],
