@@ -12,7 +12,7 @@ export async function suite(name, body) {
   const change = async (fn, timeout = 15000) => {
     await ev(() => { window.__h0 = window.__yelu.activeDoc().history.current; });
     await fn();
-    await win.waitForFunction(() => window.__yelu.activeDoc().history.current !== window.__h0, null, { timeout });
+    await win.waitForFunction(() => window.__yelu.activeDoc().history.current !== window.__h0 && !window.__yelu.activeDoc().batch, null, { timeout });
     await waitIdle(win);
   };
   const run = (id) => change(() => ev((i) => void window.__yelu.run(i), id));

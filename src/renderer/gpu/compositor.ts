@@ -908,11 +908,12 @@ export class Compositor {
 
   /**
    * Tekent het document in een canvas. Geeft true terug als alles klaar is,
-   * false als er nog tegels laden (dan later opnieuw tekenen).
+   * false als er nog tegels laden (dan later opnieuw tekenen). Met `left` komt alleen de linkerkant
+   * (zoveel schermpixels) over het beeld dat er al staat.
    */
   private antsScratch: GPUTexture | null = null;
 
-  render(target: GPUTexture, state: DocState, p: Program, t: DisplayTarget, cacheTag: string, ants?: { selection: Selection; phase: number; offset?: [number, number]; quick?: boolean }): boolean {
+  render(target: GPUTexture, state: DocState, p: Program, t: DisplayTarget, cacheTag: string, ants?: { selection: Selection; phase: number; offset?: [number, number]; quick?: boolean }, left?: number): boolean {
     const outFormat = target.format;
     const { view, width, height, dpr } = t;
     const lod = lodForZoom(view.zoom * dpr);
@@ -973,9 +974,10 @@ export class Compositor {
       ],
     });
     const rp = enc.beginRenderPass({
-      colorAttachments: [{ view: target.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0.105, 0.105, 0.105, 1] }],
+      colorAttachments: [{ view: target.createView(), loadOp: left === undefined ? 'clear' : 'load', storeOp: 'store', clearValue: [0.105, 0.105, 0.105, 1] }],
     });
     rp.setPipeline(pipe);
+    if (left !== undefined) rp.setScissorRect(0, 0, Math.max(1, Math.min(target.width, Math.round(left * dpr))), target.height);
     rp.setBindGroup(0, g0);
     for (const [k, e] of ready) {
       const [tx, ty] = parseKey(k);
@@ -1077,8 +1079,8 @@ export class Compositor {
     return out.buffer;
   }
 
-  /** De samengestelde kleur (werkruimte, 32-bit) van één documentpixel. */
-  async samplePixel(p: Program, x: number, y: number): Promise<[number, number, number, number]> {
+  /** De samengestelde kleur (werkruimte, 32-bit) van één documentpixel, of het gemiddelde van size × size pixels errond. */
+  async samplePixel(p: Program, x: number, y: number, size = 1): Promise<[number, number, number, number]> {
     const tx = Math.floor(x / TILE);
     const ty = Math.floor(y / TILE);
     const k = tileKey(tx, ty);
@@ -1088,9 +1090,16 @@ export class Compositor {
     const acc = this.exact(() => this.composeTile(enc, p, k, 0));
     this.submit(enc);
     if (!acc) return [0, 0, 0, 0];
-    const data = new Float32Array(await this.gpu.readTexture(acc, 16, 1, 1, Math.floor(x) - tx * TILE, Math.floor(y) - ty * TILE));
+    // het vak schuift op tot het binnen de tegel past
+    const at = (v: number) => Math.max(0, Math.min(TILE - size, Math.floor(v) - (size >> 1)));
+    const data = new Float32Array(await this.gpu.readTexture(acc, 16, size, size, at(x - tx * TILE), at(y - ty * TILE)));
     this.releaseAcc(acc);
-    return [data[0], data[1], data[2], data[3]];
+    const s = [0, 0, 0, 0];
+    for (let i = 0; i < data.length; i += 4) {
+      for (let c = 0; c < 3; c++) s[c] += data[i + c] * data[i + 3];
+      s[3] += data[i + 3];
+    }
+    return s[3] > 0 ? [s[0] / s[3], s[1] / s[3], s[2] / s[3], s[3] / (size * size)] : [0, 0, 0, 0];
   }
 
   /** Een kleine sRGB-afbeelding (miniatuur) van een programma, met dambord. */

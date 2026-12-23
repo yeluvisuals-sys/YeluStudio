@@ -197,16 +197,16 @@ async function carryColor(from: DocSession, to: DocSession, tiles: Record<string
 async function carryMask(from: DocSession, to: DocSession, m: Mask, dx: number, dy: number): Promise<Mask> {
   const st = from.history.current;
   const R = regionAround(st, Object.keys(m.tiles), 0);
-  if (!R) return { ...m, tiles: {} };
+  if (!R) return { ...m, tiles: {}, outside: undefined };
   const px = await gatherMask(from, m.tiles, m.fill, R);
   const o = shiftPlane(to.history.current, px, R, dx, dy, 1, m.fill);
-  return { ...m, tiles: o ? scatterMask(to, o.px, o.T) : {} };
+  return { ...m, tiles: o ? scatterMask(to, o.px, o.T) : {}, outside: undefined };
 }
 
 /** Lagen met al hun instellingen klaarmaken voor een ander document. */
 export async function carryLayer(from: DocSession, to: DocSession, l: Layer, dx: number, dy: number, keepRaw = false): Promise<Layer> {
   const move = (p: [number, number]): [number, number] => [p[0] + dx, p[1] + dy];
-  const base = { ...l, id: newId(l.kind[0]), link: undefined, at: undefined, mask: l.mask && (await carryMask(from, to, l.mask, dx, dy)), ...mapVector(l, move) } as Layer;
+  const base = { ...l, id: newId(l.kind[0]), link: undefined, at: undefined, outside: undefined, mask: l.mask && (await carryMask(from, to, l.mask, dx, dy)), ...mapVector(l, move) } as Layer;
   if (base.kind === 'group') {
     const children: Layer[] = [];
     for (const c of base.children) children.push(await carryLayer(from, to, c, dx, dy, keepRaw));

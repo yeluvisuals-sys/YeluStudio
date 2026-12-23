@@ -10,7 +10,32 @@ export interface Crop extends Rect { angle: number }
  * canvas vergroten (x en y mogen dan negatief zijn). Met `scale` (de rekenmethode): het hele beeld
  * herberekend van W × H naar w × h.
  */
-export interface CropStep extends Crop { W: number; H: number; scale?: string }
+export interface CropStep extends Crop { W: number; H: number; scale?: string; /** het hele beeld een kwart- of halve slag draaien of spiegelen, pixel per pixel */ turn?: Turn }
+export type Turn = 'cw' | 'ccw' | 'half' | 'flipH' | 'flipV';
+
+export const turnStep = (W: number, H: number, turn: Turn): CropStep => ({ angle: 0, x: 0, y: 0, W, H, turn, ...(turn === 'cw' || turn === 'ccw' ? { w: H, h: W } : { w: W, h: H }) });
+
+const turned = (t: Turn, W: number, H: number, [x, y]: Pt): Pt =>
+  t === 'cw' ? [H - y, x] : t === 'ccw' ? [y, W - x] : t === 'half' ? [W - x, H - y] : t === 'flipH' ? [W - x, y] : [x, H - y];
+const BACK: Record<Turn, Turn> = { cw: 'ccw', ccw: 'cw', half: 'half', flipH: 'flipH', flipV: 'flipV' };
+
+/** Een vlak pixels (ch kanalen) uit gebied R van het oude beeld gedraaid of gespiegeld; geeft ook de nieuwe plaats. */
+export function turnPixels(src: Uint16Array, R: Rect, c: CropStep, ch: number): { px: Uint16Array; R: Rect } {
+  const a = turned(c.turn!, c.W, c.H, [R.x, R.y]), b = turned(c.turn!, c.W, c.H, [R.x + R.w, R.y + R.h]);
+  const T = { x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]), w: Math.abs(a[0] - b[0]), h: Math.abs(a[1] - b[1]) };
+  const px = new Uint16Array(T.w * T.h * ch);
+  // per pixel van het oude beeld een vaste stap in het nieuwe
+  const at = (x: number, y: number) => {
+    const p = turned(c.turn!, c.W, c.H, [x + 0.5, y + 0.5]);
+    return ((Math.floor(p[1]) - T.y) * T.w + Math.floor(p[0]) - T.x) * ch;
+  };
+  const o0 = at(R.x, R.y), dx = R.w > 1 ? at(R.x + 1, R.y) - o0 : 0, dy = R.h > 1 ? at(R.x, R.y + 1) - o0 : 0;
+  for (let y = 0, s = 0; y < R.h; y++) {
+    let o = o0 + y * dy;
+    for (let x = 0; x < R.w; x++, o += dx) for (let k = 0; k < ch; k++) px[o + k] = src[s++];
+  }
+  return { px, R: T };
+}
 
 const rot = (W: number, H: number, deg: number, [x, y]: Pt): Pt => {
   if (!deg) return [x, y];
@@ -20,12 +45,13 @@ const rot = (W: number, H: number, deg: number, [x, y]: Pt): Pt => {
 
 /** Van een punt in het oude document naar het nieuwe. */
 export function cropPoint(c: CropStep, p: Pt): Pt {
+  if (c.turn) return turned(c.turn, c.W, c.H, p);
   if (c.scale) return [(p[0] * c.w) / c.W, (p[1] * c.h) / c.H];
   const [x, y] = rot(c.W, c.H, c.angle, p);
   return [x - c.x, y - c.y];
 }
 /** Van een punt in het nieuwe document naar het oude. */
-export const uncropPoint = (c: CropStep, p: Pt): Pt => c.scale ? [(p[0] * c.W) / c.w, (p[1] * c.H) / c.h] : rot(c.W, c.H, -c.angle, [p[0] + c.x, p[1] + c.y]);
+export const uncropPoint = (c: CropStep, p: Pt): Pt => c.turn ? turned(BACK[c.turn], c.w, c.h, p) : c.scale ? [(p[0] * c.W) / c.w, (p[1] * c.H) / c.h] : rot(c.W, c.H, -c.angle, [p[0] + c.x, p[1] + c.y]);
 
 export const corners = (r: Rect): Pt[] => [[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h]];
 

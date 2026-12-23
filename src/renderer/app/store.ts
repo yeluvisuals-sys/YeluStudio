@@ -170,7 +170,7 @@ export interface ProofSettings {
   bpc: boolean;
 }
 
-export type DialogId = null | 'imageSize' | 'artboard' | 'exportMany' | 'applyImage' | 'calculations' | 'canvasSize' | 'grid' | 'social' | 'gallery' | 'tether' | 'portrait' | 'lensBlur' | 'sky' | 'reflection' | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange' | 'freqSep' | 'makePath' | 'raw' | 'crop' | 'geometry' | 'liquify' | 'filter' | 'layerStyle' | 'batch' | 'recordAction' | 'merge' | 'panorama' | 'genFill' | 'genExpand' | 'puppet' | 'caScale' | 'proof' | 'print' | 'glare' | 'fringe' | 'spell' | 'textSelect' | 'prompt' | 'inkProfile' | 'pages' | 'workspace' | 'series' | 'sheet' | 'match' | 'lamps' | 'distractions' | 'variants';
+export type DialogId = null | 'trim' | 'imageSize' | 'artboard' | 'exportMany' | 'applyImage' | 'calculations' | 'canvasSize' | 'grid' | 'social' | 'gallery' | 'tether' | 'portrait' | 'lensBlur' | 'sky' | 'reflection' | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange' | 'freqSep' | 'makePath' | 'raw' | 'crop' | 'geometry' | 'liquify' | 'filter' | 'layerStyle' | 'batch' | 'recordAction' | 'merge' | 'panorama' | 'genFill' | 'genExpand' | 'puppet' | 'caScale' | 'proof' | 'print' | 'glare' | 'fringe' | 'spell' | 'textSelect' | 'prompt' | 'inkProfile' | 'pages' | 'workspace' | 'series' | 'sheet' | 'match' | 'lamps' | 'distractions' | 'variants';
 
 export interface ConfirmRequest {
   title: string;
@@ -178,6 +178,9 @@ export interface ConfirmRequest {
   buttons: { label: string; value: string; primary?: boolean; danger?: boolean }[];
   resolve: (v: string) => void;
 }
+
+/** Wat een venster doet als er na het aanklikken van de foto doorgesleept wordt (schermpixels). */
+export interface PickDrag { move(dx: number, dy: number): void; up(): void }
 
 interface UiState {
   gpu: Gpu | null;
@@ -239,7 +242,13 @@ interface UiState {
   /** welke wijziging het venster Selectie wijzigen toont */
   modifyKind: ModifyKind;
   /** als een venster pixels uit de foto wil kiezen: klik in het beeld gaat hierheen */
-  pickHandler: ((x: number, y: number, e: { shiftKey: boolean; altKey: boolean }) => void) | null;
+  pickHandler: ((x: number, y: number, e: { shiftKey: boolean; altKey: boolean }) => PickDrag | void) | null;
+  /** voor/na naast elkaar: plaats van de lijn (0…1), null = uit */
+  split: number | null;
+  /** bijsnijden: weggesneden pixels bij de lagen bewaren */
+  cropKeep: boolean;
+  /** pipet: gemiddelde van zoveel bij zoveel pixels */
+  sampleSize: number;
   /** per gereedschapsgroep het laatst gekozen gereedschap */
   toolInGroup: Record<string, ToolId>;
   fg: string; // sRGB hex
@@ -377,6 +386,9 @@ export const useUi = create<UiState>(() => ({
   bucket: { tolerance: 32, contiguous: true, antiAlias: true, allLayers: false, opacity: 1 },
   modifyKind: 'feather',
   pickHandler: null,
+  split: null,
+  cropKeep: false,
+  sampleSize: 1,
   toolInGroup: {},
   fg: '#000000',
   bg: '#ffffff',

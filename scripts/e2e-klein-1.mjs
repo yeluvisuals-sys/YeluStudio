@@ -66,6 +66,7 @@ await suite('klein-1', async ({ win, ev, change, run, open, photo }) => {
   items = await win.locator('.ctx-menu .mi-label').allTextContents();
   ok(!items.some((t) => /^[a-z]+\.[a-zA-Z]+$/.test(t)), 'alle regels in het laagmenu hebben een naam');
   await shot(win, 'klein-1-laagmenu');
+  await win.locator('.ctx-menu .menu-item', { hasText: 'Kleurlabel' }).hover();
   await win.locator('.ctx-menu .menu-item', { hasText: 'Groen' }).click();
   ok(await ev(() => window.__yelu.activeDoc().state.layers[0].label === 'green'), 'kleurlabel gezet');
 

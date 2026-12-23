@@ -15,11 +15,12 @@ import { prepareRemove, removeBusy, removeReady, removeStroke } from '../app/rem
 import { SYMMETRY_TOOLS, symmetryFor, tipTool } from '../app/brushes';
 import { symmetryAxes } from '../../core/brushDabs';
 import { tipOutline } from '../../core/brushPresets';
-import { compile } from '../gpu/compositor';
+import { compile, type DisplayTarget } from '../gpu/compositor';
+import { SplitLine } from './SplitLine';
 import { SELECTION_TOOLS, SHAPE_TOOLS, TOOL_BY_ID } from '../app/tools';
 import { addShapeLayer, dragShape, shapePath, SHAPE_NAMES } from '../doc/shapeOps';
 import type { ShapeInfo } from '../../core/document';
-import { runTask, BRUSH_KEY, isBrushTool } from '../app/store';
+import { runTask, BRUSH_KEY, isBrushTool, type PickDrag } from '../app/store';
 import { moveLayers } from '../doc/layerOps';
 import { snapTargets } from './snapping';
 import { snapPoint, type SnapTargets } from '../../core/snap';
@@ -60,7 +61,9 @@ const QUICK_MSG = 'In het snelmasker werken penseel, potlood, gum, verloop en em
 const TEST_READBACK = new URLSearchParams(location.search).has('readback');
 
 interface Drag {
-  kind: 'pan' | 'rotate' | 'zoom' | 'paint' | 'guide' | 'marquee' | 'lasso' | 'gradient' | 'pen' | 'quick' | 'patch' | 'plane' | 'xform' | 'shape' | 'textbox' | 'selmove' | 'measure' | 'brushsize';
+  kind: 'pan' | 'rotate' | 'zoom' | 'paint' | 'guide' | 'marquee' | 'lasso' | 'gradient' | 'pen' | 'quick' | 'patch' | 'plane' | 'xform' | 'shape' | 'textbox' | 'selmove' | 'measure' | 'brushsize' | 'pull';
+  /** slepen dat een paneel afhandelt (curve op de foto) */
+  pull?: PickDrag;
   /** penseel bij het begin van Alt+rechts slepen */
   brush0?: { size: number; hardness: number };
   /** loopt nog: is er in de bestaande selectie geklikt? */
@@ -104,6 +107,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
   const lockGuides = useUi((s) => s.lockGuides);
   const grid = useUi((s) => (s.showGrid ? s.gridSize : 0));
   const picking = useUi((s) => !!s.pickHandler);
+  const split = useUi((s) => s.split);
   const brushSize = useUi((s) => (isBrushTool(s.tool) ? s[BRUSH_KEY[s.tool]].size : s.tool === 'quicksel' ? s.quickSel.size : s.brush.size));
   const cloneSrc = useUi((s) => s.cloneSlots);
   const cloneAt = useUi((s) => s.cloneSlot);
@@ -123,6 +127,19 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     if (!st.raf) st.raf = requestAnimationFrame(frame);
   };
 
+  const paint = (target: GPUTexture, t: DisplayTarget): boolean => {
+    const at = ui().split;
+    if (at === null || doc.beforeView) return doc.compositor.render(target, doc.state, viewProgram(doc), t, 'view', ants());
+    // rechts zoals het nu is, links zonder aanpassingslagen
+    const done = doc.compositor.render(target, doc.state, viewProgram(doc), t, 'view');
+    doc.beforeView = true;
+    try {
+      return doc.compositor.render(target, doc.state, viewProgram(doc), t, 'voor', undefined, at * t.width) && done;
+    } finally {
+      doc.beforeView = false;
+    }
+  };
+
   const frame = () => {
     const st = state.current;
     st.raf = 0;
@@ -138,7 +155,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
           st.offscreen?.destroy();
           st.offscreen = gpu.device.createTexture({ size: [Math.round(w * st.dpr), Math.round(h * st.dpr)], format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
         }
-        complete = doc.compositor.render(st.offscreen, doc.state, viewProgram(doc), { view: doc.view, width: w, height: h, dpr: st.dpr, clip: ui().clipWarn, chan: ui().viewChannel }, 'view', ants());
+        complete = paint(st.offscreen, { view: doc.view, width: w, height: h, dpr: st.dpr, clip: ui().clipWarn, chan: ui().viewChannel });
         const tex = st.offscreen;
         gpu.readTexture(tex, 4).then((buf) => {
           const c = gpuCanvas.current;
@@ -150,7 +167,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
           w.__yeluSettled = complete && !state.current.needs && !state.current.raf;
         });
       } else if (st.ctx) {
-        complete = doc.compositor.render(st.ctx.getCurrentTexture(), doc.state, viewProgram(doc), { view: doc.view, width: w, height: h, dpr: st.dpr, clip: ui().clipWarn, chan: ui().viewChannel }, 'view', ants());
+        complete = paint(st.ctx.getCurrentTexture(), { view: doc.view, width: w, height: h, dpr: st.dpr, clip: ui().clipWarn, chan: ui().viewChannel });
       }
     } catch (e) {
       console.error(e);
@@ -715,7 +732,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
 
   const symmetry = useUi((s) => s.symmetry);
   const brushDyn = useUi((s) => (isBrushTool(s.tool) ? s[BRUSH_KEY[s.tool]] : null));
-  useEffect(request, [edges, symmetry, brushDyn, rev, doc, showRulers, showGuides, grid, brushSize, tool, cloneSrc, cloneAt, clonePlane, cloneOpts, clipWarn, xform, proofKey, measured]);
+  useEffect(request, [split, edges, symmetry, brushDyn, rev, doc, showRulers, showGuides, grid, brushSize, tool, cloneSrc, cloneAt, clonePlane, cloneOpts, clipWarn, xform, proofKey, measured]);
 
   // ---------- invoer ----------
   const local = (e: { clientX: number; clientY: number }): [number, number] => {
@@ -745,7 +762,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     const [x, y] = toDoc(p);
     const s = doc.state;
     if (x < 0 || y < 0 || x >= s.width || y >= s.height) return;
-    const c = await doc.compositor.samplePixel(doc.program, x, y);
+    const c = await doc.compositor.samplePixel(doc.program, x, y, ui().sampleSize);
     const srgb = convertColor([c[0], c[1], c[2]], s.space, 'srgb');
     setUi({ fg: rgbToHex(srgb) });
   };
@@ -787,6 +804,14 @@ export function CanvasView({ doc }: { doc: DocSession }) {
         xf.down(hd, toDoc(p));
         st.drag = { kind: 'xform', startX: p[0], startY: p[1], view: doc.view };
       }
+      return;
+    }
+    // een venster (zoals Kleurbereik) wil een kleur uit de foto kiezen
+    const pick = ui().pickHandler;
+    if (pick) {
+      const dp = toDoc(p);
+      const pull = pick(dp[0], dp[1], { shiftKey: e.shiftKey, altKey: e.altKey });
+      if (pull) st.drag = { kind: 'pull', startX: p[0], startY: p[1], view: doc.view, pull };
       return;
     }
     if (t === 'move') {
@@ -854,13 +879,6 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       st.snapTo = snapTargets(doc);
       st.drag = { kind: 'shape', startX: p[0], startY: p[1], view: doc.view, docStart: magnet(toDoc(p)) };
       request();
-      return;
-    }
-    // een venster (zoals Kleurbereik) wil een kleur uit de foto kiezen
-    const pick = ui().pickHandler;
-    if (pick) {
-      const dp = toDoc(p);
-      pick(dp[0], dp[1], { shiftKey: e.shiftKey, altKey: e.altKey });
       return;
     }
     const g = guideAt(p);
@@ -1168,6 +1186,10 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     const p = local(e);
     const d = st.drag;
     const [w, h] = st.size;
+    if (d?.kind === 'pull') {
+      d.pull!.move(p[0] - d.startX, p[1] - d.startY);
+      return;
+    }
     if (d?.kind === 'brushsize') {
       // de cirkel blijft staan waar je begon: rechts = groter, omhoog = harder
       const key = BRUSH_KEY[ui().tool as keyof typeof BRUSH_KEY], b0 = d.brush0!;
@@ -1306,6 +1328,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
 
   const finishDrag = (d: Drag, p: [number, number], e: { shiftKey: boolean; altKey: boolean; ctrlKey: boolean }) => {
     const st = state.current;
+    if (d.kind === 'pull') return d.pull!.up();
     if (d.kind === 'selmove') {
       const [dx, dy] = selOffset(d, p);
       if (!d.moved) deselect(doc);
@@ -1664,6 +1687,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     >
       <canvas ref={gpuCanvas} className="gpu-canvas" />
       <canvas ref={overlay} className="overlay-canvas" />
+      <SplitLine />
       <TextBox doc={doc} size={state.current.size} />
       <FilterMarks
         doc={doc}

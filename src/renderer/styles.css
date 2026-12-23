@@ -2413,3 +2413,21 @@ fieldset.plain:disabled { opacity: 0.45; }
 .ctx-brush label { display: grid; grid-template-columns: 62px 1fr 62px; gap: 8px; align-items: center; }
 .mask-link { padding: 0; min-width: 0; width: 14px; }
 .mask-link.loose { opacity: 0.25; }
+
+/* aanwijzen in de foto */
+.tone-pick { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.tone-pick button, .wb-pick { display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px; font-size: 12px; }
+.tone-pick button.on, .wb-pick.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.tone-pick i { width: 10px; height: 10px; border-radius: 50%; border: 1px solid #999; }
+.tone-pick svg, .wb-pick svg { width: 14px; height: 14px; }
+.wb-pick { float: right; font-weight: 400; margin-top: -3px; }
+.split-line { position: absolute; top: 0; bottom: 0; width: 24px; margin-left: -12px; z-index: 4; cursor: ew-resize; touch-action: none; display: flex; align-items: center; justify-content: center; outline-offset: -2px; }
+.split-line::before { content: ''; position: absolute; top: 0; bottom: 0; left: 11px; width: 2px; background: #fff; box-shadow: 0 0 3px rgb(0 0 0 / .8); }
+.split-line i { position: relative; width: 24px; height: 24px; border-radius: 50%; background: #fff; color: #111; font-style: normal; line-height: 24px; text-align: center; box-shadow: 0 0 4px rgb(0 0 0 / .6); }
+.split-line b { position: absolute; bottom: 16px; padding: 2px 7px; border-radius: 4px; background: rgb(0 0 0 / .7); color: #fff; font-size: 11px; font-weight: 600; pointer-events: none; }
+.split-line b:first-child { right: 20px; }
+.split-line b:last-child { left: 20px; }
+.crop-size { display: flex; gap: 10px; margin: 6px 0; }
+.crop-size label { flex: 1; display: grid; gap: 3px; font-size: 12px; }
+.crop-size input { width: 100%; }
+.crop-dialog label.check { display: flex; gap: 8px; align-items: center; margin: 6px 0; font-size: 12px; }

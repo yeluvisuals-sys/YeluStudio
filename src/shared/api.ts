@@ -168,7 +168,7 @@ export type ActionStep = (
   | { type: 'resize'; nl: string; percent?: [number, number]; long?: number; size?: [number, number]; interp: string; ppi: number }
   /** canvasgrootte: rand in pixels (links, boven, rechts, onder) of vaste maten met een ankerpunt (0..1) */
   | { type: 'canvas'; nl: string; pad?: [number, number, number, number]; size?: [number, number]; anchor: [number, number]; color: string | null }
-  | { type: 'crop'; nl: string; angle: number; x: number; y: number; w: number; h: number; ratio: number | null; auto?: 'level' | 'suggest' }
+  | { type: 'crop'; nl: string; angle: number; x: number; y: number; w: number; h: number; ratio: number | null; auto?: 'level' | 'suggest'; free?: boolean; fill?: string | null; keep?: boolean; size?: [number, number] }
   /** penseelstreek; punten in delen van breedte/hoogte, `diag` = diagonaal van het document bij het opnemen */
   | { type: 'stroke'; nl: string; settings: Record<string, any>; mode: 'paint' | 'erase'; color: string; extra: Record<string, any>; lines: [number, number][][]; diag: number }
   | { type: 'wand'; nl: string; x: number; y: number; mode: string; settings: Record<string, any> }

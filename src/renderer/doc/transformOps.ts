@@ -91,7 +91,7 @@ async function applyMany(d: DocSession, src: FloatSource, map: TransformMap, int
   const f = quadToQuad(from, map.quad);
   if (!f) throw new Error('Dit kader is platgedrukt; zo blijft er niets over.');
   await editLayers(d, src.many!, label, async (l) => {
-    const mask: Mask | null = l.mask && l.maskLoose ? l.mask : l.mask && { ...l.mask, tiles: await warpMask(d, l.mask.tiles, l.mask.fill, null, f, signal) };
+    const mask: Mask | null = l.mask && l.maskLoose ? l.mask : l.mask && { ...l.mask, outside: undefined, tiles: await warpMask(d, l.mask.tiles, l.mask.fill, null, f, signal) };
     const vec = { ...mapVector(l, f), ...mapBoard(l, f) };
     if (l.kind !== 'pixel') return { ...l, mask, ...vec };
     if (l.smart) {
@@ -102,7 +102,7 @@ async function applyMany(d: DocSession, src: FloatSource, map: TransformMap, int
     if (!R) return { ...l, mask, ...vec };
     const o = await runEngine(d, await gatherColor(d, l.tiles, R, signal), R, R, { quad: corners(R).map(f) }, interp);
     const tiles = o ? (Object.fromEntries(Object.entries(scatterColor(d, o.px, o.rect)).filter(([, v]) => v)) as Record<string, TileRef>) : {};
-    return { ...l, mask, ...vec, tiles };
+    return { ...l, mask, ...vec, tiles, outside: undefined };
   }, onProgress);
 }
 
@@ -131,19 +131,19 @@ function moveVector(l: Layer, src: FloatSource, map: TransformMap) {
 async function moveMask(d: DocSession, m: Mask | null, src: FloatSource, map: TransformMap, signal?: AbortSignal): Promise<Mask | null> {
   if (!m || !Object.keys(m.tiles).length) return m;
   const prev = src.smart?.transform;
-  if (!prev) return { ...m, tiles: await warpMask(d, m.tiles, m.fill, src.bounds, map, signal) };
+  if (!prev) return { ...m, outside: undefined, tiles: await warpMask(d, m.tiles, m.fill, src.bounds, map, signal) };
   // slim object dat al getransformeerd was: alleen het verschil telt voor het masker
   if ('planes' in map) {
     // vervormen in perspectief op een vlak kader: de vlakken zoals ze in de foto getekend zijn
     const f = 'quad' in prev ? quadToQuad(corners(src.bounds), prev.quad as Pt[]) : null;
-    return f ? { ...m, tiles: await warpMask(d, m.tiles, m.fill, null, { planes: map.planes.map((x) => ({ p: x.p.map(f), q: x.q })) }, signal) } : m;
+    return f ? { ...m, outside: undefined, tiles: await warpMask(d, m.tiles, m.fill, null, { planes: map.planes.map((x) => ({ p: x.p.map(f), q: x.q })) }, signal) } : m;
   }
   const pts = (x: TransformMap) => ('quad' in x ? x.quad : 'mesh' in x ? x.mesh : null);
   const a = pts(prev as TransformMap), b = pts(map);
   if (!a || !b || a.length !== b.length) return m;
   const t = translation(a, b);
   const f = t ? (p: Pt): Pt => [p[0] + t[0], p[1] + t[1]] : a.length === 4 ? quadToQuad(a, b) : null;
-  return f ? { ...m, tiles: await warpMask(d, m.tiles, m.fill, null, f, signal) } : m;
+  return f ? { ...m, outside: undefined, tiles: await warpMask(d, m.tiles, m.fill, null, f, signal) } : m;
 }
 
 const isSolid = (r: MaskTileRef | undefined): r is { solid: number } => typeof r === 'object';
@@ -298,7 +298,7 @@ export async function applyTransform(d: DocSession, src: FloatSource, map: Trans
   if (!cur) throw new Error('De laag bestaat niet meer.');
   if (src.maskOnly) {
     const m = cur.mask!;
-    d.commit(updateLayer(d.history.current, cur.id, { mask: { ...m, tiles: await warpMask(d, m.tiles, m.fill, src.bounds, map, signal) } }), 'Masker verplaatsen', undefined, 'move');
+    d.commit(updateLayer(d.history.current, cur.id, { mask: { ...m, outside: undefined, tiles: await warpMask(d, m.tiles, m.fill, src.bounds, map, signal) } }), 'Masker verplaatsen', undefined, 'move');
     return;
   }
   if (src.whole && !src.smart && 'quad' in map) {
@@ -345,7 +345,7 @@ export async function applyTransform(d: DocSession, src: FloatSource, map: Trans
       else tiles[k] = v;
     }
   }
-  let next = updateLayer(st, src.layerId, { tiles, mask, ...vec } as Partial<PixelLayer>);
+  let next = updateLayer(st, src.layerId, { tiles, mask, ...(src.whole ? { outside: undefined } : {}), ...vec } as Partial<PixelLayer>);
   // de selectie gaat mee
   if (src.selection) {
     const t = await warpMask(d, src.selection.tiles, 0, src.bounds, map, signal);

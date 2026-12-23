@@ -2,7 +2,7 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { BUILTINS, PANEL_NAMES, currentWorkspace, ownWorkspaces } from '../app/workspaces';
 import { secondOpen } from '../app/secondView';
-import { useUi, activeDoc, panels, setUi } from '../app/store';
+import { useUi, activeDoc, panels, setUi, ui } from '../app/store';
 import { run, openFiles } from '../app/actions';
 import { ACTION_BY_ID, prettyChord } from '../../core/keymap';
 import { Icon, Logo } from './icons';
@@ -44,7 +44,7 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
   {
     nl: 'Afbeelding',
     en: 'Image',
-    items: [{ sub: 'Modus', en: 'Mode', items: [...(['Rgb', 'Gray', 'Cmyk', 'Lab'].map((m) => ({ id: 'image.mode' + m, check: () => (activeDoc()?.state.mode ?? 'rgb') === m.toLowerCase() }))), 'sep' as const, { id: 'image.inkProfile' }] }, { id: 'image.convert' }, 'sep', { id: 'image.autoTone' }, { id: 'image.autoContrast' }, { id: 'image.autoColor' }, { id: 'adjust.matchColor', nl: 'Kleur afstemmen op andere foto…', en: 'Match Color' }, 'sep', { id: 'image.size' }, { id: 'image.canvas' }, 'sep', { id: 'image.applyImage' }, { id: 'image.calculations' }, 'sep', { id: 'image.crop' }, { id: 'image.straighten' }, { id: 'image.geometry' }, 'sep', { id: 'image.genExpand' }, { id: 'image.upscale2' }, { id: 'image.upscale4' }, 'sep', { id: 'image.social' }, { sub: 'Portret', en: 'Portrait', items: [{ id: 'image.portrait' }, { id: 'layer.freqSep' }] }, { sub: 'Vastgoed', en: 'Real Estate', items: [{ id: 'image.windowPull' }, { id: 'image.dusk' }] }],
+    items: [{ sub: 'Modus', en: 'Mode', items: [...(['Rgb', 'Gray', 'Cmyk', 'Lab'].map((m) => ({ id: 'image.mode' + m, check: () => (activeDoc()?.state.mode ?? 'rgb') === m.toLowerCase() }))), 'sep' as const, { id: 'image.inkProfile' }] }, { id: 'image.convert' }, 'sep', { id: 'image.autoTone' }, { id: 'image.autoContrast' }, { id: 'image.autoColor' }, { id: 'adjust.matchColor', nl: 'Kleur afstemmen op andere foto…', en: 'Match Color' }, 'sep', { id: 'image.size' }, { id: 'image.canvas' }, 'sep', { id: 'image.applyImage' }, { id: 'image.calculations' }, 'sep', { sub: 'Foto draaien', en: 'Image Rotation', items: [{ id: 'image.rot180' }, { id: 'image.rot90' }, { id: 'image.rot-90' }, 'sep', { id: 'image.flipH' }, { id: 'image.flipV' }] }, { id: 'image.crop' }, { id: 'image.cropSelection' }, { id: 'image.trim' }, { id: 'image.revealAll' }, { id: 'image.straighten' }, { id: 'image.geometry' }, 'sep', { id: 'image.genExpand' }, { id: 'image.upscale2' }, { id: 'image.upscale4' }, 'sep', { id: 'image.social' }, { sub: 'Portret', en: 'Portrait', items: [{ id: 'image.portrait' }, { id: 'layer.freqSep' }] }, { sub: 'Vastgoed', en: 'Real Estate', items: [{ id: 'image.windowPull' }, { id: 'image.dusk' }] }],
   },
   {
     nl: 'Laag',
@@ -103,6 +103,7 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
       { id: 'view.proofSetup' },
       { sub: 'Kanaal', en: 'Channel', items: [0, 1, 2, 3].map((i) => ({ id: `view.chan${i}`, check: () => useUi.getState().viewChannel === i })) },
       { id: 'view.clipping', check: () => useUi.getState().clipWarn },
+      { id: 'view.split', check: () => ui().split !== null },
       { id: 'view.before', check: () => !!activeDoc()?.beforeView }, 'sep',
       { id: 'view.rulers', check: () => useUi.getState().showRulers },
       { id: 'view.edges', check: () => useUi.getState().showEdges },

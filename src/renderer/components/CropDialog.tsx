@@ -1,6 +1,7 @@
 // Bijsnijden en rechtzetten: kader slepen over de foto, hoek instellen (of een lijn trekken), of het voorstel nemen.
 import { useEffect, useRef, useState } from 'react';
-import { activeDoc, runTask, setUi, toast } from '../app/store';
+import { activeDoc, runTask, setUi, toast, ui, useUi } from '../app/store';
+import { convertColor, hexToRgb } from '../../core/color';
 import { resetOn } from '../panels/NumSlider';
 import { docPreview, findFocus, levelAngle, suggest } from '../app/crop';
 import { recordStep } from '../app/automation';
@@ -10,6 +11,7 @@ import { Icon } from './icons';
 
 const RATIOS: { id: string; nl: string; en: string; r: number | null }[] = [
   { id: 'orig', nl: 'Zoals de foto', en: 'Original Ratio', r: 0 },
+  { id: 'px', nl: 'Vaste maat in pixels', en: 'W × H × Resolution', r: 0 },
   { id: 'free', nl: 'Vrij', en: 'Unconstrained', r: null },
   { id: '1:1', nl: '1:1 (vierkant)', en: 'Square', r: 1 },
   { id: '3:2', nl: '3:2', en: '3:2', r: 3 / 2 },
@@ -39,9 +41,15 @@ export function CropDialog() {
   const drag = useRef<Drag | null>(null);
   const [line, setLine] = useState<[number, number, number, number] | null>(null);
   const close = () => setUi({ dialog: null });
-  const rect = shrinkToFit(W, H, angle, want);
+  // mag het kader buiten de foto steken, en wat komt daar dan?
+  const [free, setFree] = useState(false);
+  const [fill, setFill] = useState(false);
+  const keep = useUi((s) => s.cropKeep);
+  const [size, setSize] = useState<[number, number]>([1920, 1080]);
+  const rect = free ? want : shrinkToFit(W, H, angle, want);
 
-  const ratioOf = (id: string, t: boolean): number | null => {
+  const ratioOf = (id: string, t: boolean, sz = size): number | null => {
+    if (id === 'px') return sz[0] / sz[1];
     const r = RATIOS.find((x) => x.id === id)!.r;
     if (r === null) return null;
     if (r === 0) return t === H > W ? W / H : H / W;
@@ -68,7 +76,7 @@ export function CropDialog() {
   }, []);
 
   // de foto draait rond het midden van het venster; het document past er altijd in
-  const pad = 1.06;
+  const pad = free ? 1.7 : 1.06;
   const k = img ? img.width / W : 1;
   const cw = img ? Math.round(img.width * pad) : 1, ch = img ? Math.round(img.height * pad) : 1;
   const off = [(cw - W * k) / 2, (ch - H * k) / 2];
@@ -157,6 +165,7 @@ export function CropDialog() {
     const dx = px - g.px, dy = py - g.py, s = g.start;
     if (g.kind === 'move') {
       // per as, zodat het kader langs de rand blijft schuiven
+      if (free) return setWant({ ...s, x: s.x + dx, y: s.y + dy });
       const a = toward(W, H, angle, s, { ...s, x: s.x + dx });
       return setWant(toward(W, H, angle, a, { ...a, y: s.y + dy }));
     }
@@ -171,7 +180,7 @@ export function CropDialog() {
     const x = g.ex < 0 ? s.x + s.w - w : g.ex > 0 ? s.x : s.x + (s.w - w) / 2;
     const y = g.ey < 0 ? s.y + s.h - h : g.ey > 0 ? s.y : s.y + (s.h - h) / 2;
     const to = { x, y, w, h };
-    setWant(toward(W, H, angle, s, to));
+    setWant(free ? to : toward(W, H, angle, s, to));
   };
   const up = () => {
     const g = drag.current;
@@ -193,10 +202,10 @@ export function CropDialog() {
     setAngle(v);
     setNote('');
   };
-  const pickRatio = (id: string, t: boolean) => {
+  const pickRatio = (id: string, t: boolean, sz = size) => {
     setRid(id);
-    setTall(t);
-    const r = ratioOf(id, t);
+    setTall(id === 'px' ? sz[1] > sz[0] : t);
+    const r = ratioOf(id, t, sz);
     if (!r) return;
     // zo groot mogelijk rond het huidige midden
     const cx = rect.x + rect.w / 2, cy = rect.y + rect.h / 2;
@@ -236,13 +245,16 @@ export function CropDialog() {
     setBusy(null);
   };
 
-  const px = roundRect(W, H, angle, rect);
+  const px = rid === 'px' ? { w: size[0], h: size[1] } : free ? { w: Math.round(rect.w), h: Math.round(rect.h) } : roundRect(W, H, angle, rect);
+  const enlarged = rid === 'px' && (size[0] > rect.w * 1.02 || size[1] > rect.h * 1.02);
   const apply = async () => {
     if (!d) return;
     close();
     const c = { angle, ...rect };
-    recordStep({ type: 'crop', nl: 'Bijsnijden', angle, x: rect.x / W, y: rect.y / H, w: rect.w / W, h: rect.h / H, ratio });
-    await runTask('Bijsnijden', (p, signal) => cropDocument(d, c, angle ? 'Bijsnijden en rechtzetten' : 'Bijsnijden', p, signal));
+    const bg = free && fill ? ui().bg : null;
+    const opts = { free, keep, ...(rid === 'px' ? { size } : {}) };
+    recordStep({ type: 'crop', nl: 'Bijsnijden', angle, x: rect.x / W, y: rect.y / H, w: rect.w / W, h: rect.h / H, ratio, ...opts, fill: bg });
+    await runTask('Bijsnijden', (p, signal) => cropDocument(d, c, angle ? 'Bijsnijden en rechtzetten' : 'Bijsnijden', p, signal, { ...opts, fill: bg ? convertColor(hexToRgb(bg), 'srgb', d.state.space) : null }));
   };
 
   useEffect(() => {
@@ -310,10 +322,44 @@ export function CropDialog() {
                       </option>
                     ))}
                   </select>
-                  <button type="button" disabled={ratio === null || ratio === 1} onClick={() => pickRatio(rid, !tall)} title="Liggend of staand (Swap Orientation)">
+                  <button type="button" disabled={ratio === null || ratio === 1} onClick={() => { const z: [number, number] = [size[1], size[0]]; if (rid === 'px') setSize(z); pickRatio(rid, !tall, rid === 'px' ? z : size); }} title="Liggend of staand (Swap Orientation)">
                     {tall ? 'Staand' : 'Liggend'}
                   </button>
                 </div>
+                {rid === 'px' && (
+                  <div className="crop-size">
+                    {([0, 1] as const).map((i) => (
+                      <label key={i} title={i ? 'Height' : 'Width'}>
+                        {i ? 'Hoogte' : 'Breedte'}
+                        <input
+                          type="number"
+                          min={1}
+                          max={30000}
+                          value={size[i]}
+                          onChange={(e) => {
+                            const v = Math.round(e.target.valueAsNumber);
+                            if (!(v >= 1 && v <= 30000)) return;
+                            const z: [number, number] = i ? [size[0], v] : [v, size[1]];
+                            setSize(z);
+                            pickRatio('px', tall, z);
+                          }}
+                        />
+                      </label>
+                    ))}
+                  </div>
+                )}
+                {enlarged && <p className="hint warn">Dit stuk van de foto is kleiner dan die maat en wordt dus vergroot.</p>}
+                <label className="check" title="Het kader mag buiten de foto komen; daar komt extra canvas">
+                  <input type="checkbox" checked={free} onChange={(e) => setFree(e.target.checked)} /> Kader mag buiten de foto
+                </label>
+                {free && (
+                  <label className="check" title="Anders blijft de nieuwe rand doorzichtig">
+                    <input type="checkbox" checked={fill} onChange={(e) => setFill(e.target.checked)} /> Nieuwe rand vullen met de achtergrondkleur
+                  </label>
+                )}
+                <label className="check" title="Uit = Delete Cropped Pixels. Aan: later terug te halen met Afbeelding > Alles tonen">
+                  <input type="checkbox" checked={keep} onChange={(e) => setUi({ cropKeep: e.target.checked })} /> Weggesneden delen bewaren
+                </label>
                 <p className="hint">
                   Nieuw formaat: {px.w} × {px.h} px
                 </p>
@@ -324,7 +370,7 @@ export function CropDialog() {
         </div>
         <footer className="raw-footer">
           <span className="spacer" />
-          <button type="button" onClick={() => { setAngle(0); setRid('orig'); setTall(H > W); setWant({ x: 0, y: 0, w: W, h: H }); setNote(''); }} title="Alles terugzetten (Reset)">
+          <button type="button" onClick={() => { setAngle(0); setRid('orig'); setFree(false); setTall(H > W); setWant({ x: 0, y: 0, w: W, h: H }); setNote(''); }} title="Alles terugzetten (Reset)">
             Terugzetten
           </button>
           <button type="button" onClick={close}>

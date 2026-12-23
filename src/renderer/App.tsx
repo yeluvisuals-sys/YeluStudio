@@ -394,6 +394,8 @@ export function App() {
   layerOps: () => import('./doc/layerOps'),
   pick: () => import('./doc/pick'),
   layerTools: () => import('./doc/layerTools'),
+  cropOps: () => import('./doc/cropOps'),
+  selectionOps: () => import('./doc/selectionOps'),
   shapeOps: () => import('./doc/shapeOps'),
   filterOps: () => import('./doc/filterOps'),
   sceneOps: () => import('./doc/sceneOps'),

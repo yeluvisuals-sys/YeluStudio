@@ -20,6 +20,9 @@ import { copyRawSettings, pasteRawSettings, pasteRawSettingsAll, virtualCopy } f
 import { isRawPath, type EncodeOptions, type ExportPreset, type SpaceId } from '../../shared/api';
 import { batchRawSize, encodeOptionsFor, FORMAT_EXT, prepareExport } from './exportPresets';
 import { autoCrop } from './crop';
+import { cropDocument, turnDocument } from '../doc/cropOps';
+import { revealAll } from '../doc/outside';
+import type { Turn } from '../../core/crop';
 import { ensureRawClean } from './rawAi';
 import { freePath, playAction, recordRun, recordStep, safeName, setBatchRunning, type BatchOptions, type BatchResult } from './automation';
 import { applyPreset } from '../../core/presets';
@@ -29,7 +32,7 @@ import { fillPath, pathToSelection, strokePath } from '../doc/paths';
 import { toggleQuickMask, deselect, invertSelection, reselect, selectAll, selectionToLayer, type ModifyKind } from '../doc/selectionOps';
 import { ALIGN_NL, DISTRIBUTE_NL, alignLayers, distributeLayers } from '../doc/layerOps';
 import type { AlignKind, DistributeKind } from '../../core/snap';
-import { contentAwareFill } from '../doc/retouchOps';
+import { contentAwareFill, selectionBounds } from '../doc/retouchOps';
 import { isPenToolId } from '../components/penTool';
 import { activePixelLayer, applyFilter, convertToSmart, finishFilterMask, rasterize } from '../doc/filterOps';
 import { SMART_MSG } from '../../core/document';
@@ -555,6 +558,22 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     setUi({ clipWarn: !ui().clipWarn });
     if (ui().clipWarn) toast('Clippingwaarschuwing aan: rood is uitgebeten wit, blauw is dichtgelopen zwart. Druk J om uit te zetten.');
   },
+  'image.trim': requireDoc(() => setUi({ dialog: 'trim' })),
+  'image.revealAll': requireDoc((d) => runTask('Alles tonen', async (pr, signal) => {
+    if (!(await revealAll(d, pr, signal))) toast('Er valt niets buiten het beeld. Vink bij Bijsnijden "Weggesneden delen bewaren" aan om later terug te kunnen.');
+  })),
+  'image.cropSelection': requireDoc((d) => {
+    const sel = d.state.selection;
+    if (!sel) return toast('Maak eerst een selectie.', 'warning');
+    return runTask('Bijsnijden', async (pr, signal) => {
+      const r = await selectionBounds(d, sel, signal);
+      if (r) await cropDocument(d, { angle: 0, ...r }, 'Bijsnijden tot de selectie', pr, signal, { keep: ui().cropKeep });
+    });
+  }),
+  'view.split': requireDoc(() => setUi({ split: ui().split === null ? 0.5 : null })),
+  ...Object.fromEntries((Object.entries({ 'image.rot90': 'cw', 'image.rot-90': 'ccw', 'image.rot180': 'half', 'image.flipH': 'flipH', 'image.flipV': 'flipV' }) as [string, Turn][]).map(([id, turn]) => [id, requireDoc(async (d) => {
+    await runTask('Foto draaien', (pr, signal) => turnDocument(d, turn, pr, signal));
+  })])),
   'view.before': requireDoc((d) => {
     d.beforeView = !d.beforeView;
     d.emit();

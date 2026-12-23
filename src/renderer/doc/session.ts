@@ -220,8 +220,11 @@ export class DocSession {
     const [w0, h0] = crops.length ? [crops[0].W, crops[0].H] : [cur.width, cur.height];
     if (r.w !== w0 || r.h !== h0) throw new Error('het RAW-beeld heeft een ander formaat dan het document');
     let { tiles } = this.importPixels(f.layer.name, new Uint8Array(r.pixels), r.w, r.h, 0, 0, { width: r.w, height: r.h });
+    const all = tiles, o = f.layer.outside;
     if (crops.length) tiles = await recrop(this, tiles, crops, signal);
-    this.commit(updateLayer(this.history.current, layerId, { tiles, raw: { settings, ...(crops.length ? { crops } : {}) } } as Partial<PixelLayer>), 'RAW-instellingen');
+    // ook het weggesneden deel dat bewaard is, krijgt de nieuwe ontwikkeling
+    const outside = o?.crops && { ...o, tiles: await recrop(this, all, o.crops, signal) };
+    this.commit(updateLayer(this.history.current, layerId, { tiles, ...(outside ? { outside } : {}), raw: { settings, ...(crops.length ? { crops } : {}) } } as Partial<PixelLayer>), 'RAW-instellingen');
   }
 
   static async fromProject(gpu: Gpu, api: YeluApi, path: string) {
@@ -1204,7 +1207,7 @@ export class DocSession {
     const map = await invertMaskTiles(this.gpu, this.tiles, ids);
     const tiles: typeof l.mask.tiles = {};
     for (const [k, t] of Object.entries(l.mask.tiles)) tiles[k] = typeof t === 'string' ? map.get(t)! : { solid: 1 - t.solid };
-    this.setLayerProps(l.id, { mask: { ...l.mask, tiles, fill: 1 - l.mask.fill } }, 'Masker omkeren');
+    this.setLayerProps(l.id, { mask: { ...l.mask, tiles, fill: 1 - l.mask.fill, outside: undefined } }, 'Masker omkeren');
   }
 
   async fill(color: [number, number, number], label: string) {

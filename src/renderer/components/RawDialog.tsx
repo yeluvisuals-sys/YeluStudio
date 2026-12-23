@@ -16,6 +16,7 @@ import { GeometryControls, GuideOverlay } from './GeometryPanel';
 import { CalibrationPanel, EffectsPanel, GradingPanel, MixerPanel, PointColorPanel, ToneCurvePanel } from './RawLook';
 import { Icon } from './icons';
 import { PresetsPanel } from './RawPresets';
+import { neutralAt } from '../app/wbPick';
 
 const api = () => window.yelu;
 
@@ -234,18 +235,31 @@ export function RawDialog() {
   const localBase = (settings.local ?? []).find((l) => l.id === localSel) ?? null;
   const localCur = localBase?.parts?.find((p) => p.id === localPart) ?? localBase;
   const [picker, setPicker] = useState<((lch: [number, number, number]) => void) | null>(null);
+  // pipet voor de witbalans: klik op iets dat grijs of wit hoort te zijn
+  const [wbPick, setWbPick] = useState(false);
   const pickRef = useRef(false);
   const onPick = (cb: ((lch: [number, number, number]) => void) | null) => {
+    setWbPick(false);
     pickRef.current = !!cb;
     setPicker(() => cb);
   };
   /** klik op de voorvertoning tijdens 'Kleur kiezen': gemiddelde van 5×5 pixels, als OkLCh */
   const pickAt = async (e: React.PointerEvent<HTMLDivElement>) => {
     const c = canvas.current;
-    if (!c || !img || !picker) return;
+    if (!c || !img || !(picker || wbPick)) return;
     const r = c.getBoundingClientRect();
     const x = Math.round(((e.clientX - r.left) / r.width) * img.width);
     const y = Math.round(((e.clientY - r.top) / r.height) * img.height);
+    if (wbPick) {
+      if (!path) return;
+      setWbPick(false);
+      pickRef.current = false;
+      const r = await runTask('Witbalans meten', () => neutralAt(path, latest.current, temp, tint, x / img.width, y / img.height));
+      if (r) set({ temperature: r.temperature, tint: r.tint });
+      else if (r === null) toast('Die plek is te licht of te donker om te meten. Klik op iets grijs of wits dat niet uitgebeten is.', 'warning');
+      return;
+    }
+    if (!picker) return;
     const acc = [0, 0, 0];
     let n = 0;
     for (let dy = -2; dy <= 2; dy++)
@@ -414,6 +428,7 @@ export function RawDialog() {
         if (pickRef.current) {
           pickRef.current = false;
           setPicker(null);
+          setWbPick(false);
         } else close();
       } else if (e.key === '\\') {
         e.preventDefault();
@@ -529,7 +544,7 @@ export function RawDialog() {
                   <LocalOverlay w={img.width} h={img.height} l={localCur} frame={frameOf(summary)} brush={brush} onChange={(p) => set({ local: (settings.local ?? []).map((l) => (l.id === localCur.id ? { ...l, ...p } : { ...l, parts: l.parts?.map((x) => (x.id === localCur.id ? { ...x, ...p } : x)) })) })} />
                 )}
                 {!showBefore && !localCur && <GuideOverlay w={img.width} h={img.height} g={settings.geometry} summary={summary} grid={grid} onGuides={(guides) => setGeo({ guides })} />}
-                {picker && <div className="pick-overlay" title="Klik op de kleur die je wilt aanpassen (Esc om te stoppen)" onPointerDown={pickAt} />}
+                {(picker || wbPick) && <div className="pick-overlay" title={wbPick ? 'Klik op iets dat grijs of wit hoort te zijn (Esc om te stoppen)' : 'Klik op de kleur die je wilt aanpassen (Esc om te stoppen)'} onPointerDown={pickAt} />}
               </div>
             ) : camera ? (
               <div className="preview-stack camera-preview" title="Voorvertoning van de camera; de eigen ontwikkeling volgt meteen (Embedded preview)">
@@ -561,7 +576,21 @@ export function RawDialog() {
             <div className="raw-controls">
               <PresetsPanel s={settings} setAll={setSettings} rawPath={path} />
               <section>
-                <h3 title="White Balance">Witbalans</h3>
+                <h3 title="White Balance">
+                  Witbalans
+                  <button
+                    className={'wb-pick' + (wbPick ? ' on' : '')}
+                    aria-pressed={wbPick}
+                    title="Pipet (White Balance Selector): klik in de foto op iets dat grijs of wit hoort te zijn"
+                    onClick={() => {
+                      setPicker(null);
+                      pickRef.current = !wbPick;
+                      setWbPick(!wbPick);
+                    }}
+                  >
+                    <Icon.eyedropper /> Pipet
+                  </button>
+                </h3>
                 <label className="slider raw-slider" title="Voorinstelling witbalans (White Balance preset)">
                   <span className="slider-label">Voorinstelling</span>
                   <select

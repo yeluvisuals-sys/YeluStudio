@@ -20,6 +20,7 @@ import { SpellDialog } from './SpellDialog';
 import { FringeDialog, GlareDialog, PortraitDialog, ReflectionDialog, SkyDialog, TextSelectDialog } from './ExtraDialogs';
 import { LensBlurDialog } from './LensBlurDialog';
 import { CropDialog } from './CropDialog';
+import { TrimDialog } from './TrimDialog';
 import { GeometryDialog } from './GeometryDialog';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useUi, setUi, ui, activeDoc, toast, runTask } from '../app/store';
@@ -518,6 +519,7 @@ export function Dialogs() {
       {d === 'variants' && <VariantsDialog />}
       {d === 'workspace' && <WorkspaceDialog />}
       {d === 'crop' && <CropDialog />}
+      {d === 'trim' && <TrimDialog />}
       {d === 'geometry' && <GeometryDialog />}
       {d === 'liquify' && <LiquifyDialog />}
       {d === 'puppet' && <PuppetDialog />}

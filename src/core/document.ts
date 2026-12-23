@@ -17,8 +17,23 @@ export type Rgba = [number, number, number, number];
 export type TileRef = string | { solid: Rgba };
 export type MaskTileRef = string | { solid: number };
 
+/** Pixels van voor een uitsnede: een beeld van W × H waarin het canvas op (x, y) begint. */
+export interface Outside<T> {
+  tiles: Record<string, T>;
+  W: number;
+  H: number;
+  x: number;
+  y: number;
+  /** waar de laag toen stond; is ze later verschoven, dan schuift dit mee */
+  at: [number, number];
+  /** RAW-laag: de uitsneden die tot dit beeld leiden */
+  crops?: CropStep[];
+}
+
 export interface Mask {
   tiles: Record<string, MaskTileRef>;
+  /** weggesneden deel dat bewaard is */
+  outside?: Outside<MaskTileRef>;
   /** waarde buiten bestaande tegels: 1 = wit (alles zichtbaar), 0 = zwart */
   fill: number;
   enabled: boolean;
@@ -264,6 +279,8 @@ export type MultiFx = 'dropShadow' | 'innerShadow' | 'colorOverlay' | 'gradientO
 export interface PixelLayer extends LayerBase {
   kind: 'pixel';
   tiles: Record<string, TileRef>;
+  /** weggesneden deel dat bewaard is */
+  outside?: Outside<TileRef>;
   /** slim object: de bron en wat erop toegepast wordt (ontbreekt bij een gewone laag) */
   smart?: SmartObject;
   /** tekstlaag (altijd ook een slim object: de getekende tekst is de bron) */
@@ -553,6 +570,7 @@ export function tileIdsOfLayer(l: Layer, out: Set<string>) {
   if (l.kind === 'pixel') for (const t of Object.values(l.tiles)) if (typeof t === 'string') out.add(t);
   if (l.kind === 'pixel' && l.smart) for (const ts of [l.smart.tiles, ...l.smart.filters.map((f) => f.mask?.tiles ?? {})]) for (const t of Object.values(ts)) if (typeof t === 'string') out.add(t);
   if (l.mask) for (const t of Object.values(l.mask.tiles)) if (typeof t === 'string') out.add(t);
+  for (const o of [l.mask?.outside, l.kind === 'pixel' ? l.outside : undefined]) if (o) for (const t of Object.values(o.tiles)) if (typeof t === 'string') out.add(t);
   if (l.kind === 'group') for (const c of l.children) tileIdsOfLayer(c, out);
 }
 

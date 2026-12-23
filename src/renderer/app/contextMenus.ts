@@ -46,7 +46,7 @@ export function layerMenu(d: DocSession, layerId: string, x: number, y: number) 
     ...(px?.smart && !px.text && !px.shape ? id('layer.editContents', 'layer.replaceContents', 'layer.rasterize') : px?.smart ? id('layer.rasterize') : id('layer.toSmart')), 'sep',
     ...(px ? [...id('layer.copyStyle', 'layer.pasteStyle', 'layer.clearStyle', 'layer.styleToLayers'), 'sep' as const] : []),
     ...id('layer.toSelection', 'layer.exportEach', '-', 'layer.mergeDown', 'layer.mergeVisible', 'layer.flatten'), 'sep',
-    ...labelItems(),
+    { sub: 'Kleurlabel', en: 'Color', items: labelItems() },
   ] } });
 }
 
