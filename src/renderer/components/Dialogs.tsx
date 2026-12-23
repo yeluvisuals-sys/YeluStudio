@@ -1,14 +1,23 @@
 // Dialoogvensters, meldingen en de voortgangsbalk met annuleerknop.
+import { SeriesDialog } from './SeriesDialog';
+import { SheetDialog } from './SheetDialog';
+import { DistractionsDialog, LampsDialog, MatchDialog, VariantsDialog } from './SceneDialogs';
+import { WorkspaceDialog } from './WorkspaceDialog';
+import { version } from '../../../package.json';
 import { LiquifyDialog } from './LiquifyDialog';
 import { CaScaleDialog, PuppetDialog } from './PuppetDialog';
-import { PrintDialog, ProofDialog } from './PrintDialogs';
+import { PrintDialog, ProofDialog, InkProfileDialog } from './PrintDialogs';
+import { PagesDialog } from './PagesDialog';
 import { SOCIAL_FORMATS } from '../app/social';
 import { SocialDialog } from './SocialDialog';
+import { ApplyImageDialog, CalculationsDialog } from './ApplyImageDialog';
+import { ArtboardDialog, ExportManyDialog } from './ArtboardDialogs';
 import { GalleryDialog } from './GalleryDialog';
 import { TetherDialog } from './TetherDialog';
 import { PromptDialog } from './PromptDialog';
 import { runGpuTest, setGpu } from '../app/aiBench';
-import { GlareDialog, PortraitDialog, ReflectionDialog, SkyDialog, TextSelectDialog } from './ExtraDialogs';
+import { SpellDialog } from './SpellDialog';
+import { FringeDialog, GlareDialog, PortraitDialog, ReflectionDialog, SkyDialog, TextSelectDialog } from './ExtraDialogs';
 import { LensBlurDialog } from './LensBlurDialog';
 import { CropDialog } from './CropDialog';
 import { GeometryDialog } from './GeometryDialog';
@@ -19,6 +28,7 @@ import { DocSession } from '../doc/session';
 import { ACTIONS, ACTION_BY_ID, conflicts, effectiveKeymap, eventToChord, prettyChord } from '../../core/keymap';
 import type { SpaceId } from '../../shared/api';
 import { Icon, Logo } from './icons';
+import { CanvasSizeDialog, GridDialog, ImageSizeDialog } from './SizeDialogs';
 import { SelectionDialogs } from './SelectionDialogs';
 import { RawDialog } from './RawDialog';
 import { ExportDialog } from './ExportDialog';
@@ -394,7 +404,7 @@ function AboutDialog() {
   return (
     <Modal title="Over YeluStudio" en="About" onClose={close}>
       <div className="form about">
-        <div className="about-head"><Logo size={56} /><p><b>YeluStudio</b> 0.6.0-test1 · fase 6 (lokale AI: selecteren met een klik, achtergrond en objecten verwijderen), in ontwikkeling</p></div>
+        <div className="about-head"><Logo size={56} /><p><b>YeluStudio</b> {version} · in ontwikkeling</p></div>
         <p>Gebouwd met open-source onderdelen:</p>
         <ul>
           <li>Electron, React, zustand, dockview (MIT)</li>
@@ -408,6 +418,7 @@ function AboutDialog() {
           <li>Camerakleurdata afgeleid van rawtoaces-data, Academy Software Foundation (Apache-2.0; CIE-kleurfuncties CC-BY-4.0)</li>
           <li>moxcms, zune-jpeg, jxl-onderdelen, brotli-decompressor, zlib-rs en andere (MIT, Apache-2.0, BSD of Zlib)</li>
           <li>Logo-letters naar TeX Gyre Heros (GUST Font License)</li>
+          <li>490 meegeleverde lettertypes uit Google Fonts en TeX Gyre (SIL Open Font License, Apache-2.0, GUST Font License), ongewijzigd</li>
         </ul>
         <p className="hint">Pictogrammen en ontwerp zijn eigen werk. De volledige lijst met licentieteksten staat in THIRD-PARTY-NOTICES.txt in de installatiemap.</p>
         <footer>
@@ -496,17 +507,35 @@ export function Dialogs() {
       {d === 'prefs' && <PrefsDialog />}
       {d === 'about' && <AboutDialog />}
       {d === 'raw' && <RawDialog />}
+      {d === 'imageSize' && <ImageSizeDialog />}
+      {d === 'canvasSize' && <CanvasSizeDialog />}
+      {d === 'grid' && <GridDialog />}
+      {d === 'series' && <SeriesDialog />}
+      {d === 'sheet' && <SheetDialog />}
+      {d === 'match' && <MatchDialog />}
+      {d === 'lamps' && <LampsDialog />}
+      {d === 'distractions' && <DistractionsDialog />}
+      {d === 'variants' && <VariantsDialog />}
+      {d === 'workspace' && <WorkspaceDialog />}
       {d === 'crop' && <CropDialog />}
       {d === 'geometry' && <GeometryDialog />}
       {d === 'liquify' && <LiquifyDialog />}
       {d === 'puppet' && <PuppetDialog />}
       {d === 'caScale' && <CaScaleDialog />}
       {d === 'proof' && <ProofDialog />}
+      {d === 'inkProfile' && <InkProfileDialog />}
+      {d === 'pages' && <PagesDialog />}
       {d === 'print' && <PrintDialog />}
       {d === 'glare' && <GlareDialog />}
+      {d === 'spell' && <SpellDialog />}
+      {d === 'fringe' && <FringeDialog />}
       {d === 'portrait' && <PortraitDialog />}
       {d === 'lensBlur' && <LensBlurDialog />}
       {d === 'social' && <SocialDialog />}
+      {d === 'applyImage' && <ApplyImageDialog />}
+      {d === 'calculations' && <CalculationsDialog />}
+      {d === 'artboard' && <ArtboardDialog />}
+      {d === 'exportMany' && <ExportManyDialog />}
       {d === 'gallery' && <GalleryDialog />}
       {d === 'tether' && <TetherDialog />}
       {d === 'sky' && <SkyDialog />}

@@ -1,5 +1,6 @@
 // Videokaart: apparaat, pijplijnen en hulpfuncties.
-import { COMPOSITE_WGSL, COPY_WGSL, DAB_WGSL, DISPLAY_WGSL, FULLSCREEN_VS, MIP_WGSL, APPLY_WGSL, ADJUST_WGSL, FILTER_WGSL } from './shaders';
+import { TipCache } from './tips';
+import { WARP_WGSL, COMPOSITE_WGSL, COPY_WGSL, DAB_WGSL, DISPLAY_WGSL, FULLSCREEN_VS, MIP_WGSL, APPLY_WGSL, ADJUST_LUT_WGSL, ADJUST_WGSL, FILTER_WGSL } from './shaders';
 
 export const TILE = 512;
 export const MIP_LEVELS = 10; // 512 .. 1
@@ -13,12 +14,20 @@ export class Gpu {
   readonly adapterInfo: string;
   readonly compositePipeline: GPURenderPipeline;
   readonly adjustPipeline: GPURenderPipeline;
+  readonly adjustLutPipeline: GPURenderPipeline;
   readonly lutSampler: GPUSampler;
+  /** voor patronen: herhalend, met mipmaps */
+  readonly repeatSampler: GPUSampler;
+  readonly tipSampler: GPUSampler;
   readonly copyToCache: GPURenderPipeline;
   readonly copyToAcc: GPURenderPipeline;
   readonly mipColor: GPURenderPipeline;
   readonly mipMask: GPURenderPipeline;
   readonly dabPipeline: GPURenderPipeline;
+  /** penseelpunten en penseeltexturen */
+  readonly tips: TipCache;
+  /** kloonbron met schaal, draaiing of perspectief */
+  readonly warpPipeline: GPURenderPipeline;
   readonly applyColor: GPURenderPipeline;
   readonly applyMask: GPURenderPipeline;
   /** vervagen/verscherpen voor de penselen */
@@ -29,6 +38,7 @@ export class Gpu {
   readonly dummyColor: GPUTexture;
   readonly dummyMask: GPUTexture;
   readonly dummyAcc: GPUTexture;
+  readonly dummyLut: GPUTexture;
   readonly mipUniformPremul: GPUBuffer;
   readonly mipUniformPlain: GPUBuffer;
   lost: Promise<GPUDeviceLostInfo>;
@@ -58,16 +68,26 @@ export class Gpu {
     const layout = (...entries: GPUBindGroupLayoutEntry[]) =>
       d.createPipelineLayout({ bindGroupLayouts: [d.createBindGroupLayout({ entries })] });
     const layouts = {
-      composite: layout(B(0), T(1), T(2), T(3), T(4)),
+      composite: layout(B(0), T(1), T(2), T(3), T(4), T(5)),
       copy: layout(T(0)),
       mip: layout(T(0), B(1)),
-      apply: layout(B(0), T(1), T(2), T(3), T(4)),
+      apply: layout(
+        B(0),
+        T(1),
+        T(2),
+        T(3),
+        T(4),
+        { binding: 5, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+        { binding: 6, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
+      ),
       adjust: layout(
         B(0),
         T(1),
         T(2),
         { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float', viewDimension: '3d' } },
         { binding: 4, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
+        { binding: 5, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+        T(6),
       ),
     };
     const frag = (code: string, format: GPUTextureFormat, kind: keyof typeof layouts) =>
@@ -79,7 +99,10 @@ export class Gpu {
       });
     this.compositePipeline = frag(COMPOSITE_WGSL, ACC_FORMAT, 'composite');
     this.adjustPipeline = frag(ADJUST_WGSL, ACC_FORMAT, 'adjust');
+    this.adjustLutPipeline = frag(ADJUST_LUT_WGSL, ACC_FORMAT, 'adjust');
     this.lutSampler = d.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge', addressModeW: 'clamp-to-edge' });
+    this.tipSampler = d.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
+    this.repeatSampler = d.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat' });
     this.copyToCache = frag(COPY_WGSL, COLOR_FORMAT, 'copy');
     this.copyToAcc = frag(COPY_WGSL, ACC_FORMAT, 'copy');
     this.mipColor = frag(MIP_WGSL, COLOR_FORMAT, 'mip');
@@ -87,6 +110,8 @@ export class Gpu {
     this.applyColor = frag(APPLY_WGSL, COLOR_FORMAT, 'apply');
     this.applyMask = frag(APPLY_WGSL, MASK_FORMAT, 'apply');
     this.filterColor = frag(FILTER_WGSL, COLOR_FORMAT, 'mip');
+    this.tips = new TipCache(d);
+    this.warpPipeline = d.createRenderPipeline({ layout: 'auto', vertex: { module: vs, entryPoint: 'vs' }, fragment: { module: d.createShaderModule({ code: WARP_WGSL }), entryPoint: 'fs', targets: [{ format: COLOR_FORMAT }] }, primitive: { topology: 'triangle-list' } });
     const dabModule = d.createShaderModule({ code: DAB_WGSL });
     this.dabPipeline = d.createRenderPipeline({
       layout: 'auto',
@@ -95,13 +120,14 @@ export class Gpu {
         entryPoint: 'vs',
         buffers: [
           {
-            arrayStride: 20,
+            arrayStride: 32,
             stepMode: 'instance',
             attributes: [
               { shaderLocation: 0, offset: 0, format: 'float32x2' },
               { shaderLocation: 1, offset: 8, format: 'float32' },
               { shaderLocation: 2, offset: 12, format: 'float32' },
               { shaderLocation: 3, offset: 16, format: 'float32' },
+              { shaderLocation: 4, offset: 20, format: 'float32x3' },
             ],
           },
         ],
@@ -126,6 +152,7 @@ export class Gpu {
     this.dummyColor = this.tex(COLOR_FORMAT, 1, 1);
     this.dummyMask = this.tex(MASK_FORMAT, 1, 1);
     this.dummyAcc = this.tex(ACC_FORMAT, 1, 1);
+    this.dummyLut = d.createTexture({ size: [1, 1, 1], dimension: '3d', format: COLOR_FORMAT, usage: GPUTextureUsage.TEXTURE_BINDING });
     this.mipUniformPremul = d.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     d.queue.writeBuffer(this.mipUniformPremul, 0, new Uint32Array([1, 0, 0, 0]));
     this.mipUniformPlain = d.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -156,15 +183,15 @@ export class Gpu {
     });
   }
 
-  /** Mipmaps 1..n opnieuw opbouwen uit niveau 0. */
-  genMips(enc: GPUCommandEncoder, t: GPUTexture, isMask: boolean) {
+  /** Mipmaps 1..n opnieuw opbouwen uit niveau 0; `plain` = waarden zijn al voorvermenigvuldigd. */
+  genMips(enc: GPUCommandEncoder, t: GPUTexture, isMask: boolean, plain = isMask) {
     const pipe = isMask ? this.mipMask : this.mipColor;
     for (let lvl = 1; lvl < t.mipLevelCount; lvl++) {
       const bg = this.device.createBindGroup({
         layout: pipe.getBindGroupLayout(0),
         entries: [
           { binding: 0, resource: t.createView({ baseMipLevel: lvl - 1, mipLevelCount: 1 }) },
-          { binding: 1, resource: { buffer: isMask ? this.mipUniformPlain : this.mipUniformPremul } },
+          { binding: 1, resource: { buffer: plain ? this.mipUniformPlain : this.mipUniformPremul } },
         ],
       });
       const pass = enc.beginRenderPass({

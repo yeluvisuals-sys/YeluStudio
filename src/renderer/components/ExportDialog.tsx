@@ -2,19 +2,17 @@
 import { useMemo, useState } from 'react';
 import { activeDoc, setUi, toast, ui, useUi } from '../app/store';
 import { exportWithPreset, spaceName } from '../app/actions';
-import { BUILTIN_EXPORT_PRESETS, DEFAULT_WATERMARK, FORMAT_EXT, exportFileName, newPresetId, planSize } from '../app/exportPresets';
-import { FONTS } from '../doc/textOps';
+import { BUILTIN_EXPORT_PRESETS, DEFAULT_WATERMARK, exportMode, FORMAT_DEPTHS, FORMAT_EXT, FORMAT_MODES, FORMAT_NAMES, exportFileName, newPresetId, planSize } from '../app/exportPresets';
+import { MODE_NAMES } from '../app/inks';
+import type { ColorMode } from '../../core/inks';
+import { InkSelect } from './PrintDialogs';
+import { FontPicker } from './FontPicker';
 import { Modal } from './Dialogs';
 import type { ExportPreset, ExportSize, SpaceId, Watermark, WatermarkPos } from '../../shared/api';
 
 const api = () => window.yelu;
 const SPACES: SpaceId[] = ['srgb', 'adobergb', 'displayp3', 'prophoto'];
-const FORMATS: { id: ExportPreset['format']; nl: string; depths: (8 | 16 | 32)[] }[] = [
-  { id: 'jpeg', nl: 'JPEG', depths: [8] },
-  { id: 'png', nl: 'PNG', depths: [8, 16] },
-  { id: 'tiff', nl: 'TIFF', depths: [8, 16, 32] },
-  { id: 'webp', nl: 'WebP', depths: [8] },
-];
+const FORMATS = Object.keys(FORMAT_EXT) as ExportPreset['format'][];
 const SIZE_MODES: { id: ExportSize['mode']; nl: string; en: string }[] = [
   { id: 'original', nl: 'Volle grootte', en: 'Original size' },
   { id: 'long', nl: 'Lange zijde', en: 'Long edge' },
@@ -53,8 +51,9 @@ export function ExportDialog() {
   if (!doc) return null;
   const st = doc.state;
   const plan = planSize(st.width, st.height, p.size);
-  const fmt = FORMATS.find((f) => f.id === p.format)!;
-  const depth = fmt.depths.includes(p.bitDepth) ? p.bitDepth : fmt.depths[fmt.depths.length - 1];
+  const mode = exportMode(p, st.mode);
+  const depths = FORMAT_DEPTHS[p.format].filter((x) => x < 32 || mode === 'rgb');
+  const depth = depths.includes(p.bitDepth) ? p.bitDepth : depths[depths.length - 1];
   const set = (patch: Partial<ExportPreset>) => setP((x) => ({ ...x, ...patch }));
   const setSize = (patch: Partial<ExportSize>) => setP((x) => ({ ...x, size: { ...x.size, ...patch } }));
   const setWm = (patch: Partial<Watermark>) => setP((x) => ({ ...x, watermark: { ...(x.watermark ?? DEFAULT_WATERMARK), ...patch } }));
@@ -71,7 +70,7 @@ export function ExportDialog() {
   const go = async () => {
     const name = exportFileName(doc.title, p);
     const ext = FORMAT_EXT[p.format];
-    let path = await api().saveDialog({ title: 'Exporteren', defaultPath: name, filters: [{ name: fmt.nl, extensions: p.format === 'jpeg' ? ['jpg', 'jpeg'] : p.format === 'tiff' ? ['tif', 'tiff'] : [ext] }] });
+    let path = await api().saveDialog({ title: 'Exporteren', defaultPath: name, filters: [{ name: FORMAT_NAMES[p.format], extensions: p.format === 'jpeg' ? ['jpg', 'jpeg'] : p.format === 'tiff' ? ['tif', 'tiff'] : [ext] }] });
     if (!path) return;
     if (!/\.[a-z0-9]+$/i.test(path)) path += '.' + ext;
     localStorage.setItem(LAST_KEY, selId);
@@ -146,16 +145,16 @@ export function ExportDialog() {
               <label title="Format">
                 Bestandstype
                 <select value={p.format} onChange={(e) => set({ format: e.target.value as ExportPreset['format'] })}>
-                  {FORMATS.map((f) => <option key={f.id} value={f.id}>{f.nl}</option>)}
+                  {FORMATS.map((f) => <option key={f} value={f}>{FORMAT_NAMES[f]}</option>)}
                 </select>
               </label>
               <label title="Bit Depth">
                 Bitdiepte
-                <select value={depth} disabled={fmt.depths.length === 1} onChange={(e) => set({ bitDepth: Number(e.target.value) as 8 | 16 | 32 })}>
-                  {fmt.depths.map((x) => <option key={x} value={x}>{x === 32 ? '32-bit kommagetal' : `${x}-bit`}</option>)}
+                <select value={depth} disabled={depths.length === 1} onChange={(e) => set({ bitDepth: Number(e.target.value) as 8 | 16 | 32 })}>
+                  {depths.map((x) => <option key={x} value={x}>{x === 32 ? '32-bit kommagetal' : p.format === 'avif' && x === 16 ? '10-bit' : `${x}-bit`}</option>)}
                 </select>
               </label>
-              {(p.format === 'jpeg' || p.format === 'webp') && (
+              {(p.format === 'jpeg' || p.format === 'webp' || p.format === 'avif' || p.format === 'pdf') && (
                 <label title="Quality">
                   Kwaliteit
                   <span className="range-row">
@@ -164,12 +163,30 @@ export function ExportDialog() {
                   </span>
                 </label>
               )}
-              <label title="Target Profile">
+              <label title="Color Mode">
+                Kleurmodus
+                <select value={mode} disabled={FORMAT_MODES[p.format].length === 1} onChange={(e) => set({ colorMode: e.target.value as ColorMode })}>
+                  {FORMAT_MODES[p.format].map((m) => <option key={m} value={m} title={MODE_NAMES[m].en}>{MODE_NAMES[m].nl}{m === 'cmyk' ? ' (voor de drukker)' : ''}</option>)}
+                </select>
+              </label>
+              {mode === 'cmyk' && (
+                <>
+                  <label title="CMYK Profile">Profiel van de drukker<InkSelect cmykOnly value={p.cmykProfile ?? st.inkProfile ?? null} onPick={(v) => set({ cmykProfile: v ?? '' })} /></label>
+                  <label className="check" title="Perceptual Rendering Intent"><input type="checkbox" checked={!!p.perceptual} onChange={(e) => set({ perceptual: e.target.checked })} /> Felle kleuren zacht samendrukken (perceptueel)</label>
+                </>
+              )}
+              {p.format === 'pdf' && (
+                <>
+                  <label className="check" title="Crop Marks"><input type="checkbox" checked={!!p.cropMarks} onChange={(e) => set({ cropMarks: e.target.checked })} /> Snijtekens</label>
+                  <label title="Bleed (already part of the image)">Afloop in het beeld (mm)<input type="number" min={0} max={50} step={0.5} value={p.bleedMm ?? 0} onChange={(e) => set({ bleedMm: Math.max(0, Number(e.target.value)) })} /></label>
+                </>
+              )}
+              {mode === 'rgb' && p.format !== 'avif' && p.format !== 'gif' && <label title="Target Profile">
                 Kleurprofiel van het bestand
                 <select value={p.targetSpace} onChange={(e) => set({ targetSpace: e.target.value as SpaceId })}>
                   {SPACES.map((s) => <option key={s} value={s}>{spaceName(s)}{s === st.space ? ' (werkruimte)' : ''}</option>)}
                 </select>
-              </label>
+              </label>}
               <label className="check" title="Embed Color Profile">
                 <input type="checkbox" checked={p.embedIcc} onChange={(e) => set({ embedIcc: e.target.checked })} /> Kleurprofiel insluiten
               </label>
@@ -251,8 +268,7 @@ export function ExportDialog() {
                   <label title="Text">Tekst<input value={wm.text} onChange={(e) => setWm({ text: e.target.value })} /></label>
                   <div className="row2">
                     <label title="Font">Lettertype
-                      <input list="wm-fonts" value={wm.font} onChange={(e) => setWm({ font: e.target.value })} />
-                      <datalist id="wm-fonts">{FONTS.map((f) => <option key={f} value={f} />)}</datalist>
+                      <FontPicker value={wm.font} onPick={(font) => setWm({ font })} />
                     </label>
                     <label title="Color">Kleur<input type="color" value={wm.color} onChange={(e) => setWm({ color: e.target.value })} /></label>
                   </div>
@@ -292,7 +308,7 @@ export function ExportDialog() {
               )}
             </section>
           </div>
-          {p.format === 'jpeg' && <p className="hint">JPEG kent geen transparantie: doorzichtige delen worden wit.</p>}
+          {(p.format === 'jpeg' || p.format === 'pdf' || mode !== 'rgb') && <p className="hint">{mode !== 'rgb' ? MODE_NAMES[mode].nl : FORMAT_NAMES[p.format]} kent hier geen transparantie: doorzichtige delen worden wit.{p.format === 'pdf' ? ` Op ${st.ppi ?? 300} ppi wordt het blad ${((plan.outW / (st.ppi ?? 300)) * 25.4).toFixed(0)} × ${((plan.outH / (st.ppi ?? 300)) * 25.4).toFixed(0)} mm.` : ''}</p>}
           <footer>
             <button type="button" onClick={close}>Annuleren</button>
             <button type="button" className="primary" disabled={!valid} onClick={go} title="Export">Exporteren…</button>

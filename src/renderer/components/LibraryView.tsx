@@ -308,6 +308,7 @@ export function LibraryView() {
           <button className="primary" disabled={!targets().length} onClick={() => open()} title="Open in Editor (Enter)">Openen</button>
           <button disabled={!targets().length} onClick={() => setUi({ view: 'edit', batchFiles: targets(), dialog: 'batch' })} title="Export / Batch">Exporteren…</button>
           <button disabled={!targets().length} onClick={() => setUi({ view: 'edit', batchFiles: targets(), dialog: 'gallery' })} title="Client Gallery">Klantgalerij…</button>
+          <button disabled={!targets().length} onClick={() => setUi({ view: 'edit', batchFiles: targets(), dialog: 'sheet' })} title="Contact Sheet">Contactblad…</button>
           <button onClick={() => void readChoice()} title="Import client selection">Klantkeuze inlezen…</button>
         </div>
         <div className="lib-grid" ref={grid} style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${size}px, 1fr))` }}>

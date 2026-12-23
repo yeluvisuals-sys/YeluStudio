@@ -3,7 +3,7 @@ import type { RawSettings } from '../../shared/api';
 import { DocSession } from '../doc/session';
 import { activeDoc, runTask, setUi, toast, ui } from './store';
 import { addDoc } from './actions';
-import { cropDocument } from '../doc/cropOps';
+import { stepDocument } from '../doc/cropOps';
 import { ensureRawClean } from './rawAi';
 import { applyRawStep, rawLayer } from './automation';
 
@@ -66,7 +66,7 @@ export function virtualCopy() {
     if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
     const c = await DocSession.fromRaw(gpu, api(), src, r, d.state.space, settings);
     // zelfde uitsnede als het origineel
-    for (const k of rawLayer(d)?.raw?.crops ?? []) await cropDocument(c, k, 'Bijsnijden', undefined, signal);
+    for (const k of rawLayer(d)?.raw?.crops ?? []) await stepDocument(c, k, 'Bijsnijden', undefined, signal);
     c.history.reset({ ...c.state, title: `${d.state.title} (kopie)` }, 'Virtuele kopie');
     addDoc(c);
   });

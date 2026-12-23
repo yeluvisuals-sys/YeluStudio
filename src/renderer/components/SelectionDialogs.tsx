@@ -11,6 +11,7 @@ import {
   MODIFY, REFINE_DEFAULTS, colorRangeSelection, combine, maskFromSelection, modifiedSelection, pixelAt, refineSource, refinedSelection, samplePixels,
   type RefineParams, type RefineSource,
 } from '../doc/selectionOps';
+import { commitDefringe, defringe, fringeSource } from '../doc/retouchOps';
 import { Icon } from './icons';
 import { FreqSepDialog } from './FreqSepDialog';
 import { FilterDialog } from './FilterDialog';
@@ -164,6 +165,7 @@ export function RefineDialog() {
   const [p, setP] = useState<RefineParams>(REFINE_DEFAULTS);
   const [view, setView] = useState<'ants' | 'mask'>('mask');
   const [output, setOutput] = useState<'selection' | 'mask'>('selection');
+  const [clean, setClean] = useState(false);
   const set = (patch: Partial<RefineParams>) => setP({ ...p, ...patch });
   useEffect(() => {
     if (!doc) return;
@@ -206,12 +208,23 @@ export function RefineDialog() {
             <option value="mask" disabled={!canMask}>Laagmasker{canMask ? '' : ' (laag heeft al een masker)'}</option>
           </select>
         </label>
+        <label className="check" title="De gloed van de oude achtergrond langs de rand weghalen (Decontaminate Colors). Kan alleen bij uitvoer naar een laagmasker.">
+          <input type="checkbox" checked={clean && output === 'mask' && canMask} disabled={!canMask || output !== 'mask'} onChange={(e) => setClean(e.target.checked)} /> Kleurranden wegwerken
+        </label>
         <p className="hint">
           {!src ? 'Foto wordt voorbereid…' : busy ? 'Voorvertoning wordt berekend…' : error ? `Niet gelukt: ${error}` : 'De straal bepaalt hoe ver rond de rand naar fijne details (haar, takken) wordt gezocht.'}
         </p>
         <footer>
           <button type="button" onClick={close}>Annuleren</button>
-          <button className="primary" disabled={!src} onClick={() => apply(doc, settle, 'Rand verfijnen', output === 'mask' && canMask ? () => maskFromSelection(doc, false) : undefined)}>
+          <button className="primary" disabled={!src} onClick={() => apply(doc, settle, 'Rand verfijnen', output === 'mask' && canMask ? async () => {
+            await maskFromSelection(doc, false);
+            if (!clean) return;
+            doc.setUiState({ editMask: false });
+            await runTask('Kleurranden wegwerken', async (_, signal) => {
+              const s = await fringeSource(doc, signal);
+              commitDefringe(doc, s.layerId, await defringe(doc, s, { width: Math.min(100, Math.max(2, Math.round(p.radius / 2))), amount: 1, matte: 'none' }, signal));
+            });
+          } : undefined)}>
             Toepassen
           </button>
         </footer>

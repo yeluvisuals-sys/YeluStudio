@@ -40,15 +40,25 @@ export function resizeQuad(q: [number, number][], kx: number, ky: number): [numb
 /** Zet het (samengevoegde) beeld van het inhoudsdocument terug in het slim object. */
 export async function saveSmartContent(c: DocSession, parent: DocSession, onProgress?: (f: number) => void, signal?: AbortSignal) {
   const id = c.contentOf!.layerId;
-  const before = find(parent.history.current.layers, id)?.layer;
-  if (!before || before.kind !== 'pixel' || !before.smart) throw new Error('Het slim object bestaat niet meer in het andere document.');
   const saved = c.history.current;
   const { width: w, height: h, space } = saved;
   let buf = await c.compositePixels((f) => onProgress?.(f * 0.4), signal);
   const target = parent.history.current.space;
   if (space !== target) buf = await c.api.convertPixels(space, target, buf);
-  const px = new Uint16Array(buf);
-  const old = before.smart;
+  await replaceContent(parent, id, new Uint16Array(buf), w, h, 'Inhoud slim object bijwerken', {}, (f) => onProgress?.(0.4 + f * 0.6), signal);
+  if (c.history.current === saved) c.markSaved();
+}
+
+/** Nieuwe pixels als inhoud van een slim object: transformatie en slimme filters worden opnieuw toegepast. */
+export async function replaceContent(parent: DocSession, id: string, px: Uint16Array, w: number, h: number, label: string, extra: Partial<SmartObject>, onProgress?: (f: number) => void, signal?: AbortSignal) {
+  const before = find(parent.history.current.layers, id)?.layer;
+  if (!before || before.kind !== 'pixel' || !before.smart) throw new Error('Het slim object bestaat niet meer in het andere document.');
+  const { smart, tiles } = await newContent(parent, before.smart, px, w, h, extra, onProgress, signal);
+  parent.commit(updateLayer(parent.history.current, id, { smart, tiles } as Partial<PixelLayer>), label);
+}
+
+/** Een slim object met andere pixels erin, nog niet vastgelegd in het document. */
+export async function newContent(parent: DocSession, old: SmartObject, px: Uint16Array, w: number, h: number, extra: Partial<SmartObject>, onProgress?: (f: number) => void, signal?: AbortSignal): Promise<{ smart: SmartObject; tiles: Record<string, TileRef> }> {
   const x0 = Math.floor(old.bounds.x), y0 = Math.floor(old.bounds.y);
   const R = { x: Math.floor(x0 / TILE) * TILE, y: Math.floor(y0 / TILE) * TILE, w: 0, h: 0 };
   R.w = Math.ceil((x0 + w) / TILE) * TILE - R.x;
@@ -61,8 +71,6 @@ export async function saveSmartContent(c: DocSession, parent: DocSession, onProg
   const same = ow === w && oh === h;
   let transform = old.transform;
   if (!same && transform && 'quad' in transform) transform = { ...transform, quad: resizeQuad(transform.quad as [number, number][], w / ow, h / oh) as never };
-  const smart: SmartObject = { ...old, tiles, bounds: same ? old.bounds : { x: x0, y: y0, w, h }, transform };
-  const out = await renderSmart(parent, smart, (f) => onProgress?.(0.4 + f * 0.6), signal);
-  parent.commit(updateLayer(parent.history.current, id, { smart, tiles: out } as Partial<PixelLayer>), 'Inhoud slim object bijwerken');
-  if (c.history.current === saved) c.markSaved();
+  const smart: SmartObject = { ...old, ...extra, tiles, bounds: same ? old.bounds : { x: x0, y: y0, w, h }, transform };
+  return { smart, tiles: await renderSmart(parent, smart, onProgress, signal) };
 }

@@ -1,22 +1,34 @@
+import { cm, measure } from '../../core/measure';
+import { largest } from '../../core/crop';
+import { cropDocument } from '../doc/cropOps';
+import { NOTE_COLORS } from '../doc/marks';
+import { sourceEntry } from '../doc/historyBrush';
+import { Icon } from './icons';
+import { ACTION_BY_ID } from '../../core/keymap';
 import { useRef, useState } from 'react';
 // Optiebalk boven het canvas: instellingen van het gekozen gereedschap.
-import { useUi, setUi, ui, activeDoc, BRUSH_KEY, isBrushTool, type GradientStop } from '../app/store';
+import { useUi, setUi, ui, activeDoc, panels, BRUSH_KEY, isBrushTool, type GradientStop } from '../app/store';
 import { run } from '../app/actions';
+import { definePattern } from '../app/library';
+import { PatternGrid } from '../panels/AdjustEditors';
+import { SampleSelect } from '../panels/ClonePanel';
+import { tipTool } from '../app/brushes';
+import { BrushThumb } from '../panels/BrushesPanel';
 import type { BrushSettings } from '../gpu/brush';
 import { GRADIENT_TYPES, type GradientType } from '../gpu/maskops';
 import { SELECT_MODES } from '../../core/selection';
 import { SELECTION_TOOLS, TOOL_BY_ID } from '../app/tools';
 import { isPenToolId } from './penTool';
+import { WARP_STYLES, type WarpStyle } from '../../core/warps';
+import { PlaneController } from './perspectiveTool';
 import { activeTransform, cancelTransform, commitTransform } from './transformTool';
 import { cancelTextEdit, commitTextEdit } from './textTool';
-import { FONTS, updateTextLayer } from '../doc/textOps';
+import { useText } from './useText';
+import { FontPicker } from './FontPicker';
 import { CUSTOM_SHAPES, updateShapeLayer } from '../doc/shapeOps';
 import { SHAPE_TOOLS } from '../app/tools';
 import type { ShapeStyle } from '../../core/document';
 import { runTask } from '../app/store';
-import { applyTextPatch, styleTextEdit } from './textTool';
-import { styleAt } from '../../core/textLayout';
-import type { TextInfo, TextStyle } from '../../core/document';
 
 const MODE_ICON: Record<string, string> = { replace: '▭', add: '+', subtract: '−', intersect: '∩' };
 
@@ -110,7 +122,7 @@ export const GRADIENT_PRESETS: { name: string; stops: GradientStop[] }[] = [
 ];
 
 /** Balk met kleurpunten: klik op de balk = punt toevoegen, slepen = verschuiven, dubbelklik = verwijderen. */
-function StopsEditor({ stops, onChange }: { stops: GradientStop[]; onChange: (s: GradientStop[]) => void }) {
+export function StopsEditor({ stops, onChange }: { stops: GradientStop[]; onChange: (s: GradientStop[]) => void }) {
   const [sel, setSel] = useState(0);
   const bar = useRef<HTMLDivElement>(null);
   const sorted = [...stops].sort((a, b) => a.pos - b.pos);
@@ -364,8 +376,8 @@ function ShapeOptions() {
   const doc = activeDoc();
   const al = doc?.activeLayer;
   // de gekozen laag aanpassen als ze dezelfde soort vorm is als het gereedschap
-  const layer = al && al.kind === 'pixel' && al.shape && al.shape.kind === SHAPE_TOOLS[tool] ? al : null;
-  const kind = SHAPE_TOOLS[tool]!;
+  const layer = al && al.kind === 'pixel' && al.shape && (al.shape.kind === SHAPE_TOOLS[tool] || al.shape.kind === 'path') ? al : null;
+  const kind = layer?.shape!.kind ?? SHAPE_TOOLS[tool]!;
   const cur: ShapeStyle = layer ? layer.shape! : { ...style, fill: style.fill === null ? null : style.fillFromFg ? fg : style.fill };
   const set = (patch: Partial<ShapeStyle>) => {
     const extra = 'fill' in patch && patch.fill ? { fillFromFg: false } : {};
@@ -428,25 +440,7 @@ function ShapeOptions() {
 
 function TextOptions() {
   const tool = useUi((s) => s.tool);
-  const te = useUi((s) => s.textEdit);
-  const def = useUi((s) => s.textStyle);
-  useUi((s) => s.rev);
-  const doc = activeDoc();
-  const al = doc?.activeLayer;
-  const layer = !te && al && al.kind === 'pixel' && al.text ? al : null;
-  const part = !!te && te.sel[1] > te.sel[0];
-  const cur: TextStyle & Partial<TextInfo> = te ? { ...te.info, ...styleAt(te.info, part ? te.sel[0] : Math.max(0, te.sel[0] - 1)) } : layer ? layer.text! : { ...def, color: ui().fg };
-  const set = (patch: Partial<TextInfo>) => {
-    const { content: _c, x: _x, y: _y, vertical: _v, runs: _r, box: _b, path: _p, ...style } = patch;
-    // één woord opmaken verandert de standaard voor nieuwe tekst niet
-    if (Object.keys(style).length && !part) setUi({ textStyle: { ...ui().textStyle, ...style } });
-    if (patch.color && !part) setUi({ fg: patch.color });
-    if (te) styleTextEdit(patch);
-    else if (layer && doc) {
-      const id = layer.id, info = applyTextPatch(layer.text!, patch);
-      void runTask('Tekstopmaak', () => updateTextLayer(doc, id, info, 'Tekstopmaak'), false);
-    }
-  };
+  const { te, layer, part, cur, set } = useText();
   return (
     <div className="options-bar">
       <span className="opt-title">{TOOL_BY_ID[tool]?.nl ?? 'Tekst'}</span>
@@ -462,23 +456,14 @@ function TextOptions() {
       )}
       <label className="opt" title="Lettertype (Font Family)">
         <span>Lettertype</span>
-        <input
-          key={cur.font}
-          className="opt-font"
-          list="yelu-fonts"
-          defaultValue={cur.font}
-          onBlur={(e) => e.currentTarget.value.trim() && e.currentTarget.value !== cur.font && set({ font: e.currentTarget.value.trim() })}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') e.currentTarget.blur();
-            e.stopPropagation();
+        <FontPicker
+          value={cur.font}
+          onPick={(font) => {
+            set({ font });
+            // meteen verder kunnen typen
+            if (te) setTimeout(() => document.querySelector<HTMLElement>('.text-box')?.focus(), 0);
           }}
-          onChange={(e) => FONTS.includes(e.currentTarget.value) && set({ font: e.currentTarget.value })}
         />
-        <datalist id="yelu-fonts">
-          {FONTS.map((f) => (
-            <option key={f} value={f} />
-          ))}
-        </datalist>
       </label>
       <button className={cur.bold ? 'active' : ''} title="Vet (Bold)" style={{ fontWeight: 700 }} onClick={() => set({ bold: !cur.bold })}>
         B
@@ -489,9 +474,9 @@ function TextOptions() {
       <Field label="Grootte" en="Font Size" value={cur.size} unit="px" digits={0} onCommit={(v) => v >= 1 && v <= 5000 && set({ size: v })} />
       {!cur.vertical && (
         <div className="seg" role="group" aria-label="Uitlijning">
-          {(['left', 'center', 'right'] as const).map((a) => (
-            <button key={a} className={cur.align === a ? 'active' : ''} title={a === 'left' ? 'Links uitlijnen (Left Align Text)' : a === 'center' ? 'Centreren (Center Text)' : 'Rechts uitlijnen (Right Align Text)'} onClick={() => set({ align: a })}>
-              {a === 'left' ? '⯇≡' : a === 'center' ? '≡' : '≡⯈'}
+          {(cur.box ? (['left', 'center', 'right', 'justify'] as const) : (['left', 'center', 'right'] as const)).map((a) => (
+            <button key={a} className={cur.align === a ? 'active' : ''} title={a === 'left' ? 'Links uitlijnen (Left Align Text)' : a === 'center' ? 'Centreren (Center Text)' : a === 'right' ? 'Rechts uitlijnen (Right Align Text)' : 'Uitvullen (Justify)'} onClick={() => set({ align: a })}>
+              {a === 'left' ? '⯇≡' : a === 'center' ? '≡' : a === 'right' ? '≡⯈' : '☰'}
             </button>
           ))}
         </div>
@@ -519,8 +504,40 @@ function TextOptions() {
       {te ? (
         !cur.path && <span className="opt-note">{part ? 'Opmaak geldt voor de geselecteerde tekst.' : 'Selecteer een woord om alleen dat op te maken.'}</span>
       ) : (
-        <span className="opt-note">{layer ? 'Klik op de tekst om ze te bewerken; wijzigingen hier gelden voor de hele tekstlaag.' : 'Klik in de foto en typ, sleep een kader voor een tekstvak of klik op een pad. Klik op bestaande tekst om ze te bewerken. Verplaatsen en schalen: Ctrl+T.'}</span>
+        <span className="opt-note">{layer ? 'Klik op de tekst om ze te bewerken. Meer opmaak: paneel Eigenschappen.' : 'Klik in de foto en typ, sleep een kader voor een tekstvak of klik op een pad. Klik op bestaande tekst om ze te bewerken. Verplaatsen en schalen: Ctrl+T.'}</span>
       )}
+    </div>
+  );
+}
+
+const ALIGN_BTN: [string, keyof typeof Icon][] = [
+  ['align.left', 'alignLeft'], ['align.centerH', 'alignCenterH'], ['align.right', 'alignRight'],
+  ['align.top', 'alignTop'], ['align.centerV', 'alignCenterV'], ['align.bottom', 'alignBottom'],
+  ['distribute.gapsH', 'distH'], ['distribute.gapsV', 'distV'],
+];
+
+function PerspectiveOptions({ c, info }: { c: PlaneController; info: { phase: 'layout' | 'warp'; n: number } }) {
+  const warp = info.phase === 'warp';
+  return (
+    <div className="options-bar">
+      <span className="opt-title">Vervormen in perspectief</span>
+      <div className="seg">
+        <button className={warp ? '' : 'active'} title="Vlakken tekenen op muren en gevels (Layout)" onClick={() => c.setPhase('layout')}>1. Vlakken</button>
+        <button className={warp ? 'active' : ''} disabled={!info.n} title="De hoeken verslepen (Warp)" onClick={() => c.setPhase('warp')}>2. Vervormen</button>
+      </div>
+      {warp ? (
+        <>
+          <button title="Bijna verticale randen helemaal recht zetten (Automatically straighten near vertical lines)" onClick={() => c.straighten('v')}>Verticaal recht</button>
+          <button title="Bijna horizontale randen helemaal recht zetten (Automatically level near horizontal lines)" onClick={() => c.straighten('h')}>Horizontaal recht</button>
+          <button title="Beide tegelijk (Automatically warp to horizontal and vertical)" onClick={() => { c.straighten('v'); c.straighten('h'); }}>Allebei</button>
+          <button title="Alle hoeken terug naar waar ze lagen (Reset)" onClick={() => c.reset()}>Terugzetten</button>
+        </>
+      ) : (
+        <button disabled={!info.n} title="Het laatst aangeraakte vlak wissen (Delete)" onClick={() => c.erase()}>Vlak wissen</button>
+      )}
+      <span className="opt-note">{warp ? 'Sleep de hoeken. Shift+klik op een rand zet die rand recht.' : info.n ? 'Zet de hoeken op de gevel. Sleep vanaf een rand om er een vlak aan vast te maken.' : 'Sleep een vlak over een muur of gevel.'}</span>
+      <button className="primary" title={warp ? 'Toepassen (Commit), Enter' : 'Naar het vervormen, Enter'} disabled={!info.n} onClick={() => c.confirm() || void commitTransform()}>{warp ? '✓ Toepassen' : 'Verder'}</button>
+      <button title="Annuleren (Cancel), Esc" onClick={() => cancelTransform()}>✕ Annuleren</button>
     </div>
   );
 }
@@ -530,9 +547,11 @@ function TransformOptions() {
   const c = activeTransform();
   if (!c) return null;
   const set = (n: Parameters<typeof c.setNumbers>[0]) => c.setNumbers(n);
+  if (x.planes && c instanceof PlaneController) return <PerspectiveOptions c={c} info={x.planes} />;
+  const wp = x.preset;
   return (
     <div className="options-bar">
-      <span className="opt-title">{x.warp ? 'Verdraaien' : 'Vrije transformatie'}</span>
+      <span className="opt-title">{c.src.selectionOnly ? 'Selectie transformeren' : x.warp ? 'Verdraaien' : c.src.many ? 'Samen transformeren' : 'Vrije transformatie'}</span>
       {!x.warp && (
         <>
           <Field label="X" en="Reference point X" value={x.x} unit="px" digits={0} onCommit={(v) => set({ x: v })} />
@@ -542,15 +561,39 @@ function TransformOptions() {
           <Field label="Hoek" en="Rotate" value={x.angle} unit="°" onCommit={(v) => set({ angle: v })} />
         </>
       )}
-      <button title="Horizontaal spiegelen (Flip Horizontal)" onClick={() => c.flip('h')}>⇋</button>
-      <button title="Verticaal spiegelen (Flip Vertical)" onClick={() => c.flip('v')}>⇵</button>
-      <button title="90° rechtsom draaien (Rotate 90° Clockwise)" onClick={() => c.rotate(90)}>↻ 90°</button>
-      <button className={x.warp ? 'active' : ''} title="Wisselen tussen vrije transformatie en verdraaien (Switch between free transform and warp modes)" onClick={() => c.toggleWarp()}>
+      {!x.warp && (
+        <>
+          <button title="Horizontaal spiegelen (Flip Horizontal)" onClick={() => c.flip('h')}>⇋</button>
+          <button title="Verticaal spiegelen (Flip Vertical)" onClick={() => c.flip('v')}>⇵</button>
+          <button title="90° rechtsom draaien (Rotate 90° Clockwise)" onClick={() => c.rotate(90)}>↻ 90°</button>
+        </>
+      )}
+      <button className={x.warp ? 'active' : ''} disabled={!!c.src.many} title="Wisselen tussen vrije transformatie en verdraaien (Switch between free transform and warp modes)" onClick={() => c.toggleWarp()}>
         Verdraaien
       </button>
+      {x.warp && (
+        <>
+          <label className="opt" title="Vaste vervorming (Warp preset). Daarna kun je nog zelf aan de punten slepen.">
+            <span>Vorm</span>
+            <select value={wp?.style ?? ''} onChange={(e) => c.setPreset(e.target.value ? { bend: 0.5, h: 0, v: 0, vertical: false, ...wp, style: e.target.value as WarpStyle } : null)}>
+              <option value="" title="Custom">Zelf slepen</option>
+              {WARP_STYLES.map(([id, nl, en]) => <option key={id} value={id} title={en}>{nl}</option>)}
+            </select>
+          </label>
+          {wp && (
+            <>
+              <Num label="Buiging" en="Bend" value={Math.round(wp.bend * 100)} min={-100} max={100} unit="%" onChange={(v) => c.setPreset({ ...wp, bend: v / 100 })} />
+              <Num label="Breedte" en="Horizontal Distortion: links of rechts groter" value={Math.round(wp.h * 100)} min={-100} max={100} unit="%" onChange={(v) => c.setPreset({ ...wp, h: v / 100 })} />
+              <Num label="Hoogte" en="Vertical Distortion: boven of onder groter" value={Math.round(wp.v * 100)} min={-100} max={100} unit="%" onChange={(v) => c.setPreset({ ...wp, v: v / 100 })} />
+              <button className={wp.vertical ? 'active' : ''} title="De buiging van boven naar onder laten lopen (Change the warp orientation)" onClick={() => c.setPreset({ ...wp, vertical: !wp.vertical })}>Rechtop</button>
+            </>
+          )}
+        </>
+      )}
       <label className="opt" title="Interpolatie (Interpolation)">
         <span>Interpolatie</span>
         <select
+          style={{ width: 130 }}
           value={x.interp}
           onChange={(e) => {
             c.interp = e.target.value;
@@ -562,10 +605,33 @@ function TransformOptions() {
           <option value="bicubic" title="Bicubic">Bicubisch (vloeiend)</option>
         </select>
       </label>
-      <span className="opt-note">Shift = vrij schalen · Alt = vanuit het midden · Ctrl = vervormen · Ctrl+Alt+Shift = perspectief</span>
+      <span className="opt-note">{x.warp ? 'Sleep aan de punten, of pak het beeld ergens vast.' : 'Shift = vrij schalen · Alt = vanuit het midden · Ctrl = vervormen · Ctrl+Alt+Shift = perspectief'}</span>
       <button className="primary" title="Transformatie toepassen (Commit Transform), Enter" onClick={() => void commitTransform()}>✓ Toepassen</button>
       <button title="Transformatie annuleren (Cancel Transform), Esc" onClick={() => cancelTransform()}>✕ Annuleren</button>
     </div>
+  );
+}
+
+/** Patroon kiezen in een uitklapper onder de optiebalk. */
+function PatternStampOptions() {
+  const p = useUi((s) => s.patternStamp);
+  const [open, setOpen] = useState<DOMRect | null>(null);
+  const set = (v: Partial<typeof p>) => setUi({ patternStamp: { ...p, ...v } });
+  return (
+    <>
+      <button className={open ? 'active' : ''} title="Patroon (Pattern)" onClick={(e) => setOpen(open ? null : e.currentTarget.getBoundingClientRect())}>{p.pattern.name} ▾</button>
+      {open && (
+        <div className="opt-pop" style={{ left: open.left, top: open.bottom + 4 }} role="dialog" aria-label="Patroon kiezen">
+          <PatternGrid cur={p.pattern} onPick={(pattern) => { set({ pattern }); setOpen(null); }} />
+          <button onClick={() => { const d = activeDoc(); if (d) void runTask('Patroon maken', async () => { set({ pattern: await definePattern(d) }); setOpen(null); }); }}>Nieuw uit selectie of foto</button>
+        </div>
+      )}
+      <Num label="Schaal" en="Scale" value={Math.round(p.scale * 100)} min={5} max={400} unit="%" onChange={(v) => set({ scale: v / 100 })} />
+      <label className="opt" title="Uitgelijnd (Aligned): het patroon ligt vast op de foto; uit = het begint bij elke streek opnieuw">
+        <input type="checkbox" checked={p.aligned} onChange={(e) => set({ aligned: e.target.checked })} />
+        <span>Uitgelijnd</span>
+      </label>
+    </>
   );
 }
 
@@ -583,13 +649,23 @@ export function OptionsBar() {
     replace: useUi((s) => s.replace),
     bgErase: useUi((s) => s.bgErase),
     fxBrush: useUi((s) => s.fxBrush),
+    histBrush: useUi((s) => s.histBrush),
     fxStrength: useUi((s) => s.fxStrength),
     clone: useUi((s) => s.clone),
     tone: useUi((s) => s.tone),
-    cloneSrc: useUi((s) => s.cloneSrc),
+    slot: useUi((s) => s.cloneSlots[s.cloneSlot]),
+    mixBrush: useUi((s) => s.mixBrush),
+    removeBrush: useUi((s) => s.removeBrush),
+    mixer: useUi((s) => s.mixer),
+    smudgeOpts: useUi((s) => s.smudgeOpts),
+    healSample: useUi((s) => s.healSample),
+    patternStamp: useUi((s) => s.patternStamp),
   };
   useUi((s) => s.rev);
   const xform = useUi((s) => s.xform);
+  const snap = useUi((s) => s.snap);
+  const alignToDoc = useUi((s) => s.alignToDoc);
+  const docs = useUi((s) => s.docs);
   const doc = activeDoc();
   if (xform && activeTransform()) return <TransformOptions />;
 
@@ -602,6 +678,7 @@ export function OptionsBar() {
     const isTone = tool === 'dodge' || tool === 'burn';
     const isSponge = tool === 'sponge';
     const isPencil = tool === 'pencil';
+    const isMixer = tool === 'mixer';
     const isFx = tool === 'blur' || tool === 'sharpen' || tool === 'smudge';
     const sp = all.sponge;
     const rp = all.replace;
@@ -611,8 +688,13 @@ export function OptionsBar() {
     return (
       <div className="options-bar">
         <span className="opt-title">{TOOL_BY_ID[tool].nl}</span>
+        {tipTool(tool) && (
+          <button className="brush-btn" title={`Penselen: ${b.tip?.name ?? 'Rond'} (Brushes), F5`} onClick={() => run('view.brushes')}>
+            <BrushThumb tip={b.tip} hardness={b.hardness} dyn={b.dyn} size={24} />
+          </button>
+        )}
         <Num label="Grootte" en="Size" value={b.size} min={1} max={2500} unit="px" onChange={(v) => set({ size: v })} />
-        {!isPencil && <Num label="Hardheid" en="Hardness" value={Math.round(b.hardness * 100)} min={0} max={100} unit="%" onChange={(v) => set({ hardness: v / 100 })} />}
+        {!isPencil && !b.tip && <Num label="Hardheid" en="Hardness" value={Math.round(b.hardness * 100)} min={0} max={100} unit="%" onChange={(v) => set({ hardness: v / 100 })} />}
         {isSponge && (
           <>
             <label className="opt" title="Modus (Mode)">
@@ -649,8 +731,8 @@ export function OptionsBar() {
           </>
         )}
         {isFx && <Num label="Sterkte" en="Strength" value={Math.round(all.fxStrength * 100)} min={1} max={100} unit="%" onChange={(v) => setUi({ fxStrength: v / 100 })} />}
-        {!isTone && !isSponge && !isFx && <Num label="Dekking" en="Opacity" value={Math.round(b.opacity * 100)} min={1} max={100} unit="%" onChange={(v) => set({ opacity: v / 100 })} />}
-        {!isTone && !isSponge && !isFx && tool !== 'heal' && tool !== 'spot' && <Num label="Stroom" en="Flow" value={Math.round(b.flow * 100)} min={1} max={100} unit="%" onChange={(v) => set({ flow: v / 100 })} />}
+        {!isTone && !isSponge && !isFx && !isMixer && tool !== 'remove' && <Num label="Dekking" en="Opacity" value={Math.round(b.opacity * 100)} min={1} max={100} unit="%" onChange={(v) => set({ opacity: v / 100 })} />}
+        {!isTone && !isSponge && !isFx && tool !== 'heal' && tool !== 'spot' && tool !== 'remove' && <Num label="Stroom" en="Flow" value={Math.round(b.flow * 100)} min={1} max={100} unit="%" onChange={(v) => set({ flow: v / 100 })} />}
         {isTone && (
           <>
             <label className="opt" title="Bereik (Range)">
@@ -664,20 +746,39 @@ export function OptionsBar() {
             <Num label="Belichting" en="Exposure" value={Math.round(tn.exposure * 100)} min={1} max={100} unit="%" onChange={(v) => setUi({ tone: { ...tn, exposure: v / 100 } })} />
           </>
         )}
-        <Num label="Vloeiing" en="Smoothing" value={Math.round((b.smoothing ?? 0) * 100)} min={0} max={100} unit="%" onChange={(v) => set({ smoothing: v / 100 })} />
+        {!isMixer && tool !== 'patternstamp' && <Num label="Vloeiing" en="Smoothing" value={Math.round((b.smoothing ?? 0) * 100)} min={0} max={100} unit="%" onChange={(v) => set({ smoothing: v / 100 })} />}
         {isStamp && (
           <>
             <label className="opt" title="Uitgelijnd (Aligned)">
               <input type="checkbox" checked={c.aligned} onChange={(e) => setUi({ clone: { ...c, aligned: e.target.checked } })} />
               <span>Uitgelijnd</span>
             </label>
-            <label className="opt" title="Alle lagen bemonsteren (Sample All Layers)">
-              <input type="checkbox" checked={c.allLayers} onChange={(e) => setUi({ clone: { ...c, allLayers: e.target.checked } })} />
-              <span>Alle lagen</span>
-            </label>
-            <span className="opt-note" title={tool === 'heal' ? 'Kleur en licht passen zich aan de omgeving aan zodra je de muis loslaat.' : undefined}>{all.cloneSrc && all.cloneSrc.docId === doc?.id ? 'Bron gekozen (Alt+klik: andere bron).' : 'Alt+klik om de bron te kiezen.'}</span>
+            <SampleSelect value={c.sample} onChange={(sample) => setUi({ clone: { ...c, sample } })} />
+            <button title="Vijf bronnen, schaal, hoek, spiegelen en perspectief (Clone Source)" onClick={() => run('view.cloneSource')}>Kloonbron…</button>
+            <span className="opt-note" title={tool === 'heal' ? 'Kleur en licht passen zich aan de omgeving aan zodra je de muis loslaat.' : undefined}>{all.slot.docId && docs.some((d) => d.id === all.slot.docId) ? 'Bron gekozen (Alt+klik: andere bron).' : 'Alt+klik om de bron te kiezen.'}</span>
           </>
         )}
+        {(tool === 'spot' || tool === 'remove') && <SampleSelect value={all.healSample} onChange={(v) => setUi({ healSample: v })} />}
+        {isMixer && (
+          <>
+            {([['wet', 'Nat', 'Wet: hoeveel verf het penseel van het doek opneemt'], ['load', 'Lading', 'Load: weinig verf droogt snel op'], ['mix', 'Mengen', 'Mix: verf van het doek tegenover je eigen kleur']] as const).map(([k, nl, en]) => (
+              <Num key={k} label={nl} en={en} value={Math.round(all.mixer[k] * 100)} min={k === 'load' ? 1 : 0} max={100} unit="%" onChange={(v) => setUi({ mixer: { ...all.mixer, [k]: v / 100 } })} />
+            ))}
+            <SampleSelect value={all.mixer.sample ?? 'layer'} onChange={(v) => setUi({ mixer: { ...all.mixer, sample: v } })} />
+          </>
+        )}
+        {tool === 'smudge' && (
+          <>
+            <SampleSelect value={all.smudgeOpts.sample} onChange={(v) => setUi({ smudgeOpts: { ...all.smudgeOpts, sample: v } })} />
+            <label className="opt" title="De streek begint met de voorgrondkleur (Finger Painting)">
+              <input type="checkbox" checked={all.smudgeOpts.finger} onChange={(e) => setUi({ smudgeOpts: { ...all.smudgeOpts, finger: e.target.checked } })} />
+              <span>Vingerverven</span>
+            </label>
+          </>
+        )}
+        {tool === 'patternstamp' && <PatternStampOptions />}
+        {tool === 'remove' && <span className="opt-note">Schilder over wat weg moet, of trek er een lus rond. De AI vult het lokaal op.</span>}
+        {tool === 'histbrush' && doc && <span className="opt-note">Schildert "{sourceEntry(doc).label}" terug. Een andere bron kies je in Geschiedenis, met het penseeltje voor een stap.</span>}
         {tool === 'spot' && <span className="opt-note">Schilder over een vlekje; na het loslaten wordt het weggewerkt met de omgeving.</span>}
         {tool === 'colorreplace' && <span className="opt-note">De kleur waar je begint, krijgt de voorgrondkleur; licht en schaduw blijven.</span>}
         {tool === 'bgeraser' && <span className="opt-note">Veegt de kleur weg waar je begint; andere kleuren (bv. de rand van een auto) blijven staan.</span>}
@@ -685,7 +786,7 @@ export function OptionsBar() {
         {tool === 'sharpen' && <span className="opt-note">Maakt details scherper waar je schildert; niet te vaak over dezelfde plek.</span>}
         {tool === 'smudge' && <span className="opt-note">Sleept kleur mee in de richting van je streek, zoals met een natte vinger in verf.</span>}
         {isPencil && <span className="opt-note">Harde pixels zonder vloeiende rand. Shift+klik: rechte lijn.</span>}
-        {!isStamp && !isTone && !isSponge && !isFx && tool !== 'spot' && tool !== 'colorreplace' && tool !== 'bgeraser' && doc?.activeLayer?.mask && (
+        {!isStamp && !isMixer && tool !== 'patternstamp' && tool !== 'remove' && !isTone && !isSponge && !isFx && tool !== 'spot' && tool !== 'histbrush' && tool !== 'colorreplace' && tool !== 'bgeraser' && doc?.activeLayer?.mask && (
           <span className="opt-note" title="Schilderen op laag of masker (Ctrl+\)">
             Je schildert op het <b>{target}</b>.
           </span>
@@ -707,7 +808,27 @@ export function OptionsBar() {
         <button title="Vrije transformatie (Free Transform), Ctrl+T" onClick={() => run('edit.freeTransform')}>Transformeren…</button>
         <button title="Horizontaal spiegelen (Flip Horizontal)" onClick={() => run('edit.flipH')}>⇋</button>
         <button title="Verticaal spiegelen (Flip Vertical)" onClick={() => run('edit.flipV')}>⇵</button>
-        <span className="opt-note">Sleep om de actieve laag te verplaatsen, of alleen de selectie als er een is. Shift = recht horizontaal of verticaal.</span>
+        <span className="opt-group">
+          {ALIGN_BTN.map(([id, icon]) => {
+            const I = Icon[icon], a = ACTION_BY_ID[id];
+            return (
+              <button key={id} className="icon-btn" title={`${a.nl} (${a.en})`} onClick={() => run(id)}>
+                <I size={16} />
+              </button>
+            );
+          })}
+        </span>
+        <label className="opt" title="Waarop uitgelijnd wordt (Align To). Met een selectie altijd op de selectie.">
+          <span>op</span>
+          <select value={alignToDoc ? 'doc' : 'layers'} onChange={(e) => setUi({ alignToDoc: e.target.value === 'doc' })}>
+            <option value="layers">elkaar</option>
+            <option value="doc">het document</option>
+          </select>
+        </label>
+        <button className={`icon-btn ${snap ? 'active' : ''}`} aria-pressed={snap} title="Magnetisch uitlijnen (Snap): Ctrl ingedrukt = even niet" onClick={() => run('view.snap')}>
+          <Icon.magnet size={16} />
+        </button>
+        <span className="opt-note">Sleep om de gekozen lagen te verplaatsen, of alleen de selectie als er een is. Shift = recht, pijltjes = per pixel.</span>
       </div>
     );
   }
@@ -738,10 +859,52 @@ export function OptionsBar() {
       </div>
     );
   }
+  if (tool === 'measure') return <MeasureOptions />;
+  if (tool === 'note') return <NoteOptions />;
   return (
     <div className="options-bar">
       <span className="opt-title">Pipet</span>
-      <span className="opt-note">Klik om de voorgrondkleur uit de foto te nemen (alle zichtbare lagen samen).</span>
+      <span className="opt-note">Klik om de voorgrondkleur uit de foto te nemen (alle zichtbare lagen samen). Shift+klik zet een vast meetpunt.</span>
+      <button title="Color Samplers and Info" onClick={() => panels.show('info')}>Info openen</button>
+      {!!doc?.state.samplers?.length && <button title="Clear Color Samplers" onClick={() => doc.commit({ ...doc.history.current, samplers: [] }, 'Meetpunten wissen')}>Meetpunten wissen</button>}
+    </div>
+  );
+}
+
+function MeasureOptions() {
+  const doc = activeDoc();
+  const m = useUi((s) => s.measure);
+  const n = (v: number) => v.toFixed(1).replace('.', ',');
+  const r = m && doc && m.docId === doc.id ? measure(m.a, m.b) : null;
+  const level = async () => {
+    const d = activeDoc()!, { width: W, height: H } = d.state, angle = r!.level;
+    await runTask('Rechtzetten', (p, signal) => cropDocument(d, { angle, ...largest(W, H, angle) }, 'Rechtzetten met de meetlat', p, signal));
+    setUi({ measure: null });
+  };
+  return (
+    <div className="options-bar">
+      <span className="opt-title">Meetlat</span>
+      {!r && <span className="opt-note">Sleep een lijn om te meten. Met Shift gaat ze per 45°, de uiteinden kun je verslepen.</span>}
+      {r && (
+        <>
+          <span className="opt-note" title="Length">Lengte <b>{n(r.length)} px</b> ({n(cm(r.length, doc!.state.ppi ?? 300))} cm)</span>
+          <span className="opt-note" title="Angle">Hoek <b>{n(r.angle)}°</b></span>
+          <span className="opt-note" title="Width and Height">B <b>{n(Math.abs(r.w))}</b> H <b>{n(Math.abs(r.h))}</b></span>
+          <button disabled={Math.abs(r.level) < 0.01} title="Draait de foto tot deze lijn waterpas of loodrecht staat en snijdt de lege hoeken weg (Straighten)" onClick={() => void level()}>Rechtzetten langs deze lijn</button>
+          <button title="Clear" onClick={() => setUi({ measure: null })}>Wissen</button>
+        </>
+      )}
+    </div>
+  );
+}
+
+function NoteOptions() {
+  const color = useUi((s) => s.noteColor);
+  return (
+    <div className="options-bar">
+      <span className="opt-title">Notitie</span>
+      {NOTE_COLORS.map((c) => <button key={c} className={`note-color ${c === color ? 'on' : ''}`} style={{ background: c }} title="Kleur van nieuwe notities (Color)" onClick={() => setUi({ noteColor: c })} />)}
+      <span className="opt-note">Klik op de foto om iets te noteren. Notities worden mee bewaard in je project, maar komen nooit in een export.</span>
     </div>
   );
 }

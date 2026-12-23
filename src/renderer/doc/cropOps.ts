@@ -1,13 +1,16 @@
-// Het document bijsnijden en rechtzetten: elke laag, elk masker, paden, hulplijnen en bewaarde selecties gaan mee.
+// De documentmaat wijzigen (bijsnijden, rechtzetten, beeldgrootte en canvasgrootte): elke laag, elk masker, paden, hulplijnen en bewaarde selecties gaan mee.
 // Slimme objecten, tekst en vormen houden hun volledige bron; RAW-lagen blijven opnieuw te ontwikkelen.
 import type { DocSession } from './session';
-import type { AlphaChannel, DocState, Layer, MaskTileRef, PixelLayer, SmartObject, TextInfo, TileRef } from '../../core/document';
-import { cropPoint, mapSubPath, roundRect, uncropPoint, type Crop, type CropStep, type Pt } from '../../core/crop';
-import { gatherColor, gatherMask, scatterColor, scatterMask, type Region } from './region';
-import { fromHalf, toHalf } from '../../core/half';
+import { TILE, allTileKeys, newPixelLayer, parseKey, type AlphaChannel, type DocState, type Layer, type LayerStyle, type MaskTileRef, type PixelLayer, type Selection, type ShapeInfo, type SmartFilter, type SmartObject, type TextInfo, type TileRef } from '../../core/document';
+import { cropPoint, mapSubPath, roundRect, uncropPoint, type Crop, type CropStep, type Pt, type Rect } from '../../core/crop';
+import { engine, gatherColor, gatherMask, regionAround, scatterColor, scatterMask, type Region } from './region';
+import { FILTER_BY_ID } from '../app/filters';
+import { toHalf } from '../../core/half';
+import type { LayerComp } from '../../core/comps';
 import { renderSmart, runTransform } from './filterOps';
 import { cover } from './retouchOps';
-import { textSource } from './textOps';
+import { inverseTable, mapBoard, mapFilterMasks, mapVector } from './layerOps';
+import { loadTextFonts, textSource } from './textOps';
 import { shapeSource } from './shapeOps';
 
 const sizeOf = (c: CropStep) => ({ width: c.w, height: c.h });
@@ -24,8 +27,9 @@ function sourceRegion(c: CropStep): Region | null {
 const quadOf = (c: CropStep, r: { x: number; y: number; w: number; h: number }): Pt[] => ([[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h]] as Pt[]).map((q) => cropPoint(c, q));
 
 /** Rechthoek zonder draaien overnemen: exact dezelfde pixels. */
-function cut(src: Uint16Array, R: Region, c: CropStep, ch: number): Uint16Array {
+function cut(src: Uint16Array, R: Region, c: CropStep, ch: number, fill = 0): Uint16Array {
   const out = new Uint16Array(c.w * c.h * ch);
+  if (fill) out.fill(toHalf(fill));
   for (let y = 0; y < c.h; y++) {
     const sy = y + c.y - R.y;
     if (sy < 0 || sy >= R.h) continue;
@@ -37,7 +41,20 @@ function cut(src: Uint16Array, R: Region, c: CropStep, ch: number): Uint16Array 
 
 const present = <T,>(o: Record<string, T | undefined>) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as Record<string, T>;
 
+/** Een laag (ch 4) of masker (ch 1) herberekenen naar de nieuwe documentmaat. */
+async function resample(d: DocSession, src: Uint16Array, R: Region, c: CropStep, ch: 1 | 4, fill: number, signal?: AbortSignal) {
+  const res = await engine(d, 'resize', { w: R.w, h: R.h, sx: R.x, sy: R.y, docW: c.W, docH: c.H, outW: c.w, outH: c.h, tile: TILE, interp: c.scale, ch, fill }, src, signal);
+  const [x, y, w, h] = new Int32Array(res.buffer, 0, 4);
+  return { rect: { x, y, w, h }, px: res.subarray(8) };
+}
+
 export async function cropColor(d: DocSession, tiles: Record<string, TileRef>, c: CropStep, signal?: AbortSignal): Promise<Record<string, TileRef>> {
+  if (c.scale) {
+    const S = regionAround({ width: c.W, height: c.H }, Object.keys(tiles), 0);
+    if (!S) return {};
+    const o = await resample(d, await gatherColor(d, tiles, S, signal), S, c, 4, 0, signal);
+    return present(scatterColor(d, o.px, o.rect));
+  }
   const R = sourceRegion(c);
   if (!R || !Object.keys(tiles).length) return {};
   const px = await gatherColor(d, tiles, R, signal);
@@ -46,24 +63,20 @@ export async function cropColor(d: DocSession, tiles: Record<string, TileRef>, c
   return out ? present(scatterColor(d, out.px, out.rect)) : {};
 }
 
-let INV: Uint16Array | null = null;
-/** 1 − waarde, voor alle half floats */
-function inverse() {
-  if (!INV) {
-    INV = new Uint16Array(65536);
-    for (let i = 0; i < 65536; i++) INV[i] = toHalf(1 - fromHalf(i));
-  }
-  return INV;
-}
-
 export async function cropMask(d: DocSession, tiles: Record<string, MaskTileRef>, fill: number, c: CropStep, signal?: AbortSignal): Promise<Record<string, MaskTileRef>> {
+  if (c.scale) {
+    const S = regionAround({ width: c.W, height: c.H }, Object.keys(tiles), 0);
+    if (!S) return {};
+    const o = await resample(d, await gatherMask(d, tiles, fill, S, signal), S, c, 1, fill, signal);
+    return scatterMask(d, o.px, o.rect);
+  }
   const R = sourceRegion(c);
   if (!R || !Object.keys(tiles).length) return {};
   const m = await gatherMask(d, tiles, fill, R, signal);
   const whole: Region = { x: 0, y: 0, w: c.w, h: c.h };
-  if (!c.angle) return scatterMask(d, cut(m, R, c, 1), whole);
+  if (!c.angle) return scatterMask(d, cut(m, R, c, 1, fill), whole);
   // als alfakanaal door dezelfde bemonstering; bij een wit masker het gat in plaats van het wit
-  const inv = fill >= 0.5 ? inverse() : null;
+  const inv = fill >= 0.5 ? inverseTable() : null;
   const px = new Uint16Array(m.length * 4);
   const one = toHalf(1);
   for (let i = 0, o = 0; i < m.length; i++, o += 4) {
@@ -77,14 +90,54 @@ export async function cropMask(d: DocSession, tiles: Record<string, MaskTileRef>
   return scatterMask(d, a, res.rect);
 }
 
+const near1 = (v: number) => Math.abs(v - 1) < 0.004;
+
+/** Instellingen in pixels meeschalen, zodat een filter er na het verkleinen hetzelfde uitziet. */
+function scaleFilter(f: SmartFilter, k: number): SmartFilter {
+  const spec = f.spec ? FILTER_BY_ID[f.spec] : undefined;
+  if (!spec || !f.values) return f;
+  const values = { ...f.values };
+  for (const p of spec.params) if ((!p.kind || p.kind === 'num') && 'unit' in p && p.unit === 'px' && typeof values[p.key] === 'number') values[p.key] = Math.max(p.min, Math.min(p.max, (values[p.key] as number) * k));
+  const params = spec.build(values) as Record<string, unknown>;
+  // het toevalsgetal (korrel) blijft hetzelfde
+  if ('seed' in f.params) params.seed = f.params.seed;
+  return { ...f, values, params };
+}
+
+function scaleStyle(s: LayerStyle, k: number): LayerStyle {
+  const { more, ...rest } = structuredClone(s);
+  const out = { ...rest, ...(more ? { more } : {}) } as LayerStyle;
+  const all = [...Object.values(rest), ...Object.values(more ?? {}).flat()] as unknown as Record<string, unknown>[];
+  for (const fx of all) for (const key of ['distance', 'size', 'soften']) if (typeof fx[key] === 'number') fx[key] = (fx[key] as number) * k;
+  return out;
+}
+
+/** Laagcomposities onthouden plaatsen en laagstijlen in pixels: die schalen mee. */
+function scaleComp(c: LayerComp, k: number): LayerComp {
+  return { ...c, layers: Object.fromEntries(Object.entries(c.layers).map(([id, l]) => [id, { ...l, at: [l.at[0] * k, l.at[1] * k] as [number, number], ...(l.style ? { style: scaleStyle(l.style, k) } : {}) }])) };
+}
+
+function scaleText(t: TextInfo, k: number, f: (p: Pt) => Pt): TextInfo {
+  const [x, y] = f([t.x, t.y]);
+  return {
+    ...t, x, y, size: t.size * k, tracking: t.tracking * k,
+    ...(t.box ? { box: t.box * k } : {}),
+    ...(t.runs ? { runs: t.runs.map((r) => (r.s ? { ...r, s: { ...r.s, ...(r.s.size !== undefined ? { size: r.s.size * k } : {}), ...(r.s.tracking !== undefined ? { tracking: r.s.tracking * k } : {}) } } : r)) } : {}),
+    ...(t.path ? { path: { ...t.path, sp: mapSubPath(t.path.sp, f), start: t.path.start * k } } : {}),
+  };
+}
+
 async function cropSmart(d: DocSession, l: PixelLayer, c: CropStep, signal?: AbortSignal): Promise<Partial<PixelLayer>> {
-  const s = l.smart!;
+  const kx = c.scale ? c.w / c.W : 1, ky = c.scale ? c.h / c.H : 1;
+  const k = Math.sqrt(kx * ky);
+  const s = await mapFilterMasks(c.scale ? { ...l.smart!, filters: l.smart!.filters.map((x) => scaleFilter(x, k)) } : l.smart!, (m) => cropMask(d, m.tiles, m.fill, c, signal));
   const f = (p: Pt) => cropPoint(c, p);
   const size = sizeOf(c);
-  if (!c.angle && !s.transform && (l.text || l.shape)) {
-    // tekst en vormen schuiven gewoon mee en blijven scherp
-    const text: TextInfo | undefined = l.text && { ...l.text, x: l.text.x - c.x, y: l.text.y - c.y, ...(l.text.path ? { path: { ...l.text.path, sp: mapSubPath(l.text.path.sp, f) } } : {}) };
-    const shape = l.shape && { ...l.shape, a: f(l.shape.a), b: f(l.shape.b) };
+  if (!c.angle && near1(kx / ky) && !s.transform && (l.text || l.shape)) {
+    // tekst en vormen schuiven of schalen gewoon mee en blijven scherp
+    const text: TextInfo | undefined = l.text && c.scale ? scaleText(l.text, k, f) : l.text && { ...l.text, x: l.text.x - c.x, y: l.text.y - c.y, ...(l.text.path ? { path: { ...l.text.path, sp: mapSubPath(l.text.path.sp, f) } } : {}) };
+    const shape: ShapeInfo | undefined = l.shape && { ...l.shape, a: f(l.shape.a), b: f(l.shape.b), ...(c.scale ? { strokeWidth: l.shape.strokeWidth * k, radius: l.shape.radius * k } : {}) };
+    if (text) await loadTextFonts(text);
     const src = text ? textSource(d, text, size) : shapeSource(d, shape!, size);
     if (src) {
       const smart: SmartObject = { ...s, ...src };
@@ -98,7 +151,9 @@ async function cropSmart(d: DocSession, l: PixelLayer, c: CropStep, signal?: Abo
       ? { quad: t.quad.map(f) }
       : 'mesh' in t
         ? { mesh: t.mesh.map(f) }
-        : { pins: t.pins.map((p) => [p[0], p[1], ...f([p[2], p[3]]), ...p.slice(4)]) };
+        : 'planes' in t
+          ? { planes: t.planes.map((x) => ({ p: x.p, q: x.q.map(f) })) }
+          : { pins: t.pins.map((p) => [p[0], p[1], ...f([p[2], p[3]]), ...p.slice(4)]) };
   const smart: SmartObject = { ...s, transform };
   return { smart, tiles: await renderSmart(d, smart, undefined, signal, size) };
 }
@@ -116,19 +171,81 @@ export async function cropDocument(d: DocSession, crop: Crop, label = 'Bijsnijde
   const angle = Math.abs(crop.angle) < 0.005 ? 0 : crop.angle;
   const c: CropStep = { angle, ...roundRect(W, H, angle, crop), W, H };
   if (!angle && !c.x && !c.y && c.w === W && c.h === H) return false;
+  await stepDocument(d, c, label, onProgress, signal);
+  return true;
+}
+
+/** Beeldgrootte: alle lagen herberekenen naar w × h (en/of alleen de resolutie voor afdrukken wijzigen). */
+export async function resizeDocument(d: DocSession, w: number, h: number, interp: string, ppi?: number, onProgress?: (f: number) => void, signal?: AbortSignal): Promise<boolean> {
+  const st = d.history.current;
+  const extra = ppi && ppi !== (st.ppi ?? 300) ? { ppi } : {};
+  if (w === st.width && h === st.height) {
+    if (!('ppi' in extra)) return false;
+    d.commit({ ...st, ...extra }, 'Resolutie wijzigen');
+    return true;
+  }
+  await stepDocument(d, { angle: 0, x: 0, y: 0, w, h, W: st.width, H: st.height, scale: interp }, 'Beeldgrootte', onProgress, signal, extra);
+  return true;
+}
+
+/** Canvasgrootte: rand erbij of eraf. (ox, oy) = plaats van het oude beeld in het nieuwe; kleur = laag met alleen de rand. */
+export async function canvasDocument(d: DocSession, w: number, h: number, ox: number, oy: number, color: [number, number, number] | null, onProgress?: (f: number) => void, signal?: AbortSignal): Promise<boolean> {
+  const st = d.history.current;
+  if (w === st.width && h === st.height && !ox && !oy) return false;
+  const grows = ox > 0 || oy > 0 || ox + st.width < w || oy + st.height < h;
+  await stepDocument(d, { angle: 0, x: -ox, y: -oy, w, h, W: st.width, H: st.height }, 'Canvasgrootte', onProgress, signal, {}, (layers) => {
+    if (!color || !grows) return layers;
+    return [...layers, newPixelLayer('Rand', borderTiles(d, w, h, { x: ox, y: oy, w: st.width, h: st.height }, color))];
+  });
+  return true;
+}
+
+/** Effen kleur overal behalve in de rechthoek `hole`. */
+function borderTiles(d: DocSession, w: number, h: number, hole: Rect, color: [number, number, number]): Record<string, TileRef> {
+  const out: Record<string, TileRef> = {};
+  const px = [...color.map(toHalf), toHalf(1)];
+  for (const key of allTileKeys({ width: w, height: h })) {
+    const [tx, ty] = parseKey(key);
+    const X = tx * TILE, Y = ty * TILE;
+    const x0 = Math.max(X, hole.x), y0 = Math.max(Y, hole.y), x1 = Math.min(X + TILE, w, hole.x + hole.w), y1 = Math.min(Y + TILE, h, hole.y + hole.h);
+    if (x1 <= x0 || y1 <= y0) {
+      out[key] = { solid: [...color, 1] };
+      continue;
+    }
+    if (x0 === X && y0 === Y && x1 === Math.min(X + TILE, w) && y1 === Math.min(Y + TILE, h)) continue;
+    const buf = new Uint16Array(TILE * TILE * 4);
+    for (let y = Y; y < Math.min(Y + TILE, h); y++)
+      for (let x = X; x < Math.min(X + TILE, w); x++) if (x < x0 || x >= x1 || y < y0 || y >= y1) buf.set(px, ((y - Y) * TILE + x - X) * 4);
+    out[key] = d.tiles.upload('color', buf, 0, TILE * 8, TILE, TILE);
+  }
+  d.tiles.flushMips();
+  return out;
+}
+
+/** Voert een wijziging van de documentmaat uit op alles wat erin zit (één stap in de geschiedenis). */
+export async function stepDocument(d: DocSession, c: CropStep, label: string, onProgress?: (f: number) => void, signal?: AbortSignal, extra: Partial<DocState> = {}, finish: (layers: Layer[]) => Layer[] = (l) => l): Promise<void> {
+  const st = d.history.current;
+  const angle = c.angle;
+  const isCrop = !c.scale && c.x >= 0 && c.y >= 0 && c.x + c.w <= c.W && c.y + c.h <= c.H;
   let total = 0, done = 0;
   const count = (ls: Layer[]) => ls.forEach((l) => (total++, l.kind === 'group' && count(l.children)));
   count(st.layers);
   const one = async (l: Layer): Promise<Layer> => {
     if (signal?.aborted) throw new DOMException('Geannuleerd', 'AbortError');
-    const mask = l.mask && { ...l.mask, tiles: await cropMask(d, l.mask.tiles, l.mask.fill, c, signal) };
+    const k = c.scale ? Math.sqrt((c.w * c.h) / (c.W * c.H)) : 1;
+    const soft = <T extends { feather?: number }>(m: T): T => (m.feather ? { ...m, feather: m.feather * k } : m);
+    const mask = l.mask && soft({ ...l.mask, tiles: await cropMask(d, l.mask.tiles, l.mask.fill, c, signal) });
     let out: Layer;
     if (l.kind === 'group') out = { ...l, mask, children: await all(l.children) };
     else if (l.kind === 'adjust') out = { ...l, mask };
     else {
       const px = l.smart ? await cropSmart(d, l, c, signal) : { tiles: await cropColor(d, l.tiles, c, signal) };
-      out = { ...l, mask, ...px, ...(l.raw ? { raw: { ...l.raw, crops: [...(l.raw.crops ?? []), c] } } : {}) };
+      const fx = c.scale && l.style ? { style: scaleStyle(l.style, k) } : {};
+      out = { ...l, mask, ...px, ...fx, ...(l.raw ? { raw: { ...l.raw, crops: [...(l.raw.crops ?? []), c] } } : {}) };
     }
+    const vec = mapVector(l, (p) => cropPoint(c, p)).vectorMask;
+    if (vec) out = { ...out, vectorMask: soft(vec) };
+    out = { ...out, ...mapBoard(l, (p) => cropPoint(c, p)), ...(l.at && c.scale ? { at: [l.at[0] * k, l.at[1] * k] } : {}) } as Layer;
     onProgress?.(++done / total);
     return out;
   };
@@ -137,23 +254,34 @@ export async function cropDocument(d: DocSession, crop: Crop, label = 'Bijsnijde
     for (const l of ls) r.push(await one(l));
     return r;
   };
-  const layers = await all(st.layers);
+  const layers = finish(await all(st.layers));
   const channels: AlphaChannel[] | undefined = st.channels && [];
   for (const ch of st.channels ?? []) channels!.push({ ...ch, tiles: await cropMask(d, ch.tiles, 0, c, signal) });
   if (signal?.aborted) throw new DOMException('Geannuleerd', 'AbortError');
   const f = (p: Pt) => cropPoint(c, p);
+  let selection: Selection | null = null;
+  const sel = st.quickMask ?? st.selection;
+  if (sel && !isCrop && !angle) {
+    const t = Object.fromEntries(Object.entries(await cropMask(d, sel.tiles, 0, c, signal)).filter(([, r]) => typeof r === 'string' || r.solid > 0));
+    if (Object.keys(t).length) selection = { tiles: t };
+  }
   const next: DocState = {
     ...st,
+    ...extra,
     width: c.w,
     height: c.h,
     layers,
-    selection: null,
+    selection,
+    ...(st.quickMask ? { quickMask: null } : {}),
     lastSelection: null,
     // na draaien liggen hulplijnen niet meer recht; ze verdwijnen dan
-    guides: angle ? { h: [], v: [] } : { h: st.guides.h.map((y) => y - c.y).filter((y) => y >= 0 && y <= c.h), v: st.guides.v.map((x) => x - c.x).filter((x) => x >= 0 && x <= c.w) },
+    guides: angle ? { h: [], v: [] } : { h: st.guides.h.map((y) => f([0, y])[1]).filter((y) => y >= 0 && y <= c.h), v: st.guides.v.map((x) => f([x, 0])[0]).filter((x) => x >= 0 && x <= c.w) },
     ...(channels ? { channels } : {}),
+    ...(st.comps && c.scale ? { comps: st.comps.map((x) => scaleComp(x, Math.sqrt((c.w * c.h) / (c.W * c.H)))) } : {}),
+    // meetpunten en notities die buiten de nieuwe foto vallen, verdwijnen (een notitie blijft dan aan de rand)
+    ...(st.samplers ? { samplers: st.samplers.map((q) => f([q.x, q.y])).filter(([x, y]) => x >= 0 && y >= 0 && x < c.w && y < c.h).map(([x, y]) => ({ x, y })) } : {}),
+    ...(st.notes ? { notes: st.notes.map((q) => { const [x, y] = f([q.x, q.y]); return { ...q, x: Math.max(0, Math.min(c.w - 1, x)), y: Math.max(0, Math.min(c.h - 1, y)) }; }) } : {}),
     ...(st.paths ? { paths: st.paths.map((p) => ({ ...p, subpaths: p.subpaths.map((sp) => mapSubPath(sp, f)) })) } : {}),
   };
   d.commit(next, label);
-  return true;
 }

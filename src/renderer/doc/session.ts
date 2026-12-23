@@ -4,21 +4,29 @@ import { TileStore } from '../gpu/tiles';
 import { Compositor, compile } from '../gpu/compositor';
 import { FxStore } from './layerStyles';
 import { Stroke, invertMaskTiles, type BrushSettings } from '../gpu/brush';
-import { CloneSource } from '../gpu/clone';
-import { SmudgeStroke } from '../gpu/smudge';
+import { CloneSource, type StrokeSource } from '../gpu/clone';
+import { WarpSource } from '../gpu/warpSource';
+import { PatternSource } from '../gpu/patternSource';
+import { cloneMatrix, pureShift, type CloneSample, type CloneSpec } from '../../core/cloneMap';
+import { sampledState, samplingFor } from './sampling';
+import { SmudgeStroke, type MixerSettings } from '../gpu/smudge';
 import { gatherColor, regionAround, scatterMask, wholeDoc } from './region';
 import { History } from '../../core/history';
 import type { VectorPath } from '../../core/path';
-import { ADJUST_INFO, type Adjustment } from '../../core/adjust';
+import { ADJUST_INFO, isFill, type Adjustment, type PatternRef } from '../../core/adjust';
 import {
-  type DocState, type Selection, type Layer, type PixelLayer, type GroupLayer, type Rgba, type SmartObject, type TileRef,
-  newDocument, newPixelLayer, newGroup, newAdjustLayer, newId, find, updateLayer, removeLayer, insertLayer, moveLayer,
-  tileIds, tileKey, tilesX, tilesY, solidTiles, flatList, mapLayer, SMART_MSG } from '../../core/document';
+  allTileKeys, type DocState, type Selection, type Layer, type Locks, type PixelLayer, type GroupLayer, type Rgba, type SmartObject, type TileRef,
+  type AdjustLayer, newDocument, newPixelLayer, newGroup, newAdjustLayer, newId, find, updateLayer, removeLayer, insertLayer, moveLayer,
+  type MaskTileRef, tileIds, tileKey, tilesX, tilesY, solidTiles, flatList, mapLayer, locksOf, lockViolation, SMART_MSG } from '../../core/document';
 import { convertColor } from '../../core/color';
 import { fitView, type View } from '../../core/viewport';
 import { renderSmart } from './filterOps';
+import { halfTable } from './transformOps';
+import { toHalfArray } from '../../core/half';
 import { recrop } from './cropOps';
-import { clearSelection, fillSelection, maskFromSelection, selectionToLayer } from './selectionOps';
+import { SHAPE_PATH, shapePoints } from './shapePoints';
+import { copyPixels, pasteClip } from './clipOps';
+import { ALPHA_MSG, clearSelection, fillSelection, maskFromSelection, selectionToLayer } from './selectionOps';
 import type { OpenedImage, RawRender, RawSettings, SpaceId, YeluApi } from '../../shared/api';
 
 declare global {
@@ -42,6 +50,8 @@ export interface StrokeRecord {
 /** Boven zoveel videogeheugen gaan tegels die al even niet getoond zijn (en al op schijf staan) eruit. */
 const TILE_BUDGET = 3 * 1024 ** 3;
 
+/** Begin van het id van het pad dat een vectormasker voorstelt. */
+export const VMASK = 'vmasker:';
 /** Zoals bewaard in een project en in de automatische kopie: de toestand met de momentopnames erbij. */
 type StoredState = DocState & { snapshots?: { label: string; time: number; state: DocState }[] };
 
@@ -64,7 +74,7 @@ export class DocSession {
   private mergeTime = 0;
   private autosaveTimer: number | null = null;
   private autosaving: Promise<void> | null = null;
-  private closed = false;
+  closed = false;
   historyBudgetMB = 2048;
   autosaveSeconds = 5;
   lastAutosave = 0;
@@ -169,9 +179,12 @@ export class DocSession {
     api: YeluApi,
     opts: { title: string; width: number; height: number; space: SpaceId },
     build: (h: {
+      session: DocSession;
+      /** pixels als bron van een slim object, met hun eigen maten */
+      source: (px: Uint8Array, w: number, h: number) => PixelLayer;
       pixels: (name: string, px: Uint8Array, w: number, h: number, x: number, y: number) => PixelLayer;
       mask: (data: Uint16Array, R: { x: number; y: number; w: number; h: number }) => Record<string, import('../../core/document').MaskTileRef>;
-    }) => Promise<Layer[]>,
+    }) => Promise<{ layers: Layer[]; /** hulplijnen, paden, resolutie */ extra?: Partial<DocState> }>,
     label: string,
   ) {
     const id = newId('s');
@@ -179,12 +192,14 @@ export class DocSession {
     const base = newDocument({ ...opts, background: null });
     const s = new DocSession(gpu, api, id, base, label);
     try {
-      const layers = await build({
+      const { layers, extra } = await build({
+        session: s,
+        source: (px, w, h) => s.importPixels('', px, w, h, 0, 0, { width: w, height: h }),
         pixels: (name, px, w, h, x, y) => s.importPixels(name, px, w, h, x, y),
         mask: (data, R) => scatterMask(s, data, R),
       });
       if (!layers.length) throw new Error('het bestand bevat geen lagen');
-      s.history.reset({ ...base, layers, activeLayerId: firstPixel(layers) ?? layers[0].id }, label);
+      s.history.reset({ ...base, ...extra, layers, activeLayerId: firstPixel(layers) ?? layers[0].id }, label);
     } catch (e) {
       await s.close();
       throw e;
@@ -326,7 +341,11 @@ export class DocSession {
     return this.history.current !== this.savedState || this.snapKey() !== this.savedSnaps;
   }
   get paths(): VectorPath[] {
-    return this.state.paths ?? [];
+    const l = this.activeLayer;
+    const pts = l && shapePoints.read(l);
+    const own = [...(this.state.paths ?? []), ...(pts ? [{ id: SHAPE_PATH + l!.id, name: `Punten van ${l!.name}`, subpaths: pts }] : [])];
+    // het vectormasker van de actieve laag is een pad als elk ander: de pen bewerkt het rechtstreeks
+    return l?.vectorMask ? [...own, { id: VMASK + l.id, name: `Vectormasker van ${l.name}`, subpaths: l.vectorMask.subpaths }] : own;
   }
   get activePath(): VectorPath | null {
     const id = this.state.activePathId;
@@ -334,7 +353,19 @@ export class DocSession {
   }
   /** Paden vervangen als één geschiedenisstap. */
   setPaths(paths: VectorPath[], activePathId: string | null, label: string, merge?: string) {
-    this.commit({ ...this.history.current, paths, activePathId }, label, merge);
+    let st = this.history.current;
+    const l = this.activeLayer;
+    if (l?.vectorMask) {
+      const v = paths.find((p) => p.id === VMASK + l.id);
+      if (!v) st = updateLayer(st, l.id, { vectorMask: undefined });
+      else if (v.subpaths !== l.vectorMask.subpaths) st = updateLayer(st, l.id, { vectorMask: { ...l.vectorMask, subpaths: v.subpaths } });
+    }
+    const now = l && paths.find((p) => p.id === SHAPE_PATH + l.id)?.subpaths;
+    if (l && now && now !== shapePoints.read(l)) {
+      const next = shapePoints.write(this, l, now);
+      if (next) st = updateLayer(st, l.id, next);
+    }
+    this.commit({ ...st, paths: paths.filter((p) => !p.id.startsWith(VMASK) && !p.id.startsWith(SHAPE_PATH)), activePathId }, label, merge);
   }
 
   get activeLayer(): Layer | null {
@@ -353,7 +384,13 @@ export class DocSession {
   beforeView = false;
 
   get program() {
-    const st = this.previewLayers ? { ...this.state, layers: this.previewLayers } : this.state;
+    return this.programUnder(null);
+  }
+
+  /** Het beeld met daarbovenop een aanpassing die alleen voor de weergave dient (drukproef, grijswaarden). */
+  programUnder(top: AdjustLayer | null) {
+    const layers = this.previewLayers ?? this.state.layers;
+    const st = top || this.previewLayers ? { ...this.state, layers: top ? [top, ...layers] : layers } : this.state;
     return compile(st, { maskView: this.maskViewLayer, selectionView: this.selectionView, before: this.beforeView, fx: this.fx });
   }
 
@@ -361,14 +398,44 @@ export class DocSession {
    * Legt een nieuwe toestand vast in de geschiedenis. Met `merge` worden snelle opeenvolgende
    * wijzigingen (zoals slepen aan een schuifregelaar) samengevoegd tot één stap.
    */
-  commit(next: DocState, label: string, merge?: string) {
+  commit(next: DocState, label: string, merge?: string, free: boolean | 'move' = false) {
     if (next === this.history.current) return;
+    const why = free === true ? null : lockViolation(this.history.current, next, free === 'move');
+    if (why) {
+      this.onError?.(why);
+      this.emit();
+      return;
+    }
+    if (this.batch) {
+      // samengestelde bewerking: alles in één stap
+      if (this.batch.started) this.history.replaceCurrent(next, this.batch.label);
+      else this.history.push(next, this.batch.label);
+      this.batch.started = true;
+      this.mergeKey = null;
+      this.afterChange();
+      return;
+    }
     const now = performance.now();
     if (merge && merge === this.mergeKey && now - this.mergeTime < 1500 && this.history.index > 0) this.history.replaceCurrent(next, label);
     else this.history.push(next, label);
     this.mergeKey = merge ?? null;
     this.mergeTime = now;
     this.afterChange();
+  }
+
+  private batch: { label: string; started: boolean } | null = null;
+  /** Alles wat `fn` vastlegt wordt samen één geschiedenisstap; bij een fout blijft er niets van over. */
+  async atomic(label: string, fn: () => Promise<void>) {
+    if (this.batch) return fn();
+    this.batch = { label, started: false };
+    try {
+      await fn();
+    } catch (e) {
+      if (this.batch.started) this.undo();
+      throw e;
+    } finally {
+      this.batch = null;
+    }
   }
 
   /** Alleen een selectie/weergavekeuze (geen geschiedenisstap): bv. actieve laag. */
@@ -411,7 +478,7 @@ export class DocSession {
   restoreSnapshot(i: number) {
     const s = this.history.snapshots[i];
     if (!s || this.stroke) return;
-    this.commit(s.state, `Momentopname "${s.label}"`);
+    this.commit(s.state, `Momentopname "${s.label}"`, undefined, true);
   }
   deleteSnapshot(i: number) {
     this.history.deleteSnapshot(i);
@@ -439,12 +506,13 @@ export class DocSession {
   }
 
   /** Toont een laag met voorlopige tegels zonder geschiedenisstap; undefined = voorvertoning stoppen. */
-  previewLayerTiles(layerId: string, tiles: Record<string, TileRef> | undefined) {
+  previewLayerTiles(layerId: string, tiles: Record<string, TileRef> | Record<string, MaskTileRef> | undefined, mask = false) {
     if (this.stroke) return;
     const next = tiles ? Object.values(tiles).filter((r): r is string => typeof r === 'string') : [];
     this.dropPreviewTiles(new Set(next));
     this.previewIds = next;
-    this.working = tiles ? updateLayer(this.history.current, layerId, { tiles } as Partial<PixelLayer>) : null;
+    const old = mask ? find(this.history.current.layers, layerId)?.layer.mask : null;
+    this.working = tiles ? updateLayer(this.history.current, layerId, (old ? { mask: { ...old, tiles } } : { tiles }) as Partial<PixelLayer>) : null;
     this.emit();
   }
 
@@ -546,17 +614,23 @@ export class DocSession {
 
   // ---------- penseel ----------
 
-  canPaint(): string | null {
+  canPaint(erase = false): string | null {
+    if (this.state.quickMask) return null;
     const l = this.activeLayer;
     if (!l) return 'Kies eerst een laag.';
     if (!l.visible) return 'De actieve laag is verborgen.';
+    const lk = locksOf(this.state.layers, l.id);
+    if (lk.all) return 'Deze laag is helemaal vergrendeld. Klik op het slotje in het lagenpaneel om verder te werken.';
     if (this.state.editMask) {
       if (!l.mask) return 'Deze laag heeft geen masker.';
       return null;
     }
     if (l.kind === 'group') return 'Op een groep kun je niet schilderen. Kies een laag of het groepsmasker.';
+    if (l.kind === 'adjust' && isFill(l.adjust)) return 'Een vullaag heeft geen pixels. Klik op haar masker om te schilderen waar de vulling te zien is.';
     if (l.kind === 'adjust') return 'Een aanpassingslaag heeft geen pixels. Klik op haar masker om te schilderen waar de aanpassing werkt.';
     if (l.kind === 'pixel' && l.smart) return SMART_MSG;
+    if (lk.pixels) return 'De pixels van deze laag zijn vergrendeld. Klik op het slotje in het lagenpaneel om verder te werken.';
+    if (erase && lk.alpha) return ALPHA_MSG;
     return null;
   }
 
@@ -569,26 +643,38 @@ export class DocSession {
     mode: 'paint' | 'erase',
     fgWorking: [number, number, number],
     extra: {
-      /** kloonstempel/retoucheerpenseel: bron = doel + offset; heal = retoucheren na de streek */
-      clone?: { offset: [number, number]; allLayers: boolean; heal: boolean };
+      /** kloonstempel/retoucheerpenseel; heal = retoucheren na de streek; docId = bron in een ander open document */
+      clone?: CloneSpec & { sample: CloneSample; skipAdjust?: boolean; heal: boolean; docId?: string };
       /** snel retoucheerpenseel: geen bron, de beeldmotor zoekt zelf een passend stuk */
-      spot?: boolean;
+      spot?: { sample: CloneSample };
+      /** verwijderpenseel: de streek is alleen een masker, zie takeStrokeMask */
+      remove?: { sample: CloneSample };
+      /** patroonstempel */
+      pattern?: { pattern: PatternRef; scale: number; origin: [number, number] };
       tone?: { mode: 'dodge' | 'burn'; exposure: number; range: 0 | 1 | 2 };
       sponge?: { saturate: boolean; strength: number };
       replace?: { sample: [number, number, number]; tol: number; mode: 0 | 1 | 2 | 3 };
       bgErase?: { sample: [number, number, number]; tol: number; protect: [number, number, number] | null };
       /** vervagen/verscherpen: de laag zelf, gefilterd, wordt erover gekloond */
       filter?: { kind: 'blur' | 'sharpen'; amount: number };
+      /** historiepenseel: de tegels van deze laag in een eerdere stap */
+      history?: Record<string, TileRef>;
       /** natte vinger: kleur meeslepen (sterkte 0..1) */
-      smudge?: { strength: number };
+      smudge?: { strength: number; sample?: CloneSample; finger?: boolean };
+      /** mengpenseel */
+      mixer?: MixerSettings;
       /** naam in de geschiedenis (anders afgeleid van het soort streek) */
       label?: string;
     } = {},
   ) {
     const l = this.activeLayer!;
     const st = this.history.current;
-    this.strokeRec = DocSession.onStroke ? { settings, mode, color: fgWorking, extra, lines: [[]], label: '' } : null;
-    if (st.editMask && l.mask) {
+    this.strokeRec = DocSession.onStroke && !st.quickMask ? { settings, mode, color: fgWorking, extra, lines: [[]], label: '' } : null;
+    if (st.quickMask) {
+      const g = (fgWorking[0] + fgWorking[1] + fgWorking[2]) / 3;
+      this.stroke = new Stroke(this.gpu, this.tiles, { kind: 'mask', tiles: st.quickMask.tiles, fill: 0, value: mode === 'erase' ? 1 - g : g, sel: st.selection?.tiles ?? null }, settings, st.width, st.height);
+      this.strokeLabel = 'Snelmasker schilderen';
+    } else if (st.editMask && l.mask) {
       const value = mode === 'erase' ? 1 - (fgWorking[0] + fgWorking[1] + fgWorking[2]) / 3 : (fgWorking[0] + fgWorking[1] + fgWorking[2]) / 3;
       this.stroke = new Stroke(this.gpu, this.tiles, { kind: 'mask', tiles: l.mask.tiles, fill: l.mask.fill, value, sel: st.selection?.tiles ?? null }, settings, st.width, st.height);
       this.strokeLabel = 'Masker schilderen';
@@ -598,25 +684,46 @@ export class DocSession {
         this.onError?.(SMART_MSG);
         return;
       }
-      if (extra.smudge) {
-        this.stroke = new SmudgeStroke(this.gpu, this.tiles, pl.tiles, st.selection?.tiles ?? null, settings, extra.smudge.strength, st.width, st.height);
-        this.strokeLabel = extra.label ?? 'Natte vinger';
+      const from = (smp: CloneSample, skip = false) => new CloneSource(this.gpu, this.tiles, this.compositor, samplingFor(this, smp, skip), st.width, st.height, [0, 0]);
+      const wet = extra.smudge ?? extra.mixer;
+      if (wet) {
+        const smp = wet.sample ?? 'layer';
+        this.stroke = new SmudgeStroke(this.gpu, this.tiles, pl.tiles, st.selection?.tiles ?? null, settings, extra.smudge?.strength ?? 0, st.width, st.height, {
+          paint: extra.mixer || extra.smudge?.finger ? fgWorking : null,
+          mixer: extra.mixer,
+          under: smp === 'layer' ? null : from(smp),
+          lockAlpha: !!locksOf(st.layers, pl.id).alpha,
+        });
+        this.strokeLabel = extra.label ?? (extra.mixer ? 'Mengpenseel' : 'Natte vinger');
         this.strokeHeal = false;
-        this.strokeSpot = false;
+        this.strokeSpot = null;
         this.working = st;
         return;
       }
-      const clone = extra.filter
-        ? new CloneSource(this.gpu, this.tiles, this.compositor, { kind: 'layer', tiles: pl.tiles }, st.width, st.height, [0, 0], extra.filter)
-        : extra.clone
-        ? new CloneSource(this.gpu, this.tiles, this.compositor, extra.clone.allLayers ? { kind: 'all', program: compile(st, { fx: this.fx }) } : { kind: 'layer', tiles: pl.tiles }, st.width, st.height, extra.clone.offset)
-        : extra.spot
-          ? new CloneSource(this.gpu, this.tiles, this.compositor, { kind: 'layer', tiles: pl.tiles }, st.width, st.height, [0, 0])
-          : undefined;
-      this.stroke = new Stroke(this.gpu, this.tiles, { kind: 'pixel', tiles: pl.tiles, color: fgWorking, erase: mode === 'erase', clone, spot: extra.spot, tone: extra.tone, sponge: extra.sponge, replace: extra.replace, bgErase: extra.bgErase, sel: st.selection?.tiles ?? null }, settings, st.width, st.height);
-      this.strokeLabel = extra.label ? extra.label : extra.spot ? 'Snel retoucheren' : extra.clone ? (extra.clone.heal ? 'Retoucheerpenseel' : 'Kloonstempel') : extra.tone ? (extra.tone.mode === 'dodge' ? 'Tegenhouden' : 'Doordrukken') : mode === 'erase' ? 'Gum' : 'Penseel';
+      let clone: StrokeSource | undefined;
+      let under: StrokeSource | undefined;
+      const spot = extra.spot ?? extra.remove;
+      if (extra.filter) clone = new CloneSource(this.gpu, this.tiles, this.compositor, { kind: 'layer', tiles: pl.tiles }, st.width, st.height, [0, 0], extra.filter);
+      else if (extra.clone) {
+        const c = extra.clone;
+        const other = c.docId && c.docId !== this.id ? DocSession.byId?.(c.docId) : this;
+        if (!other) return void this.onError?.('Het document met de kloonbron is niet meer open. Kies een nieuwe bron met Alt+klik.');
+        const o = other.history.current;
+        if (o.space !== st.space) return void this.onError?.('De kloonbron staat in een document met een ander kleurprofiel. Zet beide documenten eerst in hetzelfde profiel.');
+        const sampling = samplingFor(other, c.sample, c.skipAdjust);
+        const shift = pureShift(c), m = shift ? null : cloneMatrix(c);
+        if (shift) clone = new CloneSource(this.gpu, other.tiles, other.compositor, sampling, o.width, o.height, shift);
+        else if (m) clone = new WarpSource(this.gpu, other.tiles, other.compositor, sampling, o.width, o.height, m, c.dst);
+        else return void this.onError?.('Het vlak voor klonen in perspectief is platgedrukt. Teken het opnieuw.');
+        // op een aparte laag: het retoucheren kijkt naar het beeld eronder
+        if (c.heal && c.sample !== 'layer') under = from(c.sample, c.skipAdjust);
+      } else if (extra.history) clone = new CloneSource(this.gpu, this.tiles, this.compositor, { kind: 'layer', tiles: extra.history }, st.width, st.height, [0, 0]);
+      else if (extra.pattern) clone = new PatternSource(this.gpu, extra.pattern.pattern, st.space, extra.pattern.scale, extra.pattern.origin);
+      else if (spot) clone = new CloneSource(this.gpu, this.tiles, this.compositor, { kind: 'layer', tiles: pl.tiles }, st.width, st.height, [0, 0]);
+      this.stroke = new Stroke(this.gpu, this.tiles, { kind: 'pixel', tiles: pl.tiles, lockAlpha: !!locksOf(st.layers, pl.id).alpha, color: fgWorking, erase: mode === 'erase', clone, under, spot: !!spot, tone: extra.tone, sponge: extra.sponge, replace: extra.replace, bgErase: extra.bgErase, sel: st.selection?.tiles ?? null }, settings, st.width, st.height);
+      this.strokeLabel = extra.label ? extra.label : extra.remove ? 'Verwijderpenseel' : extra.spot ? 'Snel retoucheren' : extra.clone ? (extra.clone.heal ? 'Retoucheerpenseel' : 'Kloonstempel') : extra.pattern ? 'Patroonstempel' : extra.tone ? (extra.tone.mode === 'dodge' ? 'Tegenhouden' : 'Doordrukken') : mode === 'erase' ? 'Gum' : 'Penseel';
       this.strokeHeal = !!extra.clone?.heal;
-      this.strokeSpot = !!extra.spot;
+      this.strokeSpot = extra.spot ? extra.spot.sample : null;
     }
     this.working = st;
   }
@@ -643,8 +750,11 @@ export class DocSession {
 
   private async strokeStep(x: number, y: number) {
     if (!this.stroke) return;
+    if (this.stroke instanceof Stroke && !(await this.stroke.ready())) this.onError?.('Deze penseelpunt is niet meer te vinden; er wordt met een ronde punt geschilderd.');
+    if (!this.stroke) return;
     const need = this.stroke.origIdsAround(x, y).filter((id) => !this.tiles.get(id));
     if (need.length) await this.tiles.ensure(need);
+    if (this.stroke instanceof Stroke) await this.stroke.prepareSource();
     if (!this.stroke) return;
     if (this.stroke instanceof SmudgeStroke) {
       await this.stroke.prepare(x, y);
@@ -654,6 +764,10 @@ export class DocSession {
     if (!changed.length) return;
     const rep = this.stroke.replaced;
     const st = this.history.current;
+    if (st.quickMask) {
+      this.working = { ...st, quickMask: { ...st.quickMask, tiles: { ...st.quickMask.tiles, ...rep } } };
+      return this.emit();
+    }
     const l = find(st.layers, st.activeLayerId)!.layer;
     let next: Layer;
     if (st.editMask && l.mask) next = { ...l, mask: { ...l.mask, tiles: { ...l.mask.tiles, ...rep } } };
@@ -671,12 +785,44 @@ export class DocSession {
   }
 
   private strokeHeal = false;
-  private strokeSpot = false;
+  private strokeSpot: CloneSample | null = null;
+  /** zoekt een ander open document (kloonbron uit een andere foto) */
+  static byId: ((id: string) => DocSession | undefined) | null = null;
   /** meldt een fout aan de gebruiker (wordt door de app ingesteld) */
   onError: ((msg: string) => void) | null = null;
 
+  /** Pixels (RGBA half floats) van de laag zelf, of van het beeld waaruit bemonsterd wordt. */
+  async sampleRegion(sample: CloneSample, l: PixelLayer, R: { x: number; y: number; w: number; h: number }): Promise<Uint16Array> {
+    if (sample === 'layer') return gatherColor(this, l.tiles, R);
+    const st = this.history.current;
+    await this.fx.ensure(st.layers);
+    return new Uint16Array(await this.compositor.readComposite(st, compile(sampledState(st, sample, false), { fx: this.fx }), undefined, undefined, R));
+  }
+
+  /** Beëindigt de streek zonder iets te veranderen en geeft waar geschilderd is (verwijderpenseel). */
+  takeStrokeMask(): Promise<{ mask: Uint16Array; R: { x: number; y: number; w: number; h: number } } | null> {
+    const rec = this.strokeRec;
+    this.strokeRec = null;
+    if (rec && this.stroke) DocSession.onStroke?.(this, { ...rec, label: this.strokeLabel });
+    const p = this.strokeChain.then(async () => {
+      const s = this.stroke;
+      if (!(s instanceof Stroke)) return null;
+      const R = regionAround(this.history.current, s.keys, 0);
+      const mask = R && (await s.coverage(R));
+      s.cancel();
+      this.stroke = null;
+      this.working = null;
+      this.emit();
+      return R && mask ? { mask, R } : null;
+    });
+    this.strokeChain = p.then(() => undefined, (e) => console.error(e));
+    return p;
+  }
+
   private async finishStroke() {
     if (!this.stroke) return;
+    const w = this.stroke instanceof Stroke ? this.stroke.settle() : null;
+    if (w) await this.strokeStep(w[0], w[1]);
     if (this.strokeHeal) {
       this.strokeHeal = false;
       try {
@@ -687,13 +833,14 @@ export class DocSession {
       }
     }
     if (this.strokeSpot) {
-      this.strokeSpot = false;
+      const smp = this.strokeSpot;
+      this.strokeSpot = null;
       try {
         const st = this.history.current;
         const pl = this.activeLayer as PixelLayer;
         const R = regionAround(st, this.stroke.keys, TILE)!;
         const mask = await (this.stroke as Stroke).coverage(R);
-        const dest = await gatherColor(this, pl.tiles, R);
+        const dest = await this.sampleRegion(smp, pl, R);
         const payload = new Uint16Array(mask.length + dest.length);
         payload.set(mask, 0);
         payload.set(dest, mask.length);
@@ -717,8 +864,10 @@ export class DocSession {
 
   // ---------- laagbewerkingen ----------
 
-  activeContext() {
+  /** Waar een nieuwe laag komt: boven de actieve laag, of in het gekozen tekengebied (`beside`: er altijd naast). */
+  activeContext(beside = false) {
     const f = find(this.state.layers, this.state.activeLayerId);
+    if (!beside && f?.layer.kind === 'group' && f.layer.artboard) return { parentId: f.layer.id as string | null, index: 0 };
     return { parentId: f?.parent?.id ?? null, index: f ? f.index : 0 };
   }
 
@@ -734,7 +883,7 @@ export class DocSession {
     const l = newAdjustLayer(name ?? this.nextName(ADJUST_INFO[adjust.type].nl.replace(/ \(.*\)$/, '')), adjust);
     const { parentId, index } = this.activeContext();
     const st = this.state;
-    this.commit({ ...st, layers: insertLayer(st.layers, parentId, index, l), activeLayerId: l.id, editMask: true }, `Aanpassingslaag: ${ADJUST_INFO[adjust.type].nl}`);
+    this.commit({ ...st, layers: insertLayer(st.layers, parentId, index, l), activeLayerId: l.id, editMask: true }, `${isFill(adjust) ? 'Vullaag' : 'Aanpassingslaag'}: ${ADJUST_INFO[adjust.type].nl}`);
     return l;
   }
 
@@ -757,12 +906,15 @@ export class DocSession {
   async duplicateLayer() {
     const l = this.activeLayer;
     if (!l) return;
-    if (this.state.selection && l.kind === 'pixel') {
-      await selectionToLayer(this, false);
+    const sel = this.state.selection;
+    if (sel && l.kind === 'pixel') {
+      // staat de laag overal onder de selectie, dan kan het tegel per tegel; anders kan ze daar leeg zijn
+      if (Object.keys(sel.tiles).every((k) => l.tiles[k] !== undefined)) await selectionToLayer(this, false);
+      else await pasteClip(this, await copyPixels(this, false), 'place', undefined, undefined, 'Kopiëren naar nieuwe laag');
       return;
     }
     const c = this.cloneLayer(l);
-    const { parentId, index } = this.activeContext();
+    const { parentId, index } = this.activeContext(true);
     const st = this.state;
     this.commit({ ...st, layers: insertLayer(st.layers, parentId, index, c), activeLayerId: c.id }, 'Laag dupliceren');
   }
@@ -825,18 +977,40 @@ export class DocSession {
     this.commit({ ...st, activeLayerId: copies[0] ?? st.activeLayerId, selectedIds: copies.slice(1) }, `${copies.length} lagen dupliceren`);
   }
 
-  /**
-   * Voegt lagen samen tot één pixellaag (zoals ze er samen uitzien, over transparant).
-   * `ids` van boven naar onder; de nieuwe laag komt op de plaats van de onderste.
-   */
-  async mergeLayers(ids: string[], label: string, keep = false, onProgress?: (f: number) => void, signal?: AbortSignal) {
+  /** Kopieën van lagen boven de actieve laag plakken (één stap). */
+  pasteCopies(ids: string[]) {
+    let st = this.state;
+    const { parentId, index } = this.activeContext(ids.some((id) => find(this.state.layers, id)?.layer.kind === 'group'));
+    const copies = ids.map((id) => this.cloneLayer(find(st.layers, id)!.layer));
+    copies.forEach((c, i) => (st = { ...st, layers: insertLayer(st.layers, parentId, index + i, c) }));
+    this.commit({ ...st, activeLayerId: copies[0].id, selectedIds: copies.length > 1 ? copies.slice(1).map((c) => c.id) : undefined, editMask: false }, copies.length > 1 ? `${copies.length} lagen plakken` : 'Plakken');
+  }
+
+  /** Alleen deze lagen, zoals ze er samen uitzien (over transparant). */
+  async layersPixels(ids: string[], onProgress?: (f: number) => void, signal?: AbortSignal, region?: { x: number; y: number; w: number; h: number }) {
     const st = this.history.current;
     const set = new Set(ids);
     const only = (ls: Layer[]): Layer[] =>
       ls.flatMap((l) => (set.has(l.id) ? [l] : l.kind === 'group' ? (() => { const c = only(l.children); return c.length ? [{ ...l, children: c } as Layer] : []; })() : []));
     const sub = { ...st, layers: only(st.layers), selection: null };
     await this.fx.ensure(sub.layers);
-    const px = await this.compositor.readComposite(sub, compile(sub, { fx: this.fx }), onProgress, signal);
+    return this.compositor.readComposite(sub, compile(sub, { fx: this.fx }), onProgress, signal, region);
+  }
+
+  /** Slim object uit pixels die (deels) buiten het document mogen vallen (nog niet vastgelegd). */
+  async floatingLayer(name: string, px: Uint8Array, w: number, h: number, x: number, y: number, onProgress?: (f: number) => void, signal?: AbortSignal): Promise<PixelLayer> {
+    const src = this.importPixels(name, px, w, h, 0, 0, { width: w, height: h });
+    const smart: SmartObject = { tiles: src.tiles, bounds: { x: 0, y: 0, w, h }, transform: { quad: [[x, y], [x + w, y], [x + w, y + h], [x, y + h]] }, filters: [] };
+    return { ...src, smart, tiles: await renderSmart(this, smart, onProgress, signal) };
+  }
+
+  /**
+   * Voegt lagen samen tot één pixellaag (zoals ze er samen uitzien, over transparant).
+   * `ids` van boven naar onder; de nieuwe laag komt op de plaats van de onderste.
+   */
+  async mergeLayers(ids: string[], label: string, keep = false, onProgress?: (f: number) => void, signal?: AbortSignal) {
+    const st = this.history.current;
+    const px = await this.layersPixels(ids, onProgress, signal);
     const lowest = find(st.layers, ids[ids.length - 1]);
     if (!lowest) return;
     const name = keep ? this.nextName('Samengevoegd') : find(st.layers, ids[0])!.layer.name;
@@ -877,7 +1051,7 @@ export class DocSession {
     await this.fx.ensure(st.layers);
     const px = await this.compositor.readComposite({ ...st, selection: null }, compile({ ...st, selection: null }, { fx: this.fx }), onProgress, signal);
     const bg = this.importPixels('Achtergrond', new Uint8Array(px), st.width, st.height, 0, 0);
-    this.commit({ ...st, layers: [bg], activeLayerId: bg.id, selectedIds: undefined, editMask: false }, 'Plat maken');
+    this.commit({ ...st, layers: [bg], activeLayerId: bg.id, selectedIds: undefined, editMask: false }, 'Plat maken', undefined, true);
   }
 
   /** Zichtbaarheid van alle geselecteerde lagen tegelijk. */
@@ -900,6 +1074,21 @@ export class DocSession {
 
   setLayerProps(id: string, patch: Partial<Layer>, label: string, merge?: string) {
     this.commit(updateLayer(this.state, id, patch as any), label, merge);
+  }
+
+  /** Vergrendeling van de gekozen lagen aan of uit (aan zodra er een nog los is). */
+  toggleLock(kind: keyof Locks) {
+    const st = this.state;
+    const ids = this.selectedLayerIds();
+    if (!ids.length) return;
+    const on = ids.some((id) => !find(st.layers, id)!.layer.locks?.[kind]);
+    let next = st;
+    for (const id of ids) {
+      const { [kind]: _, ...rest } = find(next.layers, id)!.layer.locks ?? {};
+      const locks = on ? { ...rest, [kind]: true } : rest;
+      next = updateLayer(next, id, { locks: Object.keys(locks).length ? locks : undefined });
+    }
+    this.commit(next, on ? 'Laag vergrendelen' : 'Laag ontgrendelen');
   }
 
   renameLayer(id: string, name: string) {
@@ -964,6 +1153,31 @@ export class DocSession {
     this.commit({ ...next, editMask: true }, hideAll ? 'Masker toevoegen (alles verbergen)' : 'Masker toevoegen');
   }
 
+  /** Vectormasker uit het actieve pad, of leeg om met de pen te tekenen. */
+  addVectorMask(hide = false) {
+    const l = this.activeLayer;
+    if (!l || l.vectorMask) return;
+    const p = this.activePath;
+    this.commit({ ...updateLayer(this.state, l.id, { vectorMask: { subpaths: p?.subpaths ?? [], enabled: true, ...(hide ? { invert: true } : {}) } }), activePathId: VMASK + l.id }, 'Vectormasker toevoegen');
+  }
+
+  deleteVectorMask() {
+    const l = this.activeLayer;
+    if (l?.vectorMask) this.commit({ ...updateLayer(this.state, l.id, { vectorMask: undefined }), ...(this.state.activePathId === VMASK + l.id ? { activePathId: null } : {}) }, 'Vectormasker verwijderen');
+  }
+
+  /** Het vectormasker (samen met een bestaand laagmasker) omzetten in een gewoon laagmasker. */
+  async rasterizeVectorMask() {
+    const l = this.activeLayer;
+    if (!l?.vectorMask) return;
+    const st = this.history.current;
+    const R = wholeDoc(st);
+    const cov = await this.fx.masks.coverage({ ...l, vectorMask: { ...l.vectorMask, enabled: true } } as Layer, R, halfTable());
+    if (!cov) throw new Error('Dit vectormasker heeft nog geen gesloten pad.');
+    const tiles = scatterMask(this, toHalfArray(cov), R);
+    this.commit({ ...updateLayer(st, l.id, { vectorMask: undefined, mask: { tiles, fill: 1, enabled: true } }), activePathId: null }, 'Vectormasker rasteren');
+  }
+
   deleteMask() {
     const l = this.activeLayer;
     if (!l?.mask) return;
@@ -990,6 +1204,11 @@ export class DocSession {
     const l = this.activeLayer;
     if (!l) return;
     const st = this.state;
+    if (st.quickMask && !st.selection) {
+      const v = (color[0] + color[1] + color[2]) / 3;
+      this.commit({ ...st, quickMask: { ...st.quickMask, tiles: Object.fromEntries(allTileKeys(st).map((k) => [k, { solid: v }])) } }, label);
+      return;
+    }
     if (st.selection && (l.kind === 'pixel' || (st.editMask && l.mask))) return fillSelection(this, color, label);
     if (st.editMask && l.mask) {
       const v = (color[0] + color[1] + color[2]) / 3;
@@ -997,18 +1216,25 @@ export class DocSession {
       return;
     }
     if (l.kind !== 'pixel') return;
+    if (l.smart) throw new Error(SMART_MSG);
     this.setLayerProps(l.id, { tiles: solidTiles(st, [color[0], color[1], color[2], 1]) }, label);
   }
 
   async clearLayer() {
     const l = this.activeLayer;
     if (!l) return;
+    if (this.state.quickMask) {
+      if (this.state.selection) return clearSelection(this);
+      this.commit({ ...this.state, quickMask: { ...this.state.quickMask, tiles: Object.fromEntries(allTileKeys(this.state).map((k) => [k, { solid: 1 }])) } }, 'Snelmasker wissen');
+      return;
+    }
     if (this.state.selection && (l.kind === 'pixel' || (this.state.editMask && l.mask))) return clearSelection(this);
     if (this.state.editMask && l.mask) {
       this.setLayerProps(l.id, { mask: { ...l.mask, tiles: {}, fill: 1 } }, 'Masker wissen');
       return;
     }
     if (l.kind !== 'pixel') return;
+    if (locksOf(this.state.layers, l.id).alpha) throw new Error(ALPHA_MSG);
     this.setLayerProps(l.id, { tiles: {} }, 'Laag wissen');
   }
 
@@ -1032,10 +1258,7 @@ export class DocSession {
     const { width: w, height: h } = img.info;
     const k = Math.min(st.width / w, st.height / h);
     if (k < 1) {
-      const src = this.importPixels(img.name.replace(/\.[^.]+$/, ''), new Uint8Array(img.pixels), w, h, 0, 0, { width: w, height: h });
-      const x0 = (st.width - w * k) / 2, y0 = (st.height - h * k) / 2, x1 = x0 + w * k, y1 = y0 + h * k;
-      const smart: SmartObject = { tiles: src.tiles, bounds: { x: 0, y: 0, w, h }, transform: { quad: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] }, filters: [] };
-      this.insertPlaced({ ...src, smart, tiles: await renderSmart(this, smart, onProgress, signal) });
+      await this.placePixels(img.name, img.pixels, w, h, undefined, onProgress, signal);
       return;
     }
     const ox = Math.round((st.width - img.info.width) / 2);
@@ -1046,6 +1269,16 @@ export class DocSession {
     const x1 = Math.min(st.width, ox + img.info.width), y1 = Math.min(st.height, oy + img.info.height);
     const l = x1 > x0 && y1 > y0 ? { ...imported, smart: { tiles: imported.tiles, bounds: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, transform: null, filters: [] } } : imported;
     this.insertPlaced(l);
+  }
+
+  /** Zet pixels als slim object passend in het midden (het slim object houdt alle pixels, ook wat buiten beeld valt). */
+  async placePixels(name: string, pixels: ArrayBuffer, w: number, h: number, linked?: SmartObject['linked'], onProgress?: (f: number) => void, signal?: AbortSignal) {
+    const st = this.state;
+    const k = Math.min(1, st.width / w, st.height / h);
+    const src = this.importPixels(name.replace(/\.[^.]+$/, ''), new Uint8Array(pixels), w, h, 0, 0, { width: w, height: h });
+    const x0 = Math.round((st.width - w * k) / 2), y0 = Math.round((st.height - h * k) / 2), x1 = x0 + w * k, y1 = y0 + h * k;
+    const smart: SmartObject = { tiles: src.tiles, bounds: { x: 0, y: 0, w, h }, transform: { quad: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] }, filters: [], ...(linked ? { linked } : {}) };
+    this.insertPlaced({ ...src, smart, tiles: await renderSmart(this, smart, onProgress, signal) });
   }
 
   private insertPlaced(l: PixelLayer) {

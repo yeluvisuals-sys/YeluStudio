@@ -1,9 +1,16 @@
 // Opbouw van tekst: opmaak per stuk (runs), automatische terugloop in een tekstvak en tekst op een pad.
 // Dezelfde opbouw dient voor het tekstvak op het scherm en voor de getekende laag, zodat ze gelijk zijn.
-import type { TextInfo, TextRun, TextRunStyle, TextStyle } from './document';
+import type { TextInfo, TextLang, TextRun, TextRunStyle, TextStyle } from './document';
 import { flatten, type SubPath, type Vec } from './path';
 
-export const RUN_KEYS = ['font', 'size', 'bold', 'italic', 'color', 'tracking'] as const;
+export const RUN_KEYS = ['font', 'size', 'bold', 'italic', 'color', 'tracking', 'underline', 'strike', 'caps', 'pos', 'shift', 'hs', 'feat', 'cs'] as const;
+export const PARA_KEYS = ['align', 'leading', 'hyphen', 'indent', 'indentL', 'indentR', 'before', 'after'] as const;
+
+/** Getekende lettergrootte en verschuiving omhoog: superscript en subscript zijn kleiner. */
+export function drawn(s: Pick<TextRunStyle, 'size' | 'pos' | 'shift'>): { px: number; up: number } {
+  const k = s.pos ? 0.583 : 1;
+  return { px: s.size * k, up: (s.shift ?? 0) + (s.pos === 'super' ? s.size * 0.333 : s.pos === 'sub' ? -s.size * 0.2 : 0) };
+}
 
 const same = (a: Partial<TextRunStyle> | undefined, b: Partial<TextRunStyle> | undefined) => RUN_KEYS.every((k) => a?.[k] === b?.[k]);
 
@@ -48,7 +55,7 @@ export function styleRange(info: TextInfo, a: number, b: number, patch: Partial<
   }
   const runs = [...cut(info, 0, a), ...cut(info, a, b).map((r) => {
     const s: Partial<TextRunStyle> = { ...r.s, ...patch };
-    for (const k of RUN_KEYS) if (s[k] === info[k]) delete s[k];
+    for (const k of RUN_KEYS) if (s[k] === info[k] || (!s[k] && !info[k])) delete s[k];
     return { n: r.n, s };
   }), ...cut(info, b, len)];
   return tidy({ ...info, runs: normalizeRuns(runs, len) });
@@ -78,13 +85,17 @@ export function styleAt(info: TextInfo, at: number): TextRunStyle {
 }
 
 function full(info: TextStyle, s?: Partial<TextRunStyle>): TextRunStyle {
-  return { font: info.font, size: info.size, bold: info.bold, italic: info.italic, color: info.color, tracking: info.tracking, ...s };
+  const out: any = {};
+  for (const k of RUN_KEYS) if (info[k] !== undefined) out[k] = info[k];
+  return { ...out, ...s };
 }
 
 export interface Measure {
   /** breedte van een stuk tekst, letterafstand inbegrepen */
   width(text: string, s: TextRunStyle): number;
   metrics(s: TextRunStyle): { asc: number; desc: number };
+  /** plaatsen waar een woord afgebroken mag worden */
+  hyphens?(word: string, lang: TextLang): number[];
 }
 
 export interface Piece {
@@ -109,6 +120,11 @@ export interface Line {
   /** bovenkant van de regel en basislijn, vanaf het ankerpunt */
   top: number;
   base: number;
+  /** inspringing links, en extra breedte per spatie bij uitvullen */
+  left: number;
+  ws: number;
+  /** eindigt met een afbreekstreepje dat niet in de tekst zelf staat */
+  hyphen?: boolean;
 }
 
 function piecesOf(info: TextInfo, spans: ReturnType<typeof runSpans>, a: number, b: number, m: Measure): Piece[] {
@@ -131,16 +147,26 @@ const total = (p: Piece[]) => p.reduce((w, q) => w + q.w, 0);
 export function layoutLines(info: TextInfo, m: Measure): Line[] {
   const text = info.content;
   const spans = runSpans(info);
-  const ranges: [number, number, boolean][] = [];
+  const ranges: [number, number, boolean, boolean?, boolean?][] = [];
+  const boxed = !!info.box && !info.vertical && !info.path;
+  const inL = boxed ? info.indentL ?? 0 : 0, inR = boxed ? info.indentR ?? 0 : 0, in1 = boxed ? info.indent ?? 0 : 0;
   let p = 0;
   for (const par of text.split('\n')) {
     const end = p + par.length;
-    if (info.box && !info.vertical && !info.path) wrap(p, end);
+    const first = ranges.length;
+    if (boxed) wrap(p, end);
     else ranges.push([p, end, true]);
+    ranges[first][4] = true;
     p = end + 1;
   }
   function wrap(a: number, end: number) {
-    const W = info.box!;
+    const full = Math.max(1, info.box! - inL - inR);
+    let W = Math.max(1, full - in1);
+    const next = (e: number, hy = false) => {
+      ranges.push([start, e, false, hy]);
+      start = e;
+      W = full;
+    };
     const width = (s: number, e: number) => total(piecesOf(info, spans, s, e, m));
     let start = a;
     let at = a;
@@ -148,10 +174,18 @@ export function layoutLines(info: TextInfo, m: Measure): Line[] {
     for (const match of text.slice(a, end).matchAll(words)) {
       const word = match[0];
       const ink = at + word.trimEnd().length;
-      if (width(start, ink) > W && at > start) {
-        ranges.push([start, at, false]);
-        start = at;
+      // zoveel mogelijk van het woord nog op deze regel, met een streepje
+      while (info.hyphen && m.hyphens && width(start, ink) > W) {
+        const raw = text.slice(at, ink), pre = /^[^\p{L}]*/u.exec(raw)![0].length;
+        const stem = /^[\p{L}]+/u.exec(raw.slice(pre))?.[0] ?? '';
+        const dash = m.width('-', styleAt(info, Math.max(start, ink - 1)));
+        const cut = m.hyphens(stem, info.hyphen).map((k) => at + pre + k).filter((e) => e > start && width(start, e) + dash <= W).pop();
+        if (cut === undefined) {
+          if (at <= start) break;
+          next(at);
+        } else next(cut, true);
       }
+      if (width(start, ink) > W && at > start) next(at);
       // één woord breder dan het vak: op letters afbreken
       while (width(start, ink) > W) {
         let e = start;
@@ -160,23 +194,40 @@ export function layoutLines(info: TextInfo, m: Measure): Line[] {
           e += ch.length;
         }
         if (e >= ink) break;
-        ranges.push([start, e, false]);
-        start = e;
+        next(e);
       }
       at += word.length;
     }
     ranges.push([start, end, true]);
   }
   let top = 0;
-  return ranges.map(([start, end, hard]) => {
+  return ranges.map(([start, end, hard, hyphen, first], n) => {
+    if (first && n) top += info.before ?? 0;
     const pieces = piecesOf(info, spans, start, end, m);
     const big = pieces.length ? pieces.reduce((b, q) => (q.s.size > b.size ? q.s : b), pieces[0].s) : styleAt(info, start);
     const { asc, desc } = m.metrics(big);
     const lh = Math.max(1, big.size * info.leading);
     const inkEnd = start + text.slice(start, end).trimEnd().length;
-    const w = info.box ? total(piecesOf(info, spans, start, inkEnd, m)) : total(pieces);
-    const line: Line = { start, end, hard, pieces, w, big, lh, top, base: top + (lh - (asc + desc)) / 2 + asc };
-    top += lh;
+    const dash = hyphen && pieces.length ? m.width('-', pieces[pieces.length - 1].s) : 0;
+    let w = (info.box ? total(piecesOf(info, spans, start, inkEnd, m)) : total(pieces)) + dash;
+    const left = inL + (first ? in1 : 0);
+    let ws = 0;
+    if (boxed && (info.align === 'justifyAll' || (info.align === 'justify' && !hard))) {
+      const spaces = text.slice(start, inkEnd).split(' ').length - 1;
+      const room = info.box! - inR - left - w;
+      if (spaces && room > 0) {
+        ws = room / spaces;
+        w += room;
+        let x = 0;
+        for (const q of pieces) {
+          q.x = x;
+          q.w += ws * (text.slice(q.start, q.end).split(' ').length - 1);
+          x += q.w;
+        }
+      }
+    }
+    const line: Line = { start, end, hard, pieces, w, big, lh, top, base: top + (lh - (asc + desc)) / 2 + asc, left, ws, ...(hyphen ? { hyphen } : {}) };
+    top += lh + (hard ? info.after ?? 0 : 0);
     return line;
   });
 }
@@ -190,6 +241,9 @@ export interface Glyph {
   a: number;
   /** x = midden van het teken in plaats van het begin; y = midden in plaats van basislijn */
   mid?: 'x' | 'xy';
+  /** breedte, voor onderstrepen; extra breedte per spatie */
+  w: number;
+  ws?: number;
 }
 
 export interface Placed {
@@ -214,7 +268,7 @@ export function placeText(info: TextInfo, m: Measure): Placed {
       right -= l.lh;
       let y = 0;
       for (const q of l.pieces) for (const ch of info.content.slice(q.start, q.end)) {
-        glyphs.push({ s: ch, style: q.s, x: cx, y: y + q.s.size / 2, a: 0, mid: 'xy' });
+        glyphs.push({ s: ch, style: q.s, x: cx + drawn(q.s).up, y: y + q.s.size / 2, a: 0, mid: 'xy', w: q.s.size });
         y += q.s.size + q.s.tracking;
       }
       longest = Math.max(longest, y);
@@ -225,16 +279,20 @@ export function placeText(info: TextInfo, m: Measure): Placed {
   const last = lines[lines.length - 1];
   for (const l of lines) {
     const left = lineLeft(info, l, maxW);
-    for (const q of l.pieces) glyphs.push({ s: info.content.slice(q.start, q.end), style: q.s, x: left + q.x, y: l.base, a: 0 });
+    l.pieces.forEach((q, k) => {
+      const dash = l.hyphen && k === l.pieces.length - 1;
+      const s = info.content.slice(q.start, q.end);
+      glyphs.push({ s: dash ? s + '-' : s, style: q.s, x: left + q.x, y: l.base - drawn(q.s).up, a: 0, w: q.w, ...(l.ws ? { ws: l.ws } : {}) });
+    });
   }
-  const x0 = info.box || info.align === 'left' ? 0 : info.align === 'center' ? -maxW / 2 : -maxW;
+  const x0 = info.box || info.align === 'left' || info.align.startsWith('justify') ? 0 : info.align === 'center' ? -maxW / 2 : -maxW;
   return { glyphs, x0, y0: 0, x1: x0 + (info.box ?? maxW), y1: last.top + last.lh };
 }
 
 /** Begin van een regel vanaf het ankerpunt. */
 export function lineLeft(info: TextInfo, l: Line, _maxW: number) {
-  const f = info.align === 'left' ? 0 : info.align === 'center' ? 0.5 : 1;
-  return info.box ? (info.box - l.w) * f : -l.w * f;
+  const f = info.align === 'center' ? 0.5 : info.align === 'right' ? 1 : 0;
+  return info.box ? l.left + (info.box - (info.indentR ?? 0) - l.left - l.w) * f : -l.w * f;
 }
 
 /** Een pad als punten met hun afstand vanaf het begin. */
@@ -264,9 +322,9 @@ function onPath(info: TextInfo, m: Measure): Placed {
   const { sp, start, flip } = info.path!;
   const used: SubPath = flip ? { closed: sp.closed, anchors: [...sp.anchors].reverse().map((a) => ({ p: a.p, i: a.o, o: a.i })) } : sp;
   const p = measurePath(used);
-  const flat: TextInfo = { ...info, content: info.content.replace(/\n/g, ' '), path: undefined, box: undefined, vertical: false };
+  const flat: TextInfo = { ...info, content: info.content.replace(/\n/g, ' '), path: undefined, box: undefined, vertical: false, align: info.align.startsWith('justify') ? 'left' : info.align };
   const line = layoutLines(flat, m)[0];
-  const s0 = (flip ? p.length - start : start) - (info.align === 'left' ? 0 : info.align === 'center' ? line.w / 2 : line.w);
+  const s0 = (flip ? p.length - start : start) - (info.align === 'center' ? line.w / 2 : info.align === 'right' ? line.w : 0);
   const glyphs: Glyph[] = [];
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   let i = 1;
@@ -275,7 +333,7 @@ function onPath(info: TextInfo, m: Measure): Placed {
     let prev = 0;
     for (const ch of flat.content.slice(q.start, q.end)) {
       sofar += ch;
-      const w = m.width(sofar, q.s);
+      const w = m.width(sofar, q.s), own = w - prev;
       let d = s0 + q.x + (prev + w) / 2;
       prev = w;
       if (sp.closed && p.length) d = ((d % p.length) + p.length) % p.length;
@@ -284,8 +342,9 @@ function onPath(info: TextInfo, m: Measure): Placed {
       while (i < p.pts.length - 1 && p.at[i] < d) i++;
       const [ax, ay] = p.pts[i - 1], [bx, by] = p.pts[i];
       const f = (d - p.at[i - 1]) / (p.at[i] - p.at[i - 1] || 1);
-      const x = ax + (bx - ax) * f, y = ay + (by - ay) * f;
-      glyphs.push({ s: ch, style: q.s, x, y, a: Math.atan2(by - ay, bx - ax), mid: 'x' });
+      const a = Math.atan2(by - ay, bx - ax), up = drawn(q.s).up;
+      const x = ax + (bx - ax) * f + Math.sin(a) * up, y = ay + (by - ay) * f - Math.cos(a) * up;
+      glyphs.push({ s: ch, style: q.s, x, y, a, mid: 'x', w: own });
       x0 = Math.min(x0, x - q.s.size);
       x1 = Math.max(x1, x + q.s.size);
       y0 = Math.min(y0, y - q.s.size);

@@ -5,8 +5,12 @@ export type Pt = [number, number];
 export interface Rect { x: number; y: number; w: number; h: number }
 /** Hoek in graden (positief = met de klok mee) en het kader in het gedraaide beeld (zelfde midden als het document). */
 export interface Crop extends Rect { angle: number }
-/** Een uitgevoerde bijsnijding, met de documentmaat van ervoor. */
-export interface CropStep extends Crop { W: number; H: number }
+/**
+ * Een uitgevoerde wijziging van de documentmaat, met de maat van ervoor. Zonder `scale`: bijsnijden of
+ * canvas vergroten (x en y mogen dan negatief zijn). Met `scale` (de rekenmethode): het hele beeld
+ * herberekend van W × H naar w × h.
+ */
+export interface CropStep extends Crop { W: number; H: number; scale?: string }
 
 const rot = (W: number, H: number, deg: number, [x, y]: Pt): Pt => {
   if (!deg) return [x, y];
@@ -16,11 +20,12 @@ const rot = (W: number, H: number, deg: number, [x, y]: Pt): Pt => {
 
 /** Van een punt in het oude document naar het nieuwe. */
 export function cropPoint(c: CropStep, p: Pt): Pt {
+  if (c.scale) return [(p[0] * c.w) / c.W, (p[1] * c.h) / c.H];
   const [x, y] = rot(c.W, c.H, c.angle, p);
   return [x - c.x, y - c.y];
 }
 /** Van een punt in het nieuwe document naar het oude. */
-export const uncropPoint = (c: CropStep, p: Pt): Pt => rot(c.W, c.H, -c.angle, [p[0] + c.x, p[1] + c.y]);
+export const uncropPoint = (c: CropStep, p: Pt): Pt => c.scale ? [(p[0] * c.W) / c.w, (p[1] * c.H) / c.h] : rot(c.W, c.H, -c.angle, [p[0] + c.x, p[1] + c.y]);
 
 export const corners = (r: Rect): Pt[] => [[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h]];
 

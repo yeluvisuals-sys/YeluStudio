@@ -1,6 +1,6 @@
 // Gereedschapsbalk links: gereedschappen en voor-/achtergrondkleur.
 import { useState, useEffect } from 'react';
-import { useUi, setUi } from '../app/store';
+import { useUi, setUi, useActiveDoc } from '../app/store';
 import { TOOL_GROUPS, currentOf, chooseTool, type ToolGroup } from '../app/tools';
 import { run } from '../app/actions';
 import { Icon } from './icons';
@@ -77,24 +77,32 @@ export function Toolbar() {
   const fg = useUi((s) => s.fg);
   const bg = useUi((s) => s.bg);
   const keymap = useUi((s) => s.keymap);
+  const quick = !!useActiveDoc()?.state.quickMask;
   return (
     <div className="toolbar" role="toolbar" aria-label="Gereedschap">
-      {TOOL_GROUPS.map((g) => (
-        <ToolButton key={g.id} group={g} keymap={keymap} />
-      ))}
+      <div className="toolbar-tools">
+        {TOOL_GROUPS.map((g) => (
+          <ToolButton key={g.id} group={g} keymap={keymap} />
+        ))}
+      </div>
       <div className="toolbar-sep" />
-      <div className="swatches">
-        <label className="swatch fg" style={{ background: fg }} title="Voorgrondkleur (Foreground Color) — klik om te kiezen">
-          <input type="color" value={fg} onChange={(e) => setUi({ fg: e.target.value })} />
-        </label>
-        <label className="swatch bg" style={{ background: bg }} title="Achtergrondkleur (Background Color) — klik om te kiezen">
-          <input type="color" value={bg} onChange={(e) => setUi({ bg: e.target.value })} />
-        </label>
-        <button className="mini-btn swap" title={tip('color.swap', keymap)} onClick={() => run('color.swap')}>
-          <Icon.swap size={14} />
-        </button>
-        <button className="mini-btn reset" title={tip('color.reset', keymap)} onClick={() => run('color.reset')}>
-          <span className="reset-icon" />
+      <div className="toolbar-foot">
+        <div className="color-well">
+          <label className="well fg" style={{ background: fg }} title="Voorgrondkleur (Foreground Color) — klik om te kiezen">
+            <input type="color" value={fg} onChange={(e) => setUi({ fg: e.target.value })} />
+          </label>
+          <label className="well bg" style={{ background: bg }} title="Achtergrondkleur (Background Color) — klik om te kiezen">
+            <input type="color" value={bg} onChange={(e) => setUi({ bg: e.target.value })} />
+          </label>
+          <button className="mini-btn swap" title={tip('color.swap', keymap)} onClick={() => run('color.swap')}>
+            <Icon.swap size={14} />
+          </button>
+          <button className="mini-btn reset" title={tip('color.reset', keymap)} onClick={() => run('color.reset')}>
+            <span className="reset-icon" />
+          </button>
+        </div>
+        <button className={`tool-btn quick-btn ${quick ? 'on' : ''}`} aria-pressed={quick} title={tip('select.quickMask', keymap)} onClick={() => run('select.quickMask')}>
+          <Icon.quickMask />
         </button>
       </div>
     </div>

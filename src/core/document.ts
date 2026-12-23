@@ -2,11 +2,13 @@
 // toestand die ongewijzigde delen deelt met de vorige. Pixeltegels hebben een uniek id en
 // worden nooit overschreven, zodat de geschiedenis alleen verwijzingen hoeft te bewaren.
 import type { SpaceId } from '../shared/api';
-import type { VectorPath } from './path';
+import type { SubPath, VectorPath } from './path';
+import type { BlendIf } from './blendIf';
 import type { CropStep } from './crop';
 import type { BlendMode } from './blend';
 import type { RawSettings } from '../shared/api';
-import type { Adjustment } from './adjust';
+import type { Adjustment, FillShape, PatternRef } from './adjust';
+import type { GradientStop } from './gradient';
 
 export const TILE = 512;
 
@@ -20,6 +22,20 @@ export interface Mask {
   /** waarde buiten bestaande tegels: 1 = wit (alles zichtbaar), 0 = zwart */
   fill: number;
   enabled: boolean;
+  /** hoe sterk het masker werkt, 0..1; ontbreekt = 1 */
+  density?: number;
+  /** zachte rand in pixels, altijd terug te draaien; ontbreekt = 0 */
+  feather?: number;
+}
+
+/** Vectormasker: de laag is te zien binnen de (gesloten) paden; altijd scherp en aan te passen. */
+export interface VectorMask {
+  subpaths: SubPath[];
+  enabled: boolean;
+  /** buiten de paden tonen in plaats van erbinnen */
+  invert?: boolean;
+  density?: number;
+  feather?: number;
 }
 
 interface LayerBase {
@@ -30,6 +46,26 @@ interface LayerBase {
   blend: BlendMode | 'passThrough';
   clipped: boolean;
   mask: Mask | null;
+  vectorMask?: VectorMask;
+  /** vuldekking 0..1: alleen de pixels zelf, niet de laagstijl; ontbreekt = 1 */
+  fillOpacity?: number;
+  /** alleen tonen binnen een bereik van helderheid of kleur */
+  blendIf?: BlendIf;
+  locks?: Locks;
+  /** hoeveel de laag verschoven is sinds ze gemaakt werd; daarmee vinden laagcomposities haar plaats terug */
+  at?: [number, number];
+}
+
+/** Vergrendelingen van een laag; op een groep gelden ze ook voor alles erin. */
+export interface Locks {
+  /** transparante pixels blijven transparant */
+  alpha?: boolean;
+  /** de pixels kunnen niet gewijzigd worden */
+  pixels?: boolean;
+  /** de laag kan niet verplaatst of getransformeerd worden */
+  position?: boolean;
+  /** alles vast, ook dekking, stijl en verwijderen */
+  all?: boolean;
 }
 
 /** Slim filter: een filter (instellingen in het formaat van de beeldmotor) dat altijd aan te passen blijft. */
@@ -43,6 +79,11 @@ export interface SmartFilter {
   /** welk filter uit het menu en de stand van de schuifjes, om het later aan te passen */
   spec?: string;
   values?: Record<string, number | boolean | string>;
+  /** waar het filter werkt (documentpixels); ontbreekt = overal */
+  mask?: Mask;
+  /** hoe sterk het filter meetelt, 0..1; ontbreekt = 1 */
+  opacity?: number;
+  blend?: BlendMode;
 }
 
 /**
@@ -54,8 +95,10 @@ export interface SmartObject {
   /** exacte begrenzing van de bron (documentpixels) */
   bounds: { x: number; y: number; w: number; h: number };
   /** vierhoek (projectief) of 4×4 Bézier-raster, in documentcoördinaten; null = onveranderd */
-  transform: { quad: [number, number][] } | { mesh: [number, number][] } | { pins: number[][] } | null;
+  transform: { quad: [number, number][] } | { mesh: [number, number][] } | { pins: number[][] } | { planes: { p: [number, number][]; q: [number, number][] }[] } | null;
   filters: SmartFilter[];
+  /** gekoppeld aan een bestand op de schijf (de tegels zijn een kopie van de laatste keer) */
+  linked?: { path: string; mtime: number; size: number };
 }
 
 /** Opmaak van tekst. Kleur in sRGB (#rrggbb); maten in documentpixels. */
@@ -65,15 +108,51 @@ export interface TextStyle {
   bold: boolean;
   italic: boolean;
   color: string;
-  align: 'left' | 'center' | 'right';
+  /** uitvullen: 'justify' laat de laatste regel van een alinea links staan, 'justifyAll' niet (enkel in een tekstvak) */
+  align: 'left' | 'center' | 'right' | 'justify' | 'justifyAll';
   /** regelafstand als factor van de lettergrootte */
   leading: number;
   /** extra ruimte tussen letters (px) */
   tracking: number;
+  underline?: boolean;
+  strike?: boolean;
+  /** hoofdletters of kleine kapitalen */
+  caps?: 'all' | 'small';
+  /** superscript of subscript */
+  pos?: 'super' | 'sub';
+  /** hoger (+) of lager (-) dan de basislijn (px) */
+  shift?: number;
+  /** breedte van de letters in %, ontbreekt = 100 */
+  hs?: number;
+  /** OpenType-functies, bv. "liga=0 ss01 onum" */
+  feat?: string;
+  /** id van de tekenstijl waaraan dit stuk vasthangt */
+  cs?: string;
+  /** woorden afbreken in deze taal */
+  hyphen?: TextLang;
+  /** inspringen (px): eerste regel, links en rechts; enkel in een tekstvak */
+  indent?: number;
+  indentL?: number;
+  indentR?: number;
+  /** witruimte voor en na een alinea (px) */
+  before?: number;
+  after?: number;
 }
 
+export type TextLang = 'nl' | 'en' | 'fr' | 'de';
+
 /** Wat per woord of letter kan verschillen. */
-export type TextRunStyle = Pick<TextStyle, 'font' | 'size' | 'bold' | 'italic' | 'color' | 'tracking'>;
+export type TextRunStyle = Pick<TextStyle, 'font' | 'size' | 'bold' | 'italic' | 'color' | 'tracking' | 'underline' | 'strike' | 'caps' | 'pos' | 'shift' | 'hs' | 'feat' | 'cs'>;
+/** Wat voor de alinea's geldt. */
+export type TextParaStyle = Pick<TextStyle, 'align' | 'leading' | 'hyphen' | 'indent' | 'indentL' | 'indentR' | 'before' | 'after'>;
+
+/** Bewaarde opmaak van het document; teksten die eraan vasthangen, veranderen mee. */
+export interface TextPreset {
+  id: string;
+  name: string;
+  kind: 'char' | 'para';
+  style: Partial<TextRunStyle & TextParaStyle>;
+}
 /** De volgende `n` tekens met alleen de afwijkingen van de basisopmaak. */
 export interface TextRun {
   n: number;
@@ -93,9 +172,13 @@ export interface TextInfo extends TextStyle {
   box?: number;
   /** tekst op een pad: `start` = afstand langs het pad, `flip` = andere kant */
   path?: { sp: import('./path').SubPath; start: number; flip?: boolean };
+  /** vaste vervorming van de letters; buiging en vervorming in % */
+  warp?: { style: import('./warps').WarpStyle; bend: number; h: number; v: number };
+  /** id van de alineastijl waaraan de tekst vasthangt */
+  ps?: string;
 }
 
-export type ShapeKind = 'rect' | 'ellipse' | 'line' | 'polygon' | 'custom';
+export type ShapeKind = 'rect' | 'ellipse' | 'line' | 'polygon' | 'custom' | 'path';
 
 /** Opmaak van een vorm (zonder de plaats). Kleuren in sRGB (#rrggbb). */
 export interface ShapeStyle {
@@ -105,6 +188,15 @@ export interface ShapeStyle {
   strokeWidth: number;
   /** afgeronde hoeken van een rechthoek (px) */
   radius: number;
+  /** elke hoek apart: linksboven, rechtsboven, rechtsonder, linksonder; ontbreekt = overal `radius` */
+  radii?: [number, number, number, number];
+  /** streepjeslijn: streep en tussenruimte in lijndiktes */
+  dash?: [number, number];
+  /** uiteinden en hoeken van de lijn; ontbreekt = recht einde en ronde hoeken */
+  cap?: 'round' | 'square';
+  join?: 'miter' | 'bevel';
+  /** plaats van de omlijning; ontbreekt = midden op de rand */
+  strokePos?: 'inside' | 'outside';
   /** aantal hoeken of punten van een veelhoek/ster */
   sides: number;
   star: boolean;
@@ -122,15 +214,28 @@ export interface ShapeInfo extends ShapeStyle {
   /** begin- en eindpunt van het slepen (hoeken van het kader, of de uiteinden van een lijn) */
   a: [number, number];
   b: [number, number];
+  /** eigen pad (kind 'path'), in 0..1 van het kader */
+  subs?: import('./path').SubPath[];
+  rule?: 'nonzero';
 }
 
 /** Laagstijl: effecten die uit de vorm (alfa) van de laag berekend worden en altijd aan te passen blijven. */
-export interface FxShadow { enabled: boolean; color: string; opacity: number; blend: BlendMode; angle: number; distance: number; spread: number; size: number }
-export interface FxGlow { enabled: boolean; color: string; opacity: number; blend: BlendMode; spread: number; size: number }
+export interface FxShadow { enabled: boolean; color: string; opacity: number; blend: BlendMode; angle: number; distance: number; spread: number; size: number; contour?: string }
+export interface FxGlow { enabled: boolean; color: string; opacity: number; blend: BlendMode; spread: number; size: number; contour?: string }
 export interface FxStroke { enabled: boolean; color: string; opacity: number; blend: BlendMode; size: number; position: 'outside' | 'inside' | 'center' }
 export interface FxOverlay { enabled: boolean; color: string; opacity: number; blend: BlendMode }
-export interface FxGradient { enabled: boolean; from: string; to: string; opacity: number; blend: BlendMode; angle: number; reverse: boolean }
-export interface FxBevel { enabled: boolean; size: number; depth: number; angle: number; altitude: number; soften: number; highlight: number; shadow: number; down: boolean }
+export interface FxGradient { enabled: boolean; from: string; to: string; opacity: number; blend: BlendMode; angle: number; reverse: boolean; /** kleurpunten; ontbreekt = van `from` naar `to` */ stops?: GradientStop[]; shape?: FillShape; /** % van de laag; ontbreekt = 100 */ scale?: number }
+export interface FxSatin { enabled: boolean; color: string; opacity: number; blend: BlendMode; angle: number; distance: number; size: number; invert: boolean; contour?: string }
+export interface FxPattern { enabled: boolean; pattern: PatternRef; opacity: number; blend: BlendMode; scale: number; angle: number }
+export interface FxBevel { enabled: boolean; size: number; depth: number; angle: number; altitude: number; soften: number; highlight: number; shadow: number; down: boolean;
+  /** waar de rand komt; ontbreekt = binnen */
+  kind?: 'inner' | 'outer' | 'emboss' | 'pillow';
+  /** zacht afgerond of strak gebeiteld; ontbreekt = zacht */
+  technique?: 'smooth' | 'chisel';
+  hiColor?: string;
+  loColor?: string;
+  contour?: string;
+}
 export interface LayerStyle {
   dropShadow?: FxShadow;
   innerShadow?: FxShadow;
@@ -139,8 +244,14 @@ export interface LayerStyle {
   bevel?: FxBevel;
   colorOverlay?: FxOverlay;
   gradientOverlay?: FxGradient;
+  patternOverlay?: FxPattern;
+  satin?: FxSatin;
   stroke?: FxStroke;
+  /** extra effecten van dezelfde soort, elk met eigen instellingen */
+  more?: { [K in MultiFx]?: NonNullable<LayerStyle[K]>[] };
 }
+/** effecten die meer dan één keer op een laag kunnen */
+export type MultiFx = 'dropShadow' | 'innerShadow' | 'colorOverlay' | 'gradientOverlay' | 'stroke';
 
 export interface PixelLayer extends LayerBase {
   kind: 'pixel';
@@ -161,6 +272,19 @@ export interface GroupLayer extends LayerBase {
   kind: 'group';
   children: Layer[]; // bovenste eerst
   expanded: boolean;
+  /** tekengebied: de inhoud valt binnen dit kader, op een eigen achtergrond */
+  artboard?: Artboard;
+  /** varianten van generatief vullen: er is er telkens één zichtbaar */
+  variants?: boolean;
+}
+
+export interface Artboard {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** sRGB #rrggbb, of null = doorzichtig */
+  color: string | null;
 }
 
 /** Aanpassingslaag: past de kleuren van alles eronder aan, zonder eigen pixels. */
@@ -181,7 +305,13 @@ export interface DocState {
   title: string;
   width: number;
   height: number;
+  /** resolutie voor afdrukken (pixels per inch); ontbreekt = 300 */
+  ppi?: number;
   space: SpaceId;
+  /** kleurmodus voor weergave en export; ontbreekt = RGB. De pixels blijven RGB in de werkruimte. */
+  mode?: import('./inks').ColorMode;
+  /** CMYK-profiel van dit document (pad); ontbreekt = ingebouwd (FOGRA39) */
+  inkProfile?: string;
   layers: Layer[]; // bovenste eerst, zoals in het lagenpaneel
   activeLayerId: string | null;
   /** extra geselecteerde lagen naast de actieve (Ctrl/Shift-klik in het lagenpaneel) */
@@ -191,6 +321,8 @@ export interface DocState {
   guides: Guides;
   /** de actieve selectie (null of ontbrekend = niets geselecteerd, dus alles bewerkbaar) */
   selection?: Selection | null;
+  /** snelmasker: de selectie wordt als rood masker geschilderd (1 = geselecteerd); ontbreekt = uit */
+  quickMask?: (Selection & { /** het masker hoort bij een slim filter en gaat daar naartoe terug */ filter?: { layerId: string; filterId: string } }) | null;
   /** de laatst opgeheven selectie, voor "Opnieuw selecteren" */
   lastSelection?: Selection | null;
   /** vectorpaden (pentool); ontbreekt in oudere projecten */
@@ -199,6 +331,22 @@ export interface DocState {
   activePathId?: string | null;
   /** bewaarde selecties (alfakanalen) */
   channels?: AlphaChannel[];
+  /** laagcomposities: bewaarde versies van zichtbaarheid, plaats en uiterlijk */
+  comps?: import('./comps').LayerComp[];
+  /** vaste kleurmeetpunten (hoogstens vier) */
+  samplers?: { x: number; y: number }[];
+  /** notities op de foto; komen niet in een export */
+  notes?: DocNote[];
+  /** tekenstijlen en alineastijlen */
+  textStyles?: TextPreset[];
+}
+
+export interface DocNote {
+  id: string;
+  x: number;
+  y: number;
+  text: string;
+  color: string;
 }
 
 export interface AlphaChannel {
@@ -393,7 +541,7 @@ export function assertNotSmart(l: Layer | null | undefined, editMask = false) {
 
 export function tileIdsOfLayer(l: Layer, out: Set<string>) {
   if (l.kind === 'pixel') for (const t of Object.values(l.tiles)) if (typeof t === 'string') out.add(t);
-  if (l.kind === 'pixel' && l.smart) for (const t of Object.values(l.smart.tiles)) if (typeof t === 'string') out.add(t);
+  if (l.kind === 'pixel' && l.smart) for (const ts of [l.smart.tiles, ...l.smart.filters.map((f) => f.mask?.tiles ?? {})]) for (const t of Object.values(ts)) if (typeof t === 'string') out.add(t);
   if (l.mask) for (const t of Object.values(l.mask.tiles)) if (typeof t === 'string') out.add(t);
   if (l.kind === 'group') for (const c of l.children) tileIdsOfLayer(c, out);
 }
@@ -401,8 +549,47 @@ export function tileIdsOfLayer(l: Layer, out: Set<string>) {
 export function tileIds(s: DocState): Set<string> {
   const out = new Set<string>();
   for (const l of s.layers) tileIdsOfLayer(l, out);
-  for (const sel of [s.selection, s.lastSelection, ...(s.channels ?? [])]) if (sel) for (const t of Object.values(sel.tiles)) if (typeof t === 'string') out.add(t);
+  for (const sel of [s.selection, s.lastSelection, s.quickMask, ...(s.channels ?? [])]) if (sel) for (const t of Object.values(sel.tiles)) if (typeof t === 'string') out.add(t);
   return out;
+}
+
+/** De vergrendelingen die voor een laag gelden, met die van de groepen erboven. */
+export function locksOf(layers: Layer[], id: string | null): Locks {
+  const out: Locks = {};
+  const visit = (ls: Layer[]): boolean =>
+    ls.some((l) => {
+      if (l.id !== id && !(l.kind === 'group' && visit(l.children))) return false;
+      for (const k of ['alpha', 'pixels', 'position', 'all'] as const) if (l.locks?.[k]) out[k] = true;
+      return true;
+    });
+  visit(layers);
+  return out;
+}
+
+const FREE_KEYS = new Set(['name', 'visible', 'locks', 'expanded', 'children']);
+
+/** Waarom deze wijziging niet mag door een vergrendelde laag, of null als ze mag. */
+export function lockViolation(prev: DocState, next: DocState, moved = false): string | null {
+  if (prev.layers === next.layers || prev.width !== next.width || prev.height !== next.height) return null;
+  const after = new Map(flatList(next.layers).map((l) => [l.id, l]));
+  let why: string | null = null;
+  const visit = (ls: Layer[], up: Locks) => {
+    for (const l of ls) {
+      if (why) return;
+      const all = !!(up.all || l.locks?.all), pixels = !!(up.pixels || l.locks?.pixels);
+      const n = after.get(l.id);
+      if (n !== l) {
+        if (all && !n) why = `"${l.name}" is helemaal vergrendeld en kan niet verwijderd worden.`;
+        else if (all && n) {
+          const keys = new Set([...Object.keys(l), ...Object.keys(n)]);
+          for (const k of keys) if (!FREE_KEYS.has(k) && (l as any)[k] !== (n as any)[k]) why = `"${l.name}" is helemaal vergrendeld. Klik op het slotje in het lagenpaneel om verder te werken.`;
+        } else if (pixels && !moved && n && l.kind === 'pixel' && n.kind === 'pixel' && !l.text && !l.shape && l.tiles !== n.tiles) why = `De pixels van "${l.name}" zijn vergrendeld. Klik op het slotje in het lagenpaneel om verder te werken.`;
+      }
+      if (l.kind === 'group') visit(l.children, { all, pixels });
+    }
+  };
+  visit(prev.layers, {});
+  return why;
 }
 
 /** Een laag knipt op de eerstvolgende niet-geknipte laag eronder (in dezelfde lijst). */

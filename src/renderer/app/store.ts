@@ -11,14 +11,16 @@ import type { ModifyKind, WandSettings } from '../doc/selectionOps';
 import type { MagneticSettings } from '../doc/smartSelect';
 import type { ShapeStyle, TextInfo, TextStyle } from '../../core/document';
 import type { MoveMode, PatchMode } from '../doc/retouchOps';
+import type { CloneSample } from '../../core/cloneMap';
+import type { MixerSettings } from '../gpu/smudge';
+import { builtinPattern } from '../../core/pattern';
 import type { TransformInfo } from '../components/transformTool';
 import type { GradientType } from '../gpu/maskops';
+import type { GradientStop } from '../../core/gradient';
+import type { AdjustPreset } from './library';
+import type { PatternRef } from '../../core/adjust';
 
-export interface GradientStop {
-  pos: number;
-  hex: string;
-  alpha: number;
-}
+export type { GradientStop };
 
 export interface GradientSettings {
   type: GradientType;
@@ -46,6 +48,10 @@ export const BRUSH_KEY = {
   blur: 'fxBrush',
   sharpen: 'fxBrush',
   smudge: 'fxBrush',
+  mixer: 'mixBrush',
+  patternstamp: 'stamp',
+  remove: 'removeBrush',
+  histbrush: 'histBrush',
 } as const;
 export type BrushTool = keyof typeof BRUSH_KEY;
 export const isBrushTool = (t: string): t is BrushTool => t in BRUSH_KEY;
@@ -53,8 +59,25 @@ export const isBrushTool = (t: string): t is BrushTool => t in BRUSH_KEY;
 export interface CloneSettings {
   /** uitgelijnd: de afstand tussen bron en penseel blijft gelijk over streken heen */
   aligned: boolean;
-  allLayers: boolean;
+  sample: CloneSample;
+  /** aanpassingslagen niet meenemen bij het bemonsteren */
+  skipAdjust: boolean;
+  /** klonen binnen het getekende vlak */
+  perspective: boolean;
 }
+
+/** Eén van de vijf bronnen van de kloonstempel en het retoucheerpenseel. */
+export interface CloneSlot {
+  docId: string | null;
+  point: [number, number];
+  /** plek waar het bronpunt terechtkwam (uitgelijnd klonen) */
+  anchor: [number, number] | null;
+  scale: number;
+  angle: number;
+  flipX: boolean;
+  flipY: boolean;
+}
+export const EMPTY_SLOT: CloneSlot = { docId: null, point: [0, 0], anchor: null, scale: 1, angle: 0, flipX: false, flipY: false };
 
 export interface ToneSettings {
   range: 0 | 1 | 2; // schaduwen, middentonen, hooglichten
@@ -84,6 +107,9 @@ export interface BgEraseSettings {
 }
 
 export type ToolId =
+  | 'mixer'
+  | 'patternstamp'
+  | 'remove'
   | 'blur'
   | 'sharpen'
   | 'smudge'
@@ -113,7 +139,9 @@ export type ToolId =
   | 'polyShape'
   | 'customShape'
   | 'vtext'
-  | 'marquee' | 'ellipse' | 'lasso' | 'polylasso' | 'wand' | 'gradient' | 'bucket' | 'clone' | 'heal' | 'spot' | 'dodge' | 'burn' | 'brush' | 'eraser' | 'pen' | 'direct' | 'eyedropper' | 'hand' | 'zoom' | 'rotate';
+  | 'measure'
+  | 'note'
+  | 'marquee' | 'ellipse' | 'lasso' | 'polylasso' | 'wand' | 'gradient' | 'bucket' | 'clone' | 'heal' | 'spot' | 'histbrush' | 'dodge' | 'burn' | 'brush' | 'eraser' | 'pen' | 'direct' | 'eyedropper' | 'hand' | 'zoom' | 'rotate';
 
 export interface SelectSettings {
   mode: SelectMode;
@@ -142,7 +170,7 @@ export interface ProofSettings {
   bpc: boolean;
 }
 
-export type DialogId = null | 'social' | 'gallery' | 'tether' | 'portrait' | 'lensBlur' | 'sky' | 'reflection' | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange' | 'freqSep' | 'makePath' | 'raw' | 'crop' | 'geometry' | 'liquify' | 'filter' | 'layerStyle' | 'batch' | 'recordAction' | 'merge' | 'panorama' | 'genFill' | 'genExpand' | 'puppet' | 'caScale' | 'proof' | 'print' | 'glare' | 'textSelect' | 'prompt';
+export type DialogId = null | 'imageSize' | 'artboard' | 'exportMany' | 'applyImage' | 'calculations' | 'canvasSize' | 'grid' | 'social' | 'gallery' | 'tether' | 'portrait' | 'lensBlur' | 'sky' | 'reflection' | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange' | 'freqSep' | 'makePath' | 'raw' | 'crop' | 'geometry' | 'liquify' | 'filter' | 'layerStyle' | 'batch' | 'recordAction' | 'merge' | 'panorama' | 'genFill' | 'genExpand' | 'puppet' | 'caScale' | 'proof' | 'print' | 'glare' | 'fringe' | 'spell' | 'textSelect' | 'prompt' | 'inkProfile' | 'pages' | 'workspace' | 'series' | 'sheet' | 'match' | 'lamps' | 'distractions' | 'variants';
 
 export interface ConfirmRequest {
   title: string;
@@ -168,6 +196,15 @@ interface UiState {
   bgEraser: BrushSettings;
   sponge: SpongeSettings;
   fxBrush: BrushSettings;
+  histBrush: BrushSettings;
+  mixBrush: BrushSettings;
+  removeBrush: BrushSettings;
+  mixer: MixerSettings;
+  /** natte vinger: begint met de voorgrondkleur; waaruit bemonsterd wordt */
+  smudgeOpts: { finger: boolean; sample: CloneSample };
+  /** snel retoucheerpenseel en verwijderpenseel */
+  healSample: CloneSample;
+  patternStamp: { pattern: PatternRef; scale: number; aligned: boolean };
   /** sterkte van vervagen/verscherpen/natte vinger, 0..1 */
   fxStrength: number;
   replace: ReplaceSettings;
@@ -180,11 +217,16 @@ interface UiState {
   textStyle: TextStyle;
   /** opmaak voor nieuwe vormen; vulling volgt de voorgrondkleur tot je zelf een kleur kiest */
   shapeStyle: ShapeStyle & { fillFromFg: boolean };
+  /** merktekens van het open filter op de foto */
+  filterMarks: { docId: string; kind: import('./filtersMore').MarkKind; items: import('./filtersMore').Mark[]; sel: number; change: (items: import('./filtersMore').Mark[], sel: number, done: boolean) => void } | null;
   /** tekst die nu in het tekstvak op het canvas bewerkt wordt */
   textEdit: { docId: string; layerId: string | null; info: TextInfo; sel: [number, number] } | null;
   clone: CloneSettings;
-  /** bronpunt van kloonstempel/retoucheerpenseel (Alt+klik), per document */
-  cloneSrc: { docId: string; point: [number, number]; offset: [number, number] | null } | null;
+  /** bronnen van kloonstempel/retoucheerpenseel (Alt+klik) */
+  cloneSlots: CloneSlot[];
+  cloneSlot: number;
+  /** vlak voor klonen in perspectief; tijdens het tekenen minder dan vier hoeken */
+  clonePlane: { docId: string; quad: [number, number][] } | null;
   tone: ToneSettings;
   select: SelectSettings;
   wand: WandSettings;
@@ -203,6 +245,25 @@ interface UiState {
   fg: string; // sRGB hex
   bg: string;
   showRulers: boolean;
+  /** magnetisch uitlijnen */
+  snap: boolean;
+  showGrid: boolean;
+  /** notities ook tonen als een ander gereedschap gekozen is */
+  showNotes: boolean;
+  /** de notitie waarvan de tekst openstaat */
+  noteOpen: string | null;
+  noteColor: string;
+  /** de lijn van de meetlat */
+  measure: { docId: string; a: [number, number]; b: [number, number] } | null;
+  swatches: import('../../core/swatches').Swatch[];
+  /** afstand tussen de rasterlijnen in documentpixels */
+  gridSize: number;
+  /** uitlijnen op de gekozen lagen of op het document */
+  alignToDoc: boolean;
+  /** zoeken en filteren in het lagenpaneel */
+  layerFilter: { text: string; kind: string };
+  /** bron van het historiepenseel (null = de eerste stap) */
+  historySource: { docId: string; time: number; label: string } | null;
   /** clippingwaarschuwing op het canvas */
   clipWarn: boolean;
   /** drukproef op het canvas (soft proof) */
@@ -218,6 +279,21 @@ interface UiState {
   toasts: Toast[];
   task: Task | null;
   dialog: DialogId;
+  /** bestand met bladzijden dat op een keuze wacht */
+  pagesJob: import('./pages').PagesJob | null;
+  /** eigen verzamelingen, zie library.ts */
+  adjustPresets: AdjustPreset[];
+  patterns: PatternRef[];
+  /** eigen penselen */
+  brushes: import('../../core/brushPresets').BrushPreset[];
+  /** gespiegeld schilderen; midden null = midden van het document */
+  symmetry: { type: import('../../core/brushDabs').SymmetryType | null; n: number; center: { docId: string; x: number; y: number } | null };
+  /** eigen bewaarde laagstijlen */
+  styles: import('../doc/stylePresets').StylePreset[];
+  /** toestand van gekoppelde bestanden, per document en pad; null = niet gevonden */
+  links: Record<string, (import('../../shared/api').FileStat & { path: string }) | null>;
+  /** wat apart geëxporteerd wordt: laagcomposities of tekengebieden */
+  exportMany: 'comps' | 'boards';
   /** werkruimte: bewerken of bibliotheek */
   view: 'edit' | 'library';
   /** bestanden die het batchvenster meekrijgt (uit de bibliotheek) */
@@ -226,7 +302,7 @@ interface UiState {
   tether?: { dir: string; count: number; last: string | null; raw: { mode: 'default' | 'sidecar' | 'preset'; presetId?: string }; closePrev: boolean } | null;
   /** het filter in het venster Filter; met filterId: een bestaand slim filter aanpassen */
   /** venster Laagstijl: welke laag en welk effect eerst */
-  styleDialog: { layerId?: string; focus?: import('../doc/layerStyles').FxKey } | null;
+  styleDialog: { layerId?: string; focus?: import('../doc/layerStyles').FxKey | 'blend' } | null;
   /** actie die nu opgenomen wordt (naam en aantal stappen) */
   recording: { name: string; steps: number } | null;
   /** bij Opnemen: aanvullen van deze actie (anders een nieuwe) */
@@ -256,6 +332,7 @@ export const useUi = create<UiState>(() => ({
   replaceBrush: { size: 60, hardness: 0.7, opacity: 1, flow: 1, spacing: 0.1, smoothing: 0 },
   bgEraser: { size: 80, hardness: 0.7, opacity: 1, flow: 1, spacing: 0.1, smoothing: 0 },
   sponge: { mode: 'desaturate', strength: 0.5 },
+  histBrush: { size: 120, hardness: 0.4, opacity: 1, flow: 1, spacing: 0.1, smoothing: 0 },
   fxBrush: { size: 80, hardness: 0.4, opacity: 1, flow: 1, spacing: 0.1, smoothing: 0 },
   fxStrength: 0.5,
   replace: { tolerance: 40, mode: 0 },
@@ -266,9 +343,18 @@ export const useUi = create<UiState>(() => ({
   redEye: { pupil: 50, darken: 50 },
   textStyle: { font: 'Arial', size: 120, bold: false, italic: false, color: '#ffffff', align: 'left', leading: 1.2, tracking: 0 },
   textEdit: null,
+  filterMarks: null,
   shapeStyle: { fill: '#ffffff', stroke: null, strokeWidth: 6, radius: 0, sides: 5, star: false, starDepth: 0.5, custom: 'heart', arrow: false, fillFromFg: true },
-  clone: { aligned: true, allLayers: false },
-  cloneSrc: null,
+  mixBrush: { size: 80, hardness: 0.5, opacity: 1, flow: 1, spacing: 0.1, smoothing: 0.1 },
+  removeBrush: { size: 60, hardness: 0.9, opacity: 1, flow: 1, spacing: 0.1, smoothing: 0 },
+  mixer: { wet: 0.5, load: 0.5, mix: 0.5, sample: 'layer' },
+  smudgeOpts: { finger: false, sample: 'layer' },
+  healSample: 'layer',
+  patternStamp: { pattern: builtinPattern('canvas'), scale: 1, aligned: true },
+  clone: { aligned: true, sample: 'layer', skipAdjust: false, perspective: false },
+  cloneSlots: [EMPTY_SLOT, EMPTY_SLOT, EMPTY_SLOT, EMPTY_SLOT, EMPTY_SLOT],
+  cloneSlot: 0,
+  clonePlane: null,
   tone: { range: 1, exposure: 0.3 },
   select: { mode: 'replace', antiAlias: true },
   wand: { tolerance: 32, contiguous: true, antiAlias: true, allLayers: false },
@@ -283,7 +369,19 @@ export const useUi = create<UiState>(() => ({
   fg: '#000000',
   bg: '#ffffff',
   showRulers: true,
+  snap: true,
+  showGrid: false,
+  showNotes: true,
+  noteOpen: null,
+  noteColor: '#ffd54a',
+  measure: null,
+  swatches: [],
+  gridSize: 100,
+  alignToDoc: false,
+  layerFilter: { text: '', kind: '' },
+  historySource: null,
   clipWarn: false,
+  pagesJob: null,
   proof: { on: false, gamut: false, profile: null, name: 'Gestreken papier (FOGRA39)', intent: 'relative', bpc: true },
   viewChannel: 0,
   proofRev: 0,
@@ -294,6 +392,13 @@ export const useUi = create<UiState>(() => ({
   toasts: [],
   task: null,
   dialog: null,
+  adjustPresets: [],
+  patterns: [],
+  brushes: [],
+  symmetry: { type: null, n: 6, center: null },
+  styles: [],
+  links: {},
+  exportMany: 'boards',
   filterDialog: null,
   styleDialog: null,
   recording: null,
@@ -309,7 +414,14 @@ export const useUi = create<UiState>(() => ({
 export const ui = () => useUi.getState();
 
 /** Brug naar de panelen rechts (wordt ingevuld zodra de panelen klaar zijn). */
-export const panels = { show: (_id: string) => {} };
+export const panels = {
+  show: (_id: string) => {},
+  /** open of dicht (menu Venster) */
+  toggle: (_id: string) => {},
+  isOpen: (_id: string): boolean => false,
+  workspace: (_id: string) => {},
+  snapshot: (): { layout: unknown; width: number } | null => null,
+};
 export const setUi = (p: Partial<UiState>) => useUi.setState(p);
 
 export function activeDoc(): DocSession | null {

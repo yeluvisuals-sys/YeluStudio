@@ -15,6 +15,11 @@ export interface DecodeInfo {
   converted: boolean;
 }
 
+export interface FileStat {
+  mtime: number;
+  size: number;
+}
+
 export interface OpenedImage {
   path: string;
   name: string;
@@ -25,7 +30,7 @@ export interface OpenedImage {
 
 export interface EncodeOptions {
   path: string;
-  format: 'jpeg' | 'png' | 'tiff' | 'webp';
+  format: 'jpeg' | 'png' | 'tiff' | 'webp' | 'avif' | 'gif' | 'pdf';
   width: number;
   height: number;
   bitDepth: 8 | 16 | 32;
@@ -37,6 +42,21 @@ export interface EncodeOptions {
   /** bronbestand waarvan de EXIF meegaat */
   exifFrom?: string;
   keepGps?: boolean;
+  /** resolutie voor afdrukken (pixels per inch) in het bestand zetten */
+  ppi?: number;
+  /** kleurmodus van het bestand; ontbreekt = RGB */
+  colorMode?: 'rgb' | 'gray' | 'cmyk' | 'lab';
+  /** CMYK: pad van het ICC-profiel (leeg = ingebouwd) */
+  cmykProfile?: string;
+  perceptual?: boolean;
+  bpc?: boolean;
+  /** PDF: snijtekens, en hoeveel millimeter van het beeld afloop is */
+  cropMarks?: boolean;
+  bleedMm?: number;
+  /** PDF of TIFF met meer bladzijden: `first` begint opnieuw, `more` = er komt er nog een */
+  paged?: boolean;
+  first?: boolean;
+  more?: boolean;
 }
 
 /** Afdrukken: maten in millimeter; x/y = linkerbovenhoek van de foto op het blad. */
@@ -54,6 +74,9 @@ export interface EncodeResult {
   bytes: number;
   bitDepth: number;
   warnings: string[];
+  /** CMYK: hoogste en gemiddelde inktdekking in procent */
+  inkMax?: number | null;
+  inkMean?: number | null;
 }
 
 export interface RecoverableSession {
@@ -107,6 +130,12 @@ export interface ExportPreset {
   quality: number;
   bitDepth: 8 | 16 | 32;
   targetSpace: SpaceId;
+  /** ontbreekt = zoals het document */
+  colorMode?: 'rgb' | 'gray' | 'cmyk' | 'lab';
+  cmykProfile?: string;
+  perceptual?: boolean;
+  cropMarks?: boolean;
+  bleedMm?: number;
   embedIcc: boolean;
   /** EXIF (camera, lens, belichting, datum) meenemen; standaard aan */
   keepExif?: boolean;
@@ -135,6 +164,10 @@ export type ActionStep = (
   | { type: 'geometry'; nl: string; geometry: GeometrySettings }
   | { type: 'raw'; nl: string; settings: RawSettings }
   /** bijsnijden: kader in delen van breedte/hoogte; `auto` = zelf rechtzetten en het voorstel nemen */
+  /** beeldgrootte: percentages, een vaste lange zijde, of vaste maten */
+  | { type: 'resize'; nl: string; percent?: [number, number]; long?: number; size?: [number, number]; interp: string; ppi: number }
+  /** canvasgrootte: rand in pixels (links, boven, rechts, onder) of vaste maten met een ankerpunt (0..1) */
+  | { type: 'canvas'; nl: string; pad?: [number, number, number, number]; size?: [number, number]; anchor: [number, number]; color: string | null }
   | { type: 'crop'; nl: string; angle: number; x: number; y: number; w: number; h: number; ratio: number | null; auto?: 'level' | 'suggest' }
   /** penseelstreek; punten in delen van breedte/hoogte, `diag` = diagonaal van het document bij het opnemen */
   | { type: 'stroke'; nl: string; settings: Record<string, any>; mode: 'paint' | 'erase'; color: string; extra: Record<string, any>; lines: [number, number][][]; diag: number }
@@ -148,6 +181,9 @@ export interface RecordedAction {
   name: string;
   steps: ActionStep[];
 }
+
+export const LIBRARIES = ['adjustPresets', 'patterns', 'styles', 'brushes', 'swatches'] as const;
+export type LibraryName = (typeof LIBRARIES)[number];
 
 export interface Prefs {
   defaultSpace: SpaceId;
@@ -181,6 +217,10 @@ export const DEFAULT_PREFS: Prefs = {
 };
 
 /** Bestandsextensies van camera-RAW-bestanden die YeluStudio kan ontwikkelen. */
+/** Gewone afbeeldingen die geopend kunnen worden (naast RAW en PSD). */
+export const PICTURE_EXT = ['jpg', 'jpeg', 'png', 'tif', 'tiff', 'webp', 'avif', 'heic', 'heif', 'hif', 'gif', 'bmp', 'tga', 'jp2'];
+/** Vectorbestanden en bladzijden: vragen eerst welke bladzijde en hoe groot. */
+export const PAGE_EXT = ['pdf', 'svg'];
 export const RAW_EXT = ['arw', 'srf', 'sr2', 'dng', 'nef', 'nrw', 'cr2', 'cr3', 'crw', 'raf', 'orf', 'rw2', 'rwl', 'pef', 'srw', 'erf', 'mef', 'mrw', '3fr', 'fff'];
 export const isRawPath = (p: string) => RAW_EXT.includes((p.split('.').pop() ?? '').toLowerCase());
 
@@ -443,7 +483,7 @@ export interface RawRender {
 }
 
 /** Bewerkingen die de beeldmotor op een gebied uitvoert (alleen deze zijn toegestaan). */
-export const ENGINE_OPS = ['mask_blur', 'mask_grow', 'mask_shrink', 'mask_border', 'mask_smooth', 'mask_refine', 'wand', 'color_range', 'blur_rgba', 'heal', 'spot_heal', 'freq_sep', 'oklch', 'img_cache', 'img_has', 'magnetic_snap', 'magnetic_trace', 'quick_select', 'red_eye', 'ca_fill', 'filter', 'liquify_begin', 'liquify_stroke', 'liquify_global', 'liquify_undo', 'liquify_face', 'ai_faces', 'ai_face_mask', 'raw_prefetch', 'raw_ai', 'ai_tags', 'liquify_apply', 'liquify_end', 'transform', 'export_prep', 'merge_begin', 'merge_add', 'merge_add_pixels', 'merge_align', 'merge_run', 'merge_frame', 'merge_mask', 'merge_end', 'pano_prepare', 'pano_render', 'psd_begin', 'psd_layer', 'psd_group_begin', 'psd_group_end', 'psd_finish', 'psd_cancel', 'psd_open', 'psd_layer_pixels', 'psd_layer_mask', 'psd_composite', 'psd_close', 'ai_info', 'ai_unload', 'ai_sam_ready', 'ai_select', 'ai_subject', 'ai_sky', 'ai_inpaint', 'ai_upscale', 'gen_start', 'gen_step', 'gen_finish', 'gen_cancel', 'ai_denoise', 'ai_prob', 'ca_scale', 'tilt', 'proof_lut', 'proof_profiles', 'deglare', 'ai_text', 'ai_config', 'ai_depth', 'depth_blur', 'merge_focus_index', 'merge_focus_mask'] as const;
+export const ENGINE_OPS = ['mask_blur', 'mask_grow', 'mask_shrink', 'mask_border', 'mask_smooth', 'mask_refine', 'wand', 'color_range', 'blur_rgba', 'heal', 'spot_heal', 'freq_sep', 'oklch', 'img_cache', 'img_has', 'magnetic_snap', 'magnetic_trace', 'quick_select', 'red_eye', 'ca_fill', 'filter', 'liquify_begin', 'liquify_stroke', 'liquify_global', 'liquify_undo', 'liquify_face', 'ai_faces', 'ai_face_mask', 'raw_prefetch', 'raw_ai', 'ai_tags', 'liquify_apply', 'liquify_end', 'transform', 'resize', 'export_prep', 'merge_begin', 'merge_add', 'merge_add_pixels', 'merge_align', 'merge_run', 'merge_frame', 'merge_mask', 'merge_end', 'pano_prepare', 'pano_render', 'psd_begin', 'psd_layer', 'psd_group_begin', 'psd_group_end', 'psd_finish', 'psd_cancel', 'psd_open', 'psd_layer_pixels', 'psd_layer_mask', 'psd_composite', 'psd_close', 'psd_smart_source', 'psd_smart_pixels', 'psd_pattern_add', 'psd_pattern', 'file_pages', 'cmyk_tables', 'ai_info', 'ai_unload', 'ai_sam_ready', 'ai_select', 'ai_subject', 'ai_sky', 'ai_inpaint', 'ai_upscale', 'gen_start', 'gen_step', 'gen_finish', 'gen_cancel', 'ai_denoise', 'ai_prob', 'ca_scale', 'tilt', 'proof_lut', 'proof_profiles', 'deglare', 'defringe', 'ai_text', 'ai_config', 'ai_wires', 'ai_depth', 'depth_blur', 'merge_focus_index', 'merge_focus_mask'] as const;
 export type EngineOp = (typeof ENGINE_OPS)[number];
 
 /** Voorinstelling voor het RAW-venster; `settings` bevat alleen wat de preset aanpast. */
@@ -535,21 +575,30 @@ export interface LibraryThumb {
 
 export interface YeluApi {
   platform: string;
-  openImageDialog(): Promise<string[] | null>;
+  /** `link`: ook YeluStudio-projecten, en één bestand tegelijk */
+  openImageDialog(link?: boolean): Promise<string[] | null>;
   openFolderDialog(title?: string): Promise<string | null>;
   /** afbeeldingen en RAW-bestanden in een map (niet in submappen), op naam gesorteerd */
   listImages(folder: string): Promise<string[]>;
   pathExists(p: string): Promise<boolean>;
+  /** wanneer een bestand gewijzigd is en hoe groot het is; null = bestaat niet */
+  fileStat(p: string): Promise<FileStat | null>;
   makeDir(p: string): Promise<void>;
   /** tekst wegschrijven; weigert een bestaand bestand tenzij overwrite */
   writeText(p: string, text: string, overwrite?: boolean): Promise<void>;
   /** een tekstbestand kiezen en inlezen */
   openTextFile(title: string, name: string, exts: string[]): Promise<{ path: string; text: string } | null>;
-  decodeImage(path: string, target: SpaceId | 'auto'): Promise<OpenedImage>;
+  decodeImage(path: string, target: SpaceId | 'auto', pick?: { page?: number; dpi?: number; scale?: number }): Promise<OpenedImage>;
   saveDialog(opts: { title: string; defaultPath: string; filters: { name: string; extensions: string[] }[] }): Promise<string | null>;
+  /** Zet een afbeelding (RGBA f16) op het klembord van het systeem, met een merkteken van onze eigen kopie. */
+  clipboardWrite(opts: { id: string; width: number; height: number; space: SpaceId }, pixels: ArrayBuffer): Promise<void>;
+  /** De afbeelding op het klembord; { own: true } als het nog onze eigen kopie `id` is; null zonder afbeelding. */
+  clipboardRead(id: string, target: SpaceId | 'auto'): Promise<OpenedImage | { own: true } | null>;
   encodeImage(opts: EncodeOptions, pixels: ArrayBuffer): Promise<EncodeResult>;
   /** RAW-bestand inlezen (blijft in de beeldmotor klaarliggen voor snel ontwikkelen). */
   /** Kiest een .cube-bestand en geeft naam en tekst terug. */
+  /** een lijst (csv/txt) voor een reeks, met de map waar ze staat */
+  openListDialog(): Promise<{ dir: string; name: string; text: string } | null>;
   openCubeDialog(): Promise<{ name: string; text: string } | null>;
   /** kiest een ICC-profiel; geeft het pad terug */
   openIccDialog(): Promise<string | null>;
@@ -611,6 +660,17 @@ export interface YeluApi {
   projectOpen(path: string, newSessionId: string): Promise<ProjectOpenResult>;
   openProjectDialog(): Promise<string | null>;
   isSourceFile(sessionId: string, path: string): Promise<boolean>;
+  /** eigen verzamelingen (voorinstellingen van aanpassingen, patronen), elk als los bestand bij de instellingen */
+  getLibrary(name: LibraryName): Promise<unknown[]>;
+  setLibrary(name: LibraryName, items: unknown[]): Promise<void>;
+  /** grijswaarden van eigen penseelpunten, ingepakt naast de verzamelingen */
+  saveTip(id: string, px: ArrayBuffer): Promise<void>;
+  loadTip(id: string): Promise<ArrayBuffer | null>;
+  removeTips(ids: string[]): Promise<void>;
+  /** penselen kiezen (.abr van Photoshop of een eigen set) */
+  openBrushFiles(): Promise<{ name: string; ext: string; data: ArrayBuffer }[]>;
+  /** eigen set bewaren als bestand; geeft het pad of null bij annuleren */
+  saveBrushFile(name: string, text: string): Promise<string | null>;
   getPrefs(): Promise<Prefs>;
   setPrefs(p: Partial<Prefs>): Promise<Prefs>;
   onCloseRequest(cb: () => void): void;

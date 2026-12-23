@@ -176,6 +176,9 @@ pub struct EncodeOptions {
     /// GPS-locatie meenemen (standaard niet, voor privacy).
     #[serde(default)]
     pub keep_gps: bool,
+    /// Resolutie voor afdrukken (pixels per inch); 0 = niet in het bestand zetten.
+    #[serde(default)]
+    pub ppi: f32,
     /// Achtergrond voor formaten zonder transparantie (JPEG), in de doelruimte.
     #[serde(default = "white")]
     pub matte: [f32; 3],
@@ -191,6 +194,15 @@ fn yes() -> bool {
 }
 fn white() -> [f32; 3] {
     [1.0, 1.0, 1.0]
+}
+
+/// PNG met 16 bit en het profiel van de werkruimte, in het geheugen.
+pub fn png16(space: Space, w: usize, h: usize, px: &[[f32; 4]]) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut enc = image::codecs::png::PngEncoder::new(&mut out);
+    let _ = enc.set_icc_profile(color::icc_bytes(space)?);
+    enc.write_image(&to_u16_bytes(px, true), w as u32, h as u32, image::ExtendedColorType::Rgba16)?;
+    Ok(out)
 }
 
 #[derive(Serialize, Debug)]
@@ -265,6 +277,10 @@ pub fn encode(opts: &EncodeOptions, mut pixels: Vec<[f32; 4]>) -> Result<EncodeI
                 }
                 let rgb = to_u8(&pixels, false);
                 let mut enc = jpeg_encoder::Encoder::new(&mut out, opts.quality.clamp(1, 100) as u8);
+                if opts.ppi >= 1.0 {
+                    let v = opts.ppi.round().min(65535.0) as u16;
+                    enc.set_density(jpeg_encoder::PixelDensity { density: (v, v), unit: jpeg_encoder::PixelDensityUnit::Inches });
+                }
                 if let Some(x) = &exif {
                     let mut seg = b"Exif\0\0".to_vec();
                     seg.extend_from_slice(x);
@@ -347,9 +363,67 @@ pub fn encode(opts: &EncodeOptions, mut pixels: Vec<[f32; 4]>) -> Result<EncodeI
         }
         out.flush()?;
     }
+    if opts.ppi >= 1.0 {
+        write_ppi(&tmp, fmt, opts.ppi)?;
+    }
     std::fs::rename(&tmp, &opts.path).with_context(|| format!("kan {} niet vervangen", opts.path))?;
     let bytes = std::fs::metadata(&opts.path)?.len();
     Ok(EncodeInfo { path: opts.path.clone(), bytes, bit_depth: depth, warnings })
+}
+
+/// Zet de resolutie in een pas geschreven PNG (pHYs-blok) of TIFF (X/YResolution).
+fn write_ppi(path: &str, fmt: &str, ppi: f32) -> Result<()> {
+    if fmt != "png" && fmt != "tiff" {
+        return Ok(());
+    }
+    let mut b = std::fs::read(path)?;
+    if fmt == "png" {
+        // meteen na de kop: 8 bytes handtekening + IHDR (25 bytes)
+        if b.len() < 33 || &b[12..16] != b"IHDR" {
+            return Ok(());
+        }
+        let ppm = (ppi / 0.0254).round() as u32;
+        let mut body = b"pHYs".to_vec();
+        body.extend_from_slice(&ppm.to_be_bytes());
+        body.extend_from_slice(&ppm.to_be_bytes());
+        body.push(1);
+        let mut crc = flate2::Crc::new();
+        crc.update(&body);
+        let mut chunk = 9u32.to_be_bytes().to_vec();
+        chunk.extend_from_slice(&body);
+        chunk.extend_from_slice(&crc.sum().to_be_bytes());
+        b.splice(33..33, chunk);
+    } else {
+        // klassieke TIFF in de volgorde van deze computer (little-endian)
+        if b.len() < 8 || &b[..4] != b"II*\0" {
+            return Ok(());
+        }
+        let u32at = |b: &[u8], o: usize| u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]) as usize;
+        let ifd = u32at(&b, 4);
+        if ifd + 2 > b.len() {
+            return Ok(());
+        }
+        let n = u16::from_le_bytes([b[ifd], b[ifd + 1]]) as usize;
+        for i in 0..n {
+            let e = ifd + 2 + i * 12;
+            if e + 12 > b.len() {
+                break;
+            }
+            match u16::from_le_bytes([b[e], b[e + 1]]) {
+                282 | 283 => {
+                    let o = u32at(&b, e + 8);
+                    if o + 8 <= b.len() {
+                        b[o..o + 4].copy_from_slice(&((ppi * 100.0).round() as u32).to_le_bytes());
+                        b[o + 4..o + 8].copy_from_slice(&100u32.to_le_bytes());
+                    }
+                }
+                296 => b[e + 8..e + 10].copy_from_slice(&2u16.to_le_bytes()),
+                _ => {}
+            }
+        }
+    }
+    std::fs::write(path, b)?;
+    Ok(())
 }
 
 fn q8(v: f32) -> u8 {
@@ -457,6 +531,7 @@ mod tests {
             lossless: false,
             exif_from: None,
             keep_gps: false,
+            ppi: 0.0,
             matte: [1.0; 3],
         }
     }
@@ -489,6 +564,30 @@ mod tests {
                 .flat_map(|(a, b)| (0..3).map(move |i| (a[i] - b[i]).abs()))
                 .fold(0f32, f32::max);
             assert!(err <= tol, "{fmt}{depth}: fout {err}");
+        }
+    }
+
+    #[test]
+    fn resolutie_komt_in_het_bestand() {
+        let dir = std::env::temp_dir().join(format!("yelu-test-ppi-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for fmt in ["jpeg", "png", "tiff"] {
+            let p = dir.join(format!("r.{fmt}"));
+            let mut o = opts(p.to_str().unwrap(), fmt, 8, "srgb");
+            o.ppi = 254.0;
+            encode(&o, gradient(64, 32)).unwrap();
+            assert_eq!(decode(&p, "auto", Space::Srgb).unwrap().info.width, 64);
+            let b = std::fs::read(&p).unwrap();
+            let has = |n: &[u8]| b.windows(n.len()).any(|w| w == n);
+            match fmt {
+                "jpeg" => assert!(has(b"JFIF\0\x01\x02\x01\x00\xfe\x00\xfe")),
+                "png" => assert!(has(b"pHYs\x00\x00\x27\x10\x00\x00\x27\x10\x01")),
+                _ => {
+                    let mut v = 25400u32.to_le_bytes().to_vec();
+                    v.extend_from_slice(&100u32.to_le_bytes());
+                    assert!(has(&v));
+                }
+            }
         }
     }
 

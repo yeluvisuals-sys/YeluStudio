@@ -4,10 +4,13 @@ import type { DocSession } from './session';
 import { MaskOps, type GradientSpec, type MaskMode } from '../gpu/maskops';
 import { rasterize, type Pt, type SelectMode } from '../../core/selection';
 import {
-  TILE, allTileKeys, find, insertLayer, newId, parseKey, updateLayer,
+  TILE, allTileKeys, find, insertLayer, locksOf, newId, parseKey, updateLayer,
   type DocState, type Layer, type MaskTileRef, type PixelLayer, type Selection, type TileRef, assertNotSmart } from '../../core/document';
 import { engine, gatherColor, gatherMask, regionAround, regionKeys, scatterMask, wholeDoc, type Region } from './region';
 import { fromHalf } from '../../core/half';
+import { shiftMask } from './layerOps';
+
+export const ALPHA_MSG = 'De transparante pixels van deze laag zijn vergrendeld, dus wissen kan niet. Klik op het slotje in het lagenpaneel.';
 
 const isSolid = (r: MaskTileRef | undefined): r is { solid: number } => typeof r === 'object';
 const val = (r: MaskTileRef | undefined) => (r === undefined ? 0 : isSolid(r) ? r.solid : null);
@@ -123,13 +126,44 @@ export async function invertSelection(d: DocSession) {
   setSelection(d, normalize(out), 'Selectie omkeren');
 }
 
+/** De selectie als kader verschuiven, zonder de pixels. */
+export async function moveSelection(d: DocSession, dx: number, dy: number, merge?: string) {
+  const st = d.history.current;
+  dx = Math.round(dx);
+  dy = Math.round(dy);
+  if (!st.selection || (!dx && !dy)) return;
+  const tiles = await shiftMask(d, st.selection.tiles, 0, dx, dy);
+  d.commit({ ...d.history.current, selection: normalize(tiles) }, 'Selectie verplaatsen', merge);
+}
+
+// ---------- snelmasker ----------
+
+/** Snelmasker aan: de selectie wordt een rood masker om op te schilderen. Uit: het masker wordt de selectie. */
+export function toggleQuickMask(d: DocSession) {
+  const st = d.history.current;
+  if (st.quickMask) {
+    const sel = normalize(st.quickMask.tiles);
+    // niets weggeschilderd = alles geselecteerd = geen selectie
+    const all = sel && allTileKeys(st).every((k) => val(sel.tiles[k]) === 1);
+    d.commit({ ...st, quickMask: null, selection: all ? null : sel }, 'Snelmasker naar selectie');
+  } else {
+    const tiles = st.selection?.tiles ?? Object.fromEntries(allTileKeys(st).map((k) => [k, { solid: 1 }]));
+    d.commit({ ...st, quickMask: { tiles }, selection: null, lastSelection: st.selection ?? st.lastSelection ?? null }, 'Snelmasker');
+  }
+}
+
 // ---------- selectie gebruiken ----------
 
 /** Vult de actieve laag (of het masker) met een kleur, alleen binnen de selectie (of de gegeven vorm). */
 export async function fillSelection(d: DocSession, color: [number, number, number], label: string, area?: Selection, opacity = 1) {
-  assertNotSmart(d.activeLayer, d.history.current.editMask && !!d.activeLayer?.mask);
   const st = d.history.current;
   const sel = area ?? st.selection!;
+  if (st.quickMask) {
+    const tiles = await paintMask(d, st.quickMask.tiles, 0, sel, (color[0] + color[1] + color[2]) / 3, opacity);
+    d.commit({ ...st, quickMask: { ...st.quickMask, tiles } }, label);
+    return;
+  }
+  assertNotSmart(d.activeLayer, st.editMask && !!d.activeLayer?.mask);
   const l = d.activeLayer!;
   if (st.editMask && l.mask) {
     const v = (color[0] + color[1] + color[2]) / 3;
@@ -138,14 +172,16 @@ export async function fillSelection(d: DocSession, color: [number, number, numbe
     return;
   }
   const pl = l as PixelLayer;
+  const lockA = !!locksOf(st.layers, l.id).alpha;
   const solidJobs: Record<string, TileRef> = {};
   const gpu: { key: string; a: TileRef | undefined; b: MaskTileRef }[] = [];
   for (const [k, b] of Object.entries(sel.tiles)) {
-    if (isSolid(b) && b.solid >= 1 && opacity >= 1) solidJobs[k] = { solid: [color[0], color[1], color[2], 1] };
+    if (lockA && pl.tiles[k] === undefined) continue;
+    if (!lockA && isSolid(b) && b.solid >= 1 && opacity >= 1) solidJobs[k] = { solid: [color[0], color[1], color[2], 1] };
     else gpu.push({ key: k, a: pl.tiles[k], b });
   }
   await ensure(d, gpu.flatMap((j) => [j.a, j.b]));
-  const ids = MaskOps.for(d.gpu).run(d.tiles, gpu.map((j) => ({ a: j.a, b: j.b })), 'fill', [color[0], color[1], color[2], opacity]);
+  const ids = MaskOps.for(d.gpu).run(d.tiles, gpu.map((j) => ({ a: j.a, b: j.b })), 'fill', [color[0], color[1], color[2], opacity], undefined, lockA);
   const tiles = { ...pl.tiles, ...solidJobs };
   gpu.forEach((j, i) => (tiles[j.key] = ids[i]));
   d.commit(updateLayer(st, l.id, { tiles }), label);
@@ -167,10 +203,15 @@ async function paintMask(d: DocSession, mask: Record<string, MaskTileRef>, fill:
 
 /** Wist de pixels binnen de selectie (masker: maakt het binnen de selectie wit). */
 export async function clearSelection(d: DocSession, area?: Selection, label = 'Selectie wissen') {
-  assertNotSmart(d.activeLayer, d.history.current.editMask && !!d.activeLayer?.mask);
   const st = d.state;
   const sel = area ?? st.selection!;
+  if (st.quickMask) {
+    d.commit({ ...st, quickMask: { ...st.quickMask, tiles: await paintMask(d, st.quickMask.tiles, 0, sel, 1) } }, 'Snelmasker wissen in selectie');
+    return;
+  }
+  assertNotSmart(d.activeLayer, st.editMask && !!d.activeLayer?.mask);
   const l = d.activeLayer!;
+  if (!(st.editMask && l.mask) && locksOf(st.layers, l.id).alpha) throw new Error(ALPHA_MSG);
   if (st.editMask && l.mask) {
     const tiles = await paintMask(d, l.mask.tiles, l.mask.fill, sel, 1);
     d.commit(updateLayer(st, l.id, { mask: { ...l.mask, tiles } }), 'Masker wissen in selectie');
@@ -383,7 +424,7 @@ export async function magicWand(d: DocSession, x: number, y: number, s: WandSett
 
 /** Emmer: vult aaneengesloten pixels met een gelijkaardige kleur (binnen een eventuele selectie). */
 export async function bucketFill(d: DocSession, x: number, y: number, s: WandSettings, color: [number, number, number], opacity: number, onProgress?: (f: number) => void, signal?: AbortSignal) {
-  assertNotSmart(d.activeLayer, d.history.current.editMask && !!d.activeLayer?.mask);
+  if (!d.history.current.quickMask) assertNotSmart(d.activeLayer, d.history.current.editMask && !!d.activeLayer?.mask);
   let area = await wandArea(d, x, y, s, onProgress, signal);
   if (!area) return;
   const sel = d.history.current.selection;
@@ -408,7 +449,7 @@ export async function magicErase(d: DocSession, x: number, y: number, s: WandSet
 
 /** Tekent een verloop op de actieve laag of het masker, binnen de selectie als die er is. */
 export async function applyGradient(d: DocSession, g: GradientSpec) {
-  assertNotSmart(d.activeLayer, d.history.current.editMask && !!d.activeLayer?.mask);
+  if (!d.history.current.quickMask) assertNotSmart(d.activeLayer, d.history.current.editMask && !!d.activeLayer?.mask);
   const st = d.history.current;
   const l = d.activeLayer!;
   const sel = st.selection;
@@ -419,6 +460,16 @@ export async function applyGradient(d: DocSession, g: GradientSpec) {
     return [tx * TILE, ty * TILE];
   };
   const ops = MaskOps.for(d.gpu);
+  if (st.quickMask) {
+    const q = st.quickMask;
+    const jobs = keys.map((k) => ({ key: k, a: q.tiles[k], aFill: [0, 0, 0, 1], b: b(k), origin: origin(k) }));
+    await ensure(d, jobs.flatMap((j) => [j.a, j.b]));
+    const ids = ops.run(d.tiles, jobs, 'gradientMask', undefined, g);
+    const tiles = { ...q.tiles };
+    jobs.forEach((j, i) => (tiles[j.key] = ids[i]));
+    d.commit({ ...st, quickMask: { ...q, tiles } }, 'Verloop op snelmasker');
+    return;
+  }
   if (st.editMask && l.mask) {
     const m = l.mask;
     const jobs = keys.map((k) => ({ key: k, a: m.tiles[k], aFill: [m.fill, 0, 0, 1], b: b(k), origin: origin(k) }));
@@ -430,9 +481,10 @@ export async function applyGradient(d: DocSession, g: GradientSpec) {
     return;
   }
   const pl = l as PixelLayer;
-  const jobs = keys.map((k) => ({ key: k, a: pl.tiles[k], b: b(k), origin: origin(k) }));
+  const lockA = !!locksOf(st.layers, l.id).alpha;
+  const jobs = keys.filter((k) => !lockA || pl.tiles[k] !== undefined).map((k) => ({ key: k, a: pl.tiles[k], b: b(k), origin: origin(k) }));
   await ensure(d, jobs.flatMap((j) => [j.a, j.b]));
-  const ids = ops.run(d.tiles, jobs, 'gradient', undefined, g);
+  const ids = ops.run(d.tiles, jobs, 'gradient', undefined, g, lockA);
   const tiles = { ...pl.tiles };
   jobs.forEach((j, i) => (tiles[j.key] = ids[i]));
   d.commit(updateLayer(st, l.id, { tiles }), 'Verloop');

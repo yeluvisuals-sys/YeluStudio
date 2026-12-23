@@ -1,7 +1,9 @@
 // Exportvoorinstellingen (web, Instagram, druk, klant) met grootte, verscherpen en watermerk.
 // De samengevoegde afbeelding gaat naar de beeldmotor (bijsnijden, schalen, verscherpen), daarna
 // komt het watermerk erop en wordt het bestand gecodeerd in het gekozen kleurprofiel.
+import { loadFont } from '../doc/fonts';
 import type { EncodeOptions, ExportPreset, ExportSize, SpaceId, Watermark, YeluApi } from '../../shared/api';
+import type { ColorMode } from '../../core/inks';
 import { fromHalf, toHalf } from '../../core/half';
 
 export const DEFAULT_WATERMARK: Watermark = {
@@ -35,10 +37,24 @@ export const BUILTIN_EXPORT_PRESETS: ExportPreset[] = [
   { ...base, id: 'b-x', builtin: true, name: 'X-bericht (1600 × 900)', format: 'jpeg', quality: 90, targetSpace: 'srgb', size: { mode: 'fill', w: 1600, h: 900 }, sharpen: 2, suffix: '_x' },
   { ...base, id: 'b-client', builtin: true, name: 'Klant: volle grootte JPEG', format: 'jpeg', quality: 95, targetSpace: 'srgb', size: { mode: 'original' }, sharpen: 1, suffix: '' },
   { ...base, id: 'b-print-tif', builtin: true, name: 'Druk: TIFF 16-bit Adobe RGB', format: 'tiff', quality: 100, bitDepth: 16, targetSpace: 'adobergb', size: { mode: 'original' }, sharpen: 2, medium: 'print', suffix: '_druk' },
+  { ...base, id: 'b-print-cmyk', builtin: true, name: 'Drukker: TIFF in CMYK', format: 'tiff', quality: 100, targetSpace: 'adobergb', colorMode: 'cmyk', size: { mode: 'original' }, sharpen: 2, medium: 'print', suffix: '_cmyk' },
+  { ...base, id: 'b-print-pdf', builtin: true, name: 'Drukker: PDF in CMYK met snijtekens (3 mm afloop)', format: 'pdf', quality: 95, targetSpace: 'adobergb', colorMode: 'cmyk', cropMarks: true, bleedMm: 3, size: { mode: 'original' }, sharpen: 0, medium: 'print', suffix: '_druk' },
+  { ...base, id: 'b-avif', builtin: true, name: 'Web: AVIF (kleiner dan JPEG)', format: 'avif', quality: 70, targetSpace: 'srgb', size: { mode: 'long', px: 2048 }, sharpen: 2, suffix: '_web' },
   { ...base, id: 'b-print-jpg', builtin: true, name: 'Druk: JPEG kwaliteit 100 Adobe RGB', format: 'jpeg', quality: 100, targetSpace: 'adobergb', size: { mode: 'original' }, sharpen: 2, medium: 'print', suffix: '_druk' },
 ];
 
-export const FORMAT_EXT: Record<EncodeOptions['format'], string> = { jpeg: 'jpg', png: 'png', tiff: 'tif', webp: 'webp' };
+export const FORMAT_EXT: Record<EncodeOptions['format'], string> = { jpeg: 'jpg', png: 'png', tiff: 'tif', webp: 'webp', avif: 'avif', gif: 'gif', pdf: 'pdf' };
+export const FORMAT_NAMES: Record<EncodeOptions['format'], string> = { jpeg: 'JPEG', png: 'PNG', tiff: 'TIFF', webp: 'WebP', avif: 'AVIF', gif: 'GIF', pdf: 'PDF' };
+export const FORMAT_DEPTHS: Record<EncodeOptions['format'], (8 | 16 | 32)[]> = { jpeg: [8], png: [8, 16], tiff: [8, 16, 32], webp: [8], avif: [8, 16], gif: [8], pdf: [8] };
+/** Welke kleurmodus elk bestandstype aankan. */
+export const FORMAT_MODES: Record<EncodeOptions['format'], ColorMode[]> = {
+  jpeg: ['rgb', 'gray', 'cmyk'], png: ['rgb', 'gray'], tiff: ['rgb', 'gray', 'cmyk', 'lab'], webp: ['rgb'], avif: ['rgb', 'gray'], gif: ['rgb'], pdf: ['rgb', 'gray', 'cmyk'],
+};
+/** De kleurmodus van de export: die van de voorinstelling, anders die van het document. */
+export function exportMode(p: Pick<ExportPreset, 'format' | 'colorMode'>, doc?: ColorMode): ColorMode {
+  const m = p.colorMode ?? doc ?? 'rgb';
+  return FORMAT_MODES[p.format].includes(m) ? m : 'rgb';
+}
 
 export interface Plan {
   crop: { x: number; y: number; w: number; h: number };
@@ -167,6 +183,7 @@ async function renderWatermark(api: YeluApi, wm: Watermark, W: number, H: number
     if (!text) return null;
     const size = Math.max(6, Math.round((wm.size / 100) * short));
     const font = `${wm.bold ? 'bold ' : ''}${size}px "${wm.font}", Helvetica, Arial, sans-serif`;
+    await loadFont(font);
     const probe = new OffscreenCanvas(1, 1).getContext('2d')!;
     probe.font = font;
     const m = probe.measureText(text);
@@ -258,11 +275,12 @@ export async function prepareExport(api: YeluApi, pixels: ArrayBuffer, W: number
   return { pixels: out, width: plan.outW, height: plan.outH };
 }
 
-export function encodeOptionsFor(p: ExportPreset, path: string, width: number, height: number, sourceSpace: SpaceId, exifFrom?: string | null): EncodeOptions {
-  const depths: Record<EncodeOptions['format'], (8 | 16 | 32)[]> = { jpeg: [8], png: [8, 16], tiff: [8, 16, 32], webp: [8] };
-  const ds = depths[p.format];
+export function encodeOptionsFor(p: ExportPreset, path: string, width: number, height: number, sourceSpace: SpaceId, exifFrom?: string | null, doc?: { mode?: ColorMode; inkProfile?: string }): EncodeOptions {
+  const colorMode = exportMode(p, doc?.mode);
+  const ds = FORMAT_DEPTHS[p.format].filter((x) => x < 32 || colorMode === 'rgb');
   const bitDepth = ds.includes(p.bitDepth) ? p.bitDepth : ds[ds.length - 1];
-  return { path, format: p.format, width, height, bitDepth, quality: p.quality, sourceSpace, targetSpace: p.targetSpace, embedIcc: p.embedIcc, lossless: false, exifFrom: p.keepExif === false || !exifFrom ? undefined : exifFrom, keepGps: !!p.keepGps };
+  const cmykProfile = p.cmykProfile ?? doc?.inkProfile;
+  return { path, format: p.format, width, height, bitDepth, quality: p.quality, sourceSpace, targetSpace: p.targetSpace, embedIcc: p.embedIcc, lossless: false, exifFrom: p.keepExif === false || !exifFrom ? undefined : exifFrom, keepGps: !!p.keepGps, ...(colorMode !== 'rgb' && { colorMode }), ...(colorMode === 'cmyk' && { cmykProfile, perceptual: !!p.perceptual, bpc: true }), ...(p.format === 'pdf' && { cropMarks: !!p.cropMarks, bleedMm: p.bleedMm ?? 0 }) };
 }
 
 export function newPresetId() {

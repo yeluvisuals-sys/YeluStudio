@@ -648,6 +648,93 @@ pub fn spot_heal(mask: &[f32], dest: &[[f32; 4]], w: usize, h: usize) -> Vec<[f3
     }
 }
 
+// ---------- kleurranden wegwerken ----------
+
+/// Vult gaten in `val` (waar `known` onwaar is) met een vloeiend gemiddelde van wat er het dichtst
+/// bij ligt: telkens halveren met alleen de bekende pixels, en van grof naar fijn terugvullen.
+fn pull_push(known: &[bool], val: &[[f32; 3]], w: usize, h: usize) -> Vec<[f32; 3]> {
+    if w <= 1 && h <= 1 || known.iter().all(|&k| k) {
+        return val.to_vec();
+    }
+    let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
+    let coarse: Vec<([f32; 3], bool)> = (0..cw * ch).into_par_iter().map(|i| {
+        let (cx, cy) = (i % cw, i / cw);
+        let (mut s, mut n) = ([0f32; 3], 0f32);
+        for y in cy * 2..(cy * 2 + 2).min(h) {
+            for x in cx * 2..(cx * 2 + 2).min(w) {
+                let k = y * w + x;
+                if known[k] {
+                    for c in 0..3 { s[c] += val[k][c]; }
+                    n += 1.0;
+                }
+            }
+        }
+        if n > 0.0 { (s.map(|v| v / n), true) } else { ([0.0; 3], false) }
+    }).collect();
+    let ck: Vec<bool> = coarse.iter().map(|c| c.1).collect();
+    let cv: Vec<[f32; 3]> = coarse.iter().map(|c| c.0).collect();
+    drop(coarse);
+    let full = pull_push(&ck, &cv, cw, ch);
+    (0..w * h).into_par_iter().map(|i| {
+        if known[i] {
+            return val[i];
+        }
+        let (x, y) = (((i % w) as f32 - 0.5) / 2.0, ((i / w) as f32 - 0.5) / 2.0);
+        let (x0, y0) = (x.floor(), y.floor());
+        let (fx, fy) = (x - x0, y - y0);
+        let at = |xx: f32, yy: f32| full[(yy.clamp(0.0, ch as f32 - 1.0) as usize) * cw + xx.clamp(0.0, cw as f32 - 1.0) as usize];
+        let (a, b, c, d) = (at(x0, y0), at(x0 + 1.0, y0), at(x0, y0 + 1.0), at(x0 + 1.0, y0 + 1.0));
+        std::array::from_fn(|k| (a[k] * (1.0 - fx) + b[k] * fx) * (1.0 - fy) + (c[k] * (1.0 - fx) + d[k] * fx) * fy)
+    }).collect()
+}
+
+/// Kleurranden van de oude achtergrond wegwerken: de kleur langs de rand komt van verder binnenin.
+/// `mask`: het laagmasker (telt mee voor wat de rand is). `width`: hoe ver de waas naar binnen komt.
+/// `matte`: eerst een zwarte (0) of witte (1) achtergrond uit de halfdoorzichtige pixels rekenen.
+pub fn defringe(mask: &[f32], px: &[[f32; 4]], w: usize, h: usize, width: f32, amount: f32, matte: Option<f32>) -> Vec<[f32; 4]> {
+    let mut out = px.to_vec();
+    let a: Vec<f32> = px.par_iter().zip(mask).map(|(p, m)| p[3] * m).collect();
+    if let Some(bg) = matte {
+        out.par_iter_mut().zip(&a).for_each(|(p, &a)| {
+            if a > 0.004 && a < 0.999 {
+                for v in &mut p[..3] {
+                    *v += (((*v - (1.0 - a) * bg) / a).max(0.0) - *v) * amount;
+                }
+            }
+        });
+        return out;
+    }
+    let solid: Vec<bool> = a.par_iter().map(|&v| v >= 0.98).collect();
+    let open: Vec<bool> = solid.par_iter().map(|&v| !v).collect();
+    if !open.iter().any(|&v| v) {
+        return out;
+    }
+    let inner = distance(&open, w, h); // afstand tot de rand, binnen het ondoorzichtige deel
+    let seen: Vec<bool> = a.par_iter().map(|&v| v > 0.0).collect();
+    let outer = distance(&seen, w, h);
+    let mut known: Vec<bool> = inner.par_iter().map(|&d| d > width).collect();
+    if !known.iter().any(|&v| v) {
+        known = solid; // alles is dunner dan de rand: dan maar van de dekkende pixels
+        if !known.iter().any(|&v| v) {
+            return out;
+        }
+    }
+    let rgb: Vec<[f32; 3]> = px.par_iter().map(|p| [p[0], p[1], p[2]]).collect();
+    let fill = pull_push(&known, &rgb, w, h);
+    out.par_iter_mut().enumerate().for_each(|(i, p)| {
+        // tot net buiten de rand, zodat vervagen of verschalen later geen oude kleur binnenhaalt
+        if known[i] || outer[i] > 3.0 {
+            return;
+        }
+        let t = if inner[i] <= 0.0 { 1.0 } else { 1.0 - (inner[i] - 1.0).max(0.0) / width.max(1.0) };
+        let t = (t * t * (3.0 - 2.0 * t)).clamp(0.0, 1.0) * amount;
+        for c in 0..3 {
+            p[c] += (fill[i][c] - p[c]) * t;
+        }
+    });
+    out
+}
+
 // ---------- kleur vervagen (frequentiescheiding) ----------
 
 /// Gaussische vervaging van RGBA met voorvermenigvuldigde alfa (geen donkere randen).
@@ -773,6 +860,29 @@ mod tests {
         blur_rgba(&mut px, w, h, 3.0);
         let p = px[10 * w + 21];
         assert!(p[3] > 0.1 && p[3] < 0.9 && (p[0] - 1.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn kleurrand_weg() {
+        // rood vlak dat uit een groene achtergrond geknipt is: 4 px zachte rand, gemengd met groen
+        let (w, h) = (80, 40);
+        let px: Vec<[f32; 4]> = (0..w * h).map(|i| {
+            let a = ((50.0 - (i % w) as f32) / 4.0).clamp(0.0, 1.0);
+            [0.8 * a + 0.1 * (1.0 - a), 0.1 * a + 0.9 * (1.0 - a), 0.1, a]
+        }).collect();
+        let ones = vec![1.0; w * h];
+        let o = defringe(&ones, &px, w, h, 2.0, 1.0, None);
+        for x in 0..50 {
+            let p = o[20 * w + x];
+            assert!((p[0] - 0.8).abs() < 0.02 && (p[1] - 0.1).abs() < 0.02, "{x} {p:?}");
+            assert_eq!(p[3], px[20 * w + x][3]);
+        }
+        assert_eq!(o[20 * w + 10], px[20 * w + 10]);
+        assert_eq!(o[20 * w + 70], px[20 * w + 70]);
+        // witte waas eruit rekenen
+        let white: Vec<[f32; 4]> = px.iter().map(|p| [0.2 * p[3] + 1.0 - p[3], 0.3 * p[3] + 1.0 - p[3], 0.4 * p[3] + 1.0 - p[3], p[3]]).collect();
+        let o = defringe(&ones, &white, w, h, 2.0, 1.0, Some(1.0));
+        assert!((o[20 * w + 48][0] - 0.2).abs() < 1e-3);
     }
 
     #[test]

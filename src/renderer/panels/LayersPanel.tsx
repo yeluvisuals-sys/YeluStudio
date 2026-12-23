@@ -1,16 +1,19 @@
 // Lagenpaneel: boom met groepen, zichtbaarheid, miniaturen, maskers, slepen om te ordenen.
+import { createPortal } from 'react-dom';
 import { recordSelectLayer } from '../app/automation';
-import { useEffect, useState, type DragEvent } from 'react';
-import { setUi, useActiveDoc } from '../app/store';
+import { useRef, useEffect, useState, type DragEvent } from 'react';
+import { setUi, useActiveDoc, useUi } from '../app/store';
 import { hasEffects } from '../doc/layerStyles';
 import { run } from '../app/actions';
-import type { DocSession } from '../doc/session';
+import { linkState } from '../doc/linkOps';
+import { VMASK, type DocSession } from '../doc/session';
+import { flatten } from '../../core/path';
 import { BLEND_GROUPS } from '../../core/blend';
 import { compile } from '../gpu/compositor';
-import type { Layer, Mask } from '../../core/document';
+import type { Layer, Locks, Mask } from '../../core/document';
 import { flatList } from '../../core/document';
 import { Icon, AdjustIcon } from '../components/icons';
-import { ADJUST_INFO, type AdjustType } from '../../core/adjust';
+import { ADJUST_INFO, ADJUST_MENU, FILL_TYPES, isFill, type AdjustType } from '../../core/adjust';
 import { panels } from '../app/store';
 
 // ---------- miniaturen ----------
@@ -77,18 +80,40 @@ function Thumb({ doc, layer, kind, active, onClick }: { doc: DocSession; layer: 
   );
 }
 
+function VectorThumb({ doc, layer, active, onClick }: { doc: DocSession; layer: Layer; active: boolean; onClick: (e: React.MouseEvent) => void }) {
+  const v = layer.vectorMask!, { width: w, height: h } = doc.state;
+  const d = v.subpaths.map((s) => { const p = flatten(s); return p.length > 2 ? `M${p.map((q) => `${q[0].toFixed(1)} ${q[1].toFixed(1)}`).join('L')}Z` : ''; }).join('');
+  return (
+    <span className={`thumb ${active ? 'target' : ''} ${v.enabled ? '' : 'disabled'}`} onClick={onClick} title="Vectormasker (Vector Mask) — klik om het pad te tonen, Shift-klik: aan/uit">
+      <svg viewBox={`0 0 ${w} ${h}`} width="100%" height="100%" style={{ background: v.invert ? '#fff' : '#777' }} aria-hidden="true">
+        <path d={d} fill={v.invert ? '#777' : '#fff'} fillRule="evenodd" />
+      </svg>
+      {!v.enabled && <span className="thumb-x">✕</span>}
+    </span>
+  );
+}
+
 // ---------- rijen ----------
 interface DragInfo {
   id: string;
 }
 let dragging: DragInfo | null = null;
 
-function Row({ doc, layer, depth, parentId, index }: { doc: DocSession; layer: Layer; depth: number; parentId: string | null; index: number }) {
+function Row({ doc, layer, depth, parentId, index, flat }: { doc: DocSession; layer: Layer; depth: number; parentId: string | null; index: number; /** zoekresultaat: zonder boom en zonder slepen */ flat?: boolean }) {
   const st = doc.state;
   const active = st.activeLayerId === layer.id;
   const picked = !active && !!st.selectedIds?.includes(layer.id);
+  const linked = layer.kind === 'pixel' ? layer.smart?.linked : undefined;
+  useUi((s) => (linked ? s.links : null));
+  const link = linked ? linkState(doc, linked) : null;
   const [editing, setEditing] = useState(false);
   const [drop, setDrop] = useState<'before' | 'after' | 'into' | null>(null);
+
+  // de gekozen laag blijft in beeld, ook als ze elders gekozen of net gemaakt is
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (active) row.current?.scrollIntoView({ block: 'nearest' });
+  }, [active]);
 
   // een aanpassingslaag heeft geen pixels: schilderen gaat altijd naar haar masker
   const select = (mask: boolean) => {
@@ -117,9 +142,10 @@ function Row({ doc, layer, depth, parentId, index }: { doc: DocSession; layer: L
   return (
     <>
       <div
+        ref={row}
         className={`layer-row ${active ? 'active' : ''} ${picked ? 'picked' : ''} ${drop ? 'drop-' + drop : ''} ${layer.visible ? '' : 'hidden-layer'}`}
         style={{ paddingLeft: 4 + depth * 16 }}
-        draggable={!editing}
+        draggable={!editing && !flat}
         onDragStart={(e) => {
           dragging = { id: layer.id };
           e.dataTransfer.effectAllowed = 'move';
@@ -171,7 +197,7 @@ function Row({ doc, layer, depth, parentId, index }: { doc: DocSession; layer: L
             }}
           >
             {layer.expanded ? <Icon.chevronDown size={14} /> : <Icon.chevronRight size={14} />}
-            {layer.expanded ? <Icon.folderOpen size={16} /> : <Icon.folder size={16} />}
+            {layer.artboard ? <Icon.artboard size={16} /> : layer.expanded ? <Icon.folderOpen size={16} /> : <Icon.folder size={16} />}
           </button>
         ) : layer.kind === 'adjust' ? (
           <span
@@ -183,7 +209,7 @@ function Row({ doc, layer, depth, parentId, index }: { doc: DocSession; layer: L
               panels.show('properties');
             }}
           >
-            <AdjustIcon type={layer.adjust.type} />
+            {layer.adjust.type === 'fillColor' ? <i className="fill-swatch" style={{ background: layer.adjust.color }} /> : <AdjustIcon type={layer.adjust.type} />}
           </span>
         ) : (
           <Thumb doc={doc} layer={layer} kind="layer" active={active && !st.editMask} onClick={(e) => { e.stopPropagation(); select(false); }} />
@@ -209,6 +235,18 @@ function Row({ doc, layer, depth, parentId, index }: { doc: DocSession; layer: L
             />
           </>
         )}
+        {layer.vectorMask && (
+          <VectorThumb
+            doc={doc}
+            layer={layer}
+            active={active && st.activePathId === VMASK + layer.id}
+            onClick={(e) => {
+              e.stopPropagation();
+              doc.setUiState({ activeLayerId: layer.id, editMask: false, activePathId: VMASK + layer.id });
+              if (e.shiftKey) doc.setLayerProps(layer.id, { vectorMask: { ...layer.vectorMask!, enabled: !layer.vectorMask!.enabled } }, layer.vectorMask!.enabled ? 'Vectormasker uitschakelen' : 'Vectormasker inschakelen');
+            }}
+          />
+        )}
         {editing ? (
           <input
             className="layer-name-input"
@@ -233,7 +271,16 @@ function Row({ doc, layer, depth, parentId, index }: { doc: DocSession; layer: L
           </span>
         )}
         {layer.blend !== 'normal' && layer.blend !== 'passThrough' && <span className="badge" title="Overvloeimodus (Blend Mode)">{BLEND_GROUPS.flat().find((b) => b.id === layer.blend)?.nl}</span>}
+        {layer.locks && (
+          <span className="badge lock" title={`Vergrendeld (Locked): ${LOCKS.filter((k) => layer.locks![k.id]).map((k) => k.nl.toLowerCase()).join(', ')}`}>
+            <Icon.lock size={12} />
+          </span>
+        )}
         {layer.opacity < 1 && <span className="badge">{Math.round(layer.opacity * 100)}%</span>}
+        {(layer.fillOpacity ?? 1) < 1 && <span className="badge" title="Vuldekking (Fill)">vul {Math.round(layer.fillOpacity! * 100)}%</span>}
+        {layer.blendIf && (
+          <span className="badge" role="button" title="Overvloeien op helderheid (Blend If): klik om aan te passen" onClick={(e) => { e.stopPropagation(); setUi({ dialog: 'layerStyle', styleDialog: { layerId: layer.id, focus: 'blend' } }); }}>◐</span>
+        )}
         {layer.kind === 'pixel' && hasEffects(layer.style) && (
           <span
             className="badge fx"
@@ -254,23 +301,66 @@ function Row({ doc, layer, depth, parentId, index }: { doc: DocSession; layer: L
           <span className="badge smart" title="Vormlaag (Shape Layer): kies een vormgereedschap (U) om kleur en lijn aan te passen">◆</span>
         )}
         {layer.kind === 'pixel' && layer.smart && !((layer.text || layer.shape) && !layer.smart.filters.length) && (
-          <span className="badge smart" onDoubleClick={() => { doc.setUiState({ activeLayerId: layer.id, editMask: false }); run('layer.editContents'); }} title={`Dubbelklik om de inhoud te bewerken. Slim object (Smart Object)${layer.smart.filters.length ? ` met ${layer.smart.filters.length} slim${layer.smart.filters.length === 1 ? '' : 'me'} filter${layer.smart.filters.length === 1 ? '' : 's'}` : ''}`}>
-            Slim{layer.smart.filters.length ? ` · ${layer.smart.filters.length} fx` : ''}
+          <span className={`badge smart ${link && link !== 'ok' ? 'warn' : ''}`} onDoubleClick={() => { doc.setUiState({ activeLayerId: layer.id, editMask: false }); run('layer.editContents'); }} title={`Dubbelklik om de inhoud te bewerken. Slim object (Smart Object)${layer.smart.filters.length ? ` met ${layer.smart.filters.length} slim${layer.smart.filters.length === 1 ? '' : 'me'} filter${layer.smart.filters.length === 1 ? '' : 's'}` : ''}`}>
+            {link ? LINK_NL[link] : 'Slim'}{layer.smart.filters.length ? ` · ${layer.smart.filters.length} fx` : ''}
           </span>
         )}
       </div>
-      {layer.kind === 'group' && layer.expanded && layer.children.map((c, i) => <Row key={c.id} doc={doc} layer={c} depth={depth + 1} parentId={layer.id} index={i} />)}
+      {layer.kind === 'group' && layer.expanded && !flat && layer.children.map((c, i) => <Row key={c.id} doc={doc} layer={c} depth={depth + 1} parentId={layer.id} index={i} />)}
     </>
   );
 }
 
+const LINK_NL = { ok: 'Gekoppeld', changed: 'Gewijzigd', missing: 'Ontbreekt' };
+
+const LOCKS: { id: keyof Locks; nl: string; en: string; icon: keyof typeof Icon }[] = [
+  { id: 'alpha', nl: 'Transparante pixels', en: 'Lock Transparent Pixels', icon: 'lockAlpha' },
+  { id: 'pixels', nl: 'Pixels', en: 'Lock Image Pixels', icon: 'brush' },
+  { id: 'position', nl: 'Positie', en: 'Lock Position', icon: 'move' },
+  { id: 'all', nl: 'Alles', en: 'Lock All', icon: 'lock' },
+];
+
+const KINDS: { id: string; nl: string; test: (l: Layer) => boolean }[] = [
+  { id: 'pixel', nl: 'Pixellagen', test: (l) => l.kind === 'pixel' && !l.smart },
+  { id: 'adjust', nl: 'Aanpassingslagen', test: (l) => l.kind === 'adjust' && !isFill(l.adjust) },
+  { id: 'fill', nl: 'Vullagen', test: (l) => l.kind === 'adjust' && isFill(l.adjust) },
+  { id: 'text', nl: 'Tekst', test: (l) => l.kind === 'pixel' && !!l.text },
+  { id: 'shape', nl: 'Vormen', test: (l) => l.kind === 'pixel' && !!l.shape },
+  { id: 'smart', nl: 'Slimme objecten', test: (l) => l.kind === 'pixel' && !!l.smart && !l.text && !l.shape },
+  { id: 'linked', nl: 'Gekoppelde objecten', test: (l) => l.kind === 'pixel' && !!l.smart?.linked },
+  { id: 'group', nl: 'Groepen', test: (l) => l.kind === 'group' && !l.artboard },
+  { id: 'board', nl: 'Tekengebieden', test: (l) => l.kind === 'group' && !!l.artboard },
+  { id: 'mask', nl: 'Met masker', test: (l) => !!l.mask || !!l.vectorMask },
+  { id: 'blendIf', nl: 'Met beperkt bereik (Blend If)', test: (l) => !!l.blendIf },
+  { id: 'style', nl: 'Met laagstijl', test: (l) => l.kind === 'pixel' && hasEffects(l.style) },
+  { id: 'hidden', nl: 'Verborgen', test: (l) => !l.visible },
+  { id: 'locked', nl: 'Vergrendeld', test: (l) => !!l.locks },
+];
+
+/** Waar een laag in de boom zit, met alle lagen erin (ook in ingeklapte groepen). */
+function places(ls: Layer[], parentId: string | null = null): { layer: Layer; parentId: string | null; index: number }[] {
+  return ls.flatMap((layer, index) => [{ layer, parentId, index }, ...(layer.kind === 'group' ? places(layer.children, layer.id) : [])]);
+}
+
 export function LayersPanel() {
+  const filter = useUi((s) => s.layerFilter);
   const doc = useActiveDoc();
   if (!doc) return <div className="panel-empty">Geen document geopend.</div>;
   const st = doc.state;
   const l = doc.activeLayer;
+  const fill = (v: number) => l && doc.setLayerProps(l.id, { fillOpacity: v < 100 ? Math.max(0, v) / 100 : undefined }, 'Vuldekking', 'fill:' + l.id);
+  const text = filter.text.trim().toLowerCase();
+  const kind = KINDS.find((k) => k.id === filter.kind);
+  const found = text || kind ? places(st.layers).filter((p) => (!text || p.layer.name.toLowerCase().includes(text)) && (!kind || kind.test(p.layer))) : null;
   return (
     <div className="layers-panel">
+      <div className="layer-search">
+        <input type="search" aria-label="Laag zoeken" placeholder="Laag zoeken" title="Zoeken op naam (Filter by Name)" value={filter.text} onChange={(e) => setUi({ layerFilter: { ...filter, text: e.target.value } })} />
+        <select aria-label="Soort laag" title="Filteren op soort (Filter by Kind)" value={filter.kind} onChange={(e) => setUi({ layerFilter: { ...filter, kind: e.target.value } })}>
+          <option value="">Alle soorten</option>
+          {KINDS.map((k) => <option key={k.id} value={k.id}>{k.nl}</option>)}
+        </select>
+      </div>
       <div className="layer-controls">
         <select
           title="Overvloeimodus (Blend Mode)"
@@ -309,6 +399,23 @@ export function LayersPanel() {
           />
           %
         </label>
+        <label className="opacity" title="Vuldekking (Fill): alleen de laag zelf, de laagstijl blijft staan">
+          Vulling
+          <input type="range" min={0} max={100} value={Math.round((l?.fillOpacity ?? 1) * 100)} disabled={!l || l.kind === 'group'} onChange={(e) => fill(Number(e.target.value))} />
+          <input type="number" min={0} max={100} value={Math.round((l?.fillOpacity ?? 1) * 100)} disabled={!l || l.kind === 'group'} onChange={(e) => fill(Number(e.target.value))} />
+          %
+        </label>
+      </div>
+      <div className="layer-locks">
+        <span>Vergrendelen</span>
+        {LOCKS.map((k) => {
+          const I = Icon[k.icon], on = !!l?.locks?.[k.id];
+          return (
+            <button key={k.id} className={`icon-btn ${on ? 'active' : ''}`} aria-pressed={on} disabled={!l} title={`${k.nl} vergrendelen (${k.en})`} onClick={() => doc.toggleLock(k.id)}>
+              <I size={14} />
+            </button>
+          );
+        })}
       </div>
       {doc.maskViewLayer && (
         <div className="notice">
@@ -317,9 +424,15 @@ export function LayersPanel() {
         </div>
       )}
       <div className="layer-list">
-        {st.layers.map((layer, i) => (
-          <Row key={layer.id} doc={doc} layer={layer} depth={0} parentId={null} index={i} />
-        ))}
+        {found
+          ? found.map((f) => <Row key={f.layer.id} doc={doc} layer={f.layer} depth={0} parentId={f.parentId} index={f.index} flat />)
+          : st.layers.map((layer, i) => <Row key={layer.id} doc={doc} layer={layer} depth={0} parentId={null} index={i} />)}
+        {found && !found.length && (
+          <div className="notice">
+            Geen lagen gevonden.{' '}
+            <button className="link" onClick={() => setUi({ layerFilter: { text: '', kind: '' } })}>Alle lagen tonen</button>
+          </div>
+        )}
       </div>
       <div className="layer-buttons">
         <button className="icon-btn" title="Uitknipmasker maken/opheffen (Clipping Mask)" onClick={() => run('layer.clip')}><Icon.clip /></button>
@@ -333,31 +446,43 @@ export function LayersPanel() {
   );
 }
 
-const ADJUST_ORDER: AdjustType[] = ['curves', 'levels', 'exposure', 'hsl', 'colorBalance', 'blackWhite', 'lut'];
+const ADJUST_ORDER: (AdjustType | '-')[] = [...FILL_TYPES, '-', ...ADJUST_MENU];
 
 /** Knop met een lijstje: nieuwe aanpassingslaag kiezen. */
 function AdjustMenu() {
-  const [open, setOpen] = useState(false);
+  const btn = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState<{ right: number; bottom: number } | null>(null);
   useEffect(() => {
     if (!open) return;
-    const close = () => setOpen(false);
+    const close = () => setOpen(null);
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
     window.addEventListener('pointerdown', close);
-    return () => window.removeEventListener('pointerdown', close);
+    window.addEventListener('resize', close);
+    window.addEventListener('keydown', esc);
+    return () => {
+      window.removeEventListener('pointerdown', close);
+      window.removeEventListener('resize', close);
+      window.removeEventListener('keydown', esc);
+    };
   }, [open]);
   return (
     <span className="adjust-menu-wrap">
-      <button className="icon-btn" title="Nieuwe aanpassingslaag (New Adjustment Layer)" onClick={() => setOpen(!open)} onPointerDown={(e) => e.stopPropagation()}>
+      <button ref={btn} className="icon-btn" title="Nieuwe aanpassings- of vullaag (New Fill or Adjustment Layer)" onClick={() => {
+        const r = btn.current!.getBoundingClientRect();
+        setOpen(open ? null : { right: Math.max(8, window.innerWidth - r.right), bottom: window.innerHeight - r.top + 4 });
+      }} onPointerDown={(e) => e.stopPropagation()}>
         <AdjustIcon type="hsl" />
       </button>
-      {open && (
-        <div className="adjust-menu" role="menu" onPointerDown={(e) => e.stopPropagation()}>
-          {ADJUST_ORDER.map((t) => (
+      {/* los van het paneel, dat anders een stuk van de lijst afsnijdt */}
+      {open && createPortal(
+        <div className="adjust-menu" style={open} role="menu" onPointerDown={(e) => e.stopPropagation()}>
+          {ADJUST_ORDER.map((t, i) => (t === '-' ? <hr key={i} /> :
             <button
               key={t}
               role="menuitem"
               title={ADJUST_INFO[t].en}
               onClick={() => {
-                setOpen(false);
+                setOpen(null);
                 run('adjust.' + t);
               }}
             >
@@ -365,7 +490,8 @@ function AdjustMenu() {
               <span>{ADJUST_INFO[t].nl}</span>
             </button>
           ))}
-        </div>
+        </div>,
+        document.body,
       )}
     </span>
   );

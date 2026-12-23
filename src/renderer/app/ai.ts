@@ -15,6 +15,7 @@ import type { ObjectAction } from '../../core/promptPlan';
 import { combine, modifiedSelection, selectionToLayer, setSelection } from '../doc/selectionOps';
 import { gatherMask, scatterMask } from '../doc/region';
 import { aiRemoveObject } from '../doc/retouchOps';
+import { selectionWithShadow } from '../doc/sceneOps';
 import { SKY_PRESETS, renderSky } from '../doc/skies';
 
 const api = () => window.yelu;
@@ -74,7 +75,7 @@ function download(m: AiModelInfo) {
 }
 
 /** Stuurt een AI-opdracht die het beeld van het document nodig heeft; stuurt het beeld opnieuw als de beeldmotor het kwijt is. */
-async function withImage(d: DocSession, op: 'ai_select' | 'ai_subject' | 'ai_sky' | 'ai_text' | 'ai_depth' | 'ai_faces' | 'ai_face_mask', params: Record<string, unknown>, progress?: (f: number) => void, signal?: AbortSignal): Promise<ArrayBuffer> {
+export async function withImage(d: DocSession, op: 'ai_select' | 'ai_subject' | 'ai_sky' | 'ai_text' | 'ai_depth' | 'ai_faces' | 'ai_face_mask', params: Record<string, unknown>, progress?: (f: number) => void, signal?: AbortSignal): Promise<ArrayBuffer> {
   let key = await prepareImage(d, progress, signal);
   try {
     return await d.api.engineOp(op, { ...params, key, tile: TILE }, new ArrayBuffer(0));
@@ -86,7 +87,7 @@ async function withImage(d: DocSession, op: 'ai_select' | 'ai_subject' | 'ai_sky
 }
 
 /** Maskerantwoord van de beeldmotor (vak + halve waarden) als selectievorm. */
-function toShape(d: DocSession, res: ArrayBuffer): Selection | null {
+export function toShape(d: DocSession, res: ArrayBuffer): Selection | null {
   const [x, y, w, h] = new Uint32Array(res, 0, 4);
   if (!w || !h) return null;
   const all = scatterMask(d, new Uint16Array(res, 16, w * h), { x, y, w, h });
@@ -231,11 +232,29 @@ export async function removeBackground(d: DocSession) {
 }
 
 /** Bewerken > Object verwijderen: vult de selectie opnieuw in met het LaMa-model. */
-export async function removeObject(d: DocSession) {
+export async function removeObject(d: DocSession, shadow = false) {
   if (!d.history.current.selection) return toast('Selecteer eerst wat weg moet (bv. met Objectselectie of de lasso).', 'warning');
   const dir = await ensureModel('lama');
   if (!dir) return;
-  await runTask('Object verwijderen', (progress, signal) => aiRemoveObject(d, dir, progress, signal));
+  if (!shadow) return void (await runTask('Object verwijderen', (progress, signal) => aiRemoveObject(d, dir, progress, signal)));
+  await runTask('Object met schaduw verwijderen', (progress, signal) =>
+    d.atomic('Object met schaduw verwijderen (AI)', async () => {
+      const all = await selectionWithShadow(d, d.history.current.selection!, signal);
+      if (all) setSelection(d, all, 'Selectie uitbreiden met schaduw');
+      else toast('Er is geen schaduw of spiegeling gevonden; alleen het voorwerp zelf wordt verwijderd.', 'info');
+      await aiRemoveObject(d, dir, progress, signal);
+    }),
+  );
+}
+
+/** Selecteren > Uitbreiden met schaduw: neemt de schaduw of spiegeling van het voorwerp mee. */
+export async function addShadowToSelection(d: DocSession) {
+  if (!d.history.current.selection) return toast('Selecteer eerst een voorwerp (bv. met Objectselectie).', 'warning');
+  await runTask('Schaduw zoeken', async (_p, signal) => {
+    const s = await selectionWithShadow(d, d.history.current.selection!, signal);
+    if (!s) return toast('Er is geen schaduw of spiegeling gevonden bij dit voorwerp.', 'info');
+    setSelection(d, s, 'Selectie uitbreiden met schaduw');
+  });
 }
 
 /** Voor het instellingenvenster: welke modellen staan er, en hoe groot zijn ze. */
@@ -246,7 +265,7 @@ export async function deleteModel(id: string) {
 }
 
 /** Keert maskertegels om (ontbrekende tegels = 0 worden met fill 1 opgevangen). */
-async function invertTiles(d: DocSession, tiles: Record<string, MaskTileRef>): Promise<Record<string, MaskTileRef>> {
+export async function invertTiles(d: DocSession, tiles: Record<string, MaskTileRef>): Promise<Record<string, MaskTileRef>> {
   const ids = Object.values(tiles).filter((t): t is string => typeof t === 'string');
   const map = await invertMaskTiles(d.gpu, d.tiles, ids);
   const out: Record<string, MaskTileRef> = {};

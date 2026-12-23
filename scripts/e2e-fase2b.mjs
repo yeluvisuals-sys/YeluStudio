@@ -91,7 +91,7 @@ await waitPreview();
 await win.locator('.floating button.primary').click();
 await waitLabel('Selectie doezelen');
 ok((await last()) === 'Selectie doezelen', 'doezelen vastgelegd in de geschiedenis');
-const soft = await softCount(2000, 700, 1000);
+const soft = await softCount(2000, 210, 1120);
 ok(soft >= 10, `zachte overgang na doezelen (${soft} tussenwaarden)`);
 await shot(win, 'f2b-02-gedoezeld');
 await win.keyboard.press('Control+z');
@@ -204,15 +204,14 @@ ok((await ev(() => window.__yelu.ui().tool)) === 'clone', 'S kiest de kloonstemp
 await ev(() => window.__yelu.setUi({ stamp: { size: 40, hardness: 1, opacity: 1, flow: 1, spacing: 0.1, smoothing: 0 } }));
 const srcPx = await compositePixel(win, 1000, 1700);
 await clickDoc(1000, 1700, ['Alt']);
-ok(!!(await ev(() => window.__yelu.ui().cloneSrc)), 'Alt+klik kiest de bron');
+ok(!!(await ev(() => window.__yelu.ui().cloneSlots[0].docId)), 'Alt+klik kiest de bron');
 await dragDoc(win, [[2000, 1124], [2002, 1124]], { steps: 2 });
 await waitLabel('Kloonstempel');
 const cl = await compositePixel(win, 2000, 1124);
 ok((await last()) === 'Kloonstempel' && cl.every((v, i) => Math.abs(v - srcPx[i]) < 0.02), `kloonstempel kopieert de bron (${cl.map((v) => v.toFixed(3))} ~ ${srcPx.map((v) => v.toFixed(3))})`);
 
-await win.keyboard.press('j');
-await win.keyboard.press('j');
-ok((await ev(() => window.__yelu.ui().tool)) === 'heal', 'J en nogmaals J kiest het retoucheerpenseel');
+for (let k = 0; k < 3; k++) await win.keyboard.press('j'); // snel retoucheren, verwijderen, retoucheren
+ok((await ev(() => window.__yelu.ui().tool)) === 'heal', 'J en verder J kiest het retoucheerpenseel');
 const lum = (p) => 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
 const tree = await compositePixel(win, 2600, 1100);
 const water = await compositePixel(win, 3000, 1800);

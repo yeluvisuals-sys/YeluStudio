@@ -1,9 +1,11 @@
-// Natte vinger: sleept kleur mee in de richting van de streek. Dit gebeurt op de processor,
+// Natte vinger en mengpenseel. De natte vinger sleept kleur mee in de richting van de streek. Dit gebeurt op de processor,
 // stempel na stempel, omdat elke stempel de pixels leest die de vorige net verschoven heeft.
 // Het resultaat gaat per tegel naar NIEUWE tegels; de originelen blijven voor ongedaan maken.
 import type { Gpu } from './gpu';
 import type { TileStore } from './tiles';
 import type { BrushSettings } from './brush';
+import type { StrokeSource } from './clone';
+import type { CloneSample } from '../../core/cloneMap';
 import { fromHalf, toHalf } from '../../core/half';
 import { TILE, parseKey, tileKey, type MaskTileRef, type TileRef } from '../../core/document';
 
@@ -16,10 +18,23 @@ const fromTable = () => {
   return FROM;
 };
 
+/** Mengpenseel: alles 0..1. */
+export interface MixerSettings {
+  /** hoeveel verf het penseel van het doek opneemt */
+  wet: number;
+  /** hoeveel verf er op het penseel zit: weinig = de streek droogt snel op */
+  load: number;
+  /** verhouding verf van het doek tegenover de eigen kleur */
+  mix: number;
+  sample?: CloneSample;
+}
+
 interface CpuTile {
   key: string;
   /** voorvermenigvuldigde RGBA */
   px: Float32Array;
+  /** wat er onder de laag te zien is (voorvermenigvuldigd), als er uit meer lagen bemonsterd wordt */
+  under: Float32Array | null;
   sel: Float32Array | null;
   newId: string;
   newTex: GPUTexture;
@@ -33,6 +48,8 @@ export class SmudgeStroke {
   /** de kleur die het penseel meedraagt (voorvermenigvuldigd), rond het stempelmidden */
   private buf: Float32Array | null = null;
   private R: number;
+  /** afgelegde weg, voor het opdrogen van het mengpenseel */
+  private path = 0;
 
   constructor(
     private gpu: Gpu,
@@ -44,6 +61,7 @@ export class SmudgeStroke {
     private strength: number,
     private docW: number,
     private docH: number,
+    private opts: { paint: [number, number, number] | null; mixer?: MixerSettings; under?: StrokeSource | null; lockAlpha?: boolean } = { paint: null },
   ) {
     this.R = Math.ceil(settings.size / 2) + 1;
   }
@@ -119,6 +137,21 @@ export class SmudgeStroke {
           for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w; xx++) sel[yy * TILE + xx] = T[raw[yy * w + xx]];
         } else if (s) sel.fill(s.solid);
       }
+      let under: Float32Array | null = null;
+      if (this.opts.under) {
+        await this.opts.under.prepare([k]);
+        const tex = this.opts.under.shifted(k);
+        if (!tex) continue;
+        const raw = new Uint16Array(await this.gpu.readTexture(tex, 8, w, h));
+        under = new Float32Array(TILE * TILE * 4);
+        for (let yy = 0; yy < h; yy++)
+          for (let xx = 0; xx < w; xx++) {
+            const i = (yy * w + xx) * 4, j = (yy * TILE + xx) * 4;
+            const a = T[raw[i + 3]];
+            for (let c = 0; c < 3; c++) under[j + c] = T[raw[i + c]] * a;
+            under[j + 3] = a;
+          }
+      }
       if (this.tiles.has(k)) continue; // intussen door een andere aanroep gelezen
       const { id, tex } = this.store.create('color');
       // de nieuwe tegel begint als kopie van het origineel
@@ -130,7 +163,7 @@ export class SmudgeStroke {
       }
       this.gpu.genMips(enc, tex, false);
       this.gpu.device.queue.submit([enc.finish()]);
-      this.tiles.set(k, { key: k, px, sel, newId: id, newTex: tex, dirty: null });
+      this.tiles.set(k, { key: k, px, under, sel, newId: id, newTex: tex, dirty: null });
     }
   }
 
@@ -138,6 +171,7 @@ export class SmudgeStroke {
     this.last = null;
     this.leftover = 0;
     this.buf = null;
+    this.path = 0;
   }
 
   addPoint(x: number, y: number): string[] {
@@ -174,6 +208,18 @@ export class SmudgeStroke {
     const h = Math.min(0.999, st.hardness);
     const k0 = st.opacity * st.flow;
     const s = this.strength;
+    const { paint: C, mixer: mx, lockAlpha } = this.opts;
+    // verf raakt op: bij 100 % lading gaat het penseel ongeveer 40 keer zijn breedte mee
+    const wetness = mx?.wet ?? 0;
+    const left = mx ? Math.exp(-this.path / Math.max(1, st.size * 40 * mx.load * mx.load)) : 1;
+    this.path += Math.max(1, st.size * Math.min(st.spacing, 0.1));
+    // zonder nat doek telt alleen de eigen kleur; is die op, dan blijft het opgenomen mengsel over
+    const fluid = Math.min(1, wetness * 2);
+    const share = mx ? (wetness > 0 ? (1 - mx.mix * fluid) * left : 1) : 0;
+    const give = mx ? (wetness > 0 ? share + (1 - share) * fluid : left) : 0;
+    // elke plek krijgt zoveel stempels over zich als er in één penseelbreedte passen: het aandeel eigen verf daarover verdelen
+    const own = share >= 1 ? 1 : 1 - Math.pow(1 - share, 1 / Math.max(1, st.size / Math.max(1, st.size * Math.min(st.spacing, 0.1))));
+    const V = [0, 0, 0, 0];
     for (const key of this.keysIn(cx - R, cy - R, cx + R, cy + R)) {
       const t = this.tiles.get(key);
       if (!t) continue;
@@ -189,22 +235,36 @@ export class SmudgeStroke {
           const bi = ((gy - cy + R) * D + (gx - cx + R)) * 4;
           const pi = ((gy - oy) * TILE + (gx - ox)) * 4;
           const P = t.px;
+          const U = t.under;
+          for (let c = 0; c < 4; c++) V[c] = U ? P[pi + c] + U[pi + c] * (1 - P[pi + 3]) : P[pi + c];
           if (first) {
-            B[bi] = P[pi];
-            B[bi + 1] = P[pi + 1];
-            B[bi + 2] = P[pi + 2];
-            B[bi + 3] = P[pi + 3];
-            continue;
+            // vinger met verf begint met de voorgrondkleur, anders met wat er ligt
+            for (let c = 0; c < 4; c++) B[bi + c] = C && !mx ? (c < 3 ? C[c] : 1) : V[c];
+            if (!mx) continue;
           }
           // zacht naar de rand toe, zoals de penseelpunt
           let f = dist <= h ? 1 : 1 - smooth((dist - h) / (1 - h));
           f *= k0;
           if (t.sel) f *= t.sel[(gy - oy) * TILE + (gx - ox)];
-          for (let c = 0; c < 4; c++) {
-            const p = P[pi + c];
-            const carried = p + (B[bi + c] - p) * s; // penseel neemt wat van de ondergrond op
-            P[pi + c] = p + (carried - p) * f;
-            B[bi + c] = carried;
+          const a0 = P[pi + 3];
+          if (mx) {
+            const q = f * give;
+            for (let c = 0; c < 4; c++) {
+              // opnemen van het doek, dan mengen met de eigen verf
+              B[bi + c] += (V[c] - B[bi + c]) * (0.08 + 0.5 * wetness);
+              const mixd = B[bi + c] + ((c < 3 ? C![c] : 1) - B[bi + c]) * own;
+              P[pi + c] += (mixd - P[pi + c]) * q;
+            }
+          } else {
+            for (let c = 0; c < 4; c++) {
+              const carried = V[c] + (B[bi + c] - V[c]) * s; // penseel neemt wat van de ondergrond op
+              P[pi + c] += (carried - P[pi + c]) * f;
+              B[bi + c] = carried;
+            }
+          }
+          if (lockAlpha) {
+            const k = P[pi + 3] > 1e-6 ? a0 / P[pi + 3] : 0;
+            for (let c = 0; c < 4; c++) P[pi + c] *= k;
           }
           const lx = gx - ox, ly = gy - oy;
           const dr = t.dirty;
@@ -252,6 +312,7 @@ export class SmudgeStroke {
   }
 
   end() {
+    this.opts.under?.destroy();
     this.tiles.clear();
     this.buf = null;
   }

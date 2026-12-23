@@ -230,6 +230,18 @@ Toevoegingen (tekst, acties, ogen dicht), betere maskers en portretten, sneller 
 rechtzetten en bijsnijden, trefwoorden, en bewerken met een tekstopdracht via een lokaal taalmodel. Niet in deze fase:
 terugschrijven naar Lightroom, video, ondertekende installer en automatische updates.
 
+### Fase 10: Wat nog ontbreekt tegenover Photoshop
+
+Goedgekeurd op 22 december 2026, in zeven blokken met na elk blok een testversie:
+
+1. Dagelijkse basis: beeld- en canvasgrootte, kopiëren en plakken, selectie transformeren, snelmasker, lagen vergrendelen, uitlijnen en zoeken, magnetische hulplijnen en raster, historiepenseel (gebouwd, versie 0.10.0)
+2. Kleur: nieuwe aanpassingslagen, vullagen, automatisch toon/contrast/kleur, kleur afstemmen, patronen en eigen voorinstellingen (gebouwd, versie 0.11.0)
+3. Lagen en maskers: overvloeien op helderheid, zachtere en vectormaskers, masker per slim filter, uitgebreide laagstijlen, laagcomposities, tekengebieden, gekoppelde slimme objecten, afbeelding toepassen en berekeningen (gebouwd, versie 0.12.0)
+4. Penselen en retoucheren: eigen penselen met variatie en textuur, .abr inlezen, klonen met vijf bronnen en in perspectief, mengpenseel, patroonstempel, verwijderpenseel, vaste vervormingen, vervormen in perspectief, kleurranden (gebouwd, versie 0.13.0)
+5. Tekst, vormen en filters: tekenopmaak, alinea's, letterfuncties, tekst buigen, stijlen, spelling, grepen op vormen, samenvoegen, streepjeslijnen, vervagingsgalerie, filtergalerie en de overige filters (gebouwd, versie 0.14.0)
+6. Bestanden, druk en werkruimte: PSD in beide richtingen, CMYK, grijs en Lab, HEIC, AVIF, GIF, SVG en PDF, werkruimtes, navigator, info, stalen, meetlat, notities, tweede venster, reeksen en contactbladen (gebouwd, versie 0.15.0)
+7. AI, lokaal (elke functie eerst kort uitgeprobeerd): schaduw en spiegeling mee verwijderen, storende dingen zoeken, samenstelling gelijktrekken, eigen lampen, varianten bij generatief vullen (gebouwd, versie 0.16.0). Weerspiegelingen in glas weghalen is niet gebouwd: geen model met een zekere commerciële licentie
+
 ## 5. Hoe het bij jou komt en hoe ik test
 
 - **Code**: privé GitHub-repository `yeluvisuals-sys/YeluStudio`. Elke werkende stap is een commit.

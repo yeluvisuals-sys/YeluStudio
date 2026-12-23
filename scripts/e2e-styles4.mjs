@@ -44,7 +44,7 @@ try {
   // ---------- slagschaduw ----------
   await ev(() => window.__yelu.run('layer.style'));
   await win.waitForSelector('.fx-dialog');
-  ok((await win.locator('.fx-list li').count()) === 8, 'venster Laagstijl met 8 effecten');
+  ok((await win.locator('.fx-list li').count()) === 11, 'venster Laagstijl met overvloeiopties en 10 effecten');
   await item('Slagschaduw').locator('input').click();
   await slider('Afstand').fill('40');
   const sh = await waitPx(712, 525, (c) => c[0] < bg[0] - 0.08);
