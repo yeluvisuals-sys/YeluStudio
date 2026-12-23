@@ -165,9 +165,9 @@ export function ExportDialog() {
                 </label>
               )}
               {(p.format === 'jpeg' || p.format === 'webp' || p.format === 'avif') && (
-                <label title="Leeg = geen grens. Anders zakt de kwaliteit tot het bestand past (Limit File Size).">
+                <label title="Leeg = vrij. Anders zakt de kwaliteit tot het bestand past (Limit File Size).">
                   Hoogstens (kB)
-                  <input type="number" min={5} max={100000} value={p.maxKb ?? ''} placeholder="geen grens" onChange={(e) => set({ maxKb: Number(e.target.value) || undefined })} />
+                  <input type="number" min={5} max={100000} value={p.maxKb ?? ''} placeholder="vrij" onChange={(e) => set({ maxKb: Number(e.target.value) || undefined })} />
                 </label>
               )}
               <label title="Color Mode">

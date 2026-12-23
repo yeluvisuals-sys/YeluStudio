@@ -1,7 +1,7 @@
 // Gereedschapsbalk links: gereedschappen en voor-/achtergrondkleur.
 import { useState, useEffect } from 'react';
 import { useUi, setUi, useActiveDoc } from '../app/store';
-import { TOOL_GROUPS, currentOf, chooseTool, type ToolGroup } from '../app/tools';
+import { orderedGroups, currentOf, chooseTool, type ToolGroup } from '../app/tools';
 import { run } from '../app/actions';
 import { Icon } from './icons';
 import { ACTION_BY_ID } from '../../core/keymap';
@@ -77,13 +77,27 @@ export function Toolbar() {
   const fg = useUi((s) => s.fg);
   const bg = useUi((s) => s.bg);
   const keymap = useUi((s) => s.keymap);
+  const hidden = useUi((s) => s.hiddenTools);
+  const order = useUi((s) => s.toolOrder);
+  const tool = useUi((s) => s.tool);
+  const groups = orderedGroups(order), off = groups.flatMap((g) => g.tools).filter((t) => hidden.includes(t.id));
+  const shown = groups.map((g) => ({ ...g, tools: g.tools.filter((t) => !hidden.includes(t.id)) })).filter((g) => g.tools.length);
   const quick = !!useActiveDoc()?.state.quickMask;
   return (
     <div className="toolbar" role="toolbar" aria-label="Gereedschap">
       <div className="toolbar-tools">
-        {TOOL_GROUPS.map((g) => (
+        {shown.map((g) => (
           <ToolButton key={g.id} group={g} keymap={keymap} />
         ))}
+        <button
+          className={`tool-btn ${off.some((t) => t.id === tool) ? 'active' : ''}`} title="Meer gereedschappen en balk aanpassen (Edit Toolbar)" aria-label="Meer gereedschappen"
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            setUi({ menu: { x: r.right + 4, y: r.top, items: [...off.map((t) => ({ label: t.nl, en: t.en, check: t.id === tool, act: () => chooseTool(t.id) })), ...(off.length ? ['sep' as const] : []), { id: 'edit.toolbar' }] } });
+          }}
+        >
+          ⋯
+        </button>
       </div>
       <div className="toolbar-sep" />
       <div className="toolbar-foot">

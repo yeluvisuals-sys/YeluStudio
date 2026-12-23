@@ -17,6 +17,9 @@ import { TetherDialog } from './TetherDialog';
 import { PromptDialog } from './PromptDialog';
 import { runGpuTest, setGpu } from '../app/aiBench';
 import { SpellDialog } from './SpellDialog';
+import { FindTextDialog } from './FindTextDialog';
+import { GuideDialog, GuideLayoutDialog } from './GuideDialogs';
+import { ToolbarDialog } from './ToolbarDialog';
 import { FringeDialog, GlareDialog, PortraitDialog, ReflectionDialog, SkyDialog, TextSelectDialog } from './ExtraDialogs';
 import { LensBlurDialog } from './LensBlurDialog';
 import { CropDialog } from './CropDialog';
@@ -536,6 +539,10 @@ export function Dialogs() {
       {d === 'print' && <PrintDialog />}
       {d === 'glare' && <GlareDialog />}
       {d === 'spell' && <SpellDialog />}
+      {d === 'findText' && <FindTextDialog />}
+      {d === 'guide' && <GuideDialog />}
+      {d === 'guideLayout' && <GuideLayoutDialog />}
+      {d === 'toolbar' && <ToolbarDialog />}
       {d === 'fringe' && <FringeDialog />}
       {d === 'portrait' && <PortraitDialog />}
       {d === 'lensBlur' && <LensBlurDialog />}

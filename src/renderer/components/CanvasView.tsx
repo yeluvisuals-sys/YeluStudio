@@ -40,11 +40,12 @@ import { FilterMarks } from './FilterMarks';
 import { NoteMarks } from './NoteMarks';
 import { addNote, addSampler } from '../doc/marks';
 import { snap45 } from '../../core/measure';
+import { pxPer, UNIT_NAMES } from '../../core/units';
 import { ShapeHandles } from './ShapeHandles';
 import type { GroupLayer } from '../../core/document';
 import { boardsOf } from '../doc/artboards';
 import { layersAt } from '../doc/pick';
-import { canvasMenu } from '../app/contextMenus';
+import { canvasMenu, rulerMenu } from '../app/contextMenus';
 
 const RULER = 20;
 const LABEL_FONT = '11px system-ui, sans-serif';
@@ -105,6 +106,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
   const proofKey = useUi((s) => `${JSON.stringify(s.proof)}|${s.proofRev}|${s.viewChannel}`);
   const showGuides = useUi((s) => s.showGuides);
   const lockGuides = useUi((s) => s.lockGuides);
+  const rulerUnit = useUi((s) => s.rulerUnit);
   const grid = useUi((s) => (s.showGrid ? s.gridSize : 0));
   const picking = useUi((s) => !!s.pickHandler);
   const split = useUi((s) => s.split);
@@ -650,12 +652,13 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     g.font = '10px system-ui, sans-serif';
     g.fillStyle = '#aaa';
     g.strokeStyle = '#777';
-    const steps = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000];
+    const unit = ui().rulerUnit, ppi = doc.state.ppi ?? 300;
+    const steps = [...(unit === 'px' ? [] : [0.1, 0.2, 0.5]), 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000];
     const axis = (horizontal: boolean) => {
       const len = horizontal ? w : h;
       const coord = (p: number) => {
         const d = horizontal ? screenToDoc(v, w, h, p, h / 2) : screenToDoc(v, w, h, w / 2, p);
-        return horizontal ? d[0] : d[1];
+        return (horizontal ? d[0] : d[1]) / pxPer(unit, ppi, horizontal ? doc.state.width : doc.state.height);
       };
       const a = coord(RULER);
       const b = coord(len);
@@ -674,7 +677,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
         else { g.moveTo(RULER, p + 0.5); g.lineTo(RULER - tick, p + 0.5); }
         g.stroke();
         if (major) {
-          const label = String(Math.round(val));
+          const label = String(Number(val.toFixed(1))).replace('.', ',');
           if (horizontal) g.fillText(label, p + 3, 10);
           else {
             g.save();
@@ -699,6 +702,9 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     axis(false);
     g.fillStyle = '#2b2b2b';
     g.fillRect(0, 0, RULER, RULER);
+    g.fillStyle = '#8a8a8a';
+    g.font = '9px system-ui, sans-serif';
+    g.fillText(UNIT_NAMES[unit][2], 3, 12);
   };
 
   // ---------- opzet ----------
@@ -750,7 +756,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
 
   const symmetry = useUi((s) => s.symmetry);
   const brushDyn = useUi((s) => (isBrushTool(s.tool) ? s[BRUSH_KEY[s.tool]] : null));
-  useEffect(request, [split, edges, symmetry, brushDyn, rev, doc, showRulers, showGuides, grid, brushSize, tool, cloneSrc, cloneAt, clonePlane, cloneOpts, clipWarn, xform, proofKey, measured]);
+  useEffect(request, [rulerUnit, split, edges, symmetry, brushDyn, rev, doc, showRulers, showGuides, grid, brushSize, tool, cloneSrc, cloneAt, clonePlane, cloneOpts, clipWarn, xform, proofKey, measured]);
 
   // ---------- invoer ----------
   const local = (e: { clientX: number; clientY: number }): [number, number] => {
@@ -1322,6 +1328,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     if (e.button === 2 && st.menuAt) {
       const [x, y] = st.menuAt;
       st.menuAt = null;
+      if (ui().showRulers && (p[0] < RULER || p[1] < RULER)) return rulerMenu(x, y);
       void canvasMenu(doc, x, y, toDoc(p));
       return;
     }

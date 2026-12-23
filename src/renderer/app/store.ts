@@ -18,6 +18,7 @@ import type { TransformInfo } from '../components/transformTool';
 import type { GradientType } from '../gpu/maskops';
 import type { GradientStop } from '../../core/gradient';
 import type { AdjustPreset } from './library';
+import { loadChoices, saveChoices, type UiChoices } from './uiChoices';
 import type { PatternRef } from '../../core/adjust';
 import type { BlendMode } from '../../core/blend';
 
@@ -177,7 +178,7 @@ export interface ProofSettings {
   bpc: boolean;
 }
 
-export type DialogId = null | 'fileInfo' | 'fill' | 'strokeSel' | 'fade' | 'focusArea' | 'trim' | 'imageSize' | 'artboard' | 'exportMany' | 'applyImage' | 'calculations' | 'canvasSize' | 'grid' | 'social' | 'gallery' | 'tether' | 'portrait' | 'lensBlur' | 'sky' | 'reflection' | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange' | 'freqSep' | 'makePath' | 'raw' | 'crop' | 'geometry' | 'liquify' | 'filter' | 'layerStyle' | 'batch' | 'recordAction' | 'merge' | 'panorama' | 'genFill' | 'genExpand' | 'puppet' | 'caScale' | 'proof' | 'print' | 'glare' | 'fringe' | 'spell' | 'textSelect' | 'prompt' | 'inkProfile' | 'pages' | 'workspace' | 'series' | 'sheet' | 'match' | 'lamps' | 'distractions' | 'variants';
+export type DialogId = null | 'guide' | 'guideLayout' | 'findText' | 'toolbar' | 'fileInfo' | 'fill' | 'strokeSel' | 'fade' | 'focusArea' | 'trim' | 'imageSize' | 'artboard' | 'exportMany' | 'applyImage' | 'calculations' | 'canvasSize' | 'grid' | 'social' | 'gallery' | 'tether' | 'portrait' | 'lensBlur' | 'sky' | 'reflection' | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange' | 'freqSep' | 'makePath' | 'raw' | 'crop' | 'geometry' | 'liquify' | 'filter' | 'layerStyle' | 'batch' | 'recordAction' | 'merge' | 'panorama' | 'genFill' | 'genExpand' | 'puppet' | 'caScale' | 'proof' | 'print' | 'glare' | 'fringe' | 'spell' | 'textSelect' | 'prompt' | 'inkProfile' | 'pages' | 'workspace' | 'series' | 'sheet' | 'match' | 'lamps' | 'distractions' | 'variants';
 
 export interface ConfirmRequest {
   title: string;
@@ -189,7 +190,10 @@ export interface ConfirmRequest {
 /** Wat een venster doet als er na het aanklikken van de foto doorgesleept wordt (schermpixels). */
 export interface PickDrag { move(dx: number, dy: number): void; up(): void }
 
-interface UiState {
+interface UiState extends UiChoices {
+  /** document dat naast het actieve staat, en of het zoom en plek volgt */
+  compare: string | null;
+  compareLink: boolean;
   gpu: Gpu | null;
   gpuError: string | null;
   docs: DocSession[];
@@ -351,6 +355,9 @@ interface UiState {
 }
 
 export const useUi = create<UiState>(() => ({
+  ...loadChoices(),
+  compare: null,
+  compareLink: true,
   gpu: null,
   gpuError: null,
   docs: [],
@@ -468,6 +475,13 @@ export const panels = {
   snapshot: (): { layout: unknown; width: number } | null => null,
 };
 export const setUi = (p: Partial<UiState>) => useUi.setState(p);
+
+/** Keuze van de interface die op deze computer bewaard blijft. */
+export function choose(p: Partial<UiChoices>) {
+  setUi(p);
+  const { rulerUnit, textUnit, hiddenTools, toolOrder } = ui();
+  saveChoices({ rulerUnit, textUnit, hiddenTools, toolOrder });
+}
 
 export function activeDoc(): DocSession | null {
   const s = ui();

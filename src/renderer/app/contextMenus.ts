@@ -6,7 +6,8 @@ import { layersAt, namesOf } from '../doc/pick';
 import type { DocSession } from '../doc/session';
 import { activeTransform, cancelTransform, commitTransform } from '../components/transformTool';
 import { SELECTION_TOOLS } from './tools';
-import { isBrushTool, setUi, ui } from './store';
+import { isBrushTool, setUi, ui, choose } from './store';
+import { UNIT_NAMES, type Unit } from '../../core/units';
 
 const id = (...ids: string[]): Item[] => ids.map((x) => (x === '-' ? 'sep' : { id: x }));
 
@@ -32,6 +33,15 @@ export async function canvasMenu(d: DocSession, x: number, y: number, [docX, doc
     items.push(...id('select.all', 'select.reselect', 'select.subject', 'select.colorRange', '-', 'edit.paste', 'edit.fill', '-', 'edit.freeTransform', 'layer.duplicate', '-', 'view.fit', 'view.actual'));
   }
   setUi({ menu: { x, y, items } });
+}
+
+/** Rechtsklik op een liniaal: de maateenheid en alles met hulplijnen. */
+export function rulerMenu(x: number, y: number) {
+  const units: Unit[] = ['px', 'cm', 'mm', 'in', 'pct'];
+  setUi({ menu: { x, y, items: [
+    ...units.map((u): Item => ({ label: UNIT_NAMES[u][0], en: UNIT_NAMES[u][1], check: ui().rulerUnit === u, act: () => choose({ rulerUnit: u }) })), 'sep',
+    ...id('view.newGuide', 'view.guideLayout', 'view.lockGuides', 'view.clearGuides', '-', 'view.rulers'),
+  ] } });
 }
 
 /** Rechtsklik op een rij in het lagenpaneel. */

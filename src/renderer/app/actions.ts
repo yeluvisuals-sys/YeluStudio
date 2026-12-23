@@ -605,6 +605,15 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   }),
   'view.guides': () => setUi({ showGuides: !ui().showGuides }),
   'view.lockGuides': () => setUi({ lockGuides: !ui().lockGuides }),
+  'view.newGuide': requireDoc(() => setUi({ dialog: 'guide' })),
+  'view.guideLayout': requireDoc(() => setUi({ dialog: 'guideLayout' })),
+  'edit.toolbar': () => setUi({ dialog: 'toolbar' }),
+  'view.sideBySide': requireDoc((d) => {
+    if (ui().compare) return setUi({ compare: null });
+    const other = ui().docs.filter((x) => x !== d).at(-1);
+    if (!other) return toast('Open eerst een tweede foto, dan kunnen ze naast elkaar.');
+    setUi({ compare: other.id });
+  }),
   'view.clearGuides': requireDoc((d) => {
     if (d.state.guides.h.length || d.state.guides.v.length) d.setGuides([], [], 'Hulplijnen wissen');
   }),
@@ -793,6 +802,7 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     if (l?.kind !== 'pixel' || !l.text) return toast('Kies eerst een tekstlaag.', 'info');
     return runTask('Tekst naar vorm', () => textToShape(d, l));
   }),
+  'text.find': requireDoc(() => setUi({ dialog: 'findText' })),
   'text.spell': requireDoc(async () => {
     await commitTextEdit();
     setUi({ dialog: 'spell' });

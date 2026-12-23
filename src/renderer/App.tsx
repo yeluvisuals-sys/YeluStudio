@@ -16,6 +16,8 @@ import { screenToDoc, docToScreen } from '../core/viewport';
 import { Gpu } from './gpu/gpu';
 import { compile } from './gpu/compositor';
 import { runBench } from './bench';
+import { CompareView } from './components/CompareView';
+import { installSums } from './app/sums';
 import { CanvasView, isTyping } from './components/CanvasView';
 import { activeTransform } from './components/transformTool';
 import { MenuBar } from './components/MenuBar';
@@ -294,6 +296,18 @@ export function App() {
     return () => document.removeEventListener('fullscreenchange', change);
   }, []);
 
+  // sommen in getalvakken
+  useEffect(installSums, []);
+
+  // twee foto's naast elkaar: kies je de foto ernaast, dan wisselen ze van plaats
+  const compare = useUi((s) => s.compare), before = useRef<string | null>(null);
+  useEffect(() => {
+    if (!doc) return;
+    if (compare === doc.id) setUi({ compare: before.current && ui().docs.some((d) => d.id === before.current) ? before.current : null });
+    before.current = doc.id;
+  }, [doc, compare]);
+  const beside = compare && compare !== doc?.id ? ui().docs.find((d) => d.id === compare) : undefined;
+
   // titel van het venster
   useEffect(() => {
     window.yelu.setTitle(doc ? `${doc.title}${doc.dirty ? ' •' : ''} – YeluStudio` : 'YeluStudio');
@@ -365,7 +379,7 @@ export function App() {
             <Toolbar />
             <div className="center">
               <DocTabs />
-              {doc && gpu ? <CanvasView key={doc.id} doc={doc} /> : <div className="canvas-host empty"><Welcome /></div>}
+              {doc && gpu ? <div className="views"><CanvasView key={doc.id} doc={doc} />{beside && <CompareView key={beside.id} doc={beside} main={doc} />}</div> : <div className="canvas-host empty"><Welcome /></div>}
             </div>
             <RightDock />
           </div>

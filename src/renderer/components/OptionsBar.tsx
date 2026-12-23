@@ -1,4 +1,7 @@
 import { cm, measure } from '../../core/measure';
+import { evalSum } from '../../core/sum';
+import { pxPer, UNIT_NAMES, type Unit } from '../../core/units';
+import { choose } from '../app/store';
 import { largest } from '../../core/crop';
 import { cropDocument } from '../doc/cropOps';
 import { NOTE_COLORS } from '../doc/marks';
@@ -383,8 +386,8 @@ function Num({ label, en, value, def, min, max, unit, onChange }: { label: strin
 function Field({ label, en, value, unit, digits = 1, onCommit }: { label: string; en: string; value: number; unit: string; digits?: number; onCommit: (v: number) => void }) {
   const shown = Number(value.toFixed(digits));
   const apply = (el: HTMLInputElement) => {
-    const v = Number(el.value.replace(',', '.'));
-    if (Number.isFinite(v) && v !== shown) onCommit(v);
+    const v = evalSum(el.value);
+    if (v !== null && v !== shown) onCommit(v);
     else el.value = String(shown);
   };
   return (
@@ -482,6 +485,7 @@ function ShapeOptions() {
 function TextOptions() {
   const tool = useUi((s) => s.tool);
   const { te, layer, part, cur, set } = useText();
+  const unit = useUi((s) => s.textUnit), per = pxPer(unit, activeDoc()?.state.ppi ?? 300);
   return (
     <div className="options-bar">
       <span className="opt-title">{TOOL_BY_ID[tool]?.nl ?? 'Tekst'}</span>
@@ -512,7 +516,10 @@ function TextOptions() {
       <button className={cur.italic ? 'active' : ''} title="Cursief (Italic)" style={{ fontStyle: 'italic' }} onClick={() => set({ italic: !cur.italic })}>
         I
       </button>
-      <Field label="Grootte" en="Font Size" value={cur.size} unit="px" digits={0} onCommit={(v) => v >= 1 && v <= 5000 && set({ size: v })} />
+      <Field label="Grootte" en="Font Size" value={cur.size / per} unit="" digits={unit === 'px' ? 0 : 1} onCommit={(v) => v * per >= 1 && v * per <= 5000 && set({ size: v * per })} />
+      <select className="unit-pick" aria-label="Eenheid van de tekstgrootte" title="Eenheid van de tekstgrootte (Type Units)" value={unit} onChange={(e) => choose({ textUnit: e.target.value as Unit })}>
+        {(['px', 'pt', 'mm'] as const).map((u) => <option key={u} value={u} title={UNIT_NAMES[u][1]}>{u}</option>)}
+      </select>
       {!cur.vertical && (
         <div className="seg" role="group" aria-label="Uitlijning">
           {(cur.box ? (['left', 'center', 'right', 'justify'] as const) : (['left', 'center', 'right'] as const)).map((a) => (
