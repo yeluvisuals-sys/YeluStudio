@@ -762,7 +762,7 @@ function ToolOptions() {
     const c = all.clone;
     const tn = all.tone;
     return (
-      <div className={`options-bar${isStamp ? ' tight' : ''}`}>
+      <div className={`options-bar${isStamp || isMixer || tool === 'patternstamp' ? ' tight' : ''}`}>
         <span className="opt-title">{TOOL_BY_ID[tool].nl}</span>
         {tipTool(tool) && (
           <button className="brush-btn" title={`Penselen: ${b.tip?.name ?? 'Rond'} (Brushes), F5`} onClick={() => run('view.brushes')}>

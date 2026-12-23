@@ -106,7 +106,7 @@ await suite('klein-7', async ({ win, ev, change, run, open }) => {
   await win.locator('.options-bar select').selectOption('11');
   await shot(win, 'klein7-pipet');
   await click(700, 310);
-  await win.waitForTimeout(300);
+  await win.waitForFunction(() => window.__yelu.ui().fg !== '#00ff00', null, { timeout: 8000 }).catch(() => {});
   ok(await ev(() => window.__yelu.ui().sampleSize === 11 && window.__yelu.ui().fg !== '#00ff00'), 'pipet meet over 11 × 11');
   await ev(() => { const u = window.__yelu.ui(); window.__yelu.setUi({ tool: 'clone', stamp: { ...u.stamp, size: 160 } }); });
   const s = await docToPage(win, 700, 310), t = await docToPage(win, 700, 100);

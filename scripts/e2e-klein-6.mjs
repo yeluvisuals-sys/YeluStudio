@@ -58,7 +58,7 @@ await suite('klein-6', async ({ win, ev, change, run, open, photo }) => {
   ok(Math.abs(ang(a) - 30) < 0.01 && Math.abs(ang(b) - 60) < 0.01, `herhaald: ${ang(a).toFixed(1)}° en ${ang(b).toFixed(1)}°`);
   const n = await ev(() => window.__yelu.activeDoc().state.layers.length);
   await run('edit.transformCopy');
-  await win.waitForTimeout(3000);
+  for (let i = 0; i < 40 && Math.abs(ang(await quad()) - 90) > 0.01; i++) await win.waitForTimeout(500);
   await waitIdle(win);
   ok((await ev(() => window.__yelu.activeDoc().state.layers.length)) === n + 1 && Math.abs(ang(await quad()) - 90) < 0.01, 'en op een kopie');
 });
