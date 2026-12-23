@@ -3,6 +3,7 @@
 import type { DocSession } from '../doc/session';
 import { newPixelLayer } from '../../core/document';
 import { agreement, blobs, type Blob } from '../../core/findObjects';
+import { drawWires, joinWires, type Wire } from '../../core/wireShapes';
 import { fromHalf, toHalf } from '../../core/half';
 import { setSelection } from '../doc/selectionOps';
 import { aiRemoveMask, cover } from '../doc/retouchOps';
@@ -43,9 +44,9 @@ export async function findDistractions(d: DocSession, what: { people: boolean; w
   let id = 0;
   if (sky) {
     const key = await prepareImage(d, (f) => progress(f * 0.2), signal);
-    const r = (await d.api.engineCall('ai_wires', { key, model: sky }, new ArrayBuffer(0))).head as unknown as { wires: { width: number; points: [number, number][] }[] };
+    const r = (await d.api.engineCall('ai_wires', { key, model: sky }, new ArrayBuffer(0))).head as unknown as { wires: Wire[] };
     stop(signal);
-    for (const [i, w] of r.wires.entries()) {
+    for (const [i, w] of joinWires(r.wires, Math.max(d.state.width, d.state.height) / 9).entries()) {
       const xs = w.points.map((p) => p[0]), ys = w.points.map((p) => p[1]), q = w.width;
       found.push({ id: ++id, kind: 'wire', name: `Kabel ${i + 1}`, on: true, points: w.points, width: w.width, box: [Math.min(...xs) - q, Math.min(...ys) - q, Math.max(...xs) + q, Math.max(...ys) + q] });
     }
@@ -101,21 +102,9 @@ async function person(d: DocSession, sam: string | null, b: Blob, rough: { R: Re
   }
 }
 
-/** Masker van een stuk kabel (van punt i tot j) in gebied R. */
-function wireMask(f: Finding, from: number, to: number, R: Region): Float32Array {
-  const m = new Float32Array(R.w * R.h), r = f.width! / 2 + 1, p = f.points!;
-  for (let i = from; i < to; i++) {
-    const [ax, ay] = p[i], [bx, by] = p[i + 1], dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy || 1;
-    const x0 = Math.max(R.x, Math.floor(Math.min(ax, bx) - r - 1)), x1 = Math.min(R.x + R.w, Math.ceil(Math.max(ax, bx) + r + 1));
-    const y0 = Math.max(R.y, Math.floor(Math.min(ay, by) - r - 1)), y1 = Math.min(R.y + R.h, Math.ceil(Math.max(ay, by) + r + 1));
-    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
-      const t = Math.min(1, Math.max(0, ((x + 0.5 - ax) * dx + (y + 0.5 - ay) * dy) / l2)), q = Math.hypot(x + 0.5 - ax - t * dx, y + 0.5 - ay - t * dy);
-      const i = (y - R.y) * R.w + x - R.x;
-      m[i] = Math.max(m[i], Math.min(1, Math.max(0, r + 0.5 - q)));
-    }
-  }
-  return m;
-}
+const wiresOf = (list: Finding[]): Wire[] => list.filter((f) => f.points).map((f) => ({ points: f.points!, width: f.width! }));
+/** Zoveel ruimer dan de kabel zelf: er blijft anders een donkere rand staan. */
+const slack = (d: DocSession) => Math.max(2.5, Math.max(d.state.width, d.state.height) / 900);
 
 const inside = (f: Finding, R: Region) => {
   const m = new Uint16Array(R.w * R.h), s = f.R!;
@@ -132,7 +121,7 @@ export async function removeFindings(d: DocSession, list: Finding[], shadows: bo
     const layer = newPixelLayer(d.nextName('Opgeruimd'));
     d.commit({ ...st, layers: [layer, ...st.layers], activeLayerId: layer.id, selectedIds: undefined, selection: null, editMask: false }, 'Storende dingen verwijderen');
     const jobs: (() => Promise<void>)[] = [];
-    for (const f of [...list].sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'person' ? -1 : 1))) {
+    for (const f of list) {
       if (f.kind === 'person') {
         jobs.push(async () => {
           const b = { x: f.box[0], y: f.box[1], w: f.box[2] - f.box[0], h: f.box[3] - f.box[1] };
@@ -144,22 +133,13 @@ export async function removeFindings(d: DocSession, list: Finding[], shadows: bo
           const m = await d.api.engineOp('mask_grow', { w: R.w, h: R.h, radius: g }, inside(f, R).buffer as ArrayBuffer);
           return aiRemoveMask(d, lama, Float32Array.from(new Uint16Array(m), fromHalf), R, 'all', undefined, signal);
         });
-      } else {
-        // een lange kabel in stukken, zodat het model op (bijna) echte grootte kan kijken
-        const p = f.points!, max = Math.max(420, st.width / 7);
-        for (let i = 0; i < p.length - 1; ) {
-          let j = i, len = 0;
-          while (j < p.length - 1 && len < max) len += Math.hypot(p[j + 1][0] - p[j][0], p[j + 1][1] - p[j++][1]);
-          const from = i, to = j;
-          jobs.push(async () => {
-            const xs = p.slice(from, to + 1).map((q) => q[0]), ys = p.slice(from, to + 1).map((q) => q[1]), w = f.width! + 4;
-            const x = Math.min(...xs) - w, y = Math.min(...ys) - w;
-            const R = cover(st, { x, y, w: Math.max(...xs) + w - x, h: Math.max(...ys) + w - y });
-            if (R) await aiRemoveMask(d, lama, wireMask(f, from, to, R), R, 'all', undefined, signal);
-          });
-          i = j;
-        }
       }
+    }
+    // kabels per vak van de foto: alle kabels in dat vak tegelijk, zodat het model er geen enkele voortzet
+    const wires = wiresOf(list), cell = Math.max(480, Math.round(st.width / 7)), e = slack(d);
+    if (wires.length) for (let y = 0; y < st.height; y += cell) for (let x = 0; x < st.width; x += cell) {
+      const R = { x, y, w: Math.min(cell, st.width - x), h: Math.min(cell, st.height - y) }, m = drawWires(wires, R, e);
+      if (m.some((v) => v > 0.01)) jobs.push(() => aiRemoveMask(d, lama, m, R, 'all', undefined, signal, (q) => drawWires(wires, q, e)));
     }
     for (const [i, job] of jobs.entries()) {
       stop(signal);
@@ -172,12 +152,9 @@ export async function removeFindings(d: DocSession, list: Finding[], shadows: bo
 
 /** Maakt er een selectie van, om zelf verder te werken. */
 export function selectFindings(d: DocSession, list: Finding[]) {
-  const R = wholeDoc(d.state), all = new Float32Array(R.w * R.h);
+  const R = wholeDoc(d.state), all = drawWires(wiresOf(list), R, slack(d));
   for (const f of list) {
-    if (f.kind === 'wire') {
-      const m = wireMask(f, 0, f.points!.length - 1, R);
-      for (let i = 0; i < all.length; i++) if (m[i] > all[i]) all[i] = m[i];
-    } else {
+    if (f.kind === 'person') {
       const s = f.R!;
       for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) {
         const i = (y + s.y) * R.w + x + s.x;

@@ -363,8 +363,8 @@ export async function aiRemoveObject(d: DocSession, modelDir: string, onProgress
   commitTiles(d, l, scatterColor(d, res, R, touched(mask, R)), 'Object verwijderen (AI)');
 }
 
-/** Zoals Object verwijderen, maar met een geschilderd masker `m` (0..1) over gebied `R0`; kan ook op een lege laag. */
-export async function aiRemoveMask(d: DocSession, modelDir: string, m: Float32Array, R0: Region, sample: CloneSample, onProgress?: (f: number) => void, signal?: AbortSignal) {
+/** Zoals Object verwijderen, maar met een geschilderd masker `m` (0..1) over gebied `R0`; kan ook op een lege laag. `also` = wat het model rondom evenmin mag gebruiken. */
+export async function aiRemoveMask(d: DocSession, modelDir: string, m: Float32Array, R0: Region, sample: CloneSample, onProgress?: (f: number) => void, signal?: AbortSignal, also?: (R: Region) => Float32Array) {
   const l = pixelLayer(d);
   const st = d.history.current;
   let x0 = Infinity, y0 = Infinity, x1 = -1, y1 = -1;
@@ -386,7 +386,12 @@ export async function aiRemoveMask(d: DocSession, modelDir: string, m: Float32Ar
   }
   const px = await d.sampleRegion(sample, l, R);
   onProgress?.(0.25);
-  const res = await engine(d, 'ai_inpaint', { w: R.w, h: R.h, model: modelDir }, joinPayload(mask, px), signal);
+  let hole = mask;
+  if (also) {
+    const m2 = also(R);
+    hole = mask.map((v, i) => (m2[i] > fromHalf(v) ? toHalf(m2[i]) : v));
+  }
+  const res = await engine(d, 'ai_inpaint', { w: R.w, h: R.h, model: modelDir }, joinPayload(hole, px), signal);
   abort(signal);
   let out = res;
   if (sample !== 'layer') {

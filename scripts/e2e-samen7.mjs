@@ -79,7 +79,8 @@ await suite('samen7', async ({ win, ev, open, change, run }) => {
     await win.waitForTimeout(600);
     await fits('lampen');
     await shot(win, 'samen7-lampen');
-    const { w, h } = await st(), here = [Math.round(w * 0.75), Math.round(h * 0.6)], a = await px(...here), corner = [Math.round(w * 0.02), Math.round(h * 0.95)], b = await px(...corner);
+    await go('view.fit');
+    const { w, h } = await st(), here = [Math.round(w * 0.72), Math.round(h * 0.82)], a = await px(...here), corner = [Math.round(w * 0.02), Math.round(h * 0.04)], b = await px(...corner);
     const t = Date.now();
     await change(() => win.locator('.scene-dialog .primary').click(), 120000);
     console.log('INFO lampen', Date.now() - t, 'ms voor', w, h);
@@ -111,7 +112,10 @@ await suite('samen7', async ({ win, ev, open, change, run }) => {
     await win.locator('.scene-list input').first().click();
     const s0 = await st();
     t = Date.now();
-    await change(() => win.getByRole('button', { name: 'Verwijderen', exact: true }).click(), 300000);
+    await ev(() => window.__yelu.setUi({ toasts: [] }));
+    await win.getByRole('button', { name: 'Verwijderen', exact: true }).click();
+    await win.waitForFunction(() => document.querySelector('.toast')?.textContent.includes('Opgeruimd'), null, { timeout: 300000 });
+    await waitIdle(win);
     console.log('INFO verwijderen', Date.now() - t, 'ms');
     const s = await st();
     ok(s.layers.length === s0.layers.length + 1 && s.layers[0].name.startsWith('Opgeruimd') && s.layers[0].n > 0, 'opgevuld op een eigen laag');
