@@ -59,6 +59,8 @@ try {
   const at = (a, r) => [cx + Math.cos(a) * r, cy + Math.sin(a) * r];
   const start = at(0, R + 6);
   await click(...start);
+  // het venster met de voortgang verschijnt pas na een ogenblik; pas daarna volgt de muis de rand
+  await win.waitForTimeout(2500);
   await win.waitForFunction(() => !window.__yelu.ui().task, null, { timeout: 120000 });
   await win.waitForTimeout(300);
   const n = 90;
