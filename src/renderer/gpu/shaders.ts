@@ -141,7 +141,15 @@ ${BLEND_WGSL}${EXTRA_WGSL}
   let p = vec2i(pos.xy);
   let b = textureLoad(acc, p, 0);
   var s = u.srcSolid;
-  if (u.hasSrc == 1u) { s = textureLoad(src, p, i32(u.srcLevel)); }
+  if (u.hasSrc == 1u && u.srcLevel < 256u) { s = textureLoad(src, p, i32(u.srcLevel)); }
+  else if (u.hasSrc == 1u) {
+    // een verkleinde voorbeeldtegel terwijl er verder ingezoomd is: vloeiend vergroten
+    let n = vec2i(textureDimensions(src, 0)) - 1;
+    let q = (vec2f(p) + 0.5) / f32(1u << (u.srcLevel - 256u)) - 0.5;
+    let i = vec2i(floor(q)); let f = fract(q);
+    s = mix(mix(textureLoad(src, clamp(i, vec2i(0), n), 0), textureLoad(src, clamp(i + vec2i(1, 0), vec2i(0), n), 0), f.x),
+            mix(textureLoad(src, clamp(i + vec2i(0, 1), vec2i(0), n), 0), textureLoad(src, clamp(i + vec2i(1, 1), vec2i(0), n), 0), f.x), f.y);
+  }
   var m = u.maskSolid;
   if (u.hasMask == 1u) { m = textureLoad(msk, p, i32(u.maskLevel)).r; }
   let k = clamp(u.opacity * maskOf(m, p), 0.0, 1.0);

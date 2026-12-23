@@ -139,12 +139,12 @@ export class MaskStore {
   }
 
   /** Hoeveel de maskers samen doorlaten (1 per pixel) in een gebied, met hun dichtheid; null = alles. */
-  async coverage(l: Layer, R: ReturnType<typeof wholeDoc>, H: Float32Array): Promise<Float32Array | null> {
+  async coverage(l: Layer, R: ReturnType<typeof wholeDoc>, H: Float32Array, lod = 0): Promise<Float32Array | null> {
     await this.ensure([l.kind === 'group' ? { ...l, children: [] } : l]);
     let out: Float32Array | null = null;
     for (const [m, density] of [[this.mask(l), l.mask?.density ?? 1], [this.vector(l), l.vectorMask?.density ?? 1]] as [Mask | null, number][]) {
       if (!m) continue;
-      const px = await gatherMask(this.d, m.tiles, m.fill, R);
+      const px = await gatherMask(this.d, m.tiles, m.fill, R, undefined, lod);
       out ??= new Float32Array(px.length).fill(1);
       for (let i = 0; i < px.length; i++) out[i] *= 1 - density * (1 - H[px[i]]);
     }

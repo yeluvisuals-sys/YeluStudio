@@ -185,17 +185,23 @@ export function PuppetDialog() {
     drag.current = null;
   };
 
-  const close = () => setUi({ dialog: null });
+  const close = () => {
+    prep?.src.free?.(false);
+    setUi({ dialog: null });
+  };
   const apply = async () => {
     if (!prep || !doc) return;
+    if (!pins.length || pins.every((k) => k.p[0] === k.q[0] && k.p[1] === k.q[1])) return close();
     setUi({ dialog: null });
-    if (!pins.length || pins.every((k) => k.p[0] === k.q[0] && k.p[1] === k.q[1])) return;
+    const at = doc.history.current;
     const b = prep.src.bounds, s = prep.scale;
     const map = { pins: pins.map((k) => [b.x + k.p[0] / s, b.y + k.p[1] / s, b.x + k.q[0] / s, b.y + k.q[1] / s]) };
     try {
       await runTask('Marionet verdraaien', (pr, signal) => applyTransform(doc, prep.src, map, 'bicubic', 'Marionet verdraaien', pr, signal));
     } catch (e) {
       toast(String((e as Error)?.message ?? e), 'error');
+    } finally {
+      prep.src.free?.(doc.history.current !== at);
     }
   };
 

@@ -5,7 +5,8 @@ import { useEffect, useRef, useState } from 'react';
 import { activeDoc, runTask, setUi, toast, useUi } from '../app/store';
 import { FILTER_BY_ID, defaults, mapName } from '../app/filters';
 import { mapFromFile, portable, prepareValues } from '../app/displace';
-import { filteredLayer, renderSmart } from '../doc/filterOps';
+import { filteredLayer, renderSmart, type FilterParams } from '../doc/filterOps';
+import { FilterLive } from '../doc/filterLive';
 import { find, updateLayer, type PixelLayer, type SmartObject } from '../../core/document';
 import { Floating, Slider } from './SelectionDialogs';
 import { readMarks } from '../app/filtersMore';
@@ -24,8 +25,6 @@ export function FilterDialog() {
   const [preview, setPreview] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const job = useRef<AbortController | null>(null);
-  const last = useRef<{ key: string; patch: Partial<PixelLayer> } | null>(null);
   const editing = !!req.filterId;
   /** de kaart uit het beeld eronder: één keer berekenen per venster */
   const below = useRef<Promise<Values> | null>(null);
@@ -34,63 +33,51 @@ export function FilterDialog() {
     const f = doc && find(doc.history.current.layers, layerId);
     return f && f.layer.kind === 'pixel' ? f.layer : null;
   };
-  /** de laag met deze instellingen (zonder geschiedenisstap) */
-  const compute = async (v: Values, signal: AbortSignal): Promise<Partial<PixelLayer>> => {
+  /** de waarden waarmee gerekend wordt (bij Verplaatsen met de kaart erbij) */
+  const ready = async (v: Values): Promise<Values> => {
+    if (!doc || req.id !== 'displace' || v.source !== 'below') return v;
+    below.current ??= prepareValues(doc, req.id, v, layerId);
+    try {
+      return { ...v, map: (await below.current).map };
+    } catch (e) {
+      below.current = null;
+      throw e;
+    }
+  };
+  /** de laag met deze instellingen op volle grootte (zonder geschiedenisstap) */
+  const compute = async (v: Values, signal: AbortSignal, onProgress?: (f: number) => void): Promise<Partial<PixelLayer>> => {
     const l = layer();
     if (!doc || !l) throw new Error('De laag bestaat niet meer.');
-    if (req.id === 'displace' && v.source === 'below') {
-      below.current ??= prepareValues(doc, req.id, v, layerId);
-      try {
-        v = { ...v, map: (await below.current).map };
-      } catch (e) {
-        below.current = null;
-        throw e;
-      }
-      if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
-    }
+    v = await ready(v);
+    if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
     const params = spec.build(v);
     if (editing && l.smart) {
       const smart: SmartObject = { ...l.smart, filters: l.smart.filters.map((f) => (f.id === req.filterId ? { ...f, params, values: v } : f)) };
-      return { smart, tiles: await renderSmart(doc, smart, undefined, signal) };
+      return { smart, tiles: await renderSmart(doc, smart, onProgress, signal) };
     }
-    return filteredLayer(doc, l, params, spec.nl, undefined, signal, { spec: spec.id, values: v });
+    return filteredLayer(doc, l, params, spec.nl, onProgress, signal, { spec: spec.id, values: v });
   };
 
-  const applying = useRef(false);
-  const stopPreview = () => {
-    job.current?.abort();
-    // bij Toepassen blijven de voorvertoonde tegels staan tot ze vastgelegd zijn
-    if (!applying.current) doc?.previewLayerTiles(layerId, undefined);
-  };
-  useEffect(() => () => stopPreview(), []);
-
+  const live = useRef<FilterLive | null>(null);
+  const liveView = () => (live.current ??= doc && new FilterLive(doc, layerId, { busy: setBusy, error: setError }));
+  useEffect(
+    () => () => {
+      live.current?.close();
+      live.current = null;
+    },
+    [],
+  );
   useEffect(() => {
-    if (!doc) return;
-    job.current?.abort();
-    if (!preview) {
-      doc.previewLayerTiles(layerId, undefined);
-      return;
-    }
-    const ctl = new AbortController();
-    job.current = ctl;
-    const t = setTimeout(async () => {
-      setBusy(true);
-      try {
-        const patch = await compute(values, ctl.signal);
-        if (!ctl.signal.aborted) {
-          last.current = { key: JSON.stringify(values), patch };
-          doc.previewLayerTiles(layerId, patch.tiles);
-          setError(null);
-        }
-      } catch (e: any) {
-        if (e?.name !== 'AbortError') setError(e?.message ?? String(e));
-      } finally {
-        if (job.current === ctl) setBusy(false);
-      }
-    }, 220);
+    const lv = liveView();
+    if (!lv) return;
+    if (!preview) return lv.hide();
+    let on = true;
+    ready(values).then(
+      (v) => on && lv.show({ key: JSON.stringify(values), params: spec.build(v) as FilterParams, meta: { spec: spec.id, values: v }, name: spec.nl, filterId: req.filterId }),
+      (e) => on && setError(e?.message ?? String(e)),
+    );
     return () => {
-      clearTimeout(t);
-      ctl.abort();
+      on = false;
     };
   }, [values, preview]);
 
@@ -118,7 +105,7 @@ export function FilterDialog() {
 
   if (!doc || !spec) return null;
   const close = () => {
-    stopPreview();
+    live.current?.close();
     setUi({ dialog: null, filterDialog: null });
   };
   const apply = async () => {
@@ -126,14 +113,15 @@ export function FilterDialog() {
     remembered[req.id] = keep;
     if (!editing) rememberFilter(req.id, keep);
     if (!editing) recordStep({ type: 'filter', spec: req.id, values: structuredClone(keep), nl: spec.nl });
-    const ready = last.current?.key === JSON.stringify(values) ? last.current.patch : null;
-    job.current?.abort();
-    applying.current = true;
+    const full = live.current?.full;
+    const done = full?.key === JSON.stringify(values) ? full.patch : null;
+    // het voorbeeld blijft staan tot het resultaat vastligt
+    live.current?.close(true);
     setUi({ dialog: null, filterDialog: null });
     const label = editing ? `${spec.nl} aanpassen` : spec.nl;
     try {
-      await runTask(label, async (_p, signal) => {
-        const patch = ready ?? (await compute(values, signal));
+      await runTask(label, async (pr, signal) => {
+        const patch = done ?? (await compute(values, signal, pr));
         doc.commit(updateLayer(doc.history.current, layerId, patch), label);
       });
     } finally {
@@ -200,7 +188,7 @@ export function FilterDialog() {
         </label>
         <p className="hint">
           {busy
-            ? 'Voorvertoning wordt berekend…'
+            ? 'Voorbeeld wordt bijgewerkt…'
             : error
               ? `Niet gelukt: ${error}`
               : smart

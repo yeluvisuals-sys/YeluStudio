@@ -14,7 +14,19 @@ interface Entry {
   /** tijdstip van het laatste gebruik (ms) */
   seen: number;
   loading: Promise<void> | null;
+  /** 0 = volle grootte; n = een voorbeeldtegel die 2^n keer kleiner is (alleen voor het scherm) */
+  base: number;
 }
+
+/** Een stuk van een tegel om terug te lezen, in pixels van detailniveau `lod`. */
+export interface TileRect {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+const bytesOf = (e: Entry) => ((TILE * TILE * BYTES[e.kind] * MIP_FACTOR) / 4 ** e.base);
 
 export interface TileIo {
   write(tiles: { id: string; data: ArrayBuffer }[]): Promise<void>;
@@ -32,21 +44,26 @@ export class TileStore {
 
   constructor(private gpu: Gpu, private io: TileIo) {}
 
-  private texFor(kind: TileKind) {
-    return this.gpu.tex(kind === 'color' ? COLOR_FORMAT : MASK_FORMAT, TILE, TILE, MIP_LEVELS);
+  private texFor(kind: TileKind, base = 0) {
+    return this.gpu.tex(kind === 'color' ? COLOR_FORMAT : MASK_FORMAT, TILE >> base, TILE >> base, MIP_LEVELS - base);
   }
 
   /** Maakt een nieuwe, lege (transparante/zwarte) tegel. */
-  create(kind: TileKind): { id: string; tex: GPUTexture } {
+  create(kind: TileKind, base = 0): { id: string; tex: GPUTexture } {
     const id = newId(kind === 'color' ? 't' : 'm');
-    const tex = this.texFor(kind);
-    this.entries.set(id, { kind, tex, persisted: false, lastUse: ++this.clock, seen: performance.now(), loading: null });
+    const tex = this.texFor(kind, base);
+    this.entries.set(id, { kind, tex, persisted: false, lastUse: ++this.clock, seen: performance.now(), loading: null, base });
     return { id, tex };
   }
 
   /** Registreert een tegel die op schijf staat (bij openen van een project of herstel). */
   registerOnDisk(id: string, kind: TileKind) {
-    if (!this.entries.has(id)) this.entries.set(id, { kind, tex: null, persisted: true, lastUse: 0, seen: 0, loading: null });
+    if (!this.entries.has(id)) this.entries.set(id, { kind, tex: null, persisted: true, lastUse: 0, seen: 0, loading: null, base: 0 });
+  }
+
+  /** Hoeveel keer (als macht van 2) deze tegel kleiner is dan gewoon; 0 voor alle echte tegels. */
+  base(id: string): number {
+    return this.entries.get(id)?.base ?? 0;
   }
 
   has(id: string) {
@@ -94,11 +111,11 @@ export class TileStore {
   }
 
   /** Vult een nieuwe tegel met pixels (half float). */
-  upload(kind: TileKind, data: ArrayBufferView | ArrayBuffer, offset: number, bytesPerRow: number, w: number, h: number): string {
-    const { id, tex } = this.create(kind);
+  upload(kind: TileKind, data: ArrayBufferView | ArrayBuffer, offset: number, bytesPerRow: number, w: number, h: number, base = 0): string {
+    const { id, tex } = this.create(kind, base);
     const src = data instanceof ArrayBuffer ? data : data.buffer;
-    const base = data instanceof ArrayBuffer ? 0 : data.byteOffset;
-    this.gpu.device.queue.writeTexture({ texture: tex }, src as ArrayBuffer, { offset: base + offset, bytesPerRow }, [w, h]);
+    const start = data instanceof ArrayBuffer ? 0 : data.byteOffset;
+    this.gpu.device.queue.writeTexture({ texture: tex }, src as ArrayBuffer, { offset: start + offset, bytesPerRow }, [w, h]);
     this.pendingMips.push([tex, kind === 'mask']);
     if (this.pendingMips.length >= 32) this.flushMips();
     return id;
@@ -124,6 +141,49 @@ export class TileStore {
     return this.gpu.readTexture(e.tex!, BYTES[e.kind]);
   }
 
+  /**
+   * Leest stukken van tegels terug op detailniveau `lod`, veel tegelijk in één buffer. `put` krijgt de
+   * rijen zolang het geheugen van de videokaart open staat, dus zonder extra kopie.
+   */
+  async readRects(kind: TileKind, rects: TileRect[], lod: number, put: (i: number, src: Uint16Array, stride: number) => void, signal?: AbortSignal) {
+    const bpp = BYTES[kind];
+    const LIMIT = 48 * 1024 * 1024;
+    let next = 0;
+    const worker = async () => {
+      while (next < rects.length) {
+        if (signal?.aborted) throw new DOMException('Geannuleerd', 'AbortError');
+        const part: { i: number; at: number; bpr: number }[] = [];
+        let size = 0;
+        while (next < rects.length && (size < LIMIT || !part.length)) {
+          const r = rects[next];
+          const bpr = Math.ceil((r.w * bpp) / 256) * 256;
+          part.push({ i: next++, at: size, bpr });
+          size += bpr * r.h;
+        }
+        await this.ensure(part.map((p) => rects[p.i].id));
+        const dev = this.gpu.device;
+        const buf = dev.createBuffer({ size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+        const enc = dev.createCommandEncoder();
+        for (const p of part) {
+          const r = rects[p.i];
+          const e = this.entries.get(r.id);
+          if (!e?.tex) throw new Error('tegel bestaat niet');
+          e.lastUse = ++this.clock;
+          e.seen = performance.now();
+          enc.copyTextureToBuffer({ texture: e.tex, mipLevel: Math.max(0, lod - e.base), origin: [r.x, r.y] }, { buffer: buf, offset: p.at, bytesPerRow: p.bpr }, [r.w, r.h]);
+        }
+        dev.queue.submit([enc.finish()]);
+        await buf.mapAsync(GPUMapMode.READ);
+        const all = buf.getMappedRange();
+        for (const p of part) put(p.i, new Uint16Array(all, p.at, (p.bpr * rects[p.i].h) / 2), p.bpr / 2);
+        buf.unmap();
+        buf.destroy();
+      }
+    };
+    // twee groepen tegelijk: de videokaart kopieert terwijl de vorige groep verwerkt wordt
+    await Promise.all([worker(), worker()]);
+  }
+
   /** Haalt tegels die 20 s niet gebruikt zijn en al op schijf staan uit het videogeheugen, tot onder `budget`. */
   evictIdle(budget: number) {
     let bytes = this.residentBytes();
@@ -133,7 +193,7 @@ export class TileStore {
       if (bytes <= budget) break;
       e.tex!.destroy();
       e.tex = null;
-      bytes -= TILE * TILE * BYTES[e.kind] * MIP_FACTOR;
+      bytes -= bytesOf(e);
     }
   }
 
@@ -180,8 +240,11 @@ export class TileStore {
    * zodat de compositiecache weet dat hij opnieuw moet rekenen.
    */
   private versions = new Map<string, number>();
+  /** Stijgt bij elke wijziging van een bestaande tegel: zolang hij gelijk blijft, klopt alles wat al samengesteld is. */
+  epoch = 0;
   touch(id: string) {
     this.versions.set(id, (this.versions.get(id) ?? 0) + 1);
+    this.epoch++;
   }
   version(id: string): number {
     return this.versions.get(id) ?? 0;
@@ -199,7 +262,7 @@ export class TileStore {
 
   residentBytes(filter?: (id: string) => boolean): number {
     let b = 0;
-    for (const [id, e] of this.entries) if (e.tex && (!filter || filter(id))) b += TILE * TILE * BYTES[e.kind] * MIP_FACTOR;
+    for (const [id, e] of this.entries) if (e.tex && (!filter || filter(id))) b += bytesOf(e);
     return b;
   }
 

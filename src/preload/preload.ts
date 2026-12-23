@@ -32,6 +32,8 @@ const api: YeluApi = {
   encodeImage: invoke('encodeImage') as YeluApi['encodeImage'],
   convertPixels: invoke('convertPixels') as YeluApi['convertPixels'],
   engineOp: invoke('engineOp') as YeluApi['engineOp'],
+  previewOp: invoke('previewOp') as YeluApi['previewOp'],
+  previewCancel: invoke('previewCancel') as YeluApi['previewCancel'],
   engineCall: invoke('engineCall') as YeluApi['engineCall'],
   aiModels: invoke('aiModels') as YeluApi['aiModels'],
   aiModelDownload: invoke('aiModelDownload') as YeluApi['aiModelDownload'],

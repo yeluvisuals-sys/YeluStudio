@@ -63,6 +63,8 @@ export class DocSession {
   readonly history: History;
   view: View = { zoom: 1, rotation: 0, cx: 0, cy: 0 };
   viewInitialized = false;
+  /** maat van het canvas op het scherm (CSS-pixels) */
+  viewport = { w: 0, h: 0, dpr: 1 };
   filePath: string | null = null;
   sourcePath: string | null = null;
   private savedState: DocState | null = null;
@@ -1026,13 +1028,23 @@ export class DocSession {
 
   /** Alleen deze lagen, zoals ze er samen uitzien (over transparant). */
   async layersPixels(ids: string[], onProgress?: (f: number) => void, signal?: AbortSignal, region?: { x: number; y: number; w: number; h: number }) {
+    const sub = this.onlyLayers(ids);
+    await this.fx.ensure(sub.layers);
+    return this.compositor.readComposite(sub, compile(sub, { fx: this.fx }), onProgress, signal, region);
+  }
+
+  /** Hetzelfde verkleind (langste zijde van het document hoogstens `max`), voor een voorbeeld op het scherm. */
+  layersSmall(ids: string[], max: number) {
+    const sub = this.onlyLayers(ids);
+    return this.compositor.readSmall(compile(sub, { fx: this.fx }), max, 'verplaats');
+  }
+
+  private onlyLayers(ids: string[]): DocState {
     const st = this.history.current;
     const set = new Set(ids);
     const only = (ls: Layer[]): Layer[] =>
       ls.flatMap((l) => (set.has(l.id) ? [l] : l.kind === 'group' ? (() => { const c = only(l.children); return c.length ? [{ ...l, children: c } as Layer] : []; })() : []));
-    const sub = { ...st, layers: only(st.layers), selection: null };
-    await this.fx.ensure(sub.layers);
-    return this.compositor.readComposite(sub, compile(sub, { fx: this.fx }), onProgress, signal, region);
+    return { ...st, layers: only(st.layers), selection: null };
   }
 
   /** Slim object uit pixels die (deels) buiten het document mogen vallen (nog niet vastgelegd). */

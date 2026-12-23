@@ -3,6 +3,7 @@
 import type { DocSession } from './session';
 import { TILE, parseKey, tileKey, type MaskTileRef, type TileRef } from '../../core/document';
 import { fromHalf, toHalf } from '../../core/half';
+import type { TileRect } from '../gpu/tiles';
 
 /** Gebied in documentpixels; x en y zijn een veelvoud van TILE, de rechter/onderkant ook (of de documentrand). */
 export interface Region {
@@ -38,69 +39,71 @@ export function wholeDoc(st: { width: number; height: number }): Region {
   return { x: 0, y: 0, w: st.width, h: st.height };
 }
 
-export function regionKeys(R: Region): string[] {
+export function regionKeys(R: Region, TILE = 512): string[] {
   const out: string[] = [];
   for (let ty = R.y / TILE; ty * TILE < R.y + R.h; ty++) for (let tx = R.x / TILE; tx * TILE < R.x + R.w; tx++) out.push(tileKey(tx, ty));
   return out;
 }
 
-function tileRect(R: Region, key: string) {
+function tileRect(R: Region, key: string, TILE = 512) {
   const [tx, ty] = parseKey(key);
   const x0 = tx * TILE - R.x;
   const y0 = ty * TILE - R.y;
   return { x0, y0, w: Math.min(TILE, R.w - x0), h: Math.min(TILE, R.h - y0) };
 }
 
-/** Voert fn uit voor alle tegels, telkens een groep tegelijk (teruglezen van de videokaart loopt dan parallel). */
-async function inBatches(keys: string[], signal: AbortSignal | undefined, fn: (k: string) => Promise<void>, size = 16) {
-  for (let i = 0; i < keys.length; i += size) {
-    if (signal?.aborted) throw new DOMException('Geannuleerd', 'AbortError');
-    await Promise.all(keys.slice(i, i + size).map(fn));
-  }
+/**
+ * Haalt een gebied op uit tegels, op detailniveau `lod` (R telt dan in de verkleinde pixels en mag
+ * op elke pixel beginnen). `fill` = waarde van ontbrekende tegels (half floats per kanaal).
+ */
+async function gatherRect(d: DocSession, kind: 'color' | 'mask' | 'alpha', tiles: Record<string, TileRef | MaskTileRef>, fill: number, R: Region, lod: number, signal?: AbortSignal): Promise<Uint16Array> {
+  const ch = kind === 'color' ? 4 : 1;
+  const ts = TILE >> lod;
+  const out = new Uint16Array(R.w * R.h * ch);
+  if (fill) out.fill(fill);
+  const rects: TileRect[] = [];
+  const to: number[] = [];
+  for (let ty = Math.floor(R.y / ts); ty * ts < R.y + R.h; ty++)
+    for (let tx = Math.floor(R.x / ts); tx * ts < R.x + R.w; tx++) {
+      const r = tiles[tileKey(tx, ty)];
+      if (r === undefined) continue;
+      const x0 = Math.max(R.x, tx * ts), y0 = Math.max(R.y, ty * ts);
+      const w = Math.min(R.x + R.w, (tx + 1) * ts) - x0, h = Math.min(R.y + R.h, (ty + 1) * ts) - y0;
+      const at = ((y0 - R.y) * R.w + (x0 - R.x)) * ch;
+      if (typeof r === 'string') {
+        rects.push({ id: r, x: x0 - tx * ts, y: y0 - ty * ts, w, h });
+        to.push(at);
+        continue;
+      }
+      if (ch === 1) {
+        const v = toHalf(kind === 'alpha' ? (r.solid as number[])[3] : (r.solid as number));
+        for (let y = 0; y < h; y++) out.fill(v, at + y * R.w, at + y * R.w + w);
+      } else {
+        const c = (r.solid as number[]).map(toHalf);
+        for (let x = 0; x < w; x++) out.set(c, at + x * 4);
+        for (let y = 1; y < h; y++) out.copyWithin(at + y * R.w * 4, at, at + w * 4);
+      }
+    }
+  await d.tiles.readRects(kind === 'mask' ? 'mask' : 'color', rects, lod, (i, src, stride) => {
+    const { w, h } = rects[i];
+    if (kind === 'alpha') {
+      for (let y = 0; y < h; y++) for (let x = 0, a = y * stride + 3, o = to[i] + y * R.w; x < w; x++, a += 4) out[o + x] = src[a];
+      return;
+    }
+    for (let y = 0; y < h; y++) out.set(src.subarray(y * stride, y * stride + w * ch), to[i] + y * R.w * ch);
+  }, signal);
+  if (signal?.aborted) throw new DOMException('Geannuleerd', 'AbortError');
+  return out;
 }
 
 /** Haalt een masker (selectie of laagmasker) op als half floats, 1 kanaal. Ontbrekende tegels = fill. */
-export async function gatherMask(d: DocSession, tiles: Record<string, MaskTileRef>, fill: number, R: Region, signal?: AbortSignal): Promise<Uint16Array> {
-  const out = new Uint16Array(R.w * R.h);
-  await inBatches(regionKeys(R), signal, async (k) => {
-    const { x0, y0, w, h } = tileRect(R, k);
-    const r = tiles[k];
-    if (typeof r !== 'string') {
-      const v = toHalf(r === undefined ? fill : r.solid);
-      for (let y = 0; y < h; y++) out.fill(v, (y0 + y) * R.w + x0, (y0 + y) * R.w + x0 + w);
-      return;
-    }
-    const src = new Uint16Array(await d.tiles.readback(r));
-    for (let y = 0; y < h; y++) out.set(src.subarray(y * TILE, y * TILE + w), (y0 + y) * R.w + x0);
-  });
-  return out;
-}
+export const gatherMask = (d: DocSession, tiles: Record<string, MaskTileRef>, fill: number, R: Region, signal?: AbortSignal, lod = 0) => gatherRect(d, 'mask', tiles, toHalf(fill), R, lod, signal);
+
+/** Alleen de alfa van een laag, als half floats. */
+export const gatherAlpha = (d: DocSession, tiles: Record<string, TileRef>, R: Region, lod = 0, signal?: AbortSignal) => gatherRect(d, 'alpha', tiles, 0, R, lod, signal);
 
 /** Haalt pixels van een laag op als RGBA half floats. Ontbrekende tegels = transparant. */
-export async function gatherColor(d: DocSession, tiles: Record<string, TileRef>, R: Region, signal?: AbortSignal): Promise<Uint16Array> {
-  const out = new Uint16Array(R.w * R.h * 4);
-  await inBatches(regionKeys(R), signal, async (k) => {
-    const { x0, y0, w, h } = tileRect(R, k);
-    const r = tiles[k];
-    if (r === undefined) return;
-    if (typeof r !== 'string') {
-      const c = r.solid.map(toHalf);
-      for (let y = 0; y < h; y++) {
-        let o = ((y0 + y) * R.w + x0) * 4;
-        for (let x = 0; x < w; x++, o += 4) {
-          out[o] = c[0];
-          out[o + 1] = c[1];
-          out[o + 2] = c[2];
-          out[o + 3] = c[3];
-        }
-      }
-      return;
-    }
-    const src = new Uint16Array(await d.tiles.readback(r));
-    for (let y = 0; y < h; y++) out.set(src.subarray(y * TILE * 4, (y * TILE + w) * 4), ((y0 + y) * R.w + x0) * 4);
-  });
-  return out;
-}
+export const gatherColor = (d: DocSession, tiles: Record<string, TileRef>, R: Region, signal?: AbortSignal, lod = 0) => gatherRect(d, 'color', tiles, 0, R, lod, signal);
 
 /**
  * Deelt een maskerbeeld op in tegels. Effen tegels worden { solid }, de rest nieuwe maskertegels.
@@ -129,13 +132,15 @@ export function scatterMask(d: DocSession, data: Uint16Array, R: Region): Record
   return out;
 }
 
-/** Deelt een RGBA-beeld op in kleurtegels; volledig transparante tegels worden weggelaten (undefined). */
-export function scatterColor(d: DocSession, data: Uint16Array, R: Region, only?: Set<string>): Record<string, TileRef | undefined> {
+/** Deelt een RGBA-beeld op in kleurtegels; volledig transparante tegels worden weggelaten (undefined).
+ * Met `lod` > 0 zijn het verkleinde voorbeeldtegels, alleen voor het scherm. */
+export function scatterColor(d: DocSession, data: Uint16Array, R: Region, only?: Set<string>, lod = 0): Record<string, TileRef | undefined> {
+  const TS = TILE >> lod;
   const out: Record<string, TileRef | undefined> = {};
-  const buf = new Uint16Array(TILE * TILE * 4);
-  for (const k of regionKeys(R)) {
+  const buf = new Uint16Array(TS * TS * 4);
+  for (const k of regionKeys(R, TS)) {
     if (only && !only.has(k)) continue;
-    const { x0, y0, w, h } = tileRect(R, k);
+    const { x0, y0, w, h } = tileRect(R, k, TS);
     const b = (y0 * R.w + x0) * 4;
     const c0 = data[b], c1 = data[b + 1], c2 = data[b + 2], c3 = data[b + 3];
     let uniform = true;
@@ -149,8 +154,8 @@ export function scatterColor(d: DocSession, data: Uint16Array, R: Region, only?:
       continue;
     }
     buf.fill(0);
-    for (let y = 0; y < h; y++) buf.set(data.subarray(((y0 + y) * R.w + x0) * 4, ((y0 + y) * R.w + x0 + w) * 4), y * TILE * 4);
-    out[k] = d.tiles.upload('color', buf, 0, TILE * 8, TILE, TILE);
+    for (let y = 0; y < h; y++) buf.set(data.subarray(((y0 + y) * R.w + x0) * 4, ((y0 + y) * R.w + x0 + w) * 4), y * TS * 4);
+    out[k] = d.tiles.upload('color', buf, 0, TS * 8, TS, TS, lod);
   }
   d.tiles.flushMips();
   return out;
