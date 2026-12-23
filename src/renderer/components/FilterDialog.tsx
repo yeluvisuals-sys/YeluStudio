@@ -72,10 +72,14 @@ export function FilterDialog() {
     if (!lv) return;
     if (!preview) return lv.hide();
     let on = true;
-    ready(values).then(
-      (v) => on && lv.show({ key: JSON.stringify(values), params: spec.build(v) as FilterParams, meta: { spec: spec.id, values: v }, name: spec.nl, filterId: req.filterId }),
-      (e) => on && setError(e?.message ?? String(e)),
-    );
+    ready(values)
+      .then((v) => on && lv.show({ key: JSON.stringify(values), params: spec.build(v) as FilterParams, meta: { spec: spec.id, values: v }, name: spec.nl, filterId: req.filterId }))
+      // ook instellingen die nog niet kloppen (bv. nog geen kaart gekozen) staan als melding in het venster
+      .catch((e) => {
+        if (!on) return;
+        lv.hide();
+        setError(e?.message ?? String(e));
+      });
     return () => {
       on = false;
     };

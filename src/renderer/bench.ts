@@ -5,7 +5,7 @@ declare const __APP_VERSION__: string;
 import { ui, setUi } from './app/store';
 import { newDocument, openFiles } from './app/actions';
 import type { DocSession } from './doc/session';
-import { find as findLayer } from '../core/document';
+import { find as findLayer, type PixelLayer } from '../core/document';
 import { defaultAdjustment } from '../core/adjust';
 import { applyFilter } from './doc/filterOps';
 import { FilterLive } from './doc/filterLive';
@@ -191,7 +191,7 @@ export async function runBench(photo: string | null) {
       t0 = performance.now();
       d.setLayerProps(base, { style: { dropShadow: { enabled: true, color: '#000000', opacity: 0.6, blend: 'multiply', angle: 120, distance: 12, spread: 0, size: 16, contour: 'linear' }, bevel: { enabled: true, size: 46, depth: 100, angle: 90, altitude: 32, soften: 3, highlight: 0.75, shadow: 0.75, down: false, kind: 'inner', technique: 'smooth', hiColor: '#ffffff', loColor: '#000000', contour: 'linear' } } as any }, 'Laagstijl');
       await sleep(0);
-      await until(() => !!d.fx.get(findLayer(d.state.layers, base) as any), 60000);
+      await until(() => !!d.fx.get(findLayer(d.state.layers, base)!.layer as PixelLayer), 60000);
       const first = Math.round(performance.now() - t0);
       await d.fx.ensure(d.state.layers);
       return { firstMs: first, fullMs: Math.round(performance.now() - t0) };
