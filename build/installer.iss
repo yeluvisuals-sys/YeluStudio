@@ -35,7 +35,8 @@ Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
 ChangesAssociations=yes
-CloseApplications=yes
+; draaiende processen sluit [Code] zelf af, ook die zonder venster
+CloseApplications=no
 RestartApplications=no
 
 [Languages]
@@ -60,3 +61,50 @@ Root: HKA; Subkey: "Software\Classes\YeluStudio.Project\shell\open\command"; Val
 
 [Run]
 Filename: "{app}\YeluStudio.exe"; Description: "YeluStudio nu starten"; Flags: nowait postinstall skipifsilent
+
+[Code]
+{ Alleen processen die uit onze eigen map draaien: YeluStudio, de beeldmotor en de tekst-AI. }
+function AppProcesses(Action: String): Integer;
+var
+  Code: Integer;
+  Dir: String;
+begin
+  Dir := ExpandConstant('{app}');
+  StringChangeEx(Dir, '''', '''''', True);
+  if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$p = @(Get-Process YeluStudio,yelu-engine,llama-server -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith(''' + Dir + '\'', ''OrdinalIgnoreCase'') }); ' + Action + '"',
+    '', SW_HIDE, ewWaitUntilTerminated, Code) then
+    Code := 0;
+  Result := Code;
+end;
+
+{ 2 = er staat een venster open, 1 = er draait nog iets op de achtergrond, 0 = niets }
+function Running: Integer;
+begin
+  Result := AppProcesses('if (@($p | Where-Object { $_.MainWindowHandle -ne 0 }).Count) { exit 2 } elseif ($p.Count) { exit 1 } else { exit 0 }');
+end;
+
+function CloseApp(Ask: Boolean): Boolean;
+begin
+  Result := True;
+  { een open venster kan werk bevatten dat nog niet bewaard is: dat sluit de gebruiker zelf }
+  while Ask and (Running = 2) do
+    if MsgBox('YeluStudio staat nog open. Bewaar je werk, sluit YeluStudio en klik daarna op OK.', mbInformation, MB_OKCANCEL) <> IDOK then begin
+      Result := False;
+      Exit;
+    end;
+  if Running > 0 then
+    AppProcesses('$p | Stop-Process -Force; $p | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue; exit 0');
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  if not CloseApp(not WizardSilent) then
+    Result := 'YeluStudio staat nog open. Sluit het en start de installatie opnieuw.';
+end;
+
+function InitializeUninstall: Boolean;
+begin
+  Result := CloseApp(not UninstallSilent);
+end;

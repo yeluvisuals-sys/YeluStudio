@@ -4,7 +4,7 @@
   "version": "0.17.1",
   "private": true,
   "description": "YeluStudio - foto-editor voor auto- en vastgoedfotografie",
-  "main": "out/main/main.js",
+  "main": "out/main/start.js",
   "scripts": {
     "dev": "npm run build && electron .",
     "build:main": "tsc -p tsconfig.main.json",
