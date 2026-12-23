@@ -143,6 +143,8 @@ print(' '.join(o))`, path.join(tmp, 'c.tif'), path.join(tmp, 'c.jpg'), path.join
   await shot(win, 'soorten6-export');
   const box = await win.locator('.export-dialog footer').boundingBox();
   ok(box.y + box.height <= 816, 'exportvenster past op 1536 × 816');
+  await win.locator('.export-preset').selectOption('b-web');
+  { const b = await win.locator('.export-dialog footer').boundingBox(); ok(b.y + b.height <= 816, 'ook bij JPEG'); }
   await win.keyboard.press('Escape');
   await run('image.modeRgb');
   // ---- drukproef: te zien op het canvas, niet in de pixels ----

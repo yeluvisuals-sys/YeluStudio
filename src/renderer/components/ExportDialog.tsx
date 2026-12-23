@@ -165,7 +165,7 @@ export function ExportDialog() {
                 </label>
               )}
               {(p.format === 'jpeg' || p.format === 'webp' || p.format === 'avif') && (
-                <label title="Leeg = vrij. Anders zakt de kwaliteit tot het bestand past (Limit File Size).">
+                <label title="Leeg = geen grens. Anders zakt de kwaliteit tot het bestand past (Limit File Size).">
                   Hoogstens (kB)
                   <input type="number" min={5} max={100000} value={p.maxKb ?? ''} placeholder="vrij" onChange={(e) => set({ maxKb: Number(e.target.value) || undefined })} />
                 </label>
@@ -203,7 +203,6 @@ export function ExportDialog() {
               <label className="check" title="Keep GPS Location">
                 <input type="checkbox" checked={!!p.keepGps} disabled={p.keepExif === false} onChange={(e) => set({ keepGps: e.target.checked })} /> GPS-locatie meenemen
               </label>
-              <button type="button" title="Maker, copyright en omschrijving (File Info)" onClick={() => setUi({ dialog: 'fileInfo' })}>Maker en copyright…</button>
               <label title="File Name Suffix">
                 Achter de bestandsnaam
                 <input value={p.suffix} onChange={(e) => set({ suffix: e.target.value.replace(/[\\/:*?"<>|]/g, '') })} placeholder="bijvoorbeeld _web" />
@@ -255,6 +254,7 @@ export function ExportDialog() {
                   </select>
                 </span>
               </label>
+              <button type="button" title="Maker, copyright en omschrijving (File Info)" onClick={() => setUi({ dialog: 'fileInfo' })}>Maker en copyright…</button>
             </section>
 
             <section>

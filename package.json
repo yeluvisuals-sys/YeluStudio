@@ -1,7 +1,7 @@
 {
   "name": "yelustudio",
   "productName": "YeluStudio",
-  "version": "0.17.0",
+  "version": "0.17.1",
   "private": true,
   "description": "YeluStudio - foto-editor voor auto- en vastgoedfotografie",
   "main": "out/main/main.js",
@@ -55,6 +55,7 @@
       "out/main/**",
       "out/preload/**",
       "out/shared/**",
+      "out/core/**",
       "out/renderer/**",
       "package.json"
     ],

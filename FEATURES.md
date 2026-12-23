@@ -2,7 +2,7 @@
 
 Legende: **klaar** = werkt en getest · **deels** = werkt met beperkingen (staat erbij) · **niet gestart**
 
-Laatst bijgewerkt: 23 december 2026 (0.17.0, kleine Photoshop-functies). Fase 1, 2 en 3 zijn goedgekeurd. Fase 4 (gereedschappen, tekst, filters) en fase 5 (HDR, panorama, stapelen, acties en batch, exportvoorinstellingen, PSD) zijn gebouwd en automatisch getest; ze wachten op de test van Yenthe op de eigen laptop.
+Laatst bijgewerkt: 23 december 2026 (0.17.1, kleine Photoshop-functies). Fase 1, 2 en 3 zijn goedgekeurd. Fase 4 (gereedschappen, tekst, filters) en fase 5 (HDR, panorama, stapelen, acties en batch, exportvoorinstellingen, PSD) zijn gebouwd en automatisch getest; ze wachten op de test van Yenthe op de eigen laptop.
 
 Hoe er getest is in fase 5 (17 december): 57 rekentests, 47 tests van de beeldmotor en 5 nieuwe testrondes in de echte app (export, acties en batch, HDR en stapelen, panorama en focus stacking, PSD), met jouw ARW's, ook op volle 33 MP. Echte belichtings- en panoramareeksen had je niet, dus die zijn nagebootst door uit één ARW verschoven en anders belichte opnamen te maken. De 20 testrondes van fase 1 t/m 4 zijn opnieuw gedraaid op jouw ARW's: 18 zijn groen. Twee (selecties en gummen/natte vinger) controleren details van de vrije foto van fase 1 (lucht, bomen, water) die in deze cloudomgeving niet meer beschikbaar was; op jouw interieurfoto zakken ze daarom op die inhoudscontroles, niet op een fout in de app.
 
