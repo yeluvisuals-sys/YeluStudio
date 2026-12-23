@@ -368,7 +368,7 @@ export function DistractionsDialog() {
                 {res.found.map((f) => <label key={f.id} className="check"><input type="checkbox" checked={on.has(f.id)} onChange={() => toggle(f.id)} />{f.name}</label>)}
               </div>
               {res.found.some((f) => f.kind === 'person') && <label className="check" title="Remove shadows too"><input type="checkbox" checked={shadows} onChange={(e) => setShadows(e.target.checked)} />Schaduw van personen mee weghalen</label>}
-              <p className="hint">{res.found.length ? 'Klik in het beeld of in de lijst om iets aan of uit te zetten. Rood gaat weg, gestippeld blijft staan. Grote personen staan uit: dat is meestal je onderwerp.' : 'Kabels worden alleen tegen een lucht gezocht, personen vanaf een zekere grootte. Zelf aanduiden kan altijd met het verwijderpenseel.'}</p>
+              <p className="hint">{res.found.length ? `Klik in het beeld of in de lijst om iets aan of uit te zetten. Rood gaat weg, gestippeld blijft staan.${res.found.some((f) => f.kind === 'person' && !f.on) ? ' Grote personen staan uit: dat is meestal je onderwerp.' : ''}` : 'Kabels worden alleen tegen een lucht gezocht, personen vanaf een zekere grootte. Zelf aanduiden kan altijd met het verwijderpenseel.'}</p>
             </div>
           </div>
         )}
