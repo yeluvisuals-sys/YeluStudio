@@ -489,7 +489,7 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     const path = (await api().openImageDialog(true))?.[0];
     if (path) await runTask('Inhoud vervangen', async (p, signal) => {
       const src = await readSource(d, path, d.state.space);
-      await replaceContent(d, l.id, new Uint16Array(src.pixels), src.w, src.h, 'Inhoud vervangen', { linked: undefined }, p, signal);
+      await replaceContent(d, l.id, new Uint16Array(src.pixels), src.w, src.h, 'Inhoud vervangen', { linked: undefined }, p, signal, true);
     });
   }),
   'layer.styleToLayers': requireDoc((d) => runTask('Laagstijl naar lagen', (p, signal) => styleToLayers(d, p, signal))),
