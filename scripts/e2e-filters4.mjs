@@ -77,6 +77,8 @@ try {
   ok(await win.locator('.badge.smart').count() === 1, 'het lagenpaneel toont "Slim"');
   await ev(() => window.__yelu.run('filter.open:gaussianBlur'));
   await win.waitForSelector('.modal.floating');
+  // zolang het voorbeeld rekent, staat dat er in de plaats
+  await win.waitForFunction(() => !/bijgewerkt/.test(document.querySelector('.modal.floating .hint')?.textContent ?? ''), null, { timeout: 60000 });
   ok((await win.locator('.modal.floating .hint').textContent()).includes('slim filter'), 'het venster zegt dat het een slim filter wordt');
   await win.locator('.modal.floating button.primary').click();
   await waitLabel('Gaussiaans vervagen');
