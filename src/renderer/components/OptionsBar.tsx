@@ -45,6 +45,7 @@ function SelectOptions() {
   const mag = useUi((s) => s.magnetic);
   const setMag = (p: Partial<typeof mag>) => setUi({ magnetic: { ...mag, ...p } });
   const qs = useUi((s) => s.quickSel);
+  const mq = useUi((s) => s.marquee);
   const hint: Record<string, string> = {
     marquee: 'Sleep een rechthoek. Shift tijdens het slepen: vierkant. Alt: vanuit het midden.',
     ellipse: 'Sleep een ovaal. Shift tijdens het slepen: cirkel. Alt: vanuit het midden.',
@@ -66,6 +67,28 @@ function SelectOptions() {
           </button>
         ))}
       </div>
+      {(tool === 'marquee' || tool === 'ellipse') && (
+        <>
+          <label className="opt" title="Vorm van het kader (Style)">
+            <span>Kader</span>
+            <select value={mq.mode} onChange={(e) => {
+              const mode = e.target.value as typeof mq.mode;
+              setUi({ marquee: mode === 'size' ? { mode, w: 1920, h: 1080 } : mode === 'ratio' ? { mode, w: 3, h: 2 } : { ...mq, mode } });
+            }}>
+              <option value="free">vrij</option>
+              <option value="ratio">vaste verhouding</option>
+              <option value="size">vaste grootte</option>
+            </select>
+          </label>
+          {mq.mode !== 'free' && (
+            <>
+              <Field label="B" en="Width" value={mq.w} unit={mq.mode === 'size' ? 'px' : ''} digits={2} onCommit={(w) => w > 0 && setUi({ marquee: { ...mq, w } })} />
+              <button title="Breedte en hoogte wisselen (Swap)" onClick={() => setUi({ marquee: { ...mq, w: mq.h, h: mq.w } })}>⇄</button>
+              <Field label="H" en="Height" value={mq.h} unit={mq.mode === 'size' ? 'px' : ''} digits={2} onCommit={(h) => h > 0 && setUi({ marquee: { ...mq, h } })} />
+            </>
+          )}
+        </>
+      )}
       {tool === 'maglasso' ? (
         <>
           <Num label="Breedte" en="Width" value={mag.width} def={START.magnetic.width} min={1} max={256} unit="px" onChange={(v) => setMag({ width: v })} />
@@ -642,6 +665,7 @@ function PatternStampOptions() {
 
 export function OptionsBar() {
   const tool = useUi((s) => s.tool);
+  const autoSelect = useUi((s) => s.autoSelect);
   const all = {
     brush: useUi((s) => s.brush),
     eraser: useUi((s) => s.eraser),
@@ -810,6 +834,10 @@ export function OptionsBar() {
     return (
       <div className="options-bar">
         <span className="opt-title">Verplaatsen</span>
+        <label className="opt" title="Klikken op de foto kiest de laag onder de muis (Auto-Select). Zonder dit vinkje doe je dat met Ctrl+klik.">
+          <input type="checkbox" checked={autoSelect} onChange={(e) => setUi({ autoSelect: e.target.checked })} />
+          <span>Laag kiezen</span>
+        </label>
         <button title="Vrije transformatie (Free Transform), Ctrl+T" onClick={() => run('edit.freeTransform')}>Transformeren…</button>
         <button title="Horizontaal spiegelen (Flip Horizontal)" onClick={() => run('edit.flipH')}>⇋</button>
         <button title="Verticaal spiegelen (Flip Vertical)" onClick={() => run('edit.flipV')}>⇵</button>
@@ -833,7 +861,7 @@ export function OptionsBar() {
         <button className={`icon-btn ${snap ? 'active' : ''}`} aria-pressed={snap} title="Magnetisch uitlijnen (Snap): Ctrl ingedrukt = even niet" onClick={() => run('view.snap')}>
           <Icon.magnet size={16} />
         </button>
-        <span className="opt-note">Sleep om de gekozen lagen te verplaatsen, of alleen de selectie als er een is. Shift = recht, pijltjes = per pixel.</span>
+        <span className="opt-note">Sleep om de gekozen lagen te verplaatsen, of alleen de selectie als er een is. Alt = een kopie, Shift = recht, pijltjes = per pixel.</span>
       </div>
     );
   }

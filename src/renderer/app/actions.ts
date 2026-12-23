@@ -1,7 +1,7 @@
 // Alle acties van menu's, knoppen en sneltoetsen op één plek.
 import { saveSelectionAsChannel } from '../doc/channelOps';
 import { autoAlignLayers } from './merge';
-import { checkLinks, linkKey, linkState, linkedLayers, placeLinked, updateLinked } from '../doc/linkOps';
+import { checkLinks, linkKey, linkState, linkedLayers, placeLinked, readSource, updateLinked } from '../doc/linkOps';
 import { artboardFromLayers, boardsOf, releaseArtboard } from '../doc/artboards';
 import { copy, cut, paste, pasteNew } from './clipboard';
 import { openPsd, savePsd } from './psd';
@@ -35,7 +35,8 @@ import { activePixelLayer, applyFilter, convertToSmart, finishFilterMask, raster
 import { SMART_MSG } from '../../core/document';
 import { FILTER_BY_ID } from './filters';
 import { applySpec } from './displace';
-import { openSmartContent, saveSmartContent } from '../doc/smartContent';
+import { openSmartContent, replaceContent, saveSmartContent } from '../doc/smartContent';
+import { applyMask, copyLayersTo, deleteHidden, layerToSelection, selectAllLayers, styleToLayers, toEdge, toggleLink } from '../doc/layerTools';
 import { commitTextEdit } from '../components/textTool';
 import { setMode } from './inks';
 import { toggleSecond } from './secondView';
@@ -142,10 +143,15 @@ async function refreshLinksTo(path: string) {
 }
 
 async function placeImage() {
+  if (!activeDoc()) return;
+  const paths = await api().openImageDialog();
+  if (paths?.length) await placePaths(paths);
+}
+
+/** Zet foto's als laag in het open document (menu, of een foto die je op het canvas sleept). */
+export async function placePaths(paths: string[]) {
   const d = activeDoc();
   if (!d) return;
-  const paths = await api().openImageDialog();
-  if (!paths?.length) return;
   for (const p of paths) {
     const img = await runTask('Afbeelding plaatsen', async (pr, signal) => {
       const im = await api().decodeImage(p, d.state.space);
@@ -425,6 +431,41 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     if (l?.mask) d.setUiState({ editMask: !d.state.editMask });
   }),
   'layer.autoAlign': requireDoc((d) => runTask('Lagen automatisch uitlijnen', (p, signal) => autoAlignLayers(d, 'auto', p, signal))),
+  'layer.toFront': requireDoc((d) => toEdge(d, true)),
+  'layer.toBack': requireDoc((d) => toEdge(d, false)),
+  'layer.selectAll': requireDoc((d) => selectAllLayers(d)),
+  'layer.link': requireDoc((d) => guard(() => toggleLink(d))),
+  'layer.deleteHidden': requireDoc((d) => {
+    if (!deleteHidden(d)) toast('Er zijn geen verborgen lagen.', 'info');
+  }),
+  'layer.applyMask': requireDoc((d) => runTask('Masker toepassen', (_p, signal) => applyMask(d, signal))),
+  'layer.linkMask': requireDoc((d) => {
+    const l = d.activeLayer;
+    if (!l?.mask) return toast('Deze laag heeft geen masker.', 'info');
+    d.setLayerProps(l.id, { maskLoose: l.maskLoose ? undefined : true }, l.maskLoose ? 'Masker koppelen' : 'Masker loskoppelen');
+  }),
+  'layer.toSelection': requireDoc((d) => runTask('Selectie laden', async (_p, signal) => {
+    if (!d.activeLayer) throw new Error('Kies eerst een laag.');
+    await layerToSelection(d, d.activeLayer.id, 'layer', 'replace', signal);
+  })),
+  'layer.copyToDoc': requireDoc((d) => {
+    const others = ui().docs.filter((x) => x.id !== d.id);
+    if (!d.activeLayer) return toast('Kies eerst een laag.', 'warning');
+    if (!others.length) return toast('Open eerst nog een foto of document om naar te kopiëren.', 'info');
+    if (others.length === 1) return copyTo(d, others[0]);
+    setUi({ menu: { x: innerWidth / 2 - 140, y: innerHeight / 3, items: others.map((o) => ({ label: `Naar ${o.title}`, act: () => void copyTo(d, o) })) } });
+  }),
+  'layer.exportEach': requireDoc((d) => (d.state.layers.length ? setUi({ dialog: 'exportMany', exportMany: 'layers' }) : undefined)),
+  'layer.replaceContents': requireDoc(async (d) => {
+    const l = d.activeLayer;
+    if (!l || l.kind !== 'pixel' || !l.smart || l.text || l.shape) return toast('Kies eerst een slim object. Een geplaatste foto is er een.', 'info');
+    const path = (await api().openImageDialog(true))?.[0];
+    if (path) await runTask('Inhoud vervangen', async (p, signal) => {
+      const src = await readSource(d, path, d.state.space);
+      await replaceContent(d, l.id, new Uint16Array(src.pixels), src.w, src.h, 'Inhoud vervangen', { linked: undefined }, p, signal);
+    });
+  }),
+  'layer.styleToLayers': requireDoc((d) => runTask('Laagstijl naar lagen', (p, signal) => styleToLayers(d, p, signal))),
   'layer.raise': requireDoc((d) => d.raiseLower(-1)),
   'layer.lower': requireDoc((d) => d.raiseLower(1)),
   'layer.selectUp': requireDoc((d) => d.selectNeighbour(-1)),
@@ -758,13 +799,73 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   'color.reset': () => setUi({ fg: '#000000', bg: '#ffffff' }),
   'brush.smaller': () => resizeBrush(-1),
   'brush.larger': () => resizeBrush(1),
+  'brush.softer': () => hardenBrush(-0.25),
+  'brush.harder': () => hardenBrush(0.25),
+  'view.panels': () => setUi({ hidePanels: !ui().hidePanels }),
+  'view.fullscreen': () => toggleFullscreen(),
+  'view.nextDoc': () => nextDoc(1),
+  'view.prevDoc': () => nextDoc(-1),
+  'view.edges': () => setUi({ showEdges: !ui().showEdges }),
   'help.about': () => setUi({ dialog: 'about' }),
   'file.quit': () => quitApp(),
 };
 
+/** Een fout van een snelle handeling als melding tonen. */
+function guard(fn: () => void) {
+  try {
+    fn();
+  } catch (e) {
+    toast((e as Error).message, 'warning');
+  }
+}
+
+export async function copyTo(d: DocSession, to: DocSession) {
+  if (await runTask('Lagen kopiëren', (p) => copyLayersTo(d, to, p).then(() => true), false)) toast(`Gekopieerd naar "${to.title}".`);
+}
+
 function modify(d: DocSession, kind: ModifyKind) {
   if (!d.state.selection) return toast('Maak eerst een selectie.', 'warning');
   setUi({ dialog: 'selModify', modifyKind: kind });
+}
+
+/** Het penseel van het gekozen gereedschap, of null. */
+const brushKey = () => (isBrushTool(ui().tool) ? BRUSH_KEY[ui().tool as keyof typeof BRUSH_KEY] : null);
+
+function hardenBrush(by: number) {
+  const key = brushKey();
+  if (key) setUi({ [key]: { ...ui()[key], hardness: Math.max(0, Math.min(1, Math.round((ui()[key].hardness + by) * 4) / 4)) } } as any);
+}
+
+function toggleFullscreen() {
+  const on = !ui().fullscreen;
+  setUi({ fullscreen: on });
+  if (on) void document.documentElement.requestFullscreen().catch(() => undefined);
+  else if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+}
+
+function nextDoc(dir: 1 | -1) {
+  const { docs, activeId } = ui();
+  if (docs.length < 2) return;
+  const i = docs.findIndex((d) => d.id === activeId);
+  setUi({ activeId: docs[(i + dir + docs.length) % docs.length].id, rev: ui().rev + 1 });
+}
+
+let digits = { text: '', at: 0, what: '' };
+/** Cijfertoetsen: dekking van het penseel (Shift = stroom), anders van de laag. 5 = 50 %, vlug 2 en 5 = 25 %. */
+export function digitKey(n: string, shift: boolean) {
+  const t = ui().tool, key = brushKey();
+  const now = performance.now(), what = `${t}${shift}`;
+  const second = digits.text.length === 1 && digits.what === what && now - digits.at < 700;
+  digits = { text: second ? digits.text + n : n, at: now, what };
+  const v = second ? Math.max(0.01, Number(digits.text) / 100) : n === '0' ? 1 : Number(n) / 10;
+  if (key) return setUi({ [key]: { ...ui()[key], [shift ? 'flow' : 'opacity']: v } } as any);
+  if (t === 'gradient') return setUi({ gradient: { ...ui().gradient, opacity: v } });
+  if (t === 'bucket') return setUi({ bucket: { ...ui().bucket, opacity: v } });
+  const d = activeDoc();
+  if (!d?.activeLayer) return;
+  let next = d.state;
+  for (const id of d.selectedLayerIds()) next = updateLayer(next, id, shift ? { fillOpacity: v } : { opacity: v });
+  d.commit(next, shift ? 'Vulling' : 'Dekking', 'digits' + shift);
 }
 
 function resizeBrush(dir: 1 | -1) {

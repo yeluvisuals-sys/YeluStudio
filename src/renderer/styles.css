@@ -2402,3 +2402,14 @@ fieldset.plain:disabled { opacity: 0.45; }
 .variant { display: flex; flex-direction: column; gap: 6px; padding: 6px; border: 2px solid transparent; }
 .variant canvas { width: 100%; max-height: 250px; object-fit: contain; }
 .variant.on { border-color: var(--accent); }
+
+/* Tab: alleen de foto en het menu; F: alleen de foto */
+.app.no-panels .options-bar, .app.no-panels .toolbar, .app.no-panels .right-dock, .app.no-panels .flyout-strip, .app.no-panels .flyout,
+.app.full > .menubar, .app.full .options-bar, .app.full .toolbar, .app.full .right-dock, .app.full .flyout-strip, .app.full .flyout, .app.full .doc-tabs, .app.full .statusbar { display: none; }
+.drop-hint { text-align: center; line-height: 1.5; }
+.ctx-menu { position: fixed; z-index: 130; }
+.ctx-menu > .menu-pop { position: static; }
+.ctx-brush { padding: 8px 12px; display: grid; gap: 6px; }
+.ctx-brush label { display: grid; grid-template-columns: 62px 1fr 62px; gap: 8px; align-items: center; }
+.mask-link { padding: 0; min-width: 0; width: 14px; }
+.mask-link.loose { opacity: 0.25; }

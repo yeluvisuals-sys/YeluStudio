@@ -2,7 +2,9 @@
 import { createPortal } from 'react-dom';
 import { recordSelectLayer } from '../app/automation';
 import { useRef, useEffect, useState, type DragEvent } from 'react';
-import { setUi, useActiveDoc, useUi } from '../app/store';
+import { runTask, setUi, useActiveDoc, useUi } from '../app/store';
+import { LABELS, layerToSelection, moveLayersTo, moveMaskTo, soloLayer } from '../doc/layerTools';
+import { layerMenu, maskMenu } from '../app/contextMenus';
 import { resetOn } from './NumSlider';
 import { hasEffects } from '../doc/layerStyles';
 import { run } from '../app/actions';
@@ -70,11 +72,11 @@ function useThumb(doc: DocSession, layer: Layer, kind: 'layer' | 'mask'): string
   return url;
 }
 
-function Thumb({ doc, layer, kind, active, onClick }: { doc: DocSession; layer: Layer; kind: 'layer' | 'mask'; active: boolean; onClick: (e: React.MouseEvent) => void }) {
+function Thumb({ doc, layer, kind, active, onClick, ...rest }: { doc: DocSession; layer: Layer; kind: 'layer' | 'mask'; active: boolean; onClick: (e: React.MouseEvent) => void } & Pick<React.HTMLAttributes<HTMLSpanElement>, 'onContextMenu' | 'onDragStart' | 'draggable' | 'onDoubleClick'>) {
   const url = useThumb(doc, layer, kind);
   const disabled = kind === 'mask' && layer.mask && !layer.mask.enabled;
   return (
-    <span className={`thumb ${active ? 'target' : ''} ${disabled ? 'disabled' : ''}`} onClick={onClick} title={kind === 'mask' ? 'Laagmasker (Layer Mask) — Alt-klik: alleen het masker tonen, Shift-klik: aan/uit' : 'Laagpixels (Layer Thumbnail)'}>
+    <span className={`thumb ${active ? 'target' : ''} ${disabled ? 'disabled' : ''}`} {...rest} onClick={(e) => (e.ctrlKey || e.metaKey ? (e.stopPropagation(), thumbSelection(doc, layer, kind, e)) : onClick(e))} title={kind === 'mask' ? 'Laagmasker (Layer Mask) — Alt-klik: alleen het masker tonen, Shift-klik: aan/uit, Ctrl-klik: als selectie laden. Sleep naar een andere laag om het te verplaatsen, met Alt om te kopiëren.' : 'Laagpixels (Layer Thumbnail)'}>
       {url ? <img src={url} alt="" /> : <span className="thumb-empty" />}
       {disabled && <span className="thumb-x">✕</span>}
     </span>
@@ -95,9 +97,19 @@ function VectorThumb({ doc, layer, active, onClick }: { doc: DocSession; layer: 
 }
 
 // ---------- rijen ----------
+/** Ctrl+klik op een miniatuur: als selectie laden; met Shift erbij, met Alt eraf, met beide de overlap. */
+function thumbSelection(doc: DocSession, layer: Layer, kind: 'layer' | 'mask', e: React.MouseEvent) {
+  const mode = e.shiftKey && e.altKey ? 'intersect' : e.shiftKey ? 'add' : e.altKey ? 'subtract' : 'replace';
+  void runTask('Selectie laden', (_p, signal) => layerToSelection(doc, layer.id, kind, mode, signal));
+}
+
 interface DragInfo {
   id: string;
+  /** het masker van deze laag wordt versleept, niet de laag zelf */
+  mask?: boolean;
 }
+/** over de ogen slepen: elke laag die je raakt wordt hetzelfde */
+let eyes: boolean | null = null;
 let dragging: DragInfo | null = null;
 
 function Row({ doc, layer, depth, parentId, index, flat }: { doc: DocSession; layer: Layer; depth: number; parentId: string | null; index: number; /** zoekresultaat: zonder boom en zonder slepen */ flat?: boolean }) {
@@ -126,6 +138,7 @@ function Row({ doc, layer, depth, parentId, index, flat }: { doc: DocSession; la
   const onDragOver = (e: DragEvent) => {
     if (!dragging || dragging.id === layer.id) return;
     e.preventDefault();
+    if (dragging.mask) return setDrop('into');
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const f = (e.clientY - r.top) / r.height;
     if (layer.kind === 'group' && f > 0.3 && f < 0.7) setDrop('into');
@@ -136,8 +149,11 @@ function Row({ doc, layer, depth, parentId, index, flat }: { doc: DocSession; la
     const d = dragging;
     setDrop(null);
     if (!d) return;
-    if (drop === 'into') doc.moveLayerTo(d.id, layer.id, 0);
-    else doc.moveLayerTo(d.id, parentId, drop === 'before' ? index : index + 1);
+    if (d.mask) return moveMaskTo(doc, d.id, layer.id, e.altKey);
+    // hoort de versleepte laag bij de keuze, dan gaan alle gekozen lagen mee
+    const chosen = doc.selectedLayerIds(), ids = chosen.includes(d.id) ? chosen : [d.id];
+    if (drop === 'into') moveLayersTo(doc, ids, layer.id, 0);
+    else moveLayersTo(doc, ids, parentId, drop === 'before' ? index : index + 1);
   };
 
   return (
@@ -145,9 +161,16 @@ function Row({ doc, layer, depth, parentId, index, flat }: { doc: DocSession; la
       <div
         ref={row}
         className={`layer-row ${active ? 'active' : ''} ${picked ? 'picked' : ''} ${drop ? 'drop-' + drop : ''} ${layer.visible ? '' : 'hidden-layer'}`}
-        style={{ paddingLeft: 4 + depth * 16 }}
+        style={{ paddingLeft: 4 + depth * 16, ...(layer.label && { boxShadow: `inset 4px 0 0 ${LABELS.find((x) => x.id === layer.label)?.css}` }) }}
         draggable={!editing && !flat}
+        onContextMenu={(e) => { e.preventDefault(); layerMenu(doc, layer.id, e.clientX, e.clientY); }}
+        onDoubleClick={() => {
+          if (layer.kind === 'pixel') setUi({ dialog: 'layerStyle', styleDialog: { layerId: layer.id } });
+          else if (layer.kind === 'adjust') panels.show('properties');
+        }}
+        data-layer={layer.id}
         onDragStart={(e) => {
+          if (eyes !== null) return e.preventDefault();
           dragging = { id: layer.id };
           e.dataTransfer.effectAllowed = 'move';
         }}
@@ -178,10 +201,22 @@ function Row({ doc, layer, depth, parentId, index, flat }: { doc: DocSession; la
       >
         <button
           className="icon-btn eye"
-          title={layer.visible ? 'Verbergen (Hide)' : 'Tonen (Show)'}
+          title={`${layer.visible ? 'Verbergen (Hide)' : 'Tonen (Show)'}. Sleep over de ogen voor meer lagen tegelijk, Alt+klik: alleen deze laag tonen`}
+          onDoubleClick={(e) => e.stopPropagation()}
+          onPointerDown={(e) => {
+            if (e.button || e.altKey) return;
+            e.currentTarget.releasePointerCapture(e.pointerId);
+            eyes = !layer.visible;
+            window.addEventListener('pointerup', () => (eyes = null), { once: true });
+            doc.setLayerProps(layer.id, { visible: eyes }, eyes ? 'Laag tonen' : 'Laag verbergen');
+          }}
+          onPointerEnter={() => {
+            if (eyes !== null && eyes !== layer.visible) doc.setLayerProps(layer.id, { visible: eyes }, eyes ? 'Lagen tonen' : 'Lagen verbergen');
+          }}
           onClick={(e) => {
             e.stopPropagation();
-            doc.setLayerProps(layer.id, { visible: !layer.visible }, layer.visible ? 'Laag verbergen' : 'Laag tonen');
+            if (e.altKey) soloLayer(doc, layer.id);
+            else if (!e.detail) doc.setLayerProps(layer.id, { visible: !layer.visible }, layer.visible ? 'Laag verbergen' : 'Laag tonen');
           }}
         >
           {layer.visible ? <Icon.eye size={16} /> : <Icon.eyeOff size={16} />}
@@ -217,11 +252,22 @@ function Row({ doc, layer, depth, parentId, index, flat }: { doc: DocSession; la
         )}
         {layer.mask && (
           <>
-            <Icon.link size={12} />
+            <button
+              className={`icon-btn mask-link ${layer.maskLoose ? 'loose' : ''}`}
+              aria-pressed={!layer.maskLoose}
+              title={layer.maskLoose ? 'Het masker is los: laag en masker verplaatsen apart. Klik om te koppelen (Link)' : 'Laag en masker bewegen samen. Klik om ze los te maken (Unlink)'}
+              onClick={(e) => { e.stopPropagation(); doc.setLayerProps(layer.id, { maskLoose: layer.maskLoose ? undefined : true }, layer.maskLoose ? 'Masker koppelen' : 'Masker loskoppelen'); }}
+            >
+              <Icon.link size={12} />
+            </button>
             <Thumb
               doc={doc}
               layer={layer}
               kind="mask"
+              draggable
+              onDragStart={(e) => { e.stopPropagation(); dragging = { id: layer.id, mask: true }; e.dataTransfer.effectAllowed = 'copyMove'; }}
+              onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); maskMenu(doc, layer.id, e.clientX, e.clientY); }}
+              onDoubleClick={(e) => { e.stopPropagation(); panels.show('properties'); }}
               active={active && st.editMask}
               onClick={(e) => {
                 e.stopPropagation();
@@ -267,11 +313,12 @@ function Row({ doc, layer, depth, parentId, index, flat }: { doc: DocSession; la
             }}
           />
         ) : (
-          <span className="layer-name" onDoubleClick={() => setEditing(true)} title="Dubbelklik om de naam te wijzigen (Rename)">
+          <span className="layer-name" onDoubleClick={(e) => { e.stopPropagation(); setEditing(true); }} title="Dubbelklik om de naam te wijzigen (Rename)">
             {layer.name}
           </span>
         )}
         {layer.blend !== 'normal' && layer.blend !== 'passThrough' && <span className="badge" title="Overvloeimodus (Blend Mode)">{BLEND_GROUPS.flat().find((b) => b.id === layer.blend)?.nl}</span>}
+        {layer.link && <span className="badge" title="Gekoppeld aan andere lagen (Linked): ze bewegen samen"><Icon.link size={12} /></span>}
         {layer.locks && (
           <span className="badge lock" title={`Vergrendeld (Locked): ${LOCKS.filter((k) => layer.locks![k.id]).map((k) => k.nl.toLowerCase()).join(', ')}`}>
             <Icon.lock size={12} />
@@ -302,7 +349,7 @@ function Row({ doc, layer, depth, parentId, index, flat }: { doc: DocSession; la
           <span className="badge smart" title="Vormlaag (Shape Layer): kies een vormgereedschap (U) om kleur en lijn aan te passen">◆</span>
         )}
         {layer.kind === 'pixel' && layer.smart && !((layer.text || layer.shape) && !layer.smart.filters.length) && (
-          <span className={`badge smart ${link && link !== 'ok' ? 'warn' : ''}`} onDoubleClick={() => { doc.setUiState({ activeLayerId: layer.id, editMask: false }); run('layer.editContents'); }} title={`Dubbelklik om de inhoud te bewerken. Slim object (Smart Object)${layer.smart.filters.length ? ` met ${layer.smart.filters.length} slim${layer.smart.filters.length === 1 ? '' : 'me'} filter${layer.smart.filters.length === 1 ? '' : 's'}` : ''}`}>
+          <span className={`badge smart ${link && link !== 'ok' ? 'warn' : ''}`} onDoubleClick={(e) => { e.stopPropagation(); doc.setUiState({ activeLayerId: layer.id, editMask: false }); run('layer.editContents'); }} title={`Dubbelklik om de inhoud te bewerken. Slim object (Smart Object)${layer.smart.filters.length ? ` met ${layer.smart.filters.length} slim${layer.smart.filters.length === 1 ? '' : 'me'} filter${layer.smart.filters.length === 1 ? '' : 's'}` : ''}`}>
             {link ? LINK_NL[link] : 'Slim'}{layer.smart.filters.length ? ` · ${layer.smart.filters.length} fx` : ''}
           </span>
         )}

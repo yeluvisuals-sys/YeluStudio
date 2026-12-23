@@ -52,6 +52,12 @@ interface LayerBase {
   /** alleen tonen binnen een bereik van helderheid of kleur */
   blendIf?: BlendIf;
   locks?: Locks;
+  /** kleurlabel in het lagenpaneel */
+  label?: string;
+  /** lagen met hetzelfde koppelteken verplaatsen en transformeren samen */
+  link?: string;
+  /** het masker is losgekoppeld: het blijft staan als de laag verschuift */
+  maskLoose?: boolean;
   /** hoeveel de laag verschoven is sinds ze gemaakt werd; daarmee vinden laagcomposities haar plaats terug */
   at?: [number, number];
 }
@@ -220,7 +226,7 @@ export interface ShapeInfo extends ShapeStyle {
 }
 
 /** Laagstijl: effecten die uit de vorm (alfa) van de laag berekend worden en altijd aan te passen blijven. */
-export interface FxShadow { enabled: boolean; color: string; opacity: number; blend: BlendMode; angle: number; distance: number; spread: number; size: number; contour?: string }
+export interface FxShadow { enabled: boolean; color: string; opacity: number; blend: BlendMode; angle: number; distance: number; spread: number; size: number; contour?: string; /** zelfde lichthoek voor alle lagen */ global?: boolean }
 export interface FxGlow { enabled: boolean; color: string; opacity: number; blend: BlendMode; spread: number; size: number; contour?: string }
 export interface FxStroke { enabled: boolean; color: string; opacity: number; blend: BlendMode; size: number; position: 'outside' | 'inside' | 'center' }
 export interface FxOverlay { enabled: boolean; color: string; opacity: number; blend: BlendMode }
@@ -228,6 +234,8 @@ export interface FxGradient { enabled: boolean; from: string; to: string; opacit
 export interface FxSatin { enabled: boolean; color: string; opacity: number; blend: BlendMode; angle: number; distance: number; size: number; invert: boolean; contour?: string }
 export interface FxPattern { enabled: boolean; pattern: PatternRef; opacity: number; blend: BlendMode; scale: number; angle: number }
 export interface FxBevel { enabled: boolean; size: number; depth: number; angle: number; altitude: number; soften: number; highlight: number; shadow: number; down: boolean;
+  /** zelfde lichthoek voor alle lagen */
+  global?: boolean;
   /** waar de rand komt; ontbreekt = binnen */
   kind?: 'inner' | 'outer' | 'emboss' | 'pillow';
   /** zacht afgerond of strak gebeiteld; ontbreekt = zacht */
@@ -329,6 +337,8 @@ export interface DocState {
   paths?: VectorPath[];
   /** het pad dat in beeld staat en bewerkt wordt */
   activePathId?: string | null;
+  /** lichthoek voor effecten met 'zelfde licht voor alle lagen'; ontbreekt = 120 */
+  lightAngle?: number;
   /** bewaarde selecties (alfakanalen) */
   channels?: AlphaChannel[];
   /** laagcomposities: bewaarde versies van zichtbaarheid, plaats en uiterlijk */
@@ -566,7 +576,7 @@ export function locksOf(layers: Layer[], id: string | null): Locks {
   return out;
 }
 
-const FREE_KEYS = new Set(['name', 'visible', 'locks', 'expanded', 'children']);
+const FREE_KEYS = new Set(['name', 'visible', 'locks', 'expanded', 'children', 'label', 'link', 'maskLoose']);
 
 /** Waarom deze wijziging niet mag door een vergrendelde laag, of null als ze mag. */
 export function lockViolation(prev: DocState, next: DocState, moved = false): string | null {

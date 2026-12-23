@@ -107,6 +107,17 @@ export class History {
     if (rel.length) this.listener.release(rel);
   }
 
+  /** Haalt de stap vóór de huidige weg, zodat beide samen één stap zijn. */
+  squash(label: string) {
+    if (this.index < 1) return;
+    const released: string[] = [];
+    const [old] = this.entries.splice(this.index - 1, 1);
+    this.index--;
+    this.dropRefs(old, released);
+    this.entries[this.index] = { ...this.entries[this.index], label };
+    if (released.length) this.listener.release(released);
+  }
+
   undo(): boolean {
     if (!this.canUndo) return false;
     this.index--;

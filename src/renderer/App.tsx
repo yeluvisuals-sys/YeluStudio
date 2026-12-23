@@ -7,7 +7,8 @@ import { useEffect, useRef, useState } from 'react';
 import { DockviewReact, themeDark, type DockviewReadyEvent, type IDockviewPanelProps, type DockviewApi } from 'dockview-react';
 import { useUi, setUi, ui, toast, activeDoc, panels } from './app/store';
 import { viewProgram } from './app/proof';
-import { run, openFiles, quitApp, saveDoc, exportDoc, exportWithPreset, closeDoc, runBatch, playActionOnActive } from './app/actions';
+import { run, openFiles, quitApp, saveDoc, exportDoc, exportWithPreset, closeDoc, runBatch, playActionOnActive, digitKey, placePaths } from './app/actions';
+import { ContextMenu } from './components/ContextMenu';
 import { BUILTIN_EXPORT_PRESETS } from './app/exportPresets';
 import { RAW_DEFAULTS } from '../shared/api';
 import { chordIndex, eventToChord, effectiveKeymap } from '../core/keymap';
@@ -236,7 +237,8 @@ export function App() {
   const gpu = useUi((s) => s.gpu);
   const view = useUi((s) => s.view);
   const doc = docs.find((d) => d.id === activeId) ?? null;
-  const [dragOver, setDragOver] = useState(false);
+  const [dragOver, setDragOver] = useState<'open' | 'layer' | false>(false);
+  const hide = useUi((s) => s.hidePanels), full = useUi((s) => s.fullscreen);
 
   // gekoppelde bestanden kunnen intussen in een ander programma gewijzigd zijn
   useEffect(() => {
@@ -285,6 +287,13 @@ export function App() {
     };
   }, []);
 
+  // Esc sluit het volledige scherm van Windows zelf af: dan hoort de rest terug te komen
+  useEffect(() => {
+    const change = () => !document.fullscreenElement && ui().fullscreen && setUi({ fullscreen: false });
+    document.addEventListener('fullscreenchange', change);
+    return () => document.removeEventListener('fullscreenchange', change);
+  }, []);
+
   // titel van het venster
   useEffect(() => {
     window.yelu.setTitle(doc ? `${doc.title}${doc.dirty ? ' •' : ''} – YeluStudio` : 'YeluStudio');
@@ -299,6 +308,12 @@ export function App() {
       const chord = eventToChord(e);
       if (!chord) return;
       const id = chordIndex(s.keymap).get(chord);
+      // cijfers zonder eigen sneltoets: dekking, met Shift stroom
+      const digit = /^(Shift\+)?(\d)$/.exec(chord);
+      if (!id && digit && s.view === 'edit' && s.activeId) {
+        e.preventDefault();
+        return digitKey(digit[2], !!digit[1]);
+      }
       if (!id) return;
       if (s.view === 'library' && !['view.library', 'file.open', 'edit.prefs', 'edit.shortcuts', 'file.quit'].includes(id)) return;
       e.preventDefault();
@@ -319,16 +334,20 @@ export function App() {
       toast('De videokaart is nog niet klaar.', 'warning');
       return;
     }
-    openFiles(paths);
+    if (dragOver === 'layer') void placePaths(paths);
+    else openFiles(paths);
   };
 
   return (
     <div
-      className="app"
+      className={'app' + (hide ? ' no-panels' : '') + (full ? ' full' : '')}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes('Files')) {
           e.preventDefault();
-          setDragOver(true);
+          // op de foto = als laag erin; op de tabbladen of ernaast = apart openen
+          const files = [...e.dataTransfer.items].filter((i) => i.kind === 'file');
+          const picture = files.every((i) => !i.type || i.type.startsWith('image/'));
+          setDragOver(picture && doc && (e.target as Element).closest?.('.canvas-host') ? 'layer' : 'open');
         }
       }}
       onDragLeave={(e) => {
@@ -354,14 +373,15 @@ export function App() {
       )}
       <StatusBar />
       <Dialogs />
-      {dragOver && <div className="drop-hint">Loslaten om te openen</div>}
+      <ContextMenu />
+      {dragOver && <div className="drop-hint">{dragOver === 'layer' ? <span>Loslaten om als laag in deze foto te zetten.<br />Laat los op de tabbladen om apart te openen.</span> : 'Loslaten om te openen'}</div>}
     </div>
   );
 }
 
 // handig bij testen vanuit de ontwikkelconsole
 (window as any).__yelu = {
-  ui, setUi, activeDoc, run, openFiles, saveDoc, exportDoc, exportWithPreset, closeDoc, compile,
+  ui, setUi, activeDoc, run, openFiles, placePaths, saveDoc, exportDoc, exportWithPreset, closeDoc, compile,
   builtinExportPresets: () => structuredClone(BUILTIN_EXPORT_PRESETS),
   runBatch, playActionOnActive,
   savePsd: (d: any, p: string) => import('./app/psd').then((m) => m.savePsd(d, p, () => undefined)),
@@ -372,6 +392,8 @@ export function App() {
   automation: () => import('./app/automation'),
   textOps: () => import('./doc/textOps'),
   layerOps: () => import('./doc/layerOps'),
+  pick: () => import('./doc/pick'),
+  layerTools: () => import('./doc/layerTools'),
   shapeOps: () => import('./doc/shapeOps'),
   filterOps: () => import('./doc/filterOps'),
   sceneOps: () => import('./doc/sceneOps'),

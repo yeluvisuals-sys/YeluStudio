@@ -293,7 +293,7 @@ interface UiState {
   /** toestand van gekoppelde bestanden, per document en pad; null = niet gevonden */
   links: Record<string, (import('../../shared/api').FileStat & { path: string }) | null>;
   /** wat apart geëxporteerd wordt: laagcomposities of tekengebieden */
-  exportMany: 'comps' | 'boards';
+  exportMany: 'comps' | 'boards' | 'layers';
   /** werkruimte: bewerken of bibliotheek */
   view: 'edit' | 'library';
   /** bestanden die het batchvenster meekrijgt (uit de bibliotheek) */
@@ -313,6 +313,18 @@ interface UiState {
   /** wat het RAW-venster moet doen */
   rawJob: RawJob | null;
   confirm: ConfirmRequest | null;
+  /** rechtsklikmenu: plaats op het scherm, regels, en eventueel schuifregelaars van een penseel bovenaan */
+  menu: { x: number; y: number; items: import('../components/MenuBar').Item[]; brush?: BrushTool } | null;
+  /** Tab: gereedschappen, opties en panelen weg */
+  hidePanels: boolean;
+  /** F: alleen de foto, over het hele scherm */
+  fullscreen: boolean;
+  /** de lopende stippellijn van de selectie tonen */
+  showEdges: boolean;
+  /** Verplaatsen: klikken kiest de laag onder de muis (anders alleen met Ctrl) */
+  autoSelect: boolean;
+  /** selectiekader: vrij, vaste verhouding of vaste grootte */
+  marquee: { mode: 'free' | 'ratio' | 'size'; w: number; h: number };
   cursorDoc: [number, number] | null;
   recoverable: RecoverableSession[];
 }
@@ -407,6 +419,12 @@ export const useUi = create<UiState>(() => ({
   rawJob: null,
   view: 'edit',
   confirm: null,
+  menu: null,
+  hidePanels: false,
+  fullscreen: false,
+  showEdges: true,
+  autoSelect: false,
+  marquee: { mode: 'free', w: 3, h: 2 },
   cursorDoc: null,
   recoverable: [],
 }));

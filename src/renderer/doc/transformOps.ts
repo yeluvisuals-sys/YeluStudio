@@ -35,6 +35,8 @@ export interface FloatSource {
   many?: string[];
   /** alleen de selectie zelf, niet de pixels */
   selectionOnly?: boolean;
+  /** alleen het losgekoppelde laagmasker */
+  maskOnly?: boolean;
 }
 
 /** Een dekking (1 kanaal) als wit beeld met die dekking als alfa: zo gaat ze door de beeldmotor. */
@@ -89,7 +91,7 @@ async function applyMany(d: DocSession, src: FloatSource, map: TransformMap, int
   const f = quadToQuad(from, map.quad);
   if (!f) throw new Error('Dit kader is platgedrukt; zo blijft er niets over.');
   await editLayers(d, src.many!, label, async (l) => {
-    const mask: Mask | null = l.mask && { ...l.mask, tiles: await warpMask(d, l.mask.tiles, l.mask.fill, null, f, signal) };
+    const mask: Mask | null = l.mask && l.maskLoose ? l.mask : l.mask && { ...l.mask, tiles: await warpMask(d, l.mask.tiles, l.mask.fill, null, f, signal) };
     const vec = { ...mapVector(l, f), ...mapBoard(l, f) };
     if (l.kind !== 'pixel') return { ...l, mask, ...vec };
     if (l.smart) {
@@ -155,13 +157,26 @@ export function halfTable() {
   return HALF;
 }
 
+/** Alleen het losgekoppelde masker verplaatsen of transformeren. */
+async function beginMask(d: DocSession, l: Layer, signal?: AbortSignal): Promise<FloatSource> {
+  const st = d.history.current, m = l.mask!;
+  assertMovable(d, [l.id]);
+  const R = regionAround(st, Object.keys(m.tiles), 0);
+  if (!R) throw new Error('Dit masker is nog leeg.');
+  const plane = await gatherMask(d, m.tiles, m.fill, R, signal);
+  if (m.fill >= 0.5) { const inv = inverseTable(); for (let i = 0; i < plane.length; i++) plane[i] = inv[plane[i]]; }
+  const px = asAlpha(plane), bounds = opaqueBounds(px, R);
+  if (!bounds) throw new Error('Dit masker is nog leeg.');
+  return { layerId: l.id, R, px, bounds, rest: {}, whole: true, selection: null, previewLayers: st.layers, maskOnly: true };
+}
+
 export async function beginTransform(d: DocSession, signal?: AbortSignal): Promise<FloatSource> {
   const st = d.history.current;
   const l = d.activeLayer;
-  const ids = d.selectedLayerIds();
+  if (l?.mask && st.editMask && (l.maskLoose || l.kind === 'adjust')) return beginMask(d, l, signal);
+  const ids = d.movingLayerIds();
   if (ids.length > 1 || l?.kind === 'group') return beginMany(d, ids, signal);
   if (!l || l.kind !== 'pixel') throw new Error('Kies een pixellaag om te transformeren.');
-  if (st.editMask) throw new Error('Transformeren werkt op de pixels van een laag. Klik op de laagminiatuur.');
   if (!l.visible) throw new Error('De actieve laag is verborgen.');
   assertMovable(d, [l.id]);
   if (l.smart) {
@@ -281,12 +296,17 @@ export async function applyTransform(d: DocSession, src: FloatSource, map: Trans
   }
   const cur = find(d.history.current.layers, src.layerId)?.layer;
   if (!cur) throw new Error('De laag bestaat niet meer.');
+  if (src.maskOnly) {
+    const m = cur.mask!;
+    d.commit(updateLayer(d.history.current, cur.id, { mask: { ...m, tiles: await warpMask(d, m.tiles, m.fill, src.bounds, map, signal) } }), 'Masker verplaatsen', undefined, 'move');
+    return;
+  }
   if (src.whole && !src.smart && 'quad' in map) {
     // gewoon verschuiven: exact dezelfde pixels
     const t = translation(corners(src.bounds), map.quad);
     if (t && t.every((v) => Math.abs(v - Math.round(v)) < 1e-6)) return moveLayers(d, new Map([[src.layerId, t]]), label, onProgress, signal);
   }
-  const mask = src.whole ? await moveMask(d, cur.mask, src, map, signal) : cur.mask;
+  const mask = src.whole && !cur.maskLoose ? await moveMask(d, cur.mask, src, map, signal) : cur.mask;
   const vec = src.whole ? moveVector(cur, src, map) : {};
   if (src.smart) {
     const smart = await mapFilterMasks({ ...src.smart, transform: map as SmartObject['transform'] }, async (m) => (await moveMask(d, m, src, map, signal))!.tiles);

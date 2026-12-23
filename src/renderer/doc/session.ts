@@ -26,6 +26,7 @@ import { toHalfArray } from '../../core/half';
 import { recrop } from './cropOps';
 import { SHAPE_PATH, shapePoints } from './shapePoints';
 import { copyPixels, pasteClip } from './clipOps';
+import { withLinked } from './layerTools';
 import { ALPHA_MSG, clearSelection, fillSelection, maskFromSelection, selectionToLayer } from './selectionOps';
 import type { OpenedImage, RawRender, RawSettings, SpaceId, YeluApi } from '../../shared/api';
 
@@ -898,6 +899,7 @@ export class DocSession {
   }
 
   private cloneLayer(l: Layer): Layer {
+    if (l.link) l = { ...l, link: undefined };
     if (l.kind === 'pixel') return { ...l, id: newId('l'), name: l.name + ' kopie' };
     if (l.kind === 'adjust') return { ...l, id: newId('a'), name: l.name + ' kopie' };
     return { ...l, id: newId('g'), name: l.name + ' kopie', children: l.children.map((c) => ({ ...this.cloneLayer(c), name: c.name })) } as GroupLayer;
@@ -932,6 +934,11 @@ export class DocSession {
     };
     walk(st.layers);
     return out;
+  }
+
+  /** De lagen die samen bewegen: de gekozen lagen en wat eraan gekoppeld is. */
+  movingLayerIds(): string[] {
+    return withLinked(this.state.layers, this.selectedLayerIds());
   }
 
   /** Verwijdert alle geselecteerde lagen in één stap. */
