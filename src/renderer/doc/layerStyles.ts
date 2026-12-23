@@ -273,7 +273,8 @@ export class FxStore {
             later.set(id, l);
             continue;
           }
-        } else if (lod === 0) this.full = { id, ctl };
+          // een kleine laag is snel klaar: die laten uitlopen, anders zie je tijdens het schuiven niets
+        } else if (lod === 0 && R && R.w * R.h > QUICK_PX) this.full = { id, ctl };
         if (ctl.signal.aborted) continue;
         this.store(l, key, await renderEffects(this.d, l, l.style!, lod, ctl.signal), lod > 0);
         if (lod > 0) later.set(id, l);
