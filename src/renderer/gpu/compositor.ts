@@ -246,25 +246,30 @@ const maskRef = (m: Mask | null, key: string, ver?: Ver) => (m ? refStr(m.tiles[
 const extraRef = (x: Extra | null | undefined, key: string, ver?: Ver) => (x ? `|${x.sig}|${maskRef(x.v, key, ver)}` : '');
 
 /** Een sleutel die verandert zodra iets dat deze tegel beïnvloedt verandert (ook de inhoud van een tegel tijdens een streek). */
-export function tileSignature(p: Program, key: string, ver?: Ver, lut?: (op: AdjustOp) => string): string {
-  let s = '';
+export const tileSignature = (p: Program, key: string, ver?: Ver, lut?: (op: AdjustOp) => string): string => opSignatures(p, key, ver, lut).join('');
+
+/** Dezelfde sleutel per stap: zo is te zien vanaf welke stap er iets veranderd is. Leeg = deze stap doet hier niets. */
+export function opSignatures(p: Program, key: string, ver?: Ver, lut?: (op: AdjustOp) => string): string[] {
+  const out: string[] = [];
   for (const op of p.ops) {
+    let s = '';
     switch (op.k) {
       case 'layer': {
         const t = op.l.tiles[key];
-        if (t === undefined) continue;
-        s += `L${refStr(t, ver)}|${op.mode}|${op.opacity}|${op.clipped ? 1 : 0}|${maskRef(op.mask, key, ver)}${extraRef(op.x, key, ver)};`;
+        if (t === undefined) break;
+        s = `L${refStr(t, ver)}|${op.mode}|${op.opacity}|${op.clipped ? 1 : 0}|${maskRef(op.mask, key, ver)}${extraRef(op.x, key, ver)};`;
         break;
       }
-      case 'push': s += 'P;'; break;
-      case 'pushCopy': s += 'C;'; break;
-      case 'merge': s += `M${op.sig}|${maskRef(op.mask, key, ver)}${extraRef(op.x, key, ver)};`; break;
-      case 'lerp': s += `X${op.sig}|${maskRef(op.mask, key, ver)}${extraRef(op.x, key, ver)};`; break;
-      case 'maskView': s += `V${maskRef(op.mask, key, ver)};`; break;
-      case 'adjust': s += `A${op.sig}${lut ? lut(op) : ''}|${maskRef(op.mask, key, ver)}${extraRef(op.x, key, ver)};`; break;
+      case 'push': s = 'P;'; break;
+      case 'pushCopy': s = 'C;'; break;
+      case 'merge': s = `M${op.sig}|${maskRef(op.mask, key, ver)}${extraRef(op.x, key, ver)};`; break;
+      case 'lerp': s = `X${op.sig}|${maskRef(op.mask, key, ver)}${extraRef(op.x, key, ver)};`; break;
+      case 'maskView': s = `V${maskRef(op.mask, key, ver)};`; break;
+      case 'adjust': s = `A${op.sig}${lut ? lut(op) : ''}|${maskRef(op.mask, key, ver)}${extraRef(op.x, key, ver)};`; break;
     }
+    out.push(s);
   }
-  return s;
+  return out;
 }
 
 /** Alle tegel-id's die nodig zijn om deze tegel samen te stellen. */
@@ -290,11 +295,28 @@ export function tilesNeeded(p: Program, key: string): string[] {
   return out;
 }
 
+/** Het tussenresultaat vlak vóór stap `n`: wat eronder ligt hoeft dan niet opnieuw. */
+interface Checkpoint {
+  n: number;
+  sigs: string[];
+  stack: GPUTexture[];
+  bytes: number;
+}
+
 interface CacheEntry {
   tex: GPUTexture;
-  sig: string;
+  sigs: string[];
   lastUse: number;
+  /** het programma en de stand waarvoor dit zeker nog klopt (dan hoeft er niets vergeleken te worden) */
+  p: Program | null;
+  epoch: number;
+  cp: Checkpoint | null;
 }
+
+const samePrefix = (a: string[], b: string[], n: number) => {
+  for (let i = 0; i < n; i++) if (a[i] !== b[i]) return false;
+  return true;
+};
 
 export interface DisplayTarget {
   view: View;
@@ -334,6 +356,17 @@ export class Compositor {
   private clock = 0;
   private cacheBytes = 0;
   private cacheBudget = 768 * 1024 * 1024;
+  /** geheugen van de tussenresultaten; ze gaan weg als er even niets verandert */
+  private cpBytes = 0;
+  private cpBudget = 256 * 1024 * 1024;
+  private cpTimer: ReturnType<typeof setTimeout> | null = null;
+  /** stijgt als een tabel of omgevingskaart verandert */
+  private auxEpoch = 0;
+  private get epoch() {
+    return this.auxEpoch + this.tiles.epoch;
+  }
+  /** aantal getekende stappen, voor metingen */
+  passes = 0;
 
   private ver: Ver = (id) => this.tiles.version(id);
   private luts = new Map<string, { tex: GPUTexture; lastUse: number; draft: boolean }>();
@@ -350,6 +383,7 @@ export class Compositor {
     const draft = !sep && !this.exactLuts && now - this.lastLutBuild < 300;
     const data = buildLut(op.l.adjust, op.space, n, toHalf, draft);
     if (!sep) this.lastLutBuild = performance.now();
+    this.auxEpoch++;
     const tex = old ?? this.gpu.device.createTexture({ size: [n, n, n], dimension: '3d', format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
     this.gpu.device.queue.writeTexture({ texture: tex }, data, { bytesPerRow: n * 8, rowsPerImage: n }, [n, n, n]);
     return { tex, draft };
@@ -476,6 +510,7 @@ export class Compositor {
     const g = this.guides.get(key);
     if (!g) return false;
     g.lastUse = ++this.clock;
+    if (this.opGuide.get(op) !== g) this.auxEpoch++;
     this.opGuide.set(op, g);
     this.lastGuide.set(op.l.id, key);
     return true;
@@ -485,7 +520,15 @@ export class Compositor {
    * Koppelt aan elke stap die er een nodig heeft de juiste kaart. Ontbreekt die nog, dan wordt ze op de
    * achtergrond gemaakt en doet de vorige zolang dienst. Geeft true als alles klopt.
    */
+  private guidesFor: { p: Program; epoch: number } | null = null;
   private syncGuides(p: Program): boolean {
+    if (this.guidesFor?.p === p && this.guidesFor.epoch === this.epoch) {
+      for (const op of p.ops) {
+        const g = op.k === 'adjust' && this.opGuide.get(op);
+        if (g) g.lastUse = ++this.clock;
+      }
+      return true;
+    }
     let ok = true;
     for (let i = 0; i < p.ops.length; i++) {
       const op = p.ops[i];
@@ -494,9 +537,13 @@ export class Compositor {
       if (this.useGuide(op, key)) continue;
       ok = false;
       const old = this.guides.get(this.lastGuide.get(op.l.id) ?? '');
-      if (old) this.opGuide.set(op, old);
+      if (old && this.opGuide.get(op) !== old) {
+        this.opGuide.set(op, old);
+        this.auxEpoch++;
+      }
       if (!this.guideJobs.size && (!old || performance.now() - this.lastGuideAt > 300)) void this.makeGuide(p, i, key).catch((e) => console.error(e));
     }
+    this.guidesFor = ok ? { p, epoch: this.epoch } : null;
     return ok;
   }
 
@@ -662,7 +709,7 @@ export class Compositor {
    * Stelt één documenttegel samen op detailniveau `lod`.
    * Geeft een rgba32float-textuur terug (vrijgeven met releaseAcc) of null als tegels nog laden.
    */
-  private composeTile(enc: GPUCommandEncoder, p: Program, key: string, lod: number): GPUTexture | null {
+  private composeTile(enc: GPUCommandEncoder, p: Program, key: string, lod: number, from: Checkpoint | null = null, saveAt = -1): GPUTexture | null {
     const size = Math.max(1, TILE >> lod);
     const [tx, ty] = parseKey(key);
     const d = this.gpu.device;
@@ -673,7 +720,13 @@ export class Compositor {
       pass.end();
       return t;
     };
-    stack.push(fresh());
+    if (from) {
+      for (const t of from.stack) {
+        this.retain(t);
+        stack.push(t);
+      }
+    } else stack.push(fresh());
+    this.saved = null;
 
     const maskBinding = (m: Mask | null): { view: GPUTextureView; has: number; solid: number } | null => {
       if (!m) return { view: this.gpu.dummyMask.createView(), has: 0, solid: 1 };
@@ -698,6 +751,7 @@ export class Compositor {
 
     const pass = (o: { x?: Extra | null; op: number; mode: number; srcLevel?: number; acc: GPUTexture; src?: GPUTextureView; srcSolid?: number[]; hasSrc: number; mask: { view: GPUTextureView; has: number; solid: number }; opacity: number; below?: GPUTexture }) => {
       if (this.ring.full) throw new Error('ring');
+      this.passes++;
       const out = this.acquire(size);
       const u = this.ring.alloc();
       u.u32[0] = o.op;
@@ -736,7 +790,12 @@ export class Compositor {
       return out;
     };
 
-    for (const op of p.ops) {
+    for (let i = from?.n ?? 0; i < p.ops.length; i++) {
+      const op = p.ops[i];
+      if (i === saveAt) {
+        for (const t of stack) this.retain(t);
+        this.saved = [...stack];
+      }
       if (op.k === 'push') stack.push(fresh());
       else if (op.k === 'pushCopy') {
         const top = stack[stack.length - 1];
@@ -749,13 +808,16 @@ export class Compositor {
         if (!m || !ready(op.x)) return this.abort(stack);
         let src: GPUTextureView | undefined;
         let solid: number[] | undefined;
+        let srcLevel = lod;
         if (typeof r === 'string') {
           const t = this.tiles.get(r);
           if (!t) return this.abort(stack);
           src = t.createView();
+          const base = this.tiles.base(r);
+          srcLevel = lod >= base ? lod - base : 256 + base - lod;
         } else solid = r.solid;
         const top = stack.pop()!;
-        stack.push(pass({ op: op.clipped ? 1 : 0, mode: op.mode, acc: top, src, srcSolid: solid, hasSrc: src ? 1 : 0, mask: m, opacity: op.opacity, x: op.x }));
+        stack.push(pass({ op: op.clipped ? 1 : 0, mode: op.mode, srcLevel, acc: top, src, srcSolid: solid, hasSrc: src ? 1 : 0, mask: m, opacity: op.opacity, x: op.x }));
         this.releaseAcc(top);
       } else if (op.k === 'merge' || op.k === 'lerp') {
         const m = maskBinding(op.mask);
@@ -777,6 +839,7 @@ export class Compositor {
         if (!m || !ready(op.x)) return this.abort(stack);
         if (this.ring.full) throw new Error('ring');
         const top = stack.pop()!;
+        this.passes++;
         const out = this.acquire(size);
         const u = this.ring.alloc();
         const guide = this.opGuide.get(op);
@@ -826,7 +889,12 @@ export class Compositor {
     return stack[0];
   }
 
+  /** de tussenresultaten van de laatste composeTile (met saveAt) */
+  private saved: GPUTexture[] | null = null;
+
   private abort(stack: GPUTexture[]): null {
+    for (const t of this.saved ?? []) this.releaseAcc(t);
+    this.saved = null;
     for (const t of stack) this.releaseAcc(t);
     return null;
   }
@@ -854,33 +922,92 @@ export class Compositor {
 
   /** Zorgt dat de cache-tegel up-to-date is; geeft false als tegels nog van schijf komen. */
   private ensureCached(enc: GPUCommandEncoder, p: Program, key: string, lod: number, cacheTag: string): CacheEntry | null {
-    const sig = tileSignature(p, key, this.ver, this.lutState);
     const ck = `${cacheTag}|${lod}|${key}`;
+    const epoch = this.epoch;
     let e = this.cache.get(ck);
-    if (e && e.sig === sig) {
+    if (e && e.p === p && e.epoch === epoch) {
       e.lastUse = ++this.clock;
       return e;
     }
-    const acc = this.composeTile(enc, p, key, lod);
+    const sigs = opSignatures(p, key, this.ver, this.lutState);
+    const same = e ? e.sigs.length === sigs.length && samePrefix(e.sigs, sigs, sigs.length) : false;
+    if (e && same) {
+      e.lastUse = ++this.clock;
+      e.p = p;
+      e.epoch = epoch;
+      return e;
+    }
+    // vanaf welke stap is er iets veranderd? Alles daaronder blijft bewaard voor de volgende keer
+    let cp = e?.cp ?? null;
+    if (cp && (cp.n > sigs.length || !samePrefix(cp.sigs, sigs, cp.n))) cp = null;
+    let saveAt = -1;
+    if (e) {
+      let n = 0;
+      while (n < sigs.length && n < e.sigs.length && sigs[n] === e.sigs[n]) n++;
+      // tel alleen stappen die hier echt iets tekenen
+      let work = 0;
+      for (let i = cp?.n ?? 0; i < n; i++) if (sigs[i]) work++;
+      if (work > 0 && n < sigs.length) saveAt = n;
+    }
+    const acc = this.composeTile(enc, p, key, lod, cp, saveAt);
     if (!acc) return e ?? null; // nog aan het laden: oude versie tonen als die er is
     const size = Math.max(1, TILE >> lod);
     if (!e) {
-      e = { tex: this.gpu.tex(COLOR_FORMAT, size, size), sig, lastUse: ++this.clock };
+      e = { tex: this.gpu.tex(COLOR_FORMAT, size, size), sigs, lastUse: 0, p, epoch, cp: null };
       this.cache.set(ck, e);
       this.cacheBytes += size * size * 8;
     }
+    if (this.saved) {
+      this.dropCp(e);
+      const bytes = new Set(this.saved).size * size * size * 16;
+      e.cp = { n: saveAt, sigs, stack: this.saved, bytes };
+      this.saved = null;
+      this.cpBytes += bytes;
+      this.cpLater();
+    } else if (!cp) this.dropCp(e);
     this.copyTo(enc, acc, e.tex);
     this.releaseAcc(acc);
-    e.sig = sig;
+    e.sigs = sigs;
+    e.p = p;
+    e.epoch = epoch;
     e.lastUse = ++this.clock;
     return e;
   }
 
+  private dropCp(e: CacheEntry) {
+    if (!e.cp) return;
+    for (const t of e.cp.stack) this.releaseAcc(t);
+    this.cpBytes -= e.cp.bytes;
+    e.cp = null;
+  }
+
+  /** Verandert er 20 s niets, dan geven we het geheugen van de tussenresultaten terug. */
+  private cpLater() {
+    if (this.cpTimer) clearTimeout(this.cpTimer);
+    this.cpTimer = setTimeout(() => {
+      this.cpTimer = null;
+      for (const e of this.cache.values()) this.dropCp(e);
+      for (const l of this.pool.values()) for (const t of l) t.destroy();
+      this.pool.clear();
+    }, 20000);
+  }
+
+  /** Is deze cachetegel helemaal bij? */
+  private isFresh(e: CacheEntry, p: Program) {
+    return e.p === p && e.epoch === this.epoch;
+  }
+
   private trimCache(keep: Set<string>) {
+    if (this.cpBytes > this.cpBudget)
+      for (const e of [...this.cache.values()].filter((e) => e.cp).sort((a, b) => a.lastUse - b.lastUse)) {
+        if (this.cpBytes <= this.cpBudget * 0.8) break;
+        this.dropCp(e);
+      }
     if (this.cacheBytes <= this.cacheBudget) return;
     const entries = [...this.cache.entries()].filter(([k]) => !keep.has(k)).sort((a, b) => a[1].lastUse - b[1].lastUse);
     for (const [k, e] of entries) {
       if (this.cacheBytes <= this.cacheBudget * 0.8) break;
+      this.dropCp(e);
       e.tex.destroy();
       this.cache.delete(k);
       this.cacheBytes -= e.tex.width * e.tex.height * 8;
@@ -890,6 +1017,7 @@ export class Compositor {
   clearCache(tag?: string) {
     for (const [k, e] of this.cache) {
       if (tag && !k.startsWith(tag + '|')) continue;
+      this.dropCp(e);
       e.tex.destroy();
       this.cacheBytes -= e.tex.width * e.tex.height * 8;
       this.cache.delete(k);
@@ -945,7 +1073,7 @@ export class Compositor {
         enc = d.createCommandEncoder();
       }
       const e = this.ensureCached(enc, p, k, lod, cacheTag);
-      if (!e || e.sig !== tileSignature(p, k, this.ver, this.lutState)) complete = false;
+      if (!e || !this.isFresh(e, p)) complete = false;
       if (e) {
         ready.push([k, e]);
         keep.add(`${cacheTag}|${lod}|${k}`);
@@ -1111,7 +1239,7 @@ export class Compositor {
     const lod = lodForZoom(scale);
     const keys: string[] = [];
     for (let ty = 0; ty < tilesY(state); ty++) for (let tx = 0; tx < tilesX(state); tx++) keys.push(tileKey(tx, ty));
-    for (const k of keys) await this.tiles.ensure(tilesNeeded(p, k));
+    for (let i = 0; i < keys.length; i += 8) await this.tiles.ensure([...new Set(keys.slice(i, i + 8).flatMap((k) => tilesNeeded(p, k)))]);
     const target = this.gpu.device.createTexture({ size: [w, h], format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
     const d = this.gpu.device;
     let enc = d.createCommandEncoder();
@@ -1158,6 +1286,7 @@ export class Compositor {
   }
 
   destroy() {
+    if (this.cpTimer) clearTimeout(this.cpTimer);
     this.antsScratch?.destroy();
     this.clearCache();
     for (const v of this.luts.values()) v.tex.destroy();

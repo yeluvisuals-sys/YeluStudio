@@ -3,24 +3,35 @@
 import type { DocSession } from './session';
 import { TILE, find, mapLayer, updateLayer, type Layer, type Mask, type MaskTileRef, type PixelLayer, type Selection, type SmartObject, type TileRef } from '../../core/document';
 import { renderSmart } from './filterOps';
-import { fromHalf, toHalf } from '../../core/half';
+import { fromHalf, toHalf, toHalfArray } from '../../core/half';
 import { convertColor } from '../../core/color';
 import { MaskOps } from '../gpu/maskops';
-import { UNBOUNDED, gatherColor, gatherMask, regionAround, scatterColor, scatterMask, type Region } from './region';
+import { UNBOUNDED, gatherAlpha, gatherColor, gatherMask, regionAround, scatterColor, scatterMask, type Region } from './region';
 import { cover, type Rect } from './retouchOps';
 import { union } from '../../core/snap';
 import { assertMovable, editLayers, inverseTable, mapBoard, mapFilterMasks, mapSmart, mapVector, moveLayers } from './layerOps';
-import { opaqueBounds } from './clipOps';
 import type { WarpPlane } from '../../core/warps';
 import { corners, quadToQuad, translation, type Pt } from '../../core/homography';
 
 export type { Pt };
 
+/** Een verkleind stuk beeld: R in pixels van detailniveau `lod`. */
+interface Small {
+  px: Uint16Array;
+  R: Region;
+  lod: number;
+}
+
 /** Wat getransformeerd wordt: de pixels (rechte alfa, halve floats) en wat er op de laag achterblijft. */
 export interface FloatSource {
   layerId: string;
   R: Region;
-  px: Uint16Array;
+  /** de volle pixels over R, pas opgehaald bij Toepassen: zo begint slepen meteen */
+  pixels: (signal?: AbortSignal) => Promise<Uint16Array>;
+  /** verkleind beeld van `bounds`, voor het voorbeeld */
+  small: (maxSide: number) => Promise<Small>;
+  /** ruimt tijdelijke tegels op; `kept` = het resultaat staat op de laag */
+  free?: (kept: boolean) => void;
   /** exacte begrenzing van de inhoud (documentpixels) */
   bounds: Rect;
   /** laagtegels zonder het stuk dat meegaat (leeg als de hele laag meegaat) */
@@ -37,6 +48,52 @@ export interface FloatSource {
   selectionOnly?: boolean;
   /** alleen het losgekoppelde laagmasker */
   maskOnly?: boolean;
+}
+
+/** Uitsnede op detailniveau `lod` rond een gebied in volle pixels. */
+function atLod(b: Rect, lod: number, R: Region): Region {
+  const k = 2 ** lod;
+  const x = Math.floor(b.x / k), y = Math.floor(b.y / k);
+  return { x, y, w: Math.min(Math.ceil((b.x + b.w) / k), Math.ceil((R.x + R.w) / k)) - x, h: Math.min(Math.ceil((b.y + b.h) / k), Math.ceil((R.y + R.h) / k)) - y };
+}
+/** Fijnheid waarop de langste zijde hoogstens `max` pixels is (de tegels gaan tot niveau 9). */
+const lodOf = (b: { w: number; h: number }, max: number) => Math.min(8, Math.max(0, Math.ceil(Math.log2(Math.max(b.w, b.h) / max))));
+
+/** Begrenzing van de punten die niet nul zijn in een vlak met één kanaal. */
+function planeBounds(a: Uint16Array, R: Region): Rect | null {
+  let x0 = R.w, y0 = R.h, x1 = -1, y1 = -1;
+  for (let y = 0; y < R.h; y++) {
+    const o = y * R.w;
+    let l = 0;
+    while (l < R.w && !(a[o + l] & 0x7fff)) l++;
+    if (l === R.w) continue;
+    let r = R.w - 1;
+    while (!(a[o + r] & 0x7fff)) r--;
+    if (l < x0) x0 = l;
+    if (r > x1) x1 = r;
+    if (y0 === R.h) y0 = y;
+    y1 = y;
+  }
+  return x1 < 0 ? null : { x: R.x + x0, y: R.y + y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+}
+
+/**
+ * Exacte begrenzing (dekking > 0) zonder alle pixels te lezen: eerst verkleind zoeken, dan alleen de
+ * vier randstroken op volle grootte.
+ */
+export async function exactBounds(R: Region, alpha: (R: Region, lod: number) => Promise<Uint16Array>): Promise<Rect | null> {
+  const lod = lodOf(R, 900), k = 2 ** lod;
+  const S = atLod(R, lod, R);
+  const c = planeBounds(await alpha(S, lod), S);
+  if (!c || !lod) return c;
+  const x0 = Math.max(R.x, c.x * k), y0 = Math.max(R.y, c.y * k), x1 = Math.min(R.x + R.w, (c.x + c.w) * k), y1 = Math.min(R.y + R.h, (c.y + c.h) * k);
+  const strip = async (x: number, y: number, w: number, h: number) => {
+    const T = { x, y, w: Math.min(w, x1 - x), h: Math.min(h, y1 - y) };
+    return planeBounds(await alpha(T, 0), T);
+  };
+  const [t, b, l, r] = await Promise.all([strip(x0, y0, x1 - x0, k), strip(x0, Math.max(y0, (c.y + c.h - 1) * k), x1 - x0, k), strip(x0, y0, k, y1 - y0), strip(Math.max(x0, (c.x + c.w - 1) * k), y0, k, y1 - y0)]);
+  const top = t?.y ?? y0, left = l?.x ?? x0, bottom = b ? b.y + b.h : y1, right = r ? r.x + r.w : x1;
+  return { x: left, y: top, w: right - left, h: bottom - top };
 }
 
 /** Een dekking (1 kanaal) als wit beeld met die dekking als alfa: zo gaat ze door de beeldmotor. */
@@ -75,12 +132,41 @@ async function beginMany(d: DocSession, ids: string[], signal?: AbortSignal): Pr
   const seen = all && { x: x0, y: y0, w: Math.min(st.width, all.x + all.w) - x0, h: Math.min(st.height, all.y + all.h) - y0 };
   const area = seen && seen.w > 0 && seen.h > 0 ? seen : null;
   const R = (area && cover(st, area)) ?? { x: 0, y: 0, w: st.width, h: st.height };
-  const px = new Uint16Array(await d.layersPixels(ids, undefined, signal, R));
-  const bounds = area ?? opaqueBounds(px, R);
+  const pixels = async (sig?: AbortSignal) => new Uint16Array(await d.layersPixels(ids, undefined, sig, R));
+  // verkleind samengesteld: genoeg voor het voorbeeld en om te weten waar er iets staat
+  const img = await d.layersSmall(ids, 2048);
+  if (!img) throw new DOMException('Geannuleerd', 'AbortError');
+  if (signal?.aborted) throw new DOMException('Geannuleerd', 'AbortError');
+  const lod = Math.round(Math.log2(img.scale));
+  const bounds =
+    area ??
+    (await exactBounds(R, async (S, l) => {
+      const out = new Uint16Array(S.w * S.h);
+      if (l === 0 && lod > 0) {
+        const px = new Uint16Array(await d.layersPixels(ids, undefined, signal, S));
+        for (let i = 0; i < out.length; i++) out[i] = px[i * 4 + 3];
+        return out;
+      }
+      // elk punt dat onder dit grovere punt valt, telt mee
+      const f = 2 ** Math.max(0, l - lod);
+      for (let y = 0; y < S.h; y++)
+        for (let x = 0; x < S.w; x++)
+          for (let j = 0; j < f && !out[y * S.w + x]; j++)
+            for (let i = 0; i < f; i++) {
+              const u = (S.x + x) * f + i, v = (S.y + y) * f + j;
+              if (u < img.w && v < img.h && img.data[(v * img.w + u) * 4 + 3] > 0) out[y * S.w + x] = 1;
+            }
+      return out;
+    }));
   if (!bounds) throw new Error('Deze lagen zijn leeg of verborgen.');
+  const small = async (max: number): Promise<Small> => {
+    if (lod > 0 && Math.max(bounds.w, bounds.h) <= max) return { px: new Uint16Array(await d.layersPixels(ids, undefined, undefined, bounds)), R: bounds, lod: 0 };
+    const all = { x: 0, y: 0, w: img.w, h: img.h };
+    return { px: toHalfArray(img.data) as Uint16Array, R: all, lod };
+  };
   let previewLayers = st.layers;
   for (const id of ids) previewLayers = mapLayer(previewLayers, id, (x) => ({ ...x, visible: false }) as Layer);
-  return { layerId: ids[0], R, px, bounds, rest: {}, whole: true, selection: null, previewLayers, many: ids };
+  return { layerId: ids[0], R, pixels, small, bounds, rest: {}, whole: true, selection: null, previewLayers, many: ids };
 }
 
 async function applyMany(d: DocSession, src: FloatSource, map: TransformMap, interp: string, label: string, onProgress?: (f: number) => void, signal?: AbortSignal) {
@@ -112,10 +198,21 @@ export async function beginSelectionTransform(d: DocSession, signal?: AbortSigna
   const sel = st.selection;
   if (!sel) throw new Error('Maak eerst een selectie.');
   const R = regionAround(st, Object.keys(sel.tiles), 0)!;
-  const px = asAlpha(await gatherMask(d, sel.tiles, 0, R, signal));
-  const bounds = opaqueBounds(px, R);
+  const read = (S: Region, lod: number) => gatherMask(d, sel.tiles, 0, S, signal, lod);
+  const bounds = await exactBounds(R, read);
   if (!bounds) throw new Error('De selectie is leeg.');
-  return { layerId: '', R, px, bounds, rest: {}, whole: true, selection: sel, previewLayers: st.layers, selectionOnly: true };
+  return { layerId: '', R, ...planeSource(R, bounds, read), bounds, rest: {}, whole: true, selection: sel, previewLayers: st.layers, selectionOnly: true };
+}
+
+/** Een masker of selectie als bron: wit met de dekking als alfa. */
+function planeSource(R: Region, bounds: Rect, read: (S: Region, lod: number) => Promise<Uint16Array>) {
+  return {
+    pixels: async () => asAlpha(await read(R, 0)),
+    small: async (max: number): Promise<Small> => {
+      const lod = lodOf(bounds, max), S = atLod(bounds, lod, R);
+      return { px: asAlpha(await read(S, lod)), R: S, lod };
+    },
+  };
 }
 
 /** Het vectormasker gaat mee met een verschuiving, draaiing, schaal of perspectief; bij verdraaien blijft het staan. */
@@ -163,11 +260,15 @@ async function beginMask(d: DocSession, l: Layer, signal?: AbortSignal): Promise
   assertMovable(d, [l.id]);
   const R = regionAround(st, Object.keys(m.tiles), 0);
   if (!R) throw new Error('Dit masker is nog leeg.');
-  const plane = await gatherMask(d, m.tiles, m.fill, R, signal);
-  if (m.fill >= 0.5) { const inv = inverseTable(); for (let i = 0; i < plane.length; i++) plane[i] = inv[plane[i]]; }
-  const px = asAlpha(plane), bounds = opaqueBounds(px, R);
+  const inv = m.fill >= 0.5 ? inverseTable() : null;
+  const read = async (S: Region, lod: number) => {
+    const p = await gatherMask(d, m.tiles, m.fill, S, signal, lod);
+    if (inv) for (let i = 0; i < p.length; i++) p[i] = inv[p[i]];
+    return p;
+  };
+  const bounds = await exactBounds(R, read);
   if (!bounds) throw new Error('Dit masker is nog leeg.');
-  return { layerId: l.id, R, px, bounds, rest: {}, whole: true, selection: null, previewLayers: st.layers, maskOnly: true };
+  return { layerId: l.id, R, ...planeSource(R, bounds, read), bounds, rest: {}, whole: true, selection: null, previewLayers: st.layers, maskOnly: true };
 }
 
 export async function beginTransform(d: DocSession, signal?: AbortSignal): Promise<FloatSource> {
@@ -184,11 +285,11 @@ export async function beginTransform(d: DocSession, signal?: AbortSignal): Promi
     const s = l.smart;
     const R = regionAround(s.transform ? UNBOUNDED : st, Object.keys(s.tiles), 0);
     if (!R) throw new Error('Dit slimme object is leeg.');
-    const px = await gatherColor(d, s.tiles, R, signal);
     const previewLayers = mapLayer(st.layers, l.id, (x) => ({ ...x, visible: false }) as Layer);
-    return { layerId: l.id, R, px, bounds: s.bounds, rest: {}, whole: true, selection: null, previewLayers, smart: s };
+    return { layerId: l.id, R, ...colorSource(d, s.tiles, R, s.bounds), bounds: s.bounds, rest: {}, whole: true, selection: null, previewLayers, smart: s };
   }
   const sel = st.selection ?? null;
+  const made: string[] = [], left: string[] = [];
   let float: Record<string, TileRef> = l.tiles;
   let rest: Record<string, TileRef> = {};
   if (sel) {
@@ -206,30 +307,29 @@ export async function beginTransform(d: DocSession, signal?: AbortSignal): Promi
       } else keep.push({ key: k, a, b });
     }
     await d.tiles.ensure(keep.flatMap((j) => [j.a, j.b]).filter((r): r is string => typeof r === 'string'));
-    ops.run(d.tiles, keep, 'keep').forEach((id, i) => (float[keep[i].key] = id));
-    ops.run(d.tiles, keep, 'clear').forEach((id, i) => (rest[keep[i].key] = id));
+    ops.run(d.tiles, keep, 'keep').forEach((id, i) => made.push((float[keep[i].key] = id)));
+    ops.run(d.tiles, keep, 'clear').forEach((id, i) => left.push((rest[keep[i].key] = id)));
     d.tiles.flushMips();
   }
   const keys = Object.keys(float).filter((k) => float[k] !== undefined);
   const R = regionAround(st, keys, 0);
   if (!R) throw new Error(sel ? 'In de selectie staan geen pixels van deze laag.' : 'Deze laag is leeg.');
-  const px = await gatherColor(d, float, R, signal);
-  // exacte begrenzing (alfa > 0)
-  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (let y = 0; y < R.h; y++) {
-    let o = y * R.w * 4 + 3;
-    for (let x = 0; x < R.w; x++, o += 4)
-      if (px[o] !== 0 && (px[o] & 0x7fff) !== 0) {
-        if (x < x0) x0 = x;
-        if (x > x1) x1 = x;
-        if (y < y0) y0 = y;
-        y1 = y;
-      }
-  }
-  if (x1 < x0) throw new Error(sel ? 'In de selectie staan geen pixels van deze laag.' : 'Deze laag is leeg.');
-  const bounds = { x: R.x + x0, y: R.y + y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+  const bounds = await exactBounds(R, (S, lod) => gatherAlpha(d, float, S, lod, signal));
+  if (!bounds) throw new Error(sel ? 'In de selectie staan geen pixels van deze laag.' : 'Deze laag is leeg.');
   const previewLayers = mapLayer(st.layers, l.id, (x) => (sel ? ({ ...(x as PixelLayer), tiles: rest } as Layer) : ({ ...x, visible: false } as Layer)));
-  return { layerId: l.id, R, px, bounds, rest, whole: !sel, selection: sel, previewLayers };
+  const free = (kept: boolean) => d.tiles.release(kept ? made : [...made, ...left]);
+  return { layerId: l.id, R, ...colorSource(d, float, R, bounds), bounds, rest, whole: !sel, selection: sel, previewLayers, free };
+}
+
+/** Kleurtegels als bron. */
+function colorSource(d: DocSession, tiles: Record<string, TileRef>, R: Region, bounds: Rect) {
+  return {
+    pixels: (signal?: AbortSignal) => gatherColor(d, tiles, R, signal),
+    small: async (max: number): Promise<Small> => {
+      const lod = lodOf(bounds, max), S = atLod(bounds, lod, R);
+      return { px: await gatherColor(d, tiles, S, undefined, lod), R: S, lod };
+    },
+  };
 }
 
 /** Een verkleind beeld van wat getransformeerd wordt (voor het voorbeeld op het scherm). */
@@ -239,13 +339,15 @@ export async function previewBitmap(d: DocSession, src: FloatSource, maxSide = 1
   const w = Math.max(1, Math.round(b.w * scale)), h = Math.max(1, Math.round(b.h * scale));
   const H = halfTable();
   const out = new Uint8ClampedArray(w * h * 4);
-  const R = src.R, px = src.px;
+  const { px, R, lod } = await src.small(maxSide * 1.3);
+  const k = 2 ** lod;
   const space = d.history.current.space;
-  const step = 1 / scale;
+  const step = 1 / scale / k;
+  const bx = b.x / k - R.x, by = b.y / k - R.y;
   for (let y = 0; y < h; y++) {
-    const sy0 = Math.floor(b.y - R.y + y * step), sy1 = Math.max(sy0 + 1, Math.floor(b.y - R.y + (y + 1) * step));
+    const sy0 = Math.min(R.h - 1, Math.floor(by + y * step)), sy1 = Math.min(R.h, Math.max(sy0 + 1, Math.floor(by + (y + 1) * step)));
     for (let x = 0; x < w; x++) {
-      const sx0 = Math.floor(b.x - R.x + x * step), sx1 = Math.max(sx0 + 1, Math.floor(b.x - R.x + (x + 1) * step));
+      const sx0 = Math.min(R.w - 1, Math.floor(bx + x * step)), sx1 = Math.min(R.w, Math.max(sx0 + 1, Math.floor(bx + (x + 1) * step)));
       // hoogstens 3×3 monsters per pixel: snel genoeg en zonder kartels
       const dy = Math.max(1, Math.floor((sy1 - sy0) / 3)), dx = Math.max(1, Math.floor((sx1 - sx0) / 3));
       let r = 0, g = 0, bl = 0, a = 0, n = 0;
@@ -315,7 +417,7 @@ export async function applyTransform(d: DocSession, src: FloatSource, map: Trans
     return;
   }
   onProgress?.(0.1);
-  const out = await runEngine(d, src.px, src.R, src.bounds, map, interp);
+  const out = await runEngine(d, await src.pixels(signal), src.R, src.bounds, map, interp);
   if (signal?.aborted) throw new DOMException('Geannuleerd', 'AbortError');
   onProgress?.(0.7);
   const st = d.history.current;

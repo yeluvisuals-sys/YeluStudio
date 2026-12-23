@@ -668,6 +668,7 @@ export function cancelTransform() {
   if (!c) return;
   active = null;
   c.doc.previewLayers = null;
+  c.src.free?.(false);
   c.bitmap.close();
   setUi({ xform: null });
   c.doc.emit();
@@ -685,12 +686,16 @@ export async function commitTransform() {
   const label = c.warp && c.label !== 'Vervormen in perspectief' && !c.src.selectionOnly ? 'Verdraaien' : c.label;
   let done = () => {};
   applying = new Promise<void>((r) => (done = r));
+  let kept = false;
   try {
+    const at = c.doc.history.current;
     await runTask(label, (pr, signal) => applyTransform(c.doc, c.src, c.map(), c.interp, label, pr, signal));
+    kept = c.doc.history.current !== at;
   } catch (e) {
     toast(String((e as Error)?.message ?? e), 'error');
   } finally {
     c.doc.previewLayers = null;
+    c.src.free?.(kept);
     c.bitmap.close();
     c.doc.emit();
     done();

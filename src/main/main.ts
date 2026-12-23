@@ -34,6 +34,9 @@ if (process.env.YELU_SOFTWARE_GPU === '1') {
 if (process.env.YELU_USER_DATA) app.setPath('userData', process.env.YELU_USER_DATA);
 
 const engine = new Engine();
+/** Een tweede, kleine motor voor voorbeelden op het scherm: die wacht nooit op zwaar werk en mag halverwege stoppen. */
+const previewEngine = new Engine();
+let previewIdle: NodeJS.Timeout | null = null;
 let sessions: SessionStore;
 let win: BrowserWindow | null = null;
 let closeConfirmed = false;
@@ -66,14 +69,20 @@ app.on('second-instance', (_e, argv) => {
   if (files.length) win.webContents.send('open-files', files);
 });
 
+/** Op computers tot 16 GB houdt de geschiedenis minder in het geheugen (de rest staat op schijf). */
+const defaults: Prefs = { ...DEFAULT_PREFS, historyMemoryMB: os.totalmem() < 20 * 1024 ** 3 ? 1024 : DEFAULT_PREFS.historyMemoryMB, memoryChecked: true };
+
 function prefsFile() {
   return path.join(app.getPath('userData'), 'prefs.json');
 }
 function readPrefs(): Prefs {
   try {
-    return { ...DEFAULT_PREFS, ...JSON.parse(fs.readFileSync(prefsFile(), 'utf8')) };
+    const saved = JSON.parse(fs.readFileSync(prefsFile(), 'utf8'));
+    // eenmalig: de oude standaard (2 GB geschiedenis) was te veel voor een computer met 16 GB
+    if (!saved.memoryChecked && saved.historyMemoryMB === DEFAULT_PREFS.historyMemoryMB) delete saved.historyMemoryMB;
+    return { ...defaults, ...saved, memoryChecked: true };
   } catch {
-    return { ...DEFAULT_PREFS };
+    return { ...defaults };
   }
 }
 function writePrefs(p: Prefs) {
@@ -171,6 +180,7 @@ if (process.argv.includes('--self-test')) {
     if (process.env.YELU_SELFTEST_OUT) fs.writeFileSync(process.env.YELU_SELFTEST_OUT, out);
     else console.log(out);
     engine.stop();
+    previewEngine.stop();
     app.exit(out.startsWith('OK') ? 0 : 1);
   });
 } else app.whenReady().then(() => {
@@ -498,6 +508,20 @@ if (process.argv.includes('--self-test')) {
     return { head, payload: toArrayBuffer(payload) };
   });
 
+  handle('previewOp', async (op: string, params: Record<string, unknown>, pixels: ArrayBuffer) => {
+    if (op !== 'filter' && op !== 'filter_halo') throw new Error('onbekende bewerking');
+    if (previewIdle) clearTimeout(previewIdle);
+    try {
+      const { head, payload } = await previewEngine.request({ ...params, op }, Buffer.from(pixels));
+      return { head, payload: toArrayBuffer(payload) };
+    } finally {
+      if (previewIdle) clearTimeout(previewIdle);
+      // na een minuut zonder voorbeelden komt het geheugen vrij
+      previewIdle = setTimeout(() => previewEngine.busy || previewEngine.stop(), 60000);
+    }
+  });
+  handle('previewCancel', () => previewEngine.cancel());
+
   handle('sessionCreate', (id, meta) => sessions.create(id, meta));
   handle('sessionWriteTiles', (id, tiles) => sessions.writeTiles(id, tiles));
   handle('sessionReadTile', (id, tid) => sessions.readTile(id, tid));
@@ -613,6 +637,7 @@ if (process.argv.includes('--self-test')) {
     }
     fs.writeFileSync(bench.out, JSON.stringify(result, null, 2));
     engine.stop();
+    previewEngine.stop();
     app.exit(0);
   });
   ipcMain.on('setTitle', (_e, t: string) => win?.setTitle(t));
@@ -623,5 +648,6 @@ if (process.argv.includes('--self-test')) {
 app.on('will-quit', stopLlm);
 app.on('window-all-closed', () => {
   engine.stop();
+    previewEngine.stop();
   app.quit();
 });

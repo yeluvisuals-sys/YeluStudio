@@ -120,7 +120,7 @@ export function LayerStyleDialog() {
     const t = setTimeout(() => {
       doc.previewLayers = mapLayer(doc.history.current.layers, layerId, (l) => ({ ...l, ...(pixel ? { style } : {}), ...patch() }) as Layer);
       doc.emit();
-    }, 60);
+    }, 8);
     return () => clearTimeout(t);
   }, [style, fill, range]);
   useEffect(

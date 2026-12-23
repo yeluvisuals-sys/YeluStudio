@@ -114,10 +114,17 @@ export function adapt(from: XY, to: XY): Mat3 {
 }
 
 /** Matrix van lineaire `from`-RGB naar lineaire `to`-RGB (relatief colorimetrisch, Bradford). */
+const matrices = new Map<string, Mat3>();
 export function linearMatrix(from: SpaceId, to: SpaceId): Mat3 {
-  const a = SPACES[from];
-  const b = SPACES[to];
-  return mul(inv(rgbToXyz(b)), mul(adapt(a.white, b.white), rgbToXyz(a)));
+  const key = `${from}>${to}`;
+  let m = matrices.get(key);
+  if (!m) {
+    const a = SPACES[from];
+    const b = SPACES[to];
+    m = mul(inv(rgbToXyz(b)), mul(adapt(a.white, b.white), rgbToXyz(a)));
+    matrices.set(key, m);
+  }
+  return m;
 }
 
 export function convertColor(rgb: [number, number, number], from: SpaceId, to: SpaceId): [number, number, number] {

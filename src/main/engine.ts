@@ -34,10 +34,13 @@ export class Engine {
     this.buf = Buffer.alloc(0);
     this.head = null;
     this.payload = null;
-    p.stdout.on('data', (d: Buffer) => this.onData(d));
+    p.stdout.on('data', (d: Buffer) => this.proc === p && this.onData(d));
+    p.stdin.on('error', () => undefined); // de motor is weg; 'exit' meldt het
     p.stderr.on('data', (d: Buffer) => console.error('[beeldmotor]', d.toString()));
     p.on('exit', (code) => {
-      if (this.proc === p) this.proc = null;
+      // een gestopte of vervangen motor heeft niets meer te melden
+      if (this.proc !== p) return;
+      this.proc = null;
       const err = new Error(`De beeldmotor is onverwacht gestopt (code ${code}). Probeer het opnieuw.`);
       for (const [, pend] of this.pending) pend.reject(err);
       this.pending.clear();
@@ -112,6 +115,20 @@ export class Engine {
     const p = this.queue.then(run, run);
     this.queue = p.catch(() => undefined);
     return p;
+  }
+
+  /** Stopt waar de motor mee bezig is; de volgende vraag start een nieuwe. Alleen voor voorbeelden op het scherm. */
+  cancel() {
+    if (!this.pending.size) return;
+    const p = this.proc;
+    this.proc = null;
+    for (const [, pend] of this.pending) pend.reject(new Error('Geannuleerd'));
+    this.pending.clear();
+    p?.kill();
+  }
+
+  get busy() {
+    return this.pending.size > 0;
   }
 
   stop() {

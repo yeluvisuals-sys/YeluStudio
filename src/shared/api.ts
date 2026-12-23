@@ -199,6 +199,8 @@ export interface Prefs {
   exportPresets: ExportPreset[];
   actions: RecordedAction[];
   historyMemoryMB: number;
+  /** de geheugengrens is afgestemd op het werkgeheugen van deze computer */
+  memoryChecked?: boolean;
   autosaveSeconds: number;
   keymap: Record<string, string[]>;
   recentFiles: string[];
@@ -494,7 +496,7 @@ export interface RawRender {
 }
 
 /** Bewerkingen die de beeldmotor op een gebied uitvoert (alleen deze zijn toegestaan). */
-export const ENGINE_OPS = ['mask_blur', 'mask_grow', 'mask_shrink', 'mask_border', 'mask_smooth', 'mask_refine', 'wand', 'color_range', 'blur_rgba', 'heal', 'spot_heal', 'freq_sep', 'oklch', 'img_cache', 'img_has', 'magnetic_snap', 'magnetic_trace', 'quick_select', 'red_eye', 'ca_fill', 'filter', 'liquify_begin', 'liquify_stroke', 'liquify_global', 'liquify_undo', 'liquify_face', 'ai_faces', 'ai_face_mask', 'raw_prefetch', 'raw_ai', 'ai_tags', 'liquify_apply', 'liquify_end', 'transform', 'resize', 'export_prep', 'merge_begin', 'merge_add', 'merge_add_pixels', 'merge_align', 'merge_run', 'merge_frame', 'merge_mask', 'merge_end', 'pano_prepare', 'pano_render', 'psd_begin', 'psd_layer', 'psd_group_begin', 'psd_group_end', 'psd_finish', 'psd_cancel', 'psd_open', 'psd_layer_pixels', 'psd_layer_mask', 'psd_composite', 'psd_close', 'psd_smart_source', 'psd_smart_pixels', 'psd_pattern_add', 'psd_pattern', 'file_pages', 'cmyk_tables', 'ai_info', 'ai_unload', 'ai_sam_ready', 'ai_select', 'ai_subject', 'ai_sky', 'ai_inpaint', 'ai_upscale', 'gen_start', 'gen_step', 'gen_finish', 'gen_cancel', 'ai_denoise', 'ai_prob', 'ca_scale', 'tilt', 'proof_lut', 'proof_profiles', 'deglare', 'defringe', 'ai_text', 'ai_config', 'ai_wires', 'ai_depth', 'depth_blur', 'merge_focus_index', 'merge_focus_mask'] as const;
+export const ENGINE_OPS = ['mask_blur', 'mask_grow', 'mask_shrink', 'mask_border', 'mask_smooth', 'mask_refine', 'wand', 'color_range', 'blur_rgba', 'heal', 'spot_heal', 'freq_sep', 'oklch', 'img_cache', 'img_has', 'magnetic_snap', 'magnetic_trace', 'quick_select', 'red_eye', 'ca_fill', 'filter', 'filter_halo', 'liquify_begin', 'liquify_stroke', 'liquify_global', 'liquify_undo', 'liquify_face', 'ai_faces', 'ai_face_mask', 'raw_prefetch', 'raw_ai', 'ai_tags', 'liquify_apply', 'liquify_end', 'transform', 'resize', 'export_prep', 'merge_begin', 'merge_add', 'merge_add_pixels', 'merge_align', 'merge_run', 'merge_frame', 'merge_mask', 'merge_end', 'pano_prepare', 'pano_render', 'psd_begin', 'psd_layer', 'psd_group_begin', 'psd_group_end', 'psd_finish', 'psd_cancel', 'psd_open', 'psd_layer_pixels', 'psd_layer_mask', 'psd_composite', 'psd_close', 'psd_smart_source', 'psd_smart_pixels', 'psd_pattern_add', 'psd_pattern', 'file_pages', 'cmyk_tables', 'ai_info', 'ai_unload', 'ai_sam_ready', 'ai_select', 'ai_subject', 'ai_sky', 'ai_inpaint', 'ai_upscale', 'gen_start', 'gen_step', 'gen_finish', 'gen_cancel', 'ai_denoise', 'ai_prob', 'ca_scale', 'tilt', 'proof_lut', 'proof_profiles', 'deglare', 'defringe', 'ai_text', 'ai_config', 'ai_wires', 'ai_depth', 'depth_blur', 'merge_focus_index', 'merge_focus_mask'] as const;
 export type EngineOp = (typeof ENGINE_OPS)[number];
 
 /** Voorinstelling voor het RAW-venster; `settings` bevat alleen wat de preset aanpast. */
@@ -655,6 +657,9 @@ export interface YeluApi {
   llmAsk(messages: unknown[], schema: unknown): Promise<unknown>;
   llmCancel(): Promise<void>;
   onAiProgress(cb: (p: { id: string; done: number; total: number }) => void): void;
+  /** Zoals engineCall, maar op een aparte motor voor voorbeelden op het scherm; previewCancel stopt die meteen. */
+  previewOp(op: 'filter' | 'filter_halo', params: Record<string, unknown>, payload: ArrayBuffer): Promise<{ head: Record<string, any>; payload: ArrayBuffer }>;
+  previewCancel(): Promise<void>;
   engineCall(op: EngineOp, params: Record<string, unknown>, payload: ArrayBuffer): Promise<{ head: Record<string, any>; payload: ArrayBuffer }>;
   // sessie-opslag (autosave, geschiedenis op schijf, projectbestanden)
   sessionCreate(sessionId: string, meta: { title: string; width: number; height: number }): Promise<void>;

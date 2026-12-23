@@ -5,8 +5,11 @@ declare const __APP_VERSION__: string;
 import { ui, setUi } from './app/store';
 import { newDocument, openFiles } from './app/actions';
 import type { DocSession } from './doc/session';
+import { find as findLayer, type PixelLayer } from '../core/document';
 import { defaultAdjustment } from '../core/adjust';
 import { applyFilter } from './doc/filterOps';
+import { FilterLive } from './doc/filterLive';
+import { cancelTransform, startTransform } from './components/transformTool';
 
 // alle 'lange taken' (> 50 ms waarin de interface niet reageert) tijdens de hele meting
 const longTasks: { at: number; ms: number; phase: string }[] = [];
@@ -162,6 +165,56 @@ export async function runBench(photo: string | null) {
     for (let i = 0; i < 3; i++) d.undo();
     for (let i = 0; i < 3; i++) d.redo();
     out.undoRedoMs = Math.round(performance.now() - t0);
+
+    // voorbeeld van een filter terwijl er aan de schuif getrokken wordt
+    phase = 'filtervoorbeeld';
+    const base = ids[ids.length - 1];
+    const live = new FilterLive(d, base, { busy() {}, error() {} });
+    const firsts: number[] = [];
+    const slide = await frames(async () => {
+      for (let i = 1; i <= 8; i++) {
+        const seen = d.state;
+        t0 = performance.now();
+        live.show({ key: `b${i}`, params: { filter: 'gaussianBlur', radius: 4 + i * 3 }, meta: { spec: 'gaussianBlur', values: {} } as any, name: 'Gaussiaans vervagen' });
+        await until(() => d.state !== seen, 20000);
+        firsts.push(performance.now() - t0);
+        await sleep(400);
+      }
+    });
+    live.close();
+    out.filterPreview = { firstMs: stats(firsts), frameMs: slide.frameMs };
+    await sleep(500);
+
+    // laagstijl op de volle fotolaag: eerste beeld, klaar, en hoe vloeiend het intussen blijft
+    phase = 'laagstijl';
+    const fx = await frames(async () => {
+      t0 = performance.now();
+      d.setLayerProps(base, { style: { dropShadow: { enabled: true, color: '#000000', opacity: 0.6, blend: 'multiply', angle: 120, distance: 12, spread: 0, size: 16, contour: 'linear' }, bevel: { enabled: true, size: 46, depth: 100, angle: 90, altitude: 32, soften: 3, highlight: 0.75, shadow: 0.75, down: false, kind: 'inner', technique: 'smooth', hiColor: '#ffffff', loColor: '#000000', contour: 'linear' } } as any }, 'Laagstijl');
+      await sleep(0);
+      await until(() => !!d.fx.get(findLayer(d.state.layers, base)!.layer as PixelLayer), 60000);
+      const first = Math.round(performance.now() - t0);
+      await d.fx.ensure(d.state.layers);
+      return { firstMs: first, fullMs: Math.round(performance.now() - t0) };
+    });
+    out.layerStyle = { ...fx.result, frameMs: fx.frameMs };
+    d.undo();
+    await sleep(500);
+
+    // vrije transformatie van de volle fotolaag: tijd tot je kunt slepen
+    phase = 'transformeren';
+    d.setUiState({ activeLayerId: base, editMask: false });
+    const starts: number[] = [];
+    const xf = await frames(async () => {
+      for (let i = 0; i < 3; i++) {
+        t0 = performance.now();
+        const c = await startTransform(d);
+        if (!c) throw new Error('transformeren startte niet');
+        starts.push(performance.now() - t0);
+        cancelTransform();
+        await sleep(300);
+      }
+    });
+    out.transformStart = { ms: stats(starts), frameMs: xf.frameMs };
 
     // samenvoegen op volle resolutie (zoals bij exporteren)
     t0 = performance.now();

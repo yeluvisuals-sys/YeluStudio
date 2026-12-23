@@ -26,7 +26,7 @@ export function HistogramPanel() {
       const st = doc.state;
       setBusy(true);
       try {
-        const img = await doc.compositor.thumbnail(st, compile(st), 360, 'histogram', st.space);
+        const img = await doc.compositor.thumbnail(st, compile(st, { fx: doc.fx }), 360, 'histogram', st.space);
         if (!alive || my !== seq) return; // er is intussen een nieuwere berekening gestart
         if (!img) {
           if (++tries < 20) timer = window.setTimeout(job, 300);
@@ -44,7 +44,8 @@ export function HistogramPanel() {
       if (doc.state.layers === lastLayers) return;
       lastLayers = doc.state.layers;
       clearTimeout(timer);
-      timer = window.setTimeout(job, 350);
+      // pas rekenen als het even rustig is, zodat schuiven en schilderen niets merken
+      timer = window.setTimeout(job, 600);
     };
     schedule();
     const off = doc.subscribe(schedule);

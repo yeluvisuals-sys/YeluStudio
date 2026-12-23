@@ -4,7 +4,7 @@
 //! randpixels van het canvas worden herhaald, een selectie mengt met het origineel.
 
 use anyhow::{anyhow, Result};
-use photocraft_algo::{apply_in, output_area, FilterParams};
+use photocraft_algo::{apply_in, output_area, FilterParams, Halo};
 use photocraft_color::PixelFormat;
 use photocraft_geom::Rect;
 use photocraft_raster::Surface;
@@ -44,6 +44,20 @@ fn to_pixels(v: Vec<f32>) -> Vec<[f32; 4]> {
     }
 }
 
+/// Hoeveel pixels rond een stuk beeld het filter nodig heeft; None = het hele beeld.
+pub fn halo(cmd: &Value) -> Result<Option<i32>> {
+    if cmd["params"]["filter"] == "displace" {
+        return Ok(None);
+    }
+    let params: FilterParams = serde_json::from_value(cmd["params"].clone()).map_err(|e| anyhow!("onbekende filterinstellingen: {e}"))?;
+    let doc = Rect::new(0, 0, cmd["docW"].as_i64().unwrap_or(1) as i32, cmd["docH"].as_i64().unwrap_or(1) as i32);
+    Ok(match params.halo_for(doc) {
+        Halo::Radius(_) if params.sizes_by_canvas() => None,
+        Halo::Radius(r) => Some(r),
+        Halo::Bounds => None,
+    })
+}
+
 /// `px` over (x, y, w, h); `mask` (optioneel, zelfde gebied) = de selectie.
 pub fn run(cmd: &Value, px: &[[f32; 4]], mask: Option<&[f32]>, w: usize, h: usize) -> Result<Out> {
     if cmd["params"]["filter"] == "displace" {
@@ -61,7 +75,12 @@ pub fn run(cmd: &Value, px: &[[f32; 4]], mask: Option<&[f32]>, w: usize, h: usiz
     let sel = mask.map(|m| surface(m.iter().flat_map(|&v| [v, v, v, 1.0]), r));
     let sel_bounds = sel.as_ref().map(|s| s.content_bounds_channel0());
     let content = src.content_bounds().intersect(&doc);
-    let area = output_area(&params, content, doc, sel_bounds.flatten()).intersect(&doc);
+    let mut area = output_area(&params, content, doc, sel_bounds.flatten()).intersect(&doc);
+    // alleen een deel gevraagd (stroken, of wat er op het scherm staat)
+    if let Some(a) = cmd["area"].as_array().filter(|a| a.len() == 4) {
+        let v = |i: usize| a[i].as_i64().unwrap_or(0) as i32;
+        area = area.intersect(&Rect::new(v(0), v(1), v(0) + v(2), v(1) + v(3)));
+    }
     if area.is_empty() {
         return Ok(Out { rect: [0, 0, 0, 0], px: Vec::new() });
     }
@@ -343,6 +362,31 @@ mod tests {
             let o = run(&json!({"params": p, "x": 0, "y": 0, "docW": 64, "docH": 64, "tile": 16}), &img(), None, 64, 64).unwrap();
             assert!(!o.px.is_empty());
             assert!(o.px.iter().zip(img()).any(|(a, b)| (a[0] - b[0]).abs() > 0.01));
+        }
+    }
+
+    #[test]
+    fn stroken_geven_hetzelfde_als_het_hele_beeld() {
+        let (w, h) = (300usize, 700usize);
+        let px: Vec<[f32; 4]> = (0..w * h).map(|i| { let v = ((i * 7919) % 1000) as f32 / 1000.0; [v, 1.0 - v, (i % w) as f32 / w as f32, 1.0] }).collect();
+        for p in [json!({"filter": "gaussianBlur", "radius": 6.0}), json!({"filter": "unsharpMask", "amount": 120.0, "radius": 3.0, "threshold": 2.0}), json!({"filter": "median", "radius": 3.0}), json!({"filter": "addNoise", "amount": 20.0, "distribution": "gaussian", "monochromatic": true, "seed": 5})] {
+            let cmd = |y: usize| json!({"x": 0, "y": y, "docW": w, "docH": h, "tile": 128, "params": p});
+            let full = run(&cmd(0), &px, None, w, h).unwrap();
+            let pad = halo(&cmd(0)).unwrap().unwrap() as usize;
+            for y in (0..h).step_by(256) {
+                let y1 = (y + 256).min(h);
+                let (a, b) = (y.saturating_sub(pad), (y1 + pad).min(h));
+                let mut c = cmd(a);
+                c["area"] = json!([0, y, w, y1 - y]);
+                let part = run(&c, &px[a * w..b * w], None, w, b - a).unwrap();
+                assert_eq!(part.rect, [0, y as i32, w as i32, (y1 - y) as i32]);
+                for (i, q) in part.px.iter().enumerate() {
+                    let f = full.px[y * w + i];
+                    for k in 0..4 {
+                        assert!((q[k] - f[k]).abs() < 2e-3, "{p} {i} {q:?} {f:?}");
+                    }
+                }
+            }
         }
     }
 }

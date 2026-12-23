@@ -149,6 +149,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
     st.needs = false;
     const [w, h] = st.size;
     if (w < 2 || h < 2) return;
+    doc.viewport = { w, h, dpr: st.dpr };
     let complete = true;
     if (TEST_READBACK) (window as any).__yeluSettled = false;
     try {

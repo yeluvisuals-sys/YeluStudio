@@ -83,15 +83,19 @@ fn f16_to_pixels(b: &[u8]) -> Result<Vec<[f32; 4]>> {
     if b.len() % 8 != 0 {
         return Err(anyhow!("ongeldige pixelgegevens"));
     }
-    let halves: Vec<half::f16> = b
-        .chunks_exact(2)
-        .map(|c| half::f16::from_le_bytes([c[0], c[1]]))
-        .collect();
-    let mut f = vec![0f32; halves.len()];
-    half::slice::HalfFloatSliceExt::convert_to_f32_slice(&halves[..], &mut f);
-    Ok(f.chunks_exact(4)
-        .map(|c| [c[0], c[1], c[2], c[3]])
-        .collect())
+    use half::slice::{HalfBitsSliceExt, HalfFloatSliceExt};
+    use rayon::prelude::*;
+    // in blokken, op alle kernen, zonder tussenkopie van het hele beeld
+    const N: usize = 1 << 14;
+    let mut out = vec![[0f32; 4]; b.len() / 8];
+    out.par_chunks_mut(N).zip(b.par_chunks(N * 8)).for_each(|(o, c)| {
+        let mut bits = vec![0u16; c.len() / 2];
+        for (d, s) in bits.iter_mut().zip(c.chunks_exact(2)) {
+            *d = u16::from_le_bytes([s[0], s[1]]);
+        }
+        bits.reinterpret_cast::<half::f16>().convert_to_f32_slice(o.as_flattened_mut());
+    });
+    Ok(out)
 }
 
 fn pixels_to_f16(px: &[[f32; 4]]) -> Vec<u8> {
@@ -838,7 +842,9 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             if px.len() != n {
                 return Err(anyhow!("ongeldige pixelgegevens"));
             }
+            drop(payload);
             let o = filter::run(cmd, &px, mask.as_deref(), w, h)?;
+            drop(px);
             let mut out = Vec::with_capacity(16 + o.px.len() * 8);
             for v in o.rect {
                 out.extend_from_slice(&v.to_le_bytes());
@@ -846,6 +852,7 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             out.extend_from_slice(&pixels_to_f16(&o.px));
             Ok((json!({"ok": true}), out))
         }
+        "filter_halo" => Ok((json!({"ok": true, "halo": filter::halo(cmd)?}), vec![])),
         "liquify_begin" => {
             let (w, h) = dims(cmd)?;
             let px = f16_to_pixels(&payload)?;
