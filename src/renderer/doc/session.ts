@@ -501,6 +501,7 @@ export class DocSession {
     if (this.closed) return;
     const budget = this.historyBudgetMB * 1024 * 1024;
     const only = this.history.historyOnlyTiles();
+    this.tiles.dropSmall(only);
     if (this.tiles.residentBytes((id) => only.has(id)) > budget) this.tiles.evict(only, budget).catch((e) => console.error(e));
     if (!this.stroke) this.tiles.evictIdle(this.inView() ? Math.max(MIN_TILE_BUDGET, budget * 1.5) : 0);
   }

@@ -650,12 +650,15 @@ if (process.argv.includes('--self-test')) {
   });
   // prestatietest: geheugen per proces (MB), vier keer per seconde
   const memory: { at: number; [type: string]: number }[] = [];
-  if (bench)
+  const ops: { at: number; motor: string; op: string; mb: number }[] = [];
+  if (bench) {
+    for (const [e, motor] of [[engine, 'gewoon'], [previewEngine, 'voorbeeld']] as const) e.log = (op, bytes) => ops.push({ at: Date.now(), motor, op, mb: Math.round(bytes / 1e6) });
     setInterval(() => {
       const row: (typeof memory)[number] = { at: Date.now() };
       for (const m of app.getAppMetrics()) row[m.type] = Math.round((row[m.type] ?? 0) + (m.memory.privateBytes ?? m.memory.workingSetSize) / 1024);
       memory.push(row);
     }, 250);
+  }
   ipcMain.on('benchDone', async (_e, result: any) => {
     if (!bench) return;
     try {
@@ -664,7 +667,7 @@ if (process.argv.includes('--self-test')) {
     } catch {
       /* schermafdruk is optioneel */
     }
-    fs.writeFileSync(bench.out, JSON.stringify({ ...result, processMemory: memory }, null, 1));
+    fs.writeFileSync(bench.out, JSON.stringify({ ...result, processMemory: memory, engineOps: ops }, null, 1));
     engine.stop();
     previewEngine.stop();
     app.exit(0);

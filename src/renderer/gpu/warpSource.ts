@@ -91,7 +91,7 @@ export class WarpSource implements StrokeSource {
     if (this.sampling.kind === 'layer') {
       const r = this.sampling.tiles[k];
       if (typeof r === 'string') {
-        t = this.store.get(r);
+        t = this.store.level(r, 1) && this.store.get(r); // ook de verkleinde versies
         if (!t) return undefined;
       } else if (r) {
         t = this.gpu.tex(COLOR_FORMAT, TILE, TILE, LEVELS);
@@ -145,7 +145,7 @@ export class WarpSource implements StrokeSource {
     const W = (a.x1 - a.x0 + 1) * T, H = (a.y1 - a.y0 + 1) * T;
     const atlas = this.gpu.tex(COLOR_FORMAT, W, H);
     enc.beginRenderPass({ colorAttachments: [{ view: atlas.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] }).end();
-    for (const [x, y, t] of parts) enc.copyTextureToTexture({ texture: t, mipLevel: a.lod }, { texture: atlas, origin: [(x - a.x0) * T, (y - a.y0) * T] }, [T, T]);
+    for (const [x, y, t] of parts) enc.copyTextureToTexture(this.gpu.level(t, a.lod), { texture: atlas, origin: [(x - a.x0) * T, (y - a.y0) * T] }, [T, T]);
     // de matrix rekent met de pixel binnen de doeltegel
     const [tx, ty] = parseKey(destKey);
     const ox = tx * TILE, oy = ty * TILE, m = this.m;

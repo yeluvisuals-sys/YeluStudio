@@ -27,6 +27,8 @@ export class Engine {
   private pending = new Map<number, Pending>();
   private nextId = 1;
   private queue: Promise<unknown> = Promise.resolve();
+  /** voor de prestatietest: welke opdrachten de motor krijgt */
+  log?: (op: string, bytes: number) => void;
 
   private start() {
     const p = spawn(enginePath(), [], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
@@ -95,6 +97,7 @@ export class Engine {
   }
 
   request(cmd: Record<string, unknown>, payload?: Buffer | Uint8Array): Promise<{ head: any; payload: Buffer }> {
+    this.log?.(String(cmd.op), payload?.length ?? 0);
     const run = () =>
       new Promise<{ head: any; payload: Buffer }>((resolve, reject) => {
         if (!this.proc) this.start();

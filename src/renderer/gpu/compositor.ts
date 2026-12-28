@@ -824,11 +824,11 @@ export class Compositor {
         let solid: number[] | undefined;
         let srcLevel = lod;
         if (typeof r === 'string') {
-          const t = this.tiles.get(r);
-          if (!t) return this.abort(stack);
-          src = t.createView();
           const base = this.tiles.base(r);
-          srcLevel = lod >= base ? lod - base : 256 + base - lod;
+          const t = this.tiles.level(r, Math.max(0, lod - base));
+          if (!t) return this.abort(stack);
+          src = t.texture.createView();
+          srcLevel = lod >= base ? t.mipLevel : 256 + base - lod;
         } else solid = r.solid;
         const top = stack.pop()!;
         stack.push(pass({ op: op.clipped ? 1 : 0, mode: op.mode, srcLevel, acc: top, src, srcSolid: solid, hasSrc: src ? 1 : 0, mask: m, opacity: op.opacity, x: op.x }));

@@ -183,19 +183,58 @@ export class Gpu {
     });
   }
 
+  /**
+   * Verkleinde versies (niveau 1 en hoger) van documenttegels zitten in een eigen textuur. Samen in één
+   * textuur kost een tegel op Windows 4 MB in plaats van 2,7: het geheugen gaat er per macht van twee.
+   * Apart is het 3 MB, en voor tegels uit de geschiedenis kunnen de verkleinde versies weg.
+   */
+  private small = new WeakMap<GPUTexture, GPUTexture>();
+
+  /** Tegel met `levels` niveaus, de verkleinde versies apart. */
+  tileTex(format: GPUTextureFormat, size: number, levels: number): GPUTexture {
+    const t = this.tex(format, size, size);
+    if (levels > 1) this.addSmall(t, levels);
+    return t;
+  }
+  addSmall(t: GPUTexture, levels: number) {
+    this.small.set(t, this.tex(t.format, t.width >> 1, t.height >> 1, levels - 1));
+  }
+  hasSmall(t: GPUTexture) {
+    return this.small.has(t);
+  }
+  dropSmall(t: GPUTexture) {
+    this.small.get(t)?.destroy();
+    this.small.delete(t);
+  }
+  dropTile(t: GPUTexture) {
+    this.dropSmall(t);
+    t.destroy();
+  }
+
+  /** Waar detailniveau `lod` van een textuur staat. */
+  level(t: GPUTexture, lod: number): { texture: GPUTexture; mipLevel: number } {
+    const s = lod > 0 ? this.small.get(t) : undefined;
+    return s ? { texture: s, mipLevel: lod - 1 } : { texture: t, mipLevel: lod };
+  }
+
   /** Mipmaps 1..n opnieuw opbouwen uit niveau 0; `plain` = waarden zijn al voorvermenigvuldigd. */
   genMips(enc: GPUCommandEncoder, t: GPUTexture, isMask: boolean, plain = isMask) {
     const pipe = isMask ? this.mipMask : this.mipColor;
-    for (let lvl = 1; lvl < t.mipLevelCount; lvl++) {
+    const levels = t.mipLevelCount + (this.small.get(t)?.mipLevelCount ?? 0);
+    const view = (lvl: number) => {
+      const l = this.level(t, lvl);
+      return l.texture.createView({ baseMipLevel: l.mipLevel, mipLevelCount: 1 });
+    };
+    for (let lvl = 1; lvl < levels; lvl++) {
       const bg = this.device.createBindGroup({
         layout: pipe.getBindGroupLayout(0),
         entries: [
-          { binding: 0, resource: t.createView({ baseMipLevel: lvl - 1, mipLevelCount: 1 }) },
+          { binding: 0, resource: view(lvl - 1) },
           { binding: 1, resource: { buffer: plain ? this.mipUniformPlain : this.mipUniformPremul } },
         ],
       });
       const pass = enc.beginRenderPass({
-        colorAttachments: [{ view: t.createView({ baseMipLevel: lvl, mipLevelCount: 1 }), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }],
+        colorAttachments: [{ view: view(lvl), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }],
       });
       pass.setPipeline(pipe);
       pass.setBindGroup(0, bg);
