@@ -9,6 +9,7 @@ import { toHalf } from '../../core/half';
 import { GENERATES } from '../app/filtersMore';
 import { halfTable } from './transformOps';
 import { cover, selectionBounds } from './retouchOps';
+import { blurFits, type BlurSpec } from '../gpu/blur';
 
 export type FilterParams = Record<string, unknown> & { filter: string };
 
@@ -26,10 +27,16 @@ export interface Pixels {
 export type FilterCall = (op: 'filter' | 'filter_halo', params: Record<string, unknown>, px: ArrayBuffer) => Promise<{ head: Record<string, any>; payload: ArrayBuffer }>;
 const mainCall = (d: DocSession): FilterCall => (op, p, px) => d.api.engineCall(op, p, px);
 
-/** Zoveel pixels rond een stuk heeft het filter nodig; null = het hele beeld. */
-export async function filterHalo(call: FilterCall, params: FilterParams, st: Size): Promise<number | null> {
-  return ((await call('filter_halo', { params, docW: st.width, docH: st.height }, new ArrayBuffer(0))).head.halo as number | null) ?? null;
+/** Wat het filter nodig heeft: `halo` = zoveel pixels rond een stuk (null = het hele beeld), `blur` = een
+ * vervaging die de videokaart zelf kan berekenen. */
+async function filterNeeds(call: FilterCall, params: FilterParams, st: Size): Promise<{ halo: number | null; blur: BlurSpec | null }> {
+  const { head } = await call('filter_halo', { params, docW: st.width, docH: st.height }, new ArrayBuffer(0));
+  const blur = (head.blur as BlurSpec | null) ?? null;
+  return { halo: (head.halo as number | null) ?? null, blur: blur && blurFits(blur) ? blur : null };
 }
+
+/** Zoveel pixels rond een stuk heeft het filter nodig; null = het hele beeld. */
+export const filterHalo = async (call: FilterCall, params: FilterParams, st: Size) => (await filterNeeds(call, params, st)).halo;
 
 /** Eén filter in de beeldmotor op pixels over `R` (optioneel met selectiemasker over hetzelfde gebied). */
 export async function runFilter(d: DocSession, src: Pixels, params: FilterParams, mask: Uint16Array | null, signal?: AbortSignal, st: Size = d.history.current, o: { call?: FilterCall; area?: Region; tile?: number } = {}): Promise<Pixels | null> {
@@ -120,18 +127,38 @@ function clean(rec: Record<string, TileRef | undefined>): Record<string, TileRef
 /** Berekent de tegels van een slim object uit zijn bron: transformatie, dan de slimme filters. */
 export async function renderSmart(d: DocSession, s: SmartObject, onProgress?: (f: number) => void, signal?: AbortSignal, st: Size = d.history.current, call: FilterCall = mainCall(d)): Promise<Record<string, TileRef>> {
   // na bijsnijden kan de bron groter zijn dan het document: met een transformatie telt ze helemaal mee
-  const R = regionAround(s.transform ? UNBOUNDED : st, Object.keys(s.tiles), 0);
-  if (!R) return {};
-  let cur: Pixels | null = { rect: R, px: await gatherColor(d, s.tiles, R, signal) };
-  abort(signal);
-  const steps = (s.transform ? 1 : 0) + s.filters.filter((f) => f.enabled).length;
+  if (!Object.keys(s.tiles).length) return {};
+  const todo = s.filters.filter((f) => f.enabled);
+  const steps = (s.transform ? 1 : 0) + todo.length;
   let done = 0;
+  // vervagen als eerste filter: rechtstreeks op de videokaart
+  let tiles = s.tiles;
+  const drop = () => tiles !== s.tiles && d.tiles.release(Object.entries(tiles).flatMap(([k, t]) => (typeof t === 'string' && t !== s.tiles[k] ? [t] : [])));
+  while (!s.transform && todo.length && !todo[0].mask?.enabled && (todo[0].opacity ?? 1) >= 1 && (todo[0].blend ?? 'normal') === 'normal') {
+    const { blur } = await filterNeeds(call, todo[0].params as FilterParams, st).catch((e) => { drop(); throw e; });
+    if (!blur) break;
+    const next = await d.blur.run(tiles, st, blur, (f) => onProgress?.((done + f) / (steps + 1)), signal).catch((e) => { drop(); throw e; });
+    drop();
+    tiles = next;
+    todo.shift();
+    done++;
+  }
+  if (!todo.length && tiles !== s.tiles) return tiles;
+  const R = regionAround(s.transform ? UNBOUNDED : st, Object.keys(tiles), 0);
+  if (!R) return {};
+  let cur: Pixels | null;
+  try {
+    cur = { rect: R, px: await gatherColor(d, tiles, R, signal) };
+  } finally {
+    drop();
+  }
+  abort(signal);
   if (s.transform) {
     cur = await runTransform(d, cur, s.transform, s.bounds, signal, st);
     onProgress?.(++done / (steps + 1));
   }
-  for (const f of s.filters) {
-    if (!f.enabled || !cur) continue;
+  for (const f of todo) {
+    if (!cur) break;
     const res = await runFilter(d, cur, f.params as FilterParams, null, signal, st, { call });
     cur = await mixFilter(d, cur, res ?? { rect: cur.rect, px: new Uint16Array(cur.px.length) }, f, signal);
     onProgress?.(++done / (steps + 1));
@@ -165,14 +192,11 @@ export async function filteredLayer(d: DocSession, l: PixelLayer, params: Filter
   let R = regionAround(st, Object.keys(l.tiles), 0);
   if (GENERATES.has(params.filter) && !params.difference) R = { x: 0, y: 0, w: st.width, h: st.height };
   if (!R) throw new Error('Deze laag is leeg.');
-  if (sel) {
-    const b = await selectionBounds(d, sel, signal);
-    if (!b) throw new Error('De selectie is leeg.');
-    const x = Math.min(R.x, b.x), y = Math.min(R.y, b.y);
-    R = cover(st, { x, y, w: Math.max(R.x + R.w, b.x + b.w) - x, h: Math.max(R.y + R.h, b.y + b.h) - y })!;
-  }
-  const halo = await filterHalo(call, params, st);
+  const b = sel && (await selectionBounds(d, sel, signal));
+  if (sel && !b) throw new Error('De selectie is leeg.');
+  const { halo, blur } = await filterNeeds(call, params, st);
   abort(signal);
+  if (blur && !sel) return { tiles: await d.blur.run(l.tiles, st, blur, onProgress, signal) };
   const tiles: Record<string, TileRef> = { ...l.tiles };
   const made: string[] = [];
   const put = (out: Pixels | null) => {
@@ -185,37 +209,54 @@ export async function filteredLayer(d: DocSession, l: PixelLayer, params: Filter
       }
     }
   };
-  const read = async (S: Region) => {
+  const run = async (S: Region, area?: Region) => {
     const [px, mask] = await Promise.all([gatherColor(d, l.tiles, S, signal), sel ? gatherMask(d, sel.tiles, 0, S, signal) : null]);
-    return { rect: S, px, mask };
+    return runFilter(d, { rect: S, px }, params, mask, signal, st, { call, area });
   };
-  // Stroken: het filter ziet per strook alleen wat het nodig heeft. Dat vraagt veel minder geheugen, en
-  // terwijl de motor rekent, wordt de volgende strook al klaargezet.
-  const rows = Math.max(2, Math.ceil((halo ?? 0) / TILE)) * TILE;
-  if (halo === null || R.h <= rows * 1.5) {
-    const { px, mask } = await read(R);
+  if (halo === null) {
+    if (b) {
+      const x = Math.min(R.x, b.x), y = Math.min(R.y, b.y);
+      R = cover(st, { x, y, w: Math.max(R.x + R.w, b.x + b.w) - x, h: Math.max(R.y + R.h, b.y + b.h) - y })!;
+    }
     onProgress?.(0.2);
-    put(await runFilter(d, { rect: R, px }, params, mask, signal, st, { call }));
+    put(await run(R));
     onProgress?.(0.9);
     return { tiles };
   }
+  // Stroken: het filter ziet per strook alleen wat het nodig heeft, en met een selectie alleen het stuk
+  // eromheen. Dat vraagt veel minder geheugen, en terwijl de motor rekent, wordt de volgende strook al
+  // klaargezet en de vorige op de videokaart gezet.
   const down = (v: number) => Math.max(0, Math.floor(v / TILE) * TILE);
   const O = { x: down(R.x - halo), y: down(R.y - halo), x1: Math.min(st.width, Math.ceil((R.x + R.w + halo) / TILE) * TILE), y1: Math.min(st.height, Math.ceil((R.y + R.h + halo) / TILE) * TILE) };
+  if (b) {
+    const c = cover(st, b)!;
+    O.x = Math.max(O.x, c.x);
+    O.y = Math.max(O.y, c.y);
+    O.x1 = Math.min(O.x1, c.x + c.w);
+    O.y1 = Math.min(O.y1, c.y + c.h);
+    if (O.x1 <= O.x || O.y1 <= O.y) return { tiles }; // de selectie raakt de laag niet
+  }
+  let rows = Math.max(2, Math.ceil(halo / TILE)) * TILE;
+  if (O.y1 - O.y <= rows * 1.5) rows = O.y1 - O.y;
+  const sx = Math.max(R.x, O.x - halo), sx1 = Math.min(R.x + R.w, O.x1 + halo);
   const bands: { area: Region; src: Region }[] = [];
   for (let y = O.y; y < O.y1; y += rows) {
     const h = Math.min(rows, O.y1 - y);
     const y0 = Math.max(R.y, y - halo), y1 = Math.min(R.y + R.h, y + h + halo);
-    if (y1 > y0) bands.push({ area: { x: O.x, y, w: O.x1 - O.x, h }, src: { x: R.x, y: y0, w: R.w, h: y1 - y0 } });
+    if (y1 > y0 && sx1 > sx) bands.push({ area: { x: O.x, y, w: O.x1 - O.x, h }, src: { x: sx, y: y0, w: sx1 - sx, h: y1 - y0 } });
   }
   try {
-    let next = read(bands[0].src);
-    for (let i = 0; i < bands.length; i++) {
-      const cur = await next;
-      if (i + 1 < bands.length) {
-        next = read(bands[i + 1].src);
-        next.catch(() => undefined); // een fout komt hieronder boven, bij het wachten
-      }
-      put(await runFilter(d, cur, params, cur.mask, signal, st, { call, area: bands[i].area }));
+    const start = (i: number) => {
+      const p = i < bands.length ? run(bands[i].src, bands[i].area) : null;
+      p?.catch(() => undefined); // een fout komt hieronder boven, bij het wachten
+      return p;
+    };
+    let now = start(0), next = start(1);
+    for (let i = 0; now; i++) {
+      const out = await now;
+      now = next;
+      next = start(i + 2);
+      put(out);
       onProgress?.((i + 1) / (bands.length + 0.5));
     }
   } catch (e) {

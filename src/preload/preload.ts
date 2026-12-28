@@ -2,7 +2,21 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { YeluApi } from '../shared/api';
 
-const invoke = (ch: string) => (...args: unknown[]) => ipcRenderer.invoke(ch, ...args);
+/**
+ * Elke doorgave maakt in deze brug een kopie van de pixels. Die geven we meteen vrij: anders blijven ze
+ * staan tot de volgende opruimbeurt, en bij een grote foto is dat telkens honderden megabytes.
+ */
+function free(...vals: any[]) {
+  for (const v of vals)
+    for (const b of [v, v?.pixels, v?.payload, ...(Array.isArray(v) ? v.map((t) => t?.data) : [])]) if (b instanceof ArrayBuffer && b.byteLength > 65536) b.transfer(0);
+}
+const invoke = (ch: string) => async (...args: unknown[]) => {
+  const p = ipcRenderer.invoke(ch, ...args); // de vraag is nu al ingepakt
+  free(...args);
+  const res = await p;
+  setTimeout(() => free(res)); // na het doorgeven aan het venster
+  return res;
+};
 
 const api: YeluApi = {
   platform: process.platform,

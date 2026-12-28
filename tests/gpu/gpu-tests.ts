@@ -7,6 +7,7 @@ import { Stroke, invertMaskTiles } from '../../src/renderer/gpu/brush';
 import { BLEND_MODES, composite, type BlendMode } from '../../src/core/blend';
 import { newDocument, newPixelLayer, newGroup, type DocState, type Layer, type MaskTileRef } from '../../src/core/document';
 import { MaskOps } from '../../src/renderer/gpu/maskops';
+import { GpuBlur, type BlurSpec } from '../../src/renderer/gpu/blur';
 import { CloneSource } from '../../src/renderer/gpu/clone';
 import { rasterize, rectPoly, ellipsePoly } from '../../src/core/selection';
 
@@ -357,6 +358,56 @@ export async function runGpuTests(results: Result[]): Promise<Result[]> {
     const ratio = (v: number[]) => v[0] / v[1];
     const ok = d[1] > 0.6 && bu[1] < 0.42 && Math.abs(ratio(d) - 0.8) < 0.01 && Math.abs(ratio(bu) - 0.8) < 0.01;
     results.push({ name: 'tegenhouden/doordrukken: lichter/donkerder, zelfde kleurtoon', ok, detail: `tegenhouden ${d.map((v) => v.toFixed(3))} doordrukken ${bu.map((v) => v.toFixed(3))}` });
+  }
+  {
+    // vervagen op de videokaart: gelijk aan de rechtstreekse berekening, over tegelgrenzen en tot aan de rand
+    const w = 1300, h = 1100;
+    const fn = (x: number, y: number): [number, number, number, number] => [((x * 7 + y * 13) % 101) / 100, (x % 64) / 64, y % 37 < 18 ? 1 : 0.1, 0.2 + 0.8 * (((x >> 5) + (y >> 5)) % 2)];
+    const tiles: Record<string, any> = {};
+    for (const [tx, ty] of [[0, 0], [1, 0], [2, 0], [0, 1], [1, 2], [2, 2]]) tiles[`${tx},${ty}`] = store.upload('color', gradientTile((x, y) => fn(x + tx * TILE, y + ty * TILE)), 0, TILE * 8, TILE, TILE);
+    tiles['1,1'] = { solid: [0.25, 0.5, 0.75, 1] }; // 2,1 en 0,2 zijn leeg
+    store.flushMips();
+    const src = new Float64Array(w * h * 4);
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++) {
+        const t = tiles[`${x >> 9},${y >> 9}`];
+        if (!t) continue;
+        const c = typeof t === 'string' ? fn(x, y).map((v) => fromHalf(toHalf(v))) : t.solid;
+        for (let i = 0; i < 4; i++) src[(y * w + x) * 4 + i] = i < 3 ? c[i] * c[3] : c[3];
+      }
+    const gauss = Array.from({ length: 13 }, (_, i) => Math.exp(-((i - 6) ** 2) / 8));
+    const sum = gauss.reduce((a, b) => a + b);
+    const specs: [string, BlurSpec][] = [['gewichten', { kernel: gauss.map((v) => v / sum) }], ['drie gemiddelden', { boxes: [15, 15, 17] }], ['grote straal', { boxes: [401, 401, 403] }], ['één gemiddelde', { boxes: [31] }], ['twee gemiddelden', { boxes: [9, 11] }]];
+    const blur = new GpuBlur(gpu, store);
+    for (const [naam, spec] of specs) {
+      const kernels = 'boxes' in spec ? spec.boxes.map((n) => new Array<number>(n).fill(1 / n)) : [spec.kernel];
+      // als één gewichtenrij; genoeg punten nemen om elke tegel en rand te raken
+      const k = kernels.reduce((a, b) => { const o = new Array<number>(a.length + b.length - 1).fill(0); a.forEach((x, i) => b.forEach((y, j) => { o[i + j] += x * y; })); return o; });
+      const r = k.length >> 1;
+      const got = await blur.run(tiles, { width: w, height: h }, spec);
+      const back = new Map<string, Uint16Array>();
+      for (const [key, t] of Object.entries(got)) if (typeof t === 'string') back.set(key, new Uint16Array(await store.readback(t)));
+      let max = 0;
+      for (const y of [0, 3, 511, 512, 700, 1023, 1024, 1099]) {
+        const row = new Float64Array(w * 4);
+        for (let j = -r; j <= r; j++) {
+          const yy = Math.max(0, Math.min(h - 1, y + j)) * w * 4;
+          for (let x = 0; x < w * 4; x++) row[x] += src[yy + x] * k[j + r];
+        }
+        for (const x of [0, 5, 510, 511, 512, 900, 1023, 1024, 1299]) {
+          const c = [0, 0, 0, 0];
+          for (let j = -r; j <= r; j++) for (let i = 0; i < 4; i++) c[i] += row[Math.max(0, Math.min(w - 1, x + j)) * 4 + i] * k[j + r];
+          const px = back.get(`${x >> 9},${y >> 9}`), o = ((y & 511) * TILE + (x & 511)) * 4;
+          for (let i = 0; i < 4; i++) max = Math.max(max, Math.abs((i < 3 ? (c[3] > 1e-7 ? c[i] / c[3] : 0) : c[3]) - (px ? fromHalf(px[o + i]) : 0)));
+        }
+      }
+      const edge = back.get('2,2')!;
+      const buiten = fromHalf(edge[(90 * TILE + 20) * 4 + 3]) + fromHalf(edge[(10 * TILE + 300) * 4 + 3]);
+      results.push({ name: `vervagen op de videokaart: ${naam}`, ok: max < 0.0012 && buiten === 0, detail: `max fout ${max.toFixed(5)}, buiten het beeld ${buiten}` });
+      store.release(Object.values(got).filter((t): t is string => typeof t === 'string'));
+    }
+    const effen = await blur.run({ '0,0': { solid: [1, 0, 0, 1] }, '1,0': { solid: [1, 0, 0, 1] } }, { width: 1024, height: 512 }, { boxes: [15, 15, 17] });
+    results.push({ name: 'vervagen op de videokaart: effen blijft effen', ok: Object.values(effen).every((t) => typeof t !== 'string') && Object.keys(effen).length === 2 });
   }
   return results;
 }

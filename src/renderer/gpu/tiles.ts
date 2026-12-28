@@ -88,22 +88,40 @@ export class TileStore {
     const waits: Promise<void>[] = [];
     for (const id of ids) {
       const e = this.entries.get(id);
-      if (!e || e.tex) continue;
+      if (!e) continue;
+      e.seen = performance.now(); // zo meteen nodig: niet opruimen
+      if (e.tex) continue;
       if (!e.loading) e.loading = this.load(id, e);
       waits.push(e.loading);
     }
     await Promise.all(waits);
   }
 
+  private reading = 0;
+  private readQueue: (() => void)[] = [];
+  /** Hoogstens 12 tegels tegelijk inlezen: een hele foto ineens zou honderden megabytes extra vragen. */
+  private async fromDisk(id: string): Promise<ArrayBuffer> {
+    if (this.reading >= 12) await new Promise<void>((r) => this.readQueue.push(r));
+    else this.reading++;
+    try {
+      return await this.io.read(id);
+    } finally {
+      const next = this.readQueue.shift();
+      if (next) next();
+      else this.reading--;
+    }
+  }
+
   private async load(id: string, e: Entry) {
     try {
-      const data = await this.io.read(id);
+      const data = await this.fromDisk(id);
       const tex = this.texFor(e.kind);
       this.gpu.device.queue.writeTexture({ texture: tex }, data, { bytesPerRow: TILE * BYTES[e.kind] }, [TILE, TILE]);
       const enc = this.gpu.device.createCommandEncoder();
       this.gpu.genMips(enc, tex, e.kind === 'mask');
       this.gpu.device.queue.submit([enc.finish()]);
       e.tex = tex;
+      e.seen = performance.now();
       this.onLoaded?.();
     } finally {
       e.loading = null;

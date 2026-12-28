@@ -1,4 +1,5 @@
 // Eén open document: toestand, geschiedenis, tegels op de videokaart, autosave en opslaan.
+import { GpuBlur } from '../gpu/blur';
 import { Gpu, TILE } from '../gpu/gpu';
 import { TileStore } from '../gpu/tiles';
 import { Compositor, compile } from '../gpu/compositor';
@@ -49,7 +50,7 @@ export interface StrokeRecord {
 }
 
 /** Boven zoveel videogeheugen gaan tegels die al even niet getoond zijn (en al op schijf staan) eruit. */
-const MIN_TILE_BUDGET = 1.75 * 1024 ** 3;
+const MIN_TILE_BUDGET = 1024 ** 3;
 
 /** Begin van het id van het pad dat een vectormasker voorstelt. */
 export const VMASK = 'vmasker:';
@@ -59,6 +60,8 @@ type StoredState = DocState & { snapshots?: { label: string; time: number; state
 export class DocSession {
   readonly id: string;
   readonly tiles: TileStore;
+  /** vervagen op de videokaart */
+  readonly blur: GpuBlur;
   readonly compositor: Compositor;
   readonly history: History;
   view: View = { zoom: 1, rotation: 0, cx: 0, cy: 0 };
@@ -97,6 +100,7 @@ export class DocSession {
       read: (tid) => api.sessionReadTile(id, tid),
     });
     this.compositor = new Compositor(gpu, this.tiles);
+    this.blur = new GpuBlur(gpu, this.tiles);
     this.history = new History({ release: (ids) => this.tiles.release(ids) });
     this.history.reset(state, label);
     this.tiles.onLoaded = () => this.emit();
@@ -126,6 +130,7 @@ export class DocSession {
     s.sourcePath = img.path;
     s.savedState = null;
     s.scheduleAutosave();
+    img.pixels.transfer(0); // staat nu in tegels
     return s;
   }
 
@@ -317,6 +322,7 @@ export class DocSession {
           const part = toWrite.splice(-8);
           await this.api.sessionWriteTiles(this.id, part);
           this.tiles.markPersisted(part.map((t) => t.id));
+          for (const t of part) t.data.transfer(0);
         }
       };
       await Promise.all([worker(), worker(), worker()]);
@@ -484,10 +490,19 @@ export class DocSession {
   private afterChange() {
     this.emit();
     this.scheduleAutosave();
+    this.trimMemory();
+  }
+
+  /** Is dit het document dat open staat? (anders mag het naar de schijf) */
+  inView: () => boolean = () => true;
+
+  /** Haalt uit het geheugen wat niet nodig is en al op schijf staat. */
+  trimMemory() {
+    if (this.closed) return;
     const budget = this.historyBudgetMB * 1024 * 1024;
     const only = this.history.historyOnlyTiles();
     if (this.tiles.residentBytes((id) => only.has(id)) > budget) this.tiles.evict(only, budget).catch((e) => console.error(e));
-    if (!this.stroke) this.tiles.evictIdle(Math.max(MIN_TILE_BUDGET, budget * 1.5));
+    if (!this.stroke) this.tiles.evictIdle(this.inView() ? Math.max(MIN_TILE_BUDGET, budget * 1.5) : 0);
   }
 
   undo() {
@@ -587,6 +602,7 @@ export class DocSession {
       if (this.closed) return;
       await this.api.sessionWriteState(this.id, keep.state, { title: st.title, width: st.width, height: st.height });
       this.lastAutosave = Date.now();
+      this.trimMemory();
     })().finally(() => {
       this.autosaving = null;
     });

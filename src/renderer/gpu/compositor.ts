@@ -355,7 +355,7 @@ export class Compositor {
   private cache = new Map<string, CacheEntry>();
   private clock = 0;
   private cacheBytes = 0;
-  private cacheBudget = 768 * 1024 * 1024;
+  private cacheBudget = 384 * 1024 * 1024;
   /** geheugen van de tussenresultaten; ze gaan weg als er even niets verandert */
   private cpBytes = 0;
   private cpBudget = 256 * 1024 * 1024;
@@ -677,7 +677,21 @@ export class Compositor {
   }
 
   // ---------- hulptexturen voor tussenresultaten ----------
+  private poolUsed = 0;
+  private poolTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Even niets samengesteld? Dan gaan de hulptexturen weg. */
+  private poolLater() {
+    this.poolTimer = setTimeout(() => {
+      this.poolTimer = null;
+      if (performance.now() - this.poolUsed < 10000) return this.poolLater();
+      for (const l of this.pool.values()) for (const t of l) t.destroy();
+      this.pool.clear();
+    }, 10000);
+  }
+
   private acquire(size: number): GPUTexture {
+    this.poolUsed = performance.now();
+    if (!this.poolTimer) this.poolLater();
     const list = this.pool.get(size) ?? [];
     const t = list.pop() ?? this.gpu.tex(ACC_FORMAT, size, size);
     this.refs.set(t, 1);
@@ -1287,6 +1301,7 @@ export class Compositor {
 
   destroy() {
     if (this.cpTimer) clearTimeout(this.cpTimer);
+    if (this.poolTimer) clearTimeout(this.poolTimer);
     this.antsScratch?.destroy();
     this.clearCache();
     for (const v of this.luts.values()) v.tex.destroy();

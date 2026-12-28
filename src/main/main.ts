@@ -69,8 +69,9 @@ app.on('second-instance', (_e, argv) => {
   if (files.length) win.webContents.send('open-files', files);
 });
 
+const SMALL = os.totalmem() < 20 * 1024 ** 3;
 /** Op computers tot 16 GB houdt de geschiedenis minder in het geheugen (de rest staat op schijf). */
-const defaults: Prefs = { ...DEFAULT_PREFS, historyMemoryMB: os.totalmem() < 20 * 1024 ** 3 ? 1024 : DEFAULT_PREFS.historyMemoryMB, memoryChecked: true };
+const defaults: Prefs = { ...DEFAULT_PREFS, historyMemoryMB: SMALL ? 768 : DEFAULT_PREFS.historyMemoryMB, memoryChecked: 2 };
 
 function prefsFile() {
   return path.join(app.getPath('userData'), 'prefs.json');
@@ -78,9 +79,10 @@ function prefsFile() {
 function readPrefs(): Prefs {
   try {
     const saved = JSON.parse(fs.readFileSync(prefsFile(), 'utf8'));
-    // eenmalig: de oude standaard (2 GB geschiedenis) was te veel voor een computer met 16 GB
+    // eenmalig: de oude standaarden (2 GB, daarna 1 GB) waren te veel voor een computer met 16 GB
     if (!saved.memoryChecked && saved.historyMemoryMB === DEFAULT_PREFS.historyMemoryMB) delete saved.historyMemoryMB;
-    return { ...defaults, ...saved, memoryChecked: true };
+    if (SMALL && saved.memoryChecked !== 2 && saved.historyMemoryMB === 1024) delete saved.historyMemoryMB;
+    return { ...defaults, ...saved, memoryChecked: 2 };
   } catch {
     return { ...defaults };
   }
@@ -94,6 +96,16 @@ function toArrayBuffer(b: Buffer): ArrayBuffer {
   // grote antwoorden van de beeldmotor hebben hun eigen geheugenblok: dan niet nog eens kopiëren
   if (b.byteOffset === 0 && b.byteLength === b.buffer.byteLength) return b.buffer as ArrayBuffer;
   return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
+}
+
+/**
+ * Grote pixelblokken meteen vrijgeven zodra het antwoord onderweg is (Electron maakt er een kopie van).
+ * Anders blijven ze staan tot de volgende grote opruimbeurt van het hoofdproces, en die komt zelden.
+ */
+function free(bufs: ArrayBuffer[]) {
+  setTimeout(() => {
+    for (const b of bufs) if (b.byteLength > 65536) b.transfer(0);
+  });
 }
 
 /** Het tweede venster komt op een ander scherm als er een is, anders naast het midden. */
@@ -146,6 +158,15 @@ function createWindow() {
 
 function handle(channel: string, fn: (...args: any[]) => any) {
   ipcMain.handle(channel, async (_e, ...args) => fn(...args));
+}
+/** Zoals `handle`, voor antwoorden en vragen met pixels waar het hoofdproces zelf niets van bewaart. */
+function handlePixels(channel: string, fn: (...args: any[]) => any) {
+  ipcMain.handle(channel, async (_e, ...args) => {
+    const res = await fn(...args);
+    // alleen als het gelukt is: na een afgebroken bewerking kan de oude motor nog aan het lezen zijn
+    free([...args, res, res?.pixels, res?.payload, ...(Array.isArray(args[1]) ? args[1].map((t) => t?.data) : [])].filter((b) => b instanceof ArrayBuffer));
+    return res;
+  });
 }
 
 /**
@@ -252,7 +273,7 @@ if (process.argv.includes('--self-test')) {
     const r = await dialog.showSaveDialog(win!, opts);
     return r.canceled ? null : r.filePath;
   });
-  handle('decodeImage', async (p: string, target: string, pick?: { page?: number; dpi?: number; scale?: number }) => {
+  handlePixels('decodeImage', async (p: string, target: string, pick?: { page?: number; dpi?: number; scale?: number }) => {
     const prefs = readPrefs();
     if (isRawPath(p)) {
       // RAW als gewone afbeelding (bv. plaatsen): ontwikkeld met de standaardinstellingen.
@@ -322,7 +343,7 @@ if (process.argv.includes('--self-test')) {
     }
     return null;
   });
-  handle('encodeImage', async (opts: EncodeOptions, pixels: ArrayBuffer) => {
+  handlePixels('encodeImage', async (opts: EncodeOptions, pixels: ArrayBuffer) => {
     const { maxKb, info, ...options } = opts;
     const buf = Buffer.from(pixels), fits = ['jpeg', 'webp', 'avif'].includes(opts.format) && !opts.lossless;
     let head!: { info: any; ink: any };
@@ -447,15 +468,15 @@ if (process.argv.includes('--self-test')) {
     writePrefs({ ...prefs, recentFiles: [p, ...prefs.recentFiles.filter((f) => f !== p)].slice(0, 10) });
     return head.info;
   });
-  handle('rawRender', async (p: string, settings: RawSettings, space: SpaceId, maxLong: number | null, batch?: boolean) => {
+  handlePixels('rawRender', async (p: string, settings: RawSettings, space: SpaceId, maxLong: number | null, batch?: boolean) => {
     const { head, payload } = await engine.request({ op: 'raw_render', path: p, settings, space, maxLong, batch: !!batch });
     return { w: head.w, h: head.h, pixels: toArrayBuffer(payload), geometry: head.geometry };
   });
-  handle('geomLoad', async (w: number, h: number, sourcePath: string | null, pixels: ArrayBuffer) => {
+  handlePixels('geomLoad', async (w: number, h: number, sourcePath: string | null, pixels: ArrayBuffer) => {
     const { head } = await engine.request({ op: 'geom_load', w, h, path: sourcePath }, Buffer.from(pixels));
     return { focal35: head.focal35 ?? null };
   });
-  handle('geomRender', async (geometry: unknown, maxLong: number | null) => {
+  handlePixels('geomRender', async (geometry: unknown, maxLong: number | null) => {
     const { head, payload } = await engine.request({ op: 'geom_render', geometry, maxLong });
     return { w: head.w, h: head.h, pixels: toArrayBuffer(payload), geometry: head.geometry };
   });
@@ -491,24 +512,24 @@ if (process.argv.includes('--self-test')) {
     return list[0] ? { file, preset: list[0] } : null;
   });
   handle('sessionSourcePath', (id: string) => sessions.sourcePath(id));
-  handle('convertPixels', async (from: string, to: string, pixels: ArrayBuffer) => {
+  handlePixels('convertPixels', async (from: string, to: string, pixels: ArrayBuffer) => {
     const { payload } = await engine.request({ op: 'convert', from, to }, Buffer.from(pixels));
     return toArrayBuffer(payload);
   });
 
-  handle('engineOp', async (op: string, params: Record<string, unknown>, pixels: ArrayBuffer) => {
+  handlePixels('engineOp', async (op: string, params: Record<string, unknown>, pixels: ArrayBuffer) => {
     if (!(ENGINE_OPS as readonly string[]).includes(op)) throw new Error('onbekende bewerking');
     const { payload } = await engine.request({ ...params, op, ...(op === 'raw_ai' ? { cache: path.join(app.getPath('userData'), 'raw-ai') } : {}) }, Buffer.from(pixels));
     return toArrayBuffer(payload);
   });
 
-  handle('engineCall', async (op: string, params: Record<string, unknown>, pixels: ArrayBuffer) => {
+  handlePixels('engineCall', async (op: string, params: Record<string, unknown>, pixels: ArrayBuffer) => {
     if (!(ENGINE_OPS as readonly string[]).includes(op)) throw new Error('onbekende bewerking');
     const { head, payload } = await engine.request({ ...params, op, ...(op === 'raw_ai' ? { cache: path.join(app.getPath('userData'), 'raw-ai') } : {}) }, Buffer.from(pixels));
     return { head, payload: toArrayBuffer(payload) };
   });
 
-  handle('previewOp', async (op: string, params: Record<string, unknown>, pixels: ArrayBuffer) => {
+  handlePixels('previewOp', async (op: string, params: Record<string, unknown>, pixels: ArrayBuffer) => {
     if (op !== 'filter' && op !== 'filter_halo') throw new Error('onbekende bewerking');
     if (previewIdle) clearTimeout(previewIdle);
     try {
@@ -523,8 +544,8 @@ if (process.argv.includes('--self-test')) {
   handle('previewCancel', () => previewEngine.cancel());
 
   handle('sessionCreate', (id, meta) => sessions.create(id, meta));
-  handle('sessionWriteTiles', (id, tiles) => sessions.writeTiles(id, tiles));
-  handle('sessionReadTile', (id, tid) => sessions.readTile(id, tid));
+  handlePixels('sessionWriteTiles', (id, tiles) => sessions.writeTiles(id, tiles));
+  handlePixels('sessionReadTile', (id, tid) => sessions.readTile(id, tid));
   handle('sessionHasTiles', (id, ids) => sessions.hasTiles(id, ids));
   handle('sessionWriteState', (id, state, meta) => sessions.writeState(id, state, meta));
   handle('sessionCopy', (from, to, meta, tiles) => sessions.copy(from, to, meta, tiles));
@@ -627,7 +648,15 @@ if (process.argv.includes('--self-test')) {
     closeConfirmed = true;
     win?.close();
   });
-  ipcMain.on('benchDone', async (_e, result: unknown) => {
+  // prestatietest: geheugen per proces (MB), vier keer per seconde
+  const memory: { at: number; [type: string]: number }[] = [];
+  if (bench)
+    setInterval(() => {
+      const row: (typeof memory)[number] = { at: Date.now() };
+      for (const m of app.getAppMetrics()) row[m.type] = Math.round((row[m.type] ?? 0) + (m.memory.privateBytes ?? m.memory.workingSetSize) / 1024);
+      memory.push(row);
+    }, 250);
+  ipcMain.on('benchDone', async (_e, result: any) => {
     if (!bench) return;
     try {
       const img = await win!.webContents.capturePage();
@@ -635,7 +664,7 @@ if (process.argv.includes('--self-test')) {
     } catch {
       /* schermafdruk is optioneel */
     }
-    fs.writeFileSync(bench.out, JSON.stringify(result, null, 2));
+    fs.writeFileSync(bench.out, JSON.stringify({ ...result, processMemory: memory }, null, 1));
     engine.stop();
     previewEngine.stop();
     app.exit(0);

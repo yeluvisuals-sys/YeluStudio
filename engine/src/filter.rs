@@ -58,6 +58,19 @@ pub fn halo(cmd: &Value) -> Result<Option<i32>> {
     })
 }
 
+/// Is dit filter een vervaging die de videokaart rechtstreeks kan berekenen? Dan de breedtes van de
+/// gemiddelden (`boxes`) of de gewichten (`kernel`), zoals dit bestand ze zelf ook gebruikt.
+pub fn blur(cmd: &Value) -> Value {
+    use photocraft_algo::separable::Separable;
+    let Ok(params) = serde_json::from_value::<FilterParams>(cmd["params"].clone()) else { return Value::Null };
+    match (&params, Separable::of(&params)) {
+        (_, Some(Separable::Boxes(b))) => serde_json::json!({ "boxes": b }),
+        (_, Some(Separable::Kernel(k))) => serde_json::json!({ "kernel": k }),
+        (FilterParams::BoxBlur { radius }, _) => serde_json::json!({ "boxes": [2 * radius.clamp(0.0, 16384.0).floor() as usize + 1] }),
+        _ => Value::Null,
+    }
+}
+
 /// `px` over (x, y, w, h); `mask` (optioneel, zelfde gebied) = de selectie.
 pub fn run(cmd: &Value, px: &[[f32; 4]], mask: Option<&[f32]>, w: usize, h: usize) -> Result<Out> {
     if cmd["params"]["filter"] == "displace" {

@@ -58,10 +58,15 @@ import { addShadowToSelection, aiDenoise, removeBackground, removeObject, dayToD
 
 const api = () => window.yelu;
 
+/** af en toe opruimen: ook documenten die in een ander tabblad openstaan */
+let trimTimer: ReturnType<typeof setInterval> | null = null;
+
 export function addDoc(d: DocSession) {
   d.historyBudgetMB = ui().prefs.historyMemoryMB;
   d.autosaveSeconds = ui().prefs.autosaveSeconds;
   d.onError = (m) => toast(m, 'error');
+  d.inView = () => ui().activeId === d.id;
+  trimTimer ??= setInterval(() => ui().docs.forEach((x) => x.trimMemory()), 30000);
   d.subscribe(() => setUi({ rev: ui().rev + 1 }));
   setUi({ docs: [...ui().docs, d], activeId: d.id, rev: ui().rev + 1 });
   void checkLinks().catch((e) => console.warn('koppelingen', e));
