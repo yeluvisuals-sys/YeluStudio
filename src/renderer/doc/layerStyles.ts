@@ -92,6 +92,7 @@ function part(owner: Layer, name: string, tiles: Record<string, TileRef>, blend:
 // ---------- rekendraad ----------
 
 let worker: Worker | null = null;
+let workerIdle: ReturnType<typeof setTimeout> | null = null;
 let line: Promise<unknown> = Promise.resolve();
 
 /** Rekent in de rekendraad (één opdracht tegelijk). Stoppen kan altijd: de draad wordt dan vervangen. */
@@ -105,12 +106,19 @@ function runFx(o: FxInput, sink: FxSink, signal?: AbortSignal): Promise<void> {
       }
       worker ??= new Worker(new URL('./fx.worker.ts', import.meta.url), { type: 'module' });
       const w = worker;
+      if (workerIdle) clearTimeout(workerIdle);
       const end = (err?: Error, drop = false) => {
         w.onmessage = w.onerror = null;
         signal?.removeEventListener('abort', stop);
         if (drop) {
           w.terminate();
           if (worker === w) worker = null;
+        } else {
+          // even niets te doen: de draad houdt na een grote foto honderden megabytes vast
+          workerIdle = setTimeout(() => {
+            w.terminate();
+            if (worker === w) worker = null;
+          }, 1500);
         }
         if (err) reject(err);
         else resolve();

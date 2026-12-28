@@ -21,12 +21,23 @@ export function enginePath(): string {
   throw new Error('Beeldmotor niet gevonden. Installeer YeluStudio opnieuw.');
 }
 
+/**
+ * Windows controleert een nieuw programma de eerste keer dat het start (gemeten: 8 tot 11 seconden) en houdt intussen
+ * het venster tegen. Daarom start de motor na het openen van de app één keer leeg, via een tussenproces dat mag wachten.
+ */
+export function warmEngine() {
+  if (process.platform !== 'win32') return;
+  spawn('cmd.exe', ['/d', '/c', `""${enginePath()}""`], { stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true }).on('error', () => undefined);
+}
+
 export class Engine {
   private proc: ChildProcessWithoutNullStreams | null = null;
   private buf: Buffer = Buffer.alloc(0);
   private pending = new Map<number, Pending>();
   private nextId = 1;
   private queue: Promise<unknown> = Promise.resolve();
+  /** voor de prestatietest: welke opdrachten de motor krijgt */
+  log?: (op: string, bytes: number) => void;
 
   private start() {
     const p = spawn(enginePath(), [], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
@@ -95,6 +106,7 @@ export class Engine {
   }
 
   request(cmd: Record<string, unknown>, payload?: Buffer | Uint8Array): Promise<{ head: any; payload: Buffer }> {
+    this.log?.(String(cmd.op), payload?.length ?? 0);
     const run = () =>
       new Promise<{ head: any; payload: Buffer }>((resolve, reject) => {
         if (!this.proc) this.start();

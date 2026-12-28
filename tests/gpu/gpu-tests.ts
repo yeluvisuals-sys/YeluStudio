@@ -409,5 +409,25 @@ export async function runGpuTests(results: Result[]): Promise<Result[]> {
     const effen = await blur.run({ '0,0': { solid: [1, 0, 0, 1] }, '1,0': { solid: [1, 0, 0, 1] } }, { width: 1024, height: 512 }, { boxes: [15, 15, 17] });
     results.push({ name: 'vervagen op de videokaart: effen blijft effen', ok: Object.values(effen).every((t) => typeof t !== 'string') && Object.keys(effen).length === 2 });
   }
+  {
+    // tegels delen een textuur: een vrijgekomen plaats is weer leeg, de buren blijven, verkleinde versies komen terug
+    const vol = new Uint16Array(TILE * TILE * 4).fill(toHalf(0.5));
+    const ids = Array.from({ length: 20 }, () => store.upload('color', vol, 0, TILE * 8, TILE, TILE));
+    store.flushMips();
+    store.release(ids.filter((_, i) => i % 2));
+    const nieuw = Array.from({ length: 10 }, () => store.create('color'));
+    const px = async (id: string, lod: number) => {
+      let v = -1;
+      await store.readRects('color', [{ id, x: 3, y: 3, w: 1, h: 1 }], lod, (_, src) => (v = fromHalf(src[0])));
+      return v;
+    };
+    const leeg = await Promise.all(nieuw.map((n) => px(n.id, 0)));
+    const buren = await Promise.all(ids.filter((_, i) => !(i % 2)).map((id) => px(id, 0)));
+    const voor = await px(ids[0], 2);
+    store.dropSmall([ids[0]]);
+    const na = await px(ids[0], 2);
+    results.push({ name: 'tegels delen een textuur: hergebruikte plaats leeg, buren heel, verkleinde versies terug', ok: leeg.every((v) => v === 0) && buren.every((v) => v === 0.5) && Math.abs(voor - 0.5) < 1e-3 && na === voor, detail: `leeg ${Math.max(...leeg)}, buren ${Math.min(...buren)}, klein ${voor} ${na}` });
+    store.release([...ids.filter((_, i) => !(i % 2)), ...nieuw.map((n) => n.id)]);
+  }
   return results;
 }

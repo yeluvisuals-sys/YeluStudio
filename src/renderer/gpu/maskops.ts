@@ -1,7 +1,7 @@
 // Bewerkingen per tegel op de videokaart voor selecties en maskers: combineren, omkeren,
 // vullen/wissen binnen een selectie, en de "marcherende mieren" rond een selectie tekenen.
 import { toHalfArray } from '../../core/half';
-import { Gpu, COLOR_FORMAT, MASK_FORMAT, TILE } from './gpu';
+import { type Tex, Gpu, COLOR_FORMAT, MASK_FORMAT, TILE } from './gpu';
 import { BLEND_BY_ID, type BlendMode } from '../../core/blend';
 import { BLEND_WGSL, FULLSCREEN_VS as FULLSCREEN_VS_CODE } from './shaders';
 import type { TileStore } from './tiles';
@@ -334,7 +334,7 @@ export class MaskOps {
     target: GPUTexture,
     scratch: GPUTexture,
     matrix: number[],
-    tiles: { rect: number[]; tex: GPUTexture | null; solid: number; level: number }[],
+    tiles: { rect: number[]; tex: Tex | null; solid: number; level: number }[],
     phase: number,
     period: number,
     quick = false,

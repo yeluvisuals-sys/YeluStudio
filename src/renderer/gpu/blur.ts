@@ -222,7 +222,7 @@ export class GpuBlur {
           if (!t) throw new Error('tegel bestaat niet');
           const x0 = Math.max(ax0, tx * TILE), x1 = Math.min(ax1, (tx + 1) * TILE);
           const v0 = Math.max(y0, ty * TILE), v1 = Math.min(y1, (ty + 1) * TILE);
-          enc.copyTextureToBuffer({ texture: t, origin: [x0 - tx * TILE, v0 - ty * TILE] }, { buffer: source, offset: ((v0 - y0) * inStride + (x0 - ax0)) * 8, bytesPerRow: inStride * 8 }, [x1 - x0, v1 - v0]);
+          enc.copyTextureToBuffer(this.gpu.at(t, x0 - tx * TILE, v0 - ty * TILE), { buffer: source, offset: ((v0 - y0) * inStride + (x0 - ax0)) * 8, bytesPerRow: inStride * 8 }, [x1 - x0, v1 - v0]);
         }
         let left = R;
         for (let k = 0; k < radii.length; k++) {
@@ -279,7 +279,7 @@ export class GpuBlur {
               made.push(id);
               out[k] = id;
               const x = tx * TILE - bx;
-              enc.copyBufferToTexture({ buffer: result, offset: x * 8, bytesPerRow: BW * 8 }, { texture: tex }, [Math.min(TILE, bw - x), h]);
+              enc.copyBufferToTexture({ buffer: result, offset: x * 8, bytesPerRow: BW * 8 }, this.gpu.at(tex), [Math.min(TILE, bw - x), h]);
               this.gpu.genMips(enc, tex, false);
             }
           });

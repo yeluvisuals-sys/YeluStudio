@@ -1,7 +1,7 @@
 // Natte vinger en mengpenseel. De natte vinger sleept kleur mee in de richting van de streek. Dit gebeurt op de processor,
 // stempel na stempel, omdat elke stempel de pixels leest die de vorige net verschoven heeft.
 // Het resultaat gaat per tegel naar NIEUWE tegels; de originelen blijven voor ongedaan maken.
-import type { Gpu } from './gpu';
+import type { Gpu, Tex } from './gpu';
 import type { TileStore } from './tiles';
 import type { BrushSettings } from './brush';
 import type { StrokeSource } from './clone';
@@ -37,7 +37,7 @@ interface CpuTile {
   under: Float32Array | null;
   sel: Float32Array | null;
   newId: string;
-  newTex: GPUTexture;
+  newTex: Tex;
   dirty: [number, number, number, number] | null;
 }
 
@@ -156,7 +156,7 @@ export class SmudgeStroke {
       const { id, tex } = this.store.create('color');
       // de nieuwe tegel begint als kopie van het origineel
       const enc = this.gpu.device.createCommandEncoder();
-      if (typeof o === 'string') enc.copyTextureToTexture({ texture: this.store.get(o)!, mipLevel: 0 }, { texture: tex, mipLevel: 0 }, [TILE, TILE]);
+      if (typeof o === 'string') enc.copyTextureToTexture(this.gpu.at(this.store.get(o)!), this.gpu.at(tex), [TILE, TILE]);
       else {
         const c = o ? o.solid : [0, 0, 0, 0];
         enc.beginRenderPass({ colorAttachments: [{ view: tex.createView({ baseMipLevel: 0, mipLevelCount: 1 }), loadOp: 'clear', storeOp: 'store', clearValue: { r: c[0], g: c[1], b: c[2], a: c[3] } }] }).end();
@@ -302,7 +302,7 @@ export class SmudgeStroke {
           out[o + 2] = toHalf(t.px[pi + 2] * inv);
           out[o + 3] = toHalf(a);
         }
-      d.queue.writeTexture({ texture: t.newTex, mipLevel: 0, origin: [dr[0], dr[1]] }, out, { bytesPerRow: w * 8 }, [w, h]);
+      d.queue.writeTexture(this.gpu.at(t.newTex, dr[0], dr[1]), out, { bytesPerRow: w * 8 }, [w, h]);
       this.gpu.genMips(enc, t.newTex, false);
       this.store.touch(t.newId);
       changed.push(t.key);

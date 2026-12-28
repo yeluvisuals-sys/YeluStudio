@@ -1,14 +1,14 @@
 // Pixeltegels op de videokaart. Een tegel heeft een uniek id en verandert nooit:
 // een bewerking maakt een nieuwe tegel. Tegels die alleen nog in de geschiedenis
 // voorkomen, kunnen naar schijf (de sessiemap) en worden pas teruggeladen als nodig.
-import { Gpu, TILE, MIP_LEVELS, COLOR_FORMAT, MASK_FORMAT } from './gpu';
+import { Gpu, type Tex, TILE, MIP_LEVELS, COLOR_FORMAT, MASK_FORMAT } from './gpu';
 import { newId } from '../../core/document';
 
 export type TileKind = 'color' | 'mask';
 
 interface Entry {
   kind: TileKind;
-  tex: GPUTexture | null;
+  tex: Tex | null;
   persisted: boolean; // staat in de sessiemap op schijf
   lastUse: number;
   /** tijdstip van het laatste gebruik (ms) */
@@ -26,7 +26,7 @@ export interface TileRect {
   w: number;
   h: number;
 }
-const bytesOf = (e: Entry) => ((TILE * TILE * BYTES[e.kind] * MIP_FACTOR) / 4 ** e.base);
+
 
 export interface TileIo {
   write(tiles: { id: string; data: ArrayBuffer }[]): Promise<void>;
@@ -45,11 +45,40 @@ export class TileStore {
   constructor(private gpu: Gpu, private io: TileIo) {}
 
   private texFor(kind: TileKind, base = 0) {
-    return this.gpu.tex(kind === 'color' ? COLOR_FORMAT : MASK_FORMAT, TILE >> base, TILE >> base, MIP_LEVELS - base);
+    if (kind === 'color') return this.gpu.tileTex(COLOR_FORMAT, TILE >> base, MIP_LEVELS - base);
+    return this.gpu.slot(MASK_FORMAT, TILE >> base, MIP_LEVELS - base);
+  }
+
+  private bytesOf(e: Entry) {
+    const small = e.kind === 'mask' || (e.tex && this.gpu.hasSmall(e.tex));
+    return (TILE * TILE * BYTES[e.kind] * (small ? MIP_FACTOR : 1)) / 4 ** e.base;
+  }
+
+  /** De textuur en het niveau om een tegel op detailniveau `lod` te lezen (null = nog aan het laden). */
+  level(id: string, lod: number): { tex: Tex; mipLevel: number } | null {
+    const t = this.get(id);
+    if (!t) return null;
+    const e = this.entries.get(id)!;
+    if (lod > 0 && e.kind === 'color' && MIP_LEVELS - e.base > 1 && !this.gpu.hasSmall(t)) {
+      // de verkleinde versies waren opgeruimd
+      this.gpu.addSmall(t, MIP_LEVELS - e.base);
+      const enc = this.gpu.device.createCommandEncoder();
+      this.gpu.genMips(enc, t, false);
+      this.gpu.device.queue.submit([enc.finish()]);
+    }
+    return this.gpu.level(t, lod);
+  }
+
+  /** Gooit de verkleinde versies weg van tegels die niet te zien zijn; ze komen vanzelf terug als het nodig is. */
+  dropSmall(ids: Iterable<string>) {
+    for (const id of ids) {
+      const e = this.entries.get(id);
+      if (e?.tex && e.kind === 'color') this.gpu.dropSmall(e.tex);
+    }
   }
 
   /** Maakt een nieuwe, lege (transparante/zwarte) tegel. */
-  create(kind: TileKind, base = 0): { id: string; tex: GPUTexture } {
+  create(kind: TileKind, base = 0): { id: string; tex: Tex } {
     const id = newId(kind === 'color' ? 't' : 'm');
     const tex = this.texFor(kind, base);
     this.entries.set(id, { kind, tex, persisted: false, lastUse: ++this.clock, seen: performance.now(), loading: null, base });
@@ -74,7 +103,7 @@ export class TileStore {
   }
 
   /** De textuur, of null als die nog van schijf geladen wordt (laden start dan automatisch). */
-  get(id: string): GPUTexture | null {
+  get(id: string): Tex | null {
     const e = this.entries.get(id);
     if (!e) return null;
     e.lastUse = ++this.clock;
@@ -116,7 +145,7 @@ export class TileStore {
     try {
       const data = await this.fromDisk(id);
       const tex = this.texFor(e.kind);
-      this.gpu.device.queue.writeTexture({ texture: tex }, data, { bytesPerRow: TILE * BYTES[e.kind] }, [TILE, TILE]);
+      this.gpu.device.queue.writeTexture(this.gpu.at(tex), data, { bytesPerRow: TILE * BYTES[e.kind] }, [TILE, TILE]);
       const enc = this.gpu.device.createCommandEncoder();
       this.gpu.genMips(enc, tex, e.kind === 'mask');
       this.gpu.device.queue.submit([enc.finish()]);
@@ -133,13 +162,13 @@ export class TileStore {
     const { id, tex } = this.create(kind, base);
     const src = data instanceof ArrayBuffer ? data : data.buffer;
     const start = data instanceof ArrayBuffer ? 0 : data.byteOffset;
-    this.gpu.device.queue.writeTexture({ texture: tex }, src as ArrayBuffer, { offset: start + offset, bytesPerRow }, [w, h]);
+    this.gpu.device.queue.writeTexture(this.gpu.at(tex), src as ArrayBuffer, { offset: start + offset, bytesPerRow }, [w, h]);
     this.pendingMips.push([tex, kind === 'mask']);
     if (this.pendingMips.length >= 32) this.flushMips();
     return id;
   }
 
-  private pendingMips: [GPUTexture, boolean][] = [];
+  private pendingMips: [Tex, boolean][] = [];
   /** Bouwt de mipmaps van geüploade tegels; roep aan na een reeks upload()-aanroepen. */
   flushMips() {
     if (!this.pendingMips.length) return;
@@ -185,10 +214,9 @@ export class TileStore {
         for (const p of part) {
           const r = rects[p.i];
           const e = this.entries.get(r.id);
-          if (!e?.tex) throw new Error('tegel bestaat niet');
-          e.lastUse = ++this.clock;
-          e.seen = performance.now();
-          enc.copyTextureToBuffer({ texture: e.tex, mipLevel: Math.max(0, lod - e.base), origin: [r.x, r.y] }, { buffer: buf, offset: p.at, bytesPerRow: p.bpr }, [r.w, r.h]);
+          const src = e?.tex && this.level(r.id, Math.max(0, lod - e.base));
+          if (!e || !src) throw new Error('tegel bestaat niet');
+          enc.copyTextureToBuffer(this.gpu.at(src.tex, r.x, r.y, src.mipLevel), { buffer: buf, offset: p.at, bytesPerRow: p.bpr }, [r.w, r.h]);
         }
         dev.queue.submit([enc.finish()]);
         await buf.mapAsync(GPUMapMode.READ);
@@ -209,9 +237,9 @@ export class TileStore {
     const old = performance.now() - 20000;
     for (const e of [...this.entries.values()].filter((e) => e.tex && e.persisted && e.seen < old).sort((a, b) => a.lastUse - b.lastUse)) {
       if (bytes <= budget) break;
-      e.tex!.destroy();
+      bytes -= this.bytesOf(e);
+      this.gpu.dropTile(e.tex!);
       e.tex = null;
-      bytes -= bytesOf(e);
     }
   }
 
@@ -273,14 +301,14 @@ export class TileStore {
       this.versions.delete(id);
       const e = this.entries.get(id);
       if (!e) continue;
-      e.tex?.destroy();
+      if (e.tex) this.gpu.dropTile(e.tex);
       this.entries.delete(id);
     }
   }
 
   residentBytes(filter?: (id: string) => boolean): number {
     let b = 0;
-    for (const [id, e] of this.entries) if (e.tex && (!filter || filter(id))) b += bytesOf(e);
+    for (const [id, e] of this.entries) if (e.tex && (!filter || filter(id))) b += this.bytesOf(e);
     return b;
   }
 
@@ -293,20 +321,20 @@ export class TileStore {
       .map((id) => [id, this.entries.get(id)] as const)
       .filter(([, e]) => e?.tex)
       .sort((a, b) => a[1]!.lastUse - b[1]!.lastUse);
-    let bytes = cands.reduce((s, [, e]) => s + TILE * TILE * BYTES[e!.kind] * MIP_FACTOR, 0);
+    let bytes = cands.reduce((s, [, e]) => s + this.bytesOf(e!), 0);
     for (const [id, e] of cands) {
       if (bytes <= budget) break;
       if (!e!.persisted) await this.persist([id]);
       // tijdens het wachten kan de tegel weer in gebruik genomen zijn
       if (!historyOnly.has(id) || !e!.tex) continue;
-      e!.tex.destroy();
+      bytes -= this.bytesOf(e!);
+      this.gpu.dropTile(e!.tex);
       e!.tex = null;
-      bytes -= TILE * TILE * BYTES[e!.kind] * MIP_FACTOR;
     }
   }
 
   destroyAll() {
-    for (const e of this.entries.values()) e.tex?.destroy();
+    for (const e of this.entries.values()) if (e.tex) this.gpu.dropTile(e.tex);
     this.entries.clear();
   }
 }
