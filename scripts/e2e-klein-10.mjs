@@ -22,8 +22,8 @@ await suite('klein-10', async ({ app, win, ev, change, run, open, photo }) => {
   await run('layer.duplicate');
   await change(() => ev((sh) => { const d = window.__yelu.activeDoc(), c = d.history.current; d.commit({ ...c, layers: c.layers.map((l, i) => (i < 2 ? { ...l, style: { dropShadow: sh } } : l)) }, 'stijl'); }, shadow));
   await ev(() => void window.__yelu.run('layer.style'));
-  await win.getByLabel('Zelfde lichthoek voor alle lagen').waitFor();
-  const angle = win.locator('label, .slider, .num-slider').filter({ hasText: /^Hoek/ }).locator('input[type=number]').first();
+  await win.getByLabel('Globale belichting').waitFor();
+  const angle = win.locator('.fx-form label.slider').filter({ hasText: /^Hoek/ }).locator('input[type=number]').first();
   await angle.fill('0');
   await angle.press('Enter');
   await shot(win, 'klein10-stijl');

@@ -115,6 +115,21 @@ try {
   await step(() => win.locator('.fx-row .eye').first().click());
   ok((await style()).off === true, 'oog bij Effecten verbergt alles');
   await step(() => win.locator('.fx-row .eye').first().click());
+  // een effect naar een andere laag slepen, met Alt een kopie
+  const bgRow = win.locator('.layer-row:has-text("Achtergrond")');
+  const bg = () => ev(() => window.__yelu.activeDoc().state.layers.at(-1).style);
+  await win.keyboard.down('Alt');
+  await step(() => win.locator('.fx-row.one:has-text("Lijn")').dragTo(bgRow));
+  await win.keyboard.up('Alt');
+  ok(!!(await bg())?.stroke && !!(await style()).stroke, 'Alt+slepen kopieert één effect naar een andere laag');
+  await step(() => win.locator('.fx-row.one:has-text("Lijn")').first().dragTo(bgRow));
+  ok(!!(await bg())?.stroke && !(await style()).stroke, 'slepen verplaatst het effect');
+  // effecten schalen
+  const d0 = (await style()).bevel.size;
+  await ev(() => window.__yelu.run('layer.scaleStyle'));
+  await win.locator('.modal.floating input[type=number]').fill('200');
+  await step(() => win.locator('.modal.floating button.primary').click());
+  ok(Math.abs((await style()).bevel.size - d0 * 2) < 0.2, `effecten schalen (${d0} werd ${(await style()).bevel.size})`);
   await win.locator('.fx-row.one:has-text("Slagschaduw 2")').dblclick();
   ok((await win.locator('.fx-form > h3').innerText()).includes('Slagschaduw 2'), 'dubbelklik opent precies dat effect');
   await win.keyboard.press('Escape');

@@ -28,8 +28,8 @@ const waitPx = async (x, y, pred, ms = 20000) => {
   }
   return c;
 };
-const item = (nl) => win.locator(`.fx-list li:has-text("${nl}")`);
-const slider = (nl) => win.locator(`.fx-form label[title^="${nl}"] input[type=number]`);
+const item = (nl) => win.locator(`.fx-list li:has-text("${nl}")`).first();
+const slider = (nl) => win.locator(`.fx-form label.slider[title^="${nl} ("] input[type=number]`);
 
 try {
   await ev((p) => window.__yelu.openFiles([p]).catch(() => {}), photo);
@@ -44,7 +44,7 @@ try {
   // ---------- slagschaduw ----------
   await ev(() => window.__yelu.run('layer.style'));
   await win.waitForSelector('.fx-dialog');
-  ok((await win.locator('.fx-list li').count()) === 11, 'venster Laagstijl met overvloeiopties en 10 effecten');
+  ok((await win.locator('.fx-list li').count()) === 14, 'venster Laagstijl met stijlen, overvloeiopties, 10 effecten, contour en structuur');
   await item('Slagschaduw').locator('input').click();
   await slider('Afstand').fill('40');
   const sh = await waitPx(712, 525, (c) => c[0] < bg[0] - 0.08);
@@ -86,7 +86,7 @@ try {
   await win.locator('.modal.floating button.primary:has-text("Toepassen")').click();
   await waitStep(i);
   const style = await ev(() => Object.keys(window.__yelu.activeDoc().activeLayer.style));
-  ok(style.length === 4 && style.includes('bevel') && !style.includes('outerGlow'), `uitgezette effecten worden niet bewaard (${style.join(', ')})`);
+  ok(style.length === 4 && style.includes('bevel') && !style.includes('outerGlow'), `uitgezette effecten zonder eigen waarden worden niet bewaard (${style.join(', ')})`);
 
   // ---------- annuleren verandert niets ----------
   i = await hist();
