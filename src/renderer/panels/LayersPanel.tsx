@@ -6,7 +6,8 @@ import { runTask, setUi, useActiveDoc, useUi } from '../app/store';
 import { LABELS, layerToSelection, moveLayersTo, moveMaskTo, soloLayer } from '../doc/layerTools';
 import { layerMenu, maskMenu } from '../app/contextMenus';
 import { resetOn, fillVars } from './NumSlider';
-import { hasEffects } from '../doc/layerStyles';
+import { FX_LIST, canStyle, hasEffects, type FxKey } from '../doc/layerStyles';
+import { fxList, moveStyle, putFx } from '../doc/styleLive';
 import { run } from '../app/actions';
 import { linkState } from '../doc/linkOps';
 import { VMASK, type DocSession } from '../doc/session';
@@ -107,7 +108,12 @@ interface DragInfo {
   id: string;
   /** het masker van deze laag wordt versleept, niet de laag zelf */
   mask?: boolean;
+  /** (een deel van) de laagstijl wordt versleept */
+  fx?: 'all' | { k: FxKey; i: number };
 }
+/** lagen waarvan de lijst met effecten openstaat */
+const openFx = new Set<string>();
+
 /** over de ogen slepen: elke laag die je raakt wordt hetzelfde */
 let eyes: boolean | null = null;
 let dragging: DragInfo | null = null;
@@ -121,6 +127,7 @@ function Row({ doc, layer, depth, parentId, index, flat }: { doc: DocSession; la
   const link = linked ? linkState(doc, linked) : null;
   const [editing, setEditing] = useState(false);
   const [drop, setDrop] = useState<'before' | 'after' | 'into' | null>(null);
+  const [fxOpen, setFxOpen] = useState(() => openFx.has(layer.id));
 
   // de gekozen laag blijft in beeld, ook als ze elders gekozen of net gemaakt is
   const row = useRef<HTMLDivElement>(null);
@@ -139,6 +146,7 @@ function Row({ doc, layer, depth, parentId, index, flat }: { doc: DocSession; la
     if (!dragging || dragging.id === layer.id) return;
     e.preventDefault();
     if (dragging.mask) return setDrop('into');
+    if (dragging.fx) return canStyle(layer) ? setDrop('into') : undefined;
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const f = (e.clientY - r.top) / r.height;
     if (layer.kind === 'group' && f > 0.3 && f < 0.7) setDrop('into');
@@ -149,6 +157,7 @@ function Row({ doc, layer, depth, parentId, index, flat }: { doc: DocSession; la
     const d = dragging;
     setDrop(null);
     if (!d) return;
+    if (d.fx) return moveStyle(doc, d.id, layer.id, d.fx, e.altKey);
     if (d.mask) return moveMaskTo(doc, d.id, layer.id, e.altKey);
     // hoort de versleepte laag bij de keuze, dan gaan alle gekozen lagen mee
     const chosen = doc.selectedLayerIds(), ids = chosen.includes(d.id) ? chosen : [d.id];
@@ -165,7 +174,7 @@ function Row({ doc, layer, depth, parentId, index, flat }: { doc: DocSession; la
         draggable={!editing && !flat}
         onContextMenu={(e) => { e.preventDefault(); layerMenu(doc, layer.id, e.clientX, e.clientY); }}
         onDoubleClick={() => {
-          if (layer.kind === 'pixel') setUi({ dialog: 'layerStyle', styleDialog: { layerId: layer.id } });
+          if (canStyle(layer) && layer.kind !== 'adjust') setUi({ dialog: 'layerStyle', styleDialog: { layerId: layer.id } });
           else if (layer.kind === 'adjust') panels.show('properties');
         }}
         data-layer={layer.id}
@@ -329,9 +338,15 @@ function Row({ doc, layer, depth, parentId, index, flat }: { doc: DocSession; la
         {layer.blendIf && (
           <span className="badge" role="button" title="Overvloeien op helderheid (Blend If): klik om aan te passen" onClick={(e) => { e.stopPropagation(); setUi({ dialog: 'layerStyle', styleDialog: { layerId: layer.id, focus: 'blend' } }); }}>◐</span>
         )}
-        {layer.kind === 'pixel' && hasEffects(layer.style) && (
+        {layer.style && (
+          <button className="icon-btn fx-fold" aria-expanded={fxOpen} title={fxOpen ? 'Effecten inklappen' : 'Effecten tonen (Effects)'} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); if (fxOpen) openFx.delete(layer.id); else openFx.add(layer.id); setFxOpen(!fxOpen); }}>
+            {fxOpen ? <Icon.chevronDown size={12} /> : <Icon.chevronRight size={12} />}
+          </button>
+        )}
+        {layer.style && (
           <span
-            className="badge fx"
+            className={`badge fx ${hasEffects(layer.style) ? '' : 'off'}`}
+            onDoubleClick={(e) => e.stopPropagation()}
             role="button"
             title="Laagstijl (Layer Style): klik om aan te passen"
             onClick={(e) => {
@@ -354,8 +369,38 @@ function Row({ doc, layer, depth, parentId, index, flat }: { doc: DocSession; la
           </span>
         )}
       </div>
+      {layer.style && fxOpen && !flat && <EffectRows doc={doc} layer={layer} depth={depth} />}
       {layer.kind === 'group' && layer.expanded && !flat && layer.children.map((c, i) => <Row key={c.id} doc={doc} layer={c} depth={depth + 1} parentId={layer.id} index={i} />)}
     </>
+  );
+}
+
+/** De effecten van een laag als rijen: oog, dubbelklikken om aan te passen, slepen naar een andere laag. */
+function EffectRows({ doc, layer, depth }: { doc: DocSession; layer: Layer; depth: number }) {
+  const style = layer.style!, pad = { paddingLeft: 34 + depth * 16 };
+  const eye = (on: boolean, what: string, flip: () => void) => (
+    <button className="icon-btn eye" title={on ? `${what} verbergen (Hide)` : `${what} tonen (Show)`} aria-label={on ? `${what} verbergen` : `${what} tonen`} onClick={flip}>{on ? <Icon.eye size={13} /> : <Icon.eyeOff size={13} />}</button>
+  );
+  const drag = (fx: DragInfo['fx']) => ({
+    draggable: true,
+    onDragStart: (e: DragEvent) => { e.stopPropagation(); dragging = { id: layer.id, fx }; e.dataTransfer.effectAllowed = 'copyMove' as const; },
+    onDragEnd: () => { dragging = null; },
+  });
+  const edit = (focus?: FxKey, i = 0) => setUi({ dialog: 'layerStyle', styleDialog: { layerId: layer.id, focus, i } });
+  const tip = 'Dubbelklik om aan te passen. Sleep naar een andere laag om te verplaatsen, met Alt om te kopiëren.';
+  return (
+    <div className={`fx-rows ${layer.visible ? '' : 'hidden-layer'}`} data-fx-of={layer.id}>
+      <div className="fx-row" style={pad} title={`Alle effecten samen (Effects). ${tip}`} {...drag('all')} onDoubleClick={() => edit()} onContextMenu={(e) => { e.preventDefault(); layerMenu(doc, layer.id, e.clientX, e.clientY); }}>
+        {eye(!style.off, 'Effecten', () => doc.setLayerProps(layer.id, { style: { ...style, off: style.off ? undefined : true } }, style.off ? 'Effecten tonen' : 'Effecten verbergen'))}
+        <span>Effecten</span>
+      </div>
+      {FX_LIST.flatMap(({ id, nl, en }) => fxList(style, id).map((f, i) => (
+        <div key={id + i} className={`fx-row one ${style.off || !f.enabled ? 'off' : ''}`} style={pad} title={`${en}. ${tip}`} {...drag({ k: id, i })} onDoubleClick={() => edit(id, i)}>
+          {eye(f.enabled, nl, () => doc.setLayerProps(layer.id, { style: putFx(style, id, i, { ...f, enabled: !f.enabled }) }, f.enabled ? 'Effect verbergen' : 'Effect tonen'))}
+          <span>{nl}{i ? ` ${i + 1}` : ''}</span>
+        </div>
+      )))}
+    </div>
   );
 }
 
@@ -380,7 +425,7 @@ const KINDS: { id: string; nl: string; test: (l: Layer) => boolean }[] = [
   { id: 'board', nl: 'Tekengebieden', test: (l) => l.kind === 'group' && !!l.artboard },
   { id: 'mask', nl: 'Met masker', test: (l) => !!l.mask || !!l.vectorMask },
   { id: 'blendIf', nl: 'Met beperkt bereik (Blend If)', test: (l) => !!l.blendIf },
-  { id: 'style', nl: 'Met laagstijl', test: (l) => l.kind === 'pixel' && hasEffects(l.style) },
+  { id: 'style', nl: 'Met laagstijl', test: (l) => !!l.style },
   { id: 'hidden', nl: 'Verborgen', test: (l) => !l.visible },
   { id: 'locked', nl: 'Vergrendeld', test: (l) => !!l.locks },
 ];
@@ -457,10 +502,10 @@ export function LayersPanel() {
           );
         })}
         <span className="grow" />
-        <label className="opacity" style={fillVars(0, 100, (l?.fillOpacity ?? 1) * 100)} title="Vuldekking (Fill): alleen de laag zelf, de laagstijl blijft staan. Dubbelklik om terug te zetten." onDoubleClick={resetOn(() => l && l.kind !== 'group' && fill(100))}>
+        <label className="opacity" style={fillVars(0, 100, (l?.fillOpacity ?? 1) * 100)} title="Vuldekking (Fill): alleen de laag zelf, de laagstijl blijft staan. Dubbelklik om terug te zetten." onDoubleClick={resetOn(() => l && fill(100))}>
           <span>Vulling</span>
-          <input type="range" min={0} max={100} value={Math.round((l?.fillOpacity ?? 1) * 100)} disabled={!l || l.kind === 'group'} onChange={(e) => fill(Number(e.target.value))} />
-          <input type="number" min={0} max={100} value={Math.round((l?.fillOpacity ?? 1) * 100)} disabled={!l || l.kind === 'group'} onChange={(e) => fill(Number(e.target.value))} />
+          <input type="range" min={0} max={100} value={Math.round((l?.fillOpacity ?? 1) * 100)} disabled={!l || (l.kind === 'group' && !!l.artboard)} onChange={(e) => fill(Number(e.target.value))} />
+          <input type="number" min={0} max={100} value={Math.round((l?.fillOpacity ?? 1) * 100)} disabled={!l || (l.kind === 'group' && !!l.artboard)} onChange={(e) => fill(Number(e.target.value))} />
           %
         </label>
       </div>

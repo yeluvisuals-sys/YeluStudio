@@ -1,7 +1,8 @@
 // De documentmaat wijzigen (bijsnijden, rechtzetten, beeldgrootte en canvasgrootte): elke laag, elk masker, paden, hulplijnen en bewaarde selecties gaan mee.
 // Slimme objecten, tekst en vormen houden hun volledige bron; RAW-lagen blijven opnieuw te ontwikkelen.
 import type { DocSession } from './session';
-import { TILE, allTileKeys, newPixelLayer, parseKey, type AlphaChannel, type DocState, type Layer, type LayerStyle, type MaskTileRef, type PixelLayer, type Selection, type ShapeInfo, type SmartFilter, type SmartObject, type TextInfo, type TileRef } from '../../core/document';
+import { scaleStyle } from '../../core/fxCompute';
+import { TILE, allTileKeys, newPixelLayer, parseKey, type AlphaChannel, type DocState, type Layer, type MaskTileRef, type PixelLayer, type Selection, type ShapeInfo, type SmartFilter, type SmartObject, type TextInfo, type TileRef } from '../../core/document';
 import { cropPoint, mapSubPath, roundRect, turnPixels, turnStep, uncropPoint, type Crop, type CropStep, type Turn, type Pt, type Rect } from '../../core/crop';
 import { engine, gatherColor, gatherMask, regionAround, scatterColor, scatterMask, type Region } from './region';
 import { FILTER_BY_ID } from '../app/filters';
@@ -122,14 +123,6 @@ function scaleFilter(f: SmartFilter, k: number): SmartFilter {
   // het toevalsgetal (korrel) blijft hetzelfde
   if ('seed' in f.params) params.seed = f.params.seed;
   return { ...f, values, params };
-}
-
-function scaleStyle(s: LayerStyle, k: number): LayerStyle {
-  const { more, ...rest } = structuredClone(s);
-  const out = { ...rest, ...(more ? { more } : {}) } as LayerStyle;
-  const all = [...Object.values(rest), ...Object.values(more ?? {}).flat()] as unknown as Record<string, unknown>[];
-  for (const fx of all) for (const key of ['distance', 'size', 'soften']) if (typeof fx[key] === 'number') fx[key] = (fx[key] as number) * k;
-  return out;
 }
 
 /** Laagcomposities onthouden plaatsen en laagstijlen in pixels: die schalen mee. */
@@ -339,9 +332,9 @@ export async function stepDocument(d: DocSession, c: CropStep, label: string, on
       const back = outside === 'reveal' && l.outside && !l.smart;
       const px = l.smart ? await cropSmart(d, l, c, signal) : { tiles: back ? await weaveColor(d, l, c, signal) : await cropColor(d, l.tiles, c, signal) };
       const kept = l.smart || outside === 'reveal' ? undefined : outside ? keepOutside(l.tiles, c, l.at, l.raw?.crops ?? []) : await stepOutside(l.outside, c, (t, s) => cropColor(d, t, s, signal));
-      const fx = c.scale && l.style ? { style: scaleStyle(l.style, k) } : {};
-      out = { ...l, mask, ...px, outside: kept, ...fx, ...(l.raw ? { raw: { ...l.raw, crops: back ? wovenCrops(l, c) : [...(l.raw.crops ?? []), c] } } : {}) };
+      out = { ...l, mask, ...px, outside: kept, ...(l.raw ? { raw: { ...l.raw, crops: back ? wovenCrops(l, c) : [...(l.raw.crops ?? []), c] } } : {}) };
     }
+    if (c.scale && l.style) out = { ...out, style: scaleStyle(l.style, k) } as Layer;
     const vec = mapVector(l, (p) => cropPoint(c, p)).vectorMask;
     if (vec) out = { ...out, vectorMask: soft(vec) };
     out = { ...out, ...mapBoard(l, (p) => cropPoint(c, p)), ...(l.at && c.scale ? { at: [l.at[0] * k, l.at[1] * k] } : l.at && c.turn ? { at: turnAt(c, l.at) } : {}) } as Layer;

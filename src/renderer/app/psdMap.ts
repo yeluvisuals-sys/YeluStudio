@@ -232,7 +232,7 @@ export function fillIn(v: J, c: MapCtx, pattern: (id: string) => PatternRef | nu
 
 // ---------------------------------------------------------------- laagstijlen
 
-const contourOut = (v: Contour | undefined): J => {
+export const contourOut = (v: Contour | undefined): J => {
   if (!v || v === 'linear') return 'Linear';
   const def = typeof v === 'string' ? CONTOURS.find((x) => x.id === v) : null;
   if (typeof v === 'string' && !def) return 'Linear';
@@ -244,7 +244,7 @@ const contourOut = (v: Contour | undefined): J => {
   }
   return { Custom: { name: def ? def.en : (v as { name: string }).name, points: pts.map(([input, output]) => ({ input, output })), ...(pts.some((p) => p[2]) ? { corners: pts.map((p) => !!p[2]) } : {}) } };
 };
-function contourIn(v: J): Contour {
+export function contourIn(v: J): Contour {
   const cu = v?.Custom;
   if (!cu?.points?.length) return 'linear';
   const round = (x: number) => Math.round(x * 1e4) / 1e4;

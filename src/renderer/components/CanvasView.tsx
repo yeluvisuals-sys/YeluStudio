@@ -1,4 +1,5 @@
 // Het canvas: tekenen via de videokaart, linialen, hulplijnen en alle muisinteractie.
+import { plainStops } from '../../core/gradient';
 import { viewProgram } from '../app/proof';
 import { useEffect, useRef } from 'react';
 import { useUi, ui, setUi, toast, activeDoc } from '../app/store';
@@ -37,6 +38,7 @@ import { textLayerAt } from '../doc/textOps';
 import { recordWand } from '../app/automation';
 import { TextBox } from './TextBox';
 import { FilterMarks } from './FilterMarks';
+import { StyleHandles } from './StyleHandles';
 import { NoteMarks } from './NoteMarks';
 import { addNote, addSampler } from '../doc/marks';
 import { snap45 } from '../../core/measure';
@@ -1411,7 +1413,7 @@ export function CanvasView({ doc }: { doc: DocSession }) {
         const fg = fgWorking(), bg = bgWorking();
         const [c0, c1] = gs.colors === 'bw' ? [[0, 0, 0, 1], [1, 1, 1, 1]] : gs.colors === 'fgtrans' ? [[...fg, 1], [...fg, 0]] : [[...fg, 1], [...bg, 1]];
         const sp = doc.state.space;
-        const stops = gs.colors === 'custom' && gs.stops && gs.stops.length >= 2 ? gs.stops.map((s) => ({ pos: s.pos, color: [...convertColor(hexToRgb(s.hex), 'srgb', sp), s.alpha] })) : undefined;
+        const stops = gs.colors === 'custom' && gs.stops && gs.stops.length >= 2 ? plainStops(gs.stops, 8).map((s) => ({ pos: s.pos, color: [...convertColor(hexToRgb(s.hex), 'srgb', sp), s.alpha] })) : undefined;
         runTask('Verloop', () => applyGradient(doc, { type: gs.type, from: a, to: b, c0, c1, stops, opacity: gs.opacity, reverse: gs.reverse, dither: gs.dither, blend: gs.blend }), false);
       }
     }
@@ -1717,6 +1719,14 @@ export function CanvasView({ doc }: { doc: DocSession }) {
       <SplitLine />
       <TextBox doc={doc} size={state.current.size} />
       <FilterMarks
+        doc={doc}
+        size={state.current.size}
+        toDoc={(e) => {
+          const r = overlay.current!.getBoundingClientRect();
+          return toDoc([e.clientX - r.left, e.clientY - r.top]);
+        }}
+      />
+      <StyleHandles
         doc={doc}
         size={state.current.size}
         toDoc={(e) => {

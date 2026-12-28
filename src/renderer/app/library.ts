@@ -4,6 +4,9 @@ import { convertColor } from '../../core/color';
 import { fromHalf } from '../../core/half';
 import { PATTERN_MAX, patternRef } from '../../core/pattern';
 import { compile } from '../gpu/compositor';
+import type { CustomContour } from '../../core/contour';
+import type { GradientDef } from '../../core/gradient';
+import { ownDefaults, setOwnDefaults, type FxKey, type OwnDefault } from '../doc/layerStyles';
 import type { DocSession } from '../doc/session';
 import { selectionBounds } from '../doc/retouchOps';
 import type { StylePreset } from '../doc/stylePresets';
@@ -18,9 +21,35 @@ export interface AdjustPreset {
   adjust: Adjustment;
 }
 
+/** Een eigen contour of verloop in de bibliotheek. */
+export interface OwnContour extends CustomContour { id: string }
+export interface OwnGradient extends GradientDef { id: string; /** map in de lijst */ folder?: string }
+
 export async function loadLibraries() {
-  const [adjustPresets, patterns, styles, brushes, swatches, toolPresets] = await Promise.all([window.yelu.getLibrary('adjustPresets'), window.yelu.getLibrary('patterns'), window.yelu.getLibrary('styles'), window.yelu.getLibrary('brushes'), window.yelu.getLibrary('swatches'), window.yelu.getLibrary('toolPresets')]);
-  setUi({ adjustPresets: (adjustPresets as AdjustPreset[]).filter((p) => p?.id && p.adjust?.type), patterns: (patterns as PatternRef[]).filter((p) => p?.id && p.data), styles: (styles as StylePreset[]).filter((p) => p?.id && p.style), brushes: (brushes as BrushPreset[]).filter((p) => p?.id && p.size > 0), swatches: cleanSwatches(swatches), toolPresets: (toolPresets as ToolPreset[]).filter((p) => p?.id && p.tool && p.values) });
+  const get = window.yelu.getLibrary;
+  const [adjustPresets, patterns, styles, brushes, swatches, toolPresets, contours, gradients, fxDefaults] = await Promise.all([get('adjustPresets'), get('patterns'), get('styles'), get('brushes'), get('swatches'), get('toolPresets'), get('contours'), get('gradients'), get('fxDefaults')]);
+  setOwnDefaults(fxDefaults as OwnDefault[]);
+  setUi({
+    adjustPresets: (adjustPresets as AdjustPreset[]).filter((p) => p?.id && p.adjust?.type), patterns: (patterns as PatternRef[]).filter((p) => p?.id && p.data), styles: (styles as StylePreset[]).filter((p) => p?.id && p.style), brushes: (brushes as BrushPreset[]).filter((p) => p?.id && p.size > 0), swatches: cleanSwatches(swatches), toolPresets: (toolPresets as ToolPreset[]).filter((p) => p?.id && p.tool && p.values),
+    contours: (contours as OwnContour[]).filter((p) => p?.id && p.pts?.length > 1), gradients: (gradients as OwnGradient[]).filter((p) => p?.id && p.stops?.length > 1),
+  });
+}
+
+export async function saveContours(list: OwnContour[]) {
+  await window.yelu.setLibrary('contours', list);
+  setUi({ contours: list });
+}
+
+export async function saveGradients(list: OwnGradient[]) {
+  await window.yelu.setLibrary('gradients', list);
+  setUi({ gradients: list });
+}
+
+/** Je eigen beginwaarden van een effect (Standaard maken); zonder waarde weer die van YeluStudio. */
+export async function saveFxDefault(k: FxKey, v: OwnDefault['v'] | null) {
+  const list = [...ownDefaults().filter((d) => d.k !== k), ...(v ? [{ k, v }] : [])];
+  await window.yelu.setLibrary('fxDefaults', list);
+  setOwnDefaults(list);
 }
 
 export async function saveAdjustPresets(list: AdjustPreset[]) {

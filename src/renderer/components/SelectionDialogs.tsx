@@ -18,29 +18,60 @@ import { Icon } from './icons';
 import { FreqSepDialog } from './FreqSepDialog';
 import { FilterDialog } from './FilterDialog';
 import { LayerStyleDialog } from './LayerStyleDialog';
+import { ScaleStyleDialog } from './ScaleStyleDialog';
 import { selectionToPath } from '../doc/paths';
 import { isPenToolId } from './penTool';
 
-export function Floating({ title, en, children, onClose }: { title: string; en: string; children: ReactNode; onClose: () => void }) {
+/** Waar versleepte vensters stonden, zolang de app open is. */
+const places = new Map<string, [number, number]>();
+
+/** open zwevende vensters, het bovenste laatst */
+const openFloats: object[] = [];
+
+export function Floating({ title, en, children, onClose, extra, className = '', place }: { title: string; en: string; children: ReactNode; onClose: () => void; /** knoppen naast het kruisje */ extra?: ReactNode; className?: string; /** onthoudt onder deze naam waar het venster stond */ place?: string }) {
   const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<[number, number] | null>(() => (place && places.get(place)) || null);
+  // het venster blijft altijd aan zijn titelbalk te grijpen, ook als het beeld kleiner wordt
+  const keep = (x: number, y: number): [number, number] => [Math.max(80 - (ref.current?.offsetWidth ?? 300), Math.min(window.innerWidth - 80, x)), Math.max(0, Math.min(window.innerHeight - 44, y))];
+  const drag = (e: React.PointerEvent<HTMLElement>) => {
+    if (e.button || (e.target as HTMLElement).closest('button, input, select, label')) return;
+    const r = ref.current!.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top, el = e.currentTarget;
+    el.setPointerCapture(e.pointerId);
+    const move = (m: PointerEvent) => {
+      const p = keep(m.clientX - dx, m.clientY - dy);
+      if (place) places.set(place, p);
+      setPos(p);
+    };
+    const up = () => { el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up); };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+  };
   // onClose is bij elke wijziging een nieuwe functie: alleen bij het openen de focus zetten, anders springt de cursor weg tijdens het typen
   const close = useRef(onClose);
   close.current = onClose;
   useEffect(() => {
     if (!ref.current?.contains(document.activeElement)) ref.current?.querySelector<HTMLElement>('input, textarea, button.primary')?.focus();
+    const me = {};
+    openFloats.push(me);
     const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      // alleen het bovenste venster sluit; in een naamvakje sluit Escape eerst dat vakje
+      if (e.key === 'Escape' && openFloats[openFloats.length - 1] === me && !(e.target as HTMLElement | null)?.closest?.('[data-esc]')) {
         e.stopPropagation();
         close.current();
       }
     };
     window.addEventListener('keydown', key, true);
-    return () => window.removeEventListener('keydown', key, true);
+    return () => {
+      openFloats.splice(openFloats.indexOf(me), 1);
+      window.removeEventListener('keydown', key, true);
+    };
   }, []);
   return (
-    <div className="modal floating" ref={ref} role="dialog" aria-label={title}>
-      <header title={en}>
+    <div className={`modal floating ${className}`} ref={ref} role="dialog" aria-label={title} style={pos ? { left: pos[0], top: pos[1], right: 'auto' } : undefined}>
+      <header title={`${en}. Sleep hier om het venster te verplaatsen`} onPointerDown={drag}>
         <h2>{title}</h2>
+        {extra}
         <button className="icon-btn" onClick={onClose} title="Sluiten (Close)">
           <Icon.close size={16} />
         </button>
@@ -406,7 +437,7 @@ export function SelectionDialogs() {
   const active = useUi((s) => s.activeId);
   const opened = useRef(active);
   useEffect(() => {
-    if (opened.current !== active && (d === 'selModify' || d === 'refineEdge' || d === 'colorRange' || d === 'focusArea' || d === 'freqSep' || d === 'makePath')) setUi({ dialog: null, pickHandler: null });
+    if (opened.current !== active && (d === 'selModify' || d === 'refineEdge' || d === 'colorRange' || d === 'focusArea' || d === 'freqSep' || d === 'makePath' || d === 'layerStyle' || d === 'scaleStyle')) setUi({ dialog: null, pickHandler: null });
     opened.current = active;
   }, [active]);
   if (d === 'selModify') return <ModifyDialog key={ui().modifyKind} />;
@@ -416,6 +447,7 @@ export function SelectionDialogs() {
   if (d === 'freqSep') return <FreqSepDialog />;
   if (d === 'filter') return <FilterDialog />;
   if (d === 'layerStyle') return <LayerStyleDialog />;
+  if (d === 'scaleStyle') return <ScaleStyleDialog />;
   if (d === 'makePath') return <MakePathDialog />;
   return null;
 }

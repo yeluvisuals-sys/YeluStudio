@@ -8,6 +8,7 @@ const P = (d: JSX.Element) => (props: { size?: number }) => (
 );
 
 export const Icon = {
+  styles: P(<><path d="M4 15.5L10 3l6 12.5" /><path d="M6.2 11h7.6" /><path d="M15.5 2.5v3M14 4h3" /></>),
   history: P(<><path d="M3.5 10a6.5 6.5 0 1 0 2-4.7" /><path d="M3 3.5v3.5h3.5" /><path d="M10 6.5V10l2.5 1.8" /></>),
   actions: P(<><path d="M7 4.5v11l8.5-5.5z" /><path d="M3 4.5v11" strokeOpacity={0.6} /></>),
   brush: P(<><path d="M14.5 3.5l2 2-7 7-2.5.5.5-2.5z" /><path d="M7 13c-2 0-3 1.5-3 3.5 1.5 0 3.5-.5 4-2.5" /></>),

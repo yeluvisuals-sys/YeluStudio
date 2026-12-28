@@ -399,8 +399,14 @@ export class FxStore {
   }
 }
 
-export function defaultEffect<K extends FxKey>(k: K): NonNullable<LayerStyle[K]> {
-  return structuredClone(FX_DEFAULTS[k]) as NonNullable<LayerStyle[K]>;
+/** Eigen beginwaarden (Standaard maken), per effect. */
+export interface OwnDefault { k: FxKey; v: Record<string, unknown> }
+let own: OwnDefault[] = [];
+export const ownDefaults = () => own;
+export const setOwnDefaults = (list: OwnDefault[]) => void (own = list.filter((d) => d?.k in FX_DEFAULTS && d.v && typeof d.v === 'object'));
+
+export function defaultEffect<K extends FxKey>(k: K, factory = false): NonNullable<LayerStyle[K]> {
+  return structuredClone({ ...FX_DEFAULTS[k], ...(factory ? {} : own.find((d) => d.k === k)?.v), enabled: true }) as NonNullable<LayerStyle[K]>;
 }
 
 export type { FxShadow, FxGlow, FxStroke, FxOverlay, FxGradient, FxBevel };

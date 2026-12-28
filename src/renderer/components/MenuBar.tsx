@@ -59,7 +59,7 @@ const MENUS: { nl: string; en: string; items: Item[] }[] = [
       { sub: 'Nieuwe aanpassingslaag', en: 'New Adjustment Layer', items: ADJUST_MENU.map((t) => (t === '-' ? ('sep' as const) : adjustItem(t))) },
       { sub: 'Nieuwe vullaag', en: 'New Fill Layer', items: FILL_TYPES.map(adjustItem) }, 'sep',
       { id: 'layer.rawEdit' }, { id: 'raw.copySettings' }, { id: 'raw.pasteSettings' }, { id: 'raw.pasteAll' }, { id: 'raw.virtualCopy' }, { id: 'layer.freqSep' }, { id: 'layer.autoAlign' }, 'sep',
-      { id: 'layer.style' }, { id: 'layer.blendOptions' }, { id: 'layer.copyStyle' }, { id: 'layer.pasteStyle' }, { id: 'layer.clearStyle' }, { id: 'layer.styleToLayers' }, 'sep',
+      { id: 'layer.style' }, { id: 'layer.styles' }, { id: 'layer.dragLight' }, { id: 'layer.blendOptions' }, { id: 'layer.copyStyle' }, { id: 'layer.pasteStyle' }, { id: 'layer.scaleStyle' }, { id: 'layer.clearStyle' }, { id: 'layer.styleToLayers' }, 'sep',
       { sub: 'Tekst', en: 'Type', items: [{ id: 'text.toShape' }, { id: 'text.spell' }, { id: 'text.find' }] },
       { sub: 'Vorm', en: 'Shape', items: [{ id: 'shape.unite' }, { id: 'shape.subtract' }, { id: 'shape.intersect' }, { id: 'shape.exclude' }, 'sep', { id: 'shape.points' }, { id: 'layer.toPath' }, { id: 'path.toShape' }] }, 'sep',
       { id: 'layer.toSmart' }, { id: 'layer.editContents' }, { id: 'layer.replaceContents' }, { id: 'layer.updateLinks' }, { id: 'layer.rasterize' }, 'sep',

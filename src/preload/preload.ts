@@ -87,6 +87,8 @@ const api: YeluApi = {
   loadTip: invoke('loadTip') as YeluApi['loadTip'],
   removeTips: invoke('removeTips') as YeluApi['removeTips'],
   openBrushFiles: invoke('openBrushFiles') as YeluApi['openBrushFiles'],
+  openDataFiles: invoke('openDataFiles') as YeluApi['openDataFiles'],
+  saveDataFile: invoke('saveDataFile') as YeluApi['saveDataFile'],
   saveBrushFile: invoke('saveBrushFile') as YeluApi['saveBrushFile'],
   getPrefs: invoke('getPrefs') as YeluApi['getPrefs'],
   setPrefs: invoke('setPrefs') as YeluApi['setPrefs'],

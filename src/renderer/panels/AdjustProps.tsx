@@ -1,5 +1,6 @@
 // Instellingen van een aanpassingslaag in het Eigenschappenpaneel. Elke wijziging is meteen
 // zichtbaar op de foto; één sleepbeweging wordt één stap in de geschiedenis.
+import { loadCurves, saveCurves } from '../app/psFiles';
 import { useMemo, useRef, useState } from 'react';
 import type { DocSession } from '../doc/session';
 import type { AdjustLayer } from '../../core/document';
@@ -11,7 +12,7 @@ import { TonePick } from './TonePick';
 import { curveX, pickCurves, pickLevels, putPoint } from '../../core/tonePick';
 import { AdjustEditor, AdjustPresets } from './AdjustEditors';
 import { autoExisting } from '../doc/autoColor';
-import { runTask } from '../app/store';
+import { runTask, toast } from '../app/store';
 import { useHistogram } from './HistogramPanel';
 import type { Histogram } from '../components/RawDialog';
 
@@ -84,6 +85,10 @@ function CurvesEditor({ a, set, doc, layerId }: EditorProps<'curves'>) {
           return { move: (dy) => set({ ...a, curves: { ...a.curves, [k]: putPoint(a.curves[k], x, y - dy / 255) } }), up: () => gesture++ };
         }}
       />
+      <div className="btn-row">
+        <button title="Curve uit Photoshop laden, .acv (Load Preset)" onClick={() => void loadCurves().then((c) => { if (c) { gesture++; set({ ...a, curves: { ...a.curves, ...c } }); gesture++; } }, (e) => toast(String(e?.message ?? e), 'error'))}>Laden…</button>
+        <button title="Deze curve bewaren als .acv, ook voor Photoshop (Save Preset)" onClick={() => void saveCurves(a.curves).catch((e) => toast(String(e?.message ?? e), 'error'))}>Bewaren…</button>
+      </div>
     </>
   );
 }

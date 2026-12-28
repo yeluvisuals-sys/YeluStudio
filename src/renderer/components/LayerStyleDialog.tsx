@@ -1,130 +1,303 @@
-// Venster Laagstijl: links de overvloeiopties en de effecten (sommige meer dan één keer), rechts de instellingen
-// van wat gekozen is, met voorvertoning op het canvas. Toepassen legt het vast als één geschiedenisstap.
-import { useEffect, useState } from 'react';
-import { activeDoc, setUi, toast, useUi } from '../app/store';
-import { find, mapLayer, updateLayer, type Layer, type LayerStyle, type PixelLayer } from '../../core/document';
-import { BLEND_MODES, type BlendMode } from '../../core/blend';
+// Venster Laagstijl, ingedeeld zoals in Photoshop: links de effecten met vinkjes (sommige meer dan één keer),
+// in het midden de instellingen van wat gekozen is, rechts de knoppen en een voorbeeld. Alles is meteen te zien
+// op de foto; Toepassen legt het vast als één geschiedenisstap. `mini` = klein venster om op de foto te slepen.
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { activeDoc, setUi, toast, ui, useUi } from '../app/store';
+import { find, mapLayer, newId, updateLayer, type Layer, type LayerStyle } from '../../core/document';
+import { BLEND_GROUPS, type BlendMode } from '../../core/blend';
 import { cleanBlendIf, type BlendIf } from '../../core/blendIf';
-import { CONTOURS, contourTable, CONTOUR_N } from '../../core/contour';
-import type { FillShape, PatternRef } from '../../core/adjust';
+import type { Contour } from '../../core/contour';
+import { builtinPattern } from '../../core/pattern';
+import type { PatternRef } from '../../core/adjust';
 import type { GradientStop } from '../../core/gradient';
-import { FX_LIST, cleanStyle, defaultEffect, effectCount, isMulti, type FxKey } from '../doc/layerStyles';
-import { BUILTIN_STYLES, type StylePreset } from '../doc/stylePresets';
-import { saveStyles } from '../app/library';
+import { FX_LIST, canStyle, cleanStyle, defaultEffect, effectCount, isMulti, ownDefaults, type FxKey } from '../doc/layerStyles';
+import type { StylePreset } from '../doc/stylePresets';
+import { saveFxDefault, saveStyles } from '../app/library';
+import { loadPatterns } from '../app/psFiles';
 import { PatternGrid } from '../panels/AdjustEditors';
-import { StopsEditor } from './OptionsBar';
 import { BlendIfEditor } from './BlendIfEditor';
+import { ContourField, LightWheel } from './FxControls';
+import { GradientField } from './GradientEditor';
 import { Icon } from './icons';
 import { Floating, Slider } from './SelectionDialogs';
-import { lightStyle, shareLight } from '../doc/layerTools';
+import { StyleGrid, StyleSwatch } from './StyleGrid';
+import { shareLight } from '../doc/layerTools';
+import { aimFx, fitPreset, fxList, getFx, patchFx, putFx, setFxList, styleSize, type AnyFx } from '../doc/styleLive';
 
-type Sel = { k: FxKey; i: number } | { k: 'blend'; i: 0 };
-type Any = Record<string, unknown>;
+type FxSel = { k: FxKey; i: number; sub?: 'contour' | 'texture' };
+type Sel = FxSel | { k: 'blend' | 'styles'; i: 0 };
+type Vals = Record<string, any>;
+type Opt = [string, string, string];
 
-/** Het effect op plaats i: 0 = het gewone, daarna de extra's. */
-const getFx = (s: LayerStyle, k: FxKey, i: number): Any | undefined => (i === 0 ? s[k] : isMulti(k) ? s.more?.[k]?.[i - 1] : undefined) as Any | undefined;
-function putFx(s: LayerStyle, k: FxKey, i: number, v: Any): LayerStyle {
-  if (i === 0) return { ...s, [k]: v };
-  const list = [...((s.more as Record<string, Any[]> | undefined)?.[k] ?? [])];
-  list[i - 1] = v;
-  return { ...s, more: { ...s.more, [k]: list } };
-}
+const SHAPES: Opt[] = [['linear', 'Lineair', 'Linear'], ['radial', 'Radiaal', 'Radial'], ['angle', 'Hoek', 'Angle'], ['reflected', 'Gespiegeld', 'Reflected'], ['diamond', 'Ruit', 'Diamond']];
+const KINDS: Opt[] = [['outer', 'Buiten de vorm', 'Outer Bevel'], ['inner', 'Binnen de vorm', 'Inner Bevel'], ['emboss', 'Reliëf', 'Emboss'], ['pillow', 'Kussen', 'Pillow Emboss'], ['stroke', 'Op de lijn', 'Stroke Emboss']];
+const oops = (e: any) => toast(String(e?.message ?? e), 'error');
 
-function ContourSelect({ value, onChange }: { value: string; onChange: (id: string) => void }) {
-  const t = contourTable(value);
-  const pts = Array.from({ length: 33 }, (_, i) => `${i},${(32 - 32 * (t ? t[Math.round((i / 32) * CONTOUR_N)] : i / 32)).toFixed(1)}`).join(' ');
+function Select({ label, en, value, options, onChange }: { label: string; en: string; value: string; options: Opt[]; onChange: (v: string) => void }) {
   return (
-    <label className="slider contour" title="Contour (Contour): hoe het effect van rand tot rand verloopt">
-      <span className="slider-label">Contour</span>
-      <select value={value} onChange={(e) => onChange(e.target.value)}>
-        {CONTOURS.map((c) => <option key={c.id} value={c.id} title={c.en}>{c.nl}</option>)}
-      </select>
-      <svg viewBox="-1 -1 34 34" width={26} height={26} aria-hidden="true"><polyline points={pts} fill="none" stroke="currentColor" strokeWidth={2} /></svg>
+    <label className="fx-line" title={`${label} (${en})`}>
+      <span className="slider-label">{label}</span>
+      <select value={value} onChange={(e) => onChange(e.target.value)}>{options.map(([id, nl, e]) => <option key={id} value={id} title={e}>{nl}</option>)}</select>
     </label>
   );
 }
+const Check = ({ label, en, value, onChange }: { label: string; en: string; value: boolean; onChange: (v: boolean) => void }) => (
+  <label className="check" title={en}><input type="checkbox" checked={value} onChange={(e) => onChange(e.target.checked)} />{label}</label>
+);
+const Section = ({ nl, en, children }: { nl: string; en: string; children: ReactNode }) => <fieldset className="fx-section"><legend title={en}>{nl}</legend>{children}</fieldset>;
 
-const SHAPES: [FillShape, string, string][] = [['linear', 'Recht', 'Linear'], ['radial', 'Rond', 'Radial'], ['angle', 'Hoek', 'Angle'], ['reflected', 'Gespiegeld', 'Reflected'], ['diamond', 'Ruit', 'Diamond']];
-const KINDS: [string, string, string][] = [['inner', 'Binnen de vorm', 'Inner Bevel'], ['outer', 'Buiten de vorm', 'Outer Bevel'], ['emboss', 'Reliëf', 'Emboss'], ['pillow', 'Kussen', 'Pillow Emboss']];
-
-/** Kiezen, bewaren en verwijderen van hele laagstijlen. */
-function StylePresets({ style, fill, onPick }: { style: LayerStyle; fill: number; onPick: (p: StylePreset) => void }) {
-  const own = useUi((s) => s.styles);
-  const [name, setName] = useState<string | null>(null);
-  const [picked, setPicked] = useState('');
-  const cur = own.find((p) => p.id === picked);
-  const save = async () => {
-    const n = name!.trim().slice(0, 80);
-    setName(null);
-    const clean = cleanStyle(style);
-    if (!n || !clean) return;
-    const old = own.find((p) => p.name.toLowerCase() === n.toLowerCase());
-    const p: StylePreset = { id: old?.id ?? crypto.randomUUID(), name: n, style: structuredClone(clean), fillOpacity: fill };
-    try {
-      await saveStyles(old ? own.map((x) => (x.id === p.id ? p : x)) : [...own, p]);
-      setPicked(p.id);
-    } catch (e: any) {
-      toast('De laagstijl kon niet bewaard worden: ' + (e?.message ?? e), 'error');
-    }
-  };
-  if (name !== null)
-    return (
-      <form className="btn-row fx-presets" onSubmit={(e) => { e.preventDefault(); void save(); }}>
-        <input autoFocus placeholder="Naam" aria-label="Naam van de laagstijl" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setName(null); } }} />
-        <button type="submit">Laagstijl bewaren</button>
-      </form>
-    );
+/** Overvloeimodus met de kleur ernaast, zoals in Photoshop. */
+function Mode({ label = 'Overvloeien', en = 'Blend Mode', value, onChange, color, onColor, pass }: { label?: string; en?: string; value: string; onChange: (m: BlendMode) => void; color?: string; onColor?: (c: string) => void; pass?: boolean }) {
   return (
-    <div className="btn-row fx-presets">
-      <select
-        value={picked}
-        aria-label="Kant-en-klare laagstijl"
-        title="Kant-en-klare laagstijlen (Styles)"
-        onChange={(e) => {
-          const p = [...BUILTIN_STYLES, ...own].find((x) => x.id === e.target.value);
-          setPicked(e.target.value);
-          if (p) onPick(p);
-        }}
-      >
-        <option value="">Kant-en-klare stijl…</option>
-        <optgroup label="Meegeleverd">{BUILTIN_STYLES.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</optgroup>
-        {own.length > 0 && <optgroup label="Eigen stijlen">{own.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</optgroup>}
+    <div className="fx-line" title={`${label} (${en})`}>
+      <span className="slider-label">{label}</span>
+      <select aria-label={`${label}: modus`} value={value} onChange={(e) => onChange(e.target.value as BlendMode)}>
+        {pass && <option value="passThrough">Doorlaten</option>}
+        {BLEND_GROUPS.map((g, i) => <optgroup key={i} label="──────────">{g.map((b) => <option key={b.id} value={b.id} title={b.en}>{b.nl}</option>)}</optgroup>)}
       </select>
-      <button type="button" disabled={!effectCount(style)} title="Deze combinatie bewaren om op andere lagen te gebruiken (New Style)" onClick={() => setName(cur?.name ?? '')}>Bewaren…</button>
-      {cur && <button type="button" className="icon-btn" title="Eigen laagstijl verwijderen (Delete Style)" onClick={() => { setPicked(''); void saveStyles(own.filter((p) => p.id !== cur.id)); }}><Icon.trash size={14} /></button>}
+      {color !== undefined && <input type="color" aria-label={`${label}: kleur`} title="Kleur (Color)" value={color} onChange={(e) => onColor!(e.target.value)} />}
     </div>
   );
+}
+
+/** Patroon kiezen, met zijn schaal en verschuiving. */
+function Pattern({ value, onPick }: { value: PatternRef; onPick: (p: PatternRef) => void }) {
+  return (
+    <>
+      <PatternGrid cur={value} onPick={onPick} />
+      <div className="btn-row"><button type="button" title="Patronen uit Photoshop laden, .pat (Import Patterns)" onClick={() => void loadPatterns().then((l) => l[0] && onPick(l[0]), oops)}>Patronen laden…</button></div>
+    </>
+  );
+}
+
+/** De instellingen van één effect. `f` zijn de waarden, aangevuld met de standaard. */
+function EffectForm({ k, sub, f, d, set, aim, toggleGlobal }: { k: FxKey; sub?: 'contour' | 'texture'; f: Vals; d: Vals; set: (p: Vals) => void; aim: (angle: number, altitude?: number) => void; toggleGlobal: (on: boolean) => void }) {
+  const pct = (key: string, label: string, en: string) => <Slider label={label} en={en} value={Math.round(f[key] * 100)} def={Math.round(d[key] * 100)} min={0} max={100} unit="%" onChange={(v) => set({ [key]: v / 100 })} />;
+  const px = (key: string, label: string, en: string, max = 250, min = 0, step = 1) => <Slider label={label} en={en} value={Math.round(f[key] * 10) / 10} def={d[key]} min={min} max={Math.max(max, Math.ceil(f[key]))} step={step} unit="px" onChange={(v) => set({ [key]: v })} />;
+  const mode = <Mode value={f.blend} onChange={(blend) => set({ blend })} {...('color' in f && !['innerGlow', 'outerGlow', 'stroke'].includes(k) ? { color: f.color, onColor: (color: string) => set({ color }) } : {})} />;
+  const quality = (flag: string, contour: string, label = 'Contour', en = 'Contour') => (
+    <ContourField label={label} en={en} value={f[contour] as Contour} onChange={(c) => set({ [contour]: c })}>
+      <Check label="Glad" en="Anti-aliased: gladde randen in de contour" value={!!f[flag]} onChange={(v) => set({ [flag]: v })} />
+    </ContourField>
+  );
+  const global = <Check label="Globale belichting" en="Use Global Light: hetzelfde licht voor alle lagen" value={!!f.global} onChange={toggleGlobal} />;
+  /** verloop: kleuren, vorm, hoek, schaal en plaats */
+  const gradient = (g: Vals, put: (p: Vals) => void, burst = false) => (
+    <>
+      <GradientField stops={g.stops as GradientStop[]} smooth={g.smooth} reverse={g.reverse} onChange={(stops, smooth) => put({ stops, smooth })} />
+      <Select label="Stijl" en="Style" value={g.shape} options={burst ? [...SHAPES, ['burst', 'Langs de rand', 'Shape Burst']] : SHAPES} onChange={(shape) => put({ shape })} />
+      {g.shape !== 'burst' && <LightWheel angle={g.angle} defAngle={90} onChange={(angle) => put({ angle })} />}
+      <Slider label="Schaal" en="Scale" value={Math.round(g.scale)} def={100} min={10} max={150} unit="%" onChange={(scale) => put({ scale })} />
+      <div className="fx-checks">
+        <Check label="Omkeren" en="Reverse" value={!!g.reverse} onChange={(reverse) => put({ reverse })} />
+        <Check label="Ruis tegen strepen" en="Dither" value={!!g.dither} onChange={(dither) => put({ dither })} />
+        <Check label="Uitlijnen met de laag" en="Align with Layer" value={g.align !== false} onChange={(align) => put({ align })} />
+      </div>
+      {(g.x || g.y) ? <button type="button" title="Het verloop weer in het midden (Reset Alignment)" onClick={() => put({ x: 0, y: 0 })}>Terug naar het midden</button> : null}
+    </>
+  );
+  /** patroon: schaal, hoek en vast aan de laag */
+  const pattern = (p: Vals, put: (p: Vals) => void, angle: boolean) => (
+    <>
+      <Pattern value={p.pattern} onPick={(x) => put({ pattern: x })} />
+      {angle && <LightWheel angle={p.angle} defAngle={0} onChange={(a) => put({ angle: a })} />}
+      <Slider label="Schaal" en="Scale" value={Math.round(p.scale)} def={100} min={1} max={1000} unit="%" onChange={(scale) => put({ scale })} />
+    </>
+  );
+  const link = (p: Vals, put: (p: Vals) => void) => (
+    <>
+      <Check label="Vast aan de laag" en="Link with Layer" value={p.link !== false} onChange={(v) => put({ link: v })} />
+      {(p.x || p.y) ? <button type="button" title="Het patroon weer op zijn beginplaats (Snap to Origin)" onClick={() => put({ x: 0, y: 0 })}>Terug naar het begin</button> : null}
+    </>
+  );
+
+  if (k === 'bevel' && sub === 'contour')
+    return (
+      <Section nl="Elementen" en="Elements">
+        {quality('contourAa', 'contour')}
+        {pct('range', 'Bereik', 'Range')}
+        <p className="hint">Deze contour is het profiel van de schuine rand zelf: recht, hol, bol of met ribbels.</p>
+      </Section>
+    );
+  if (k === 'bevel' && sub === 'texture') {
+    const t = f.texture as Vals, put = (p: Vals) => set({ texture: { ...t, on: true, ...p } });
+    return (
+      <Section nl="Elementen" en="Elements">
+        {pattern(t, put, false)}
+        <Slider label="Diepte" en="Depth" value={Math.round(t.depth)} def={100} min={-1000} max={1000} unit="%" onChange={(depth) => put({ depth })} />
+        <div className="fx-checks">
+          <Check label="Omkeren" en="Invert" value={!!t.invert} onChange={(invert) => put({ invert })} />
+          {link(t, put)}
+        </div>
+      </Section>
+    );
+  }
+  if (k === 'bevel')
+    return (
+      <>
+        <Section nl="Structuur" en="Structure">
+          <Select label="Stijl" en="Style" value={f.kind} options={KINDS} onChange={(kind) => set({ kind })} />
+          <Select label="Techniek" en="Technique" value={f.technique} options={[['smooth', 'Vloeiend', 'Smooth'], ['chisel', 'Gebeiteld, hard', 'Chisel Hard'], ['chiselSoft', 'Gebeiteld, zacht', 'Chisel Soft']]} onChange={(technique) => set({ technique })} />
+          <Slider label="Diepte" en="Depth" value={Math.round(f.depth)} def={d.depth} min={1} max={1000} unit="%" onChange={(depth) => set({ depth })} />
+          <div className="fx-line" role="radiogroup" aria-label="Richting" title="Richting (Direction)">
+            <span className="slider-label">Richting</span>
+            <div className="seg">
+              <button type="button" role="radio" aria-checked={!f.down} className={f.down ? '' : 'active'} title="Up" onClick={() => set({ down: false })}>Omhoog</button>
+              <button type="button" role="radio" aria-checked={!!f.down} className={f.down ? 'active' : ''} title="Down" onClick={() => set({ down: true })}>Omlaag</button>
+            </div>
+          </div>
+          {px('size', 'Grootte', 'Size')}
+          {px('soften', 'Verzachten', 'Soften', 16, 0, 0.5)}
+        </Section>
+        <Section nl="Belichting" en="Shading">
+          <LightWheel angle={f.angle} altitude={f.altitude} defAngle={d.angle} defAltitude={d.altitude} onChange={aim}>{global}</LightWheel>
+          {quality('glossAa', 'gloss', 'Glanscontour', 'Gloss Contour')}
+          <Mode label="Hooglicht" en="Highlight Mode" value={f.hiBlend} onChange={(hiBlend) => set({ hiBlend })} color={f.hiColor} onColor={(hiColor) => set({ hiColor })} />
+          {pct('highlight', 'Licht', 'Highlight Opacity')}
+          <Mode label="Schaduw" en="Shadow Mode" value={f.loBlend} onChange={(loBlend) => set({ loBlend })} color={f.loColor} onColor={(loColor) => set({ loColor })} />
+          {pct('shadow', 'Donker', 'Shadow Opacity')}
+        </Section>
+      </>
+    );
+  if (k === 'dropShadow' || k === 'innerShadow')
+    return (
+      <>
+        <Section nl="Structuur" en="Structure">
+          {mode}
+          {pct('opacity', 'Dekking', 'Opacity')}
+          <LightWheel angle={f.angle} defAngle={d.angle} onChange={aim}>{global}</LightWheel>
+          {px('distance', 'Afstand', 'Distance', 500)}
+          {k === 'dropShadow' ? pct('spread', 'Spreiden', 'Spread') : pct('spread', 'Smoren', 'Choke')}
+          {px('size', 'Grootte', 'Size')}
+        </Section>
+        <Section nl="Kwaliteit" en="Quality">
+          {quality('aa', 'contour')}
+          {pct('noise', 'Ruis', 'Noise')}
+          {k === 'dropShadow' && <Check label="Laag spaart de schaduw uit" en="Layer Knocks Out Drop Shadow" value={f.knock !== false} onChange={(knock) => set({ knock })} />}
+        </Section>
+      </>
+    );
+  if (k === 'outerGlow' || k === 'innerGlow')
+    return (
+      <>
+        <Section nl="Structuur" en="Structure">
+          {mode}
+          {pct('opacity', 'Dekking', 'Opacity')}
+          {pct('noise', 'Ruis', 'Noise')}
+          <div className="fx-line" title="Eén kleur of een verloop (Color, Gradient)">
+            <span className="slider-label">Vulling</span>
+            <div className="seg">
+              <button type="button" className={f.stops ? '' : 'active'} onClick={() => set({ stops: undefined })}>Kleur</button>
+              <button type="button" className={f.stops ? 'active' : ''} onClick={() => set({ stops: [{ pos: 0, hex: f.color, alpha: 1 }, { pos: 1, hex: f.color, alpha: 0 }], smooth: 1 })}>Verloop</button>
+            </div>
+            {!f.stops && <input type="color" aria-label="Kleur van de gloed" value={f.color} onChange={(e) => set({ color: e.target.value })} />}
+          </div>
+          {f.stops && <GradientField stops={f.stops} smooth={f.smooth} onChange={(stops, smooth) => set({ stops, smooth })} />}
+        </Section>
+        <Section nl="Elementen" en="Elements">
+          <Select label="Techniek" en="Technique" value={f.technique} options={[['softer', 'Zachter', 'Softer'], ['precise', 'Precies', 'Precise']]} onChange={(technique) => set({ technique })} />
+          {k === 'innerGlow' && <Select label="Bron" en="Source" value={f.source} options={[['center', 'Midden', 'Center'], ['edge', 'Rand', 'Edge']]} onChange={(source) => set({ source })} />}
+          {k === 'outerGlow' ? pct('spread', 'Spreiden', 'Spread') : pct('spread', 'Smoren', 'Choke')}
+          {px('size', 'Grootte', 'Size')}
+        </Section>
+        <Section nl="Kwaliteit" en="Quality">
+          {quality('aa', 'contour')}
+          {pct('range', 'Bereik', 'Range')}
+          {f.stops && pct('jitter', 'Variatie', 'Jitter')}
+        </Section>
+      </>
+    );
+  if (k === 'satin')
+    return (
+      <Section nl="Structuur" en="Structure">
+        {mode}
+        {pct('opacity', 'Dekking', 'Opacity')}
+        <LightWheel angle={f.angle} defAngle={d.angle} onChange={(angle) => set({ angle })} />
+        {px('distance', 'Afstand', 'Distance', 250, 1)}
+        {px('size', 'Grootte', 'Size')}
+        {quality('aa', 'contour')}
+        <Check label="Omkeren" en="Invert" value={!!f.invert} onChange={(invert) => set({ invert })} />
+      </Section>
+    );
+  if (k === 'colorOverlay') return <Section nl="Kleur" en="Color">{mode}{pct('opacity', 'Dekking', 'Opacity')}</Section>;
+  if (k === 'gradientOverlay') return <Section nl="Verloop" en="Gradient">{mode}{pct('opacity', 'Dekking', 'Opacity')}{gradient(f, (p) => set(p.stops ? { ...p, from: p.stops[0].hex, to: p.stops[p.stops.length - 1].hex } : p))}</Section>;
+  if (k === 'patternOverlay') return <Section nl="Patroon" en="Pattern">{mode}{pct('opacity', 'Dekking', 'Opacity')}{pattern(f, set, true)}{link(f, set)}</Section>;
+  return (
+    <>
+      <Section nl="Structuur" en="Structure">
+        {px('size', 'Grootte', 'Size', 250, 1)}
+        <Select label="Positie" en="Position" value={f.position} options={[['outside', 'Buiten', 'Outside'], ['inside', 'Binnen', 'Inside'], ['center', 'Midden', 'Center']]} onChange={(position) => set({ position })} />
+        {mode}
+        {pct('opacity', 'Dekking', 'Opacity')}
+      </Section>
+      <Section nl="Vulling" en="Fill Type">
+        <Select label="Soort" en="Fill Type" value={f.fill} options={[['color', 'Kleur', 'Color'], ['gradient', 'Verloop', 'Gradient'], ['pattern', 'Patroon', 'Pattern']]} onChange={(fill) => set({ fill, ...(fill === 'gradient' ? { gradient: f.gradient } : fill === 'pattern' ? { pattern: f.pattern } : {}) })} />
+        {f.fill === 'color' && <label className="fx-line" title="Kleur (Color)"><span className="slider-label">Kleur</span><input type="color" value={f.color} onChange={(e) => set({ color: e.target.value })} /></label>}
+        {f.fill === 'gradient' && gradient(f.gradient, (p) => set({ gradient: { ...f.gradient, ...p } }), true)}
+        {f.fill === 'pattern' && <>{pattern(f.pattern, (p) => set({ pattern: { ...f.pattern, ...p } }), true)}{link(f.pattern, (p) => set({ pattern: { ...f.pattern, ...p } }))}</>}
+      </Section>
+    </>
+  );
+}
+
+/** Oude laagstijlen kennen niet alle velden: aanvullen met wat ze toen betekenden. */
+function complete(k: FxKey, v: AnyFx | undefined, d: Vals): Vals {
+  if (!v) return d;
+  const f: Vals = { ...d, ...v, global: v.global };
+  if (k === 'gradientOverlay' && !v.stops) f.stops = [{ pos: 0, hex: v.from, alpha: 1 }, { pos: 1, hex: v.to, alpha: 1 }];
+  if (['gradientOverlay', 'innerGlow', 'outerGlow'].includes(k)) f.smooth = v.smooth ?? 0;
+  if (k === 'innerGlow' || k === 'outerGlow') { f.range = v.range ?? 1; f.stops = v.stops; }
+  if (k === 'dropShadow') f.knock = v.knock;
+  if (k === 'bevel') {
+    for (const [a, b] of [['gloss', 'linear'], ['contour', 'linear'], ['range', 0.5], ['glossAa', false], ['contourAa', false]] as const) f[a] = v[a] ?? b;
+    f.texture = v.texture ?? { ...d.texture, on: false, pattern: builtinPattern('canvas') };
+  }
+  return f;
 }
 
 export function LayerStyleDialog() {
   const doc = activeDoc();
   const req = useUi((s) => s.styleDialog);
-  const layerId = req?.layerId ?? doc?.activeLayer?.id ?? '';
+  const own = useUi((s) => s.styles);
+  const [layerId] = useState(() => req?.layerId ?? doc?.activeLayer?.id ?? '');
   const orig = (() => {
     const f = doc && find(doc.history.current.layers, layerId);
     return f ? f.layer : null;
   })();
-  const pixel = orig?.kind === 'pixel' ? orig : null;
-  const [style, setStyle] = useState<LayerStyle>(() => structuredClone(pixel?.style ?? {}));
+  const able: boolean = canStyle(orig);
+  const [style, setStyle] = useState<LayerStyle>(() => ({ ...structuredClone(able ? (orig!.style ?? {}) : {}), off: undefined }));
   const [fill, setFill] = useState(orig?.fillOpacity ?? 1);
+  const [base, setBase] = useState({ blend: orig?.blend ?? 'normal', opacity: orig?.opacity ?? 1, fxGroup: !!orig?.fxGroup });
   const [range, setRange] = useState<BlendIf>(orig?.blendIf ?? {});
+  const [mini, setMini] = useState(!!req?.mini);
+  const [shown, setShown] = useState(true);
+  const [picked, setPicked] = useState('');
+  const [naming, setNaming] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const [, bump] = useState(0);
   const [sel, setSel] = useState<Sel>(() => {
-    if (!pixel || req?.focus === 'blend') return { k: 'blend', i: 0 };
-    return { k: req?.focus ?? FX_LIST.find((f) => pixel.style?.[f.id]?.enabled)?.id ?? 'dropShadow', i: 0 };
+    if (!able || req?.focus === 'blend') return { k: 'blend', i: 0 };
+    if (req?.focus === 'styles') return { k: 'styles', i: 0 };
+    return { k: req?.focus ?? FX_LIST.find((f) => orig!.style?.[f.id]?.enabled)?.id ?? 'blend', i: req?.i ?? 0 } as Sel;
   });
 
-  const patch = () => ({ fillOpacity: fill < 1 ? fill : undefined, blendIf: cleanBlendIf(range) });
+  const patch = () => ({ fillOpacity: fill < 1 ? fill : undefined, blendIf: cleanBlendIf(range), blend: base.blend, opacity: base.opacity, fxGroup: base.fxGroup || undefined });
   // voorvertoning: de laag met deze stijl, zonder geschiedenisstap
   useEffect(() => {
     if (!doc || !orig) return;
     const t = setTimeout(() => {
-      doc.previewLayers = mapLayer(doc.history.current.layers, layerId, (l) => ({ ...l, ...(pixel ? { style } : {}), ...patch() }) as Layer);
+      doc.previewLayers = shown ? mapLayer(doc.history.current.layers, layerId, (l) => ({ ...l, ...(able ? { style } : {}), ...patch() }) as Layer) : null;
       doc.emit();
     }, 8);
     return () => clearTimeout(t);
-  }, [style, fill, range]);
+  }, [style, fill, range, base, shown]);
+  // de handgrepen op de foto volgen het gekozen effect
+  useEffect(() => {
+    if (doc && able) setUi({ styleLive: { docId: doc.id, layerId, style, sel: mini || sel.k === 'blend' || sel.k === 'styles' ? null : { k: sel.k, i: sel.i }, change: setStyle } });
+  }, [style, sel, mini]);
   useEffect(
     () => () => {
+      setUi({ styleLive: null });
       if (doc) {
         doc.previewLayers = null;
         doc.emit();
@@ -132,196 +305,229 @@ export function LayerStyleDialog() {
     },
     [],
   );
+  const light = { angle: doc?.state.lightAngle ?? 120, altitude: doc?.state.lightAltitude ?? 30 };
+  /** beginwaarden van een effect, met het licht van dit document */
+  const fresh = (k: FxKey): AnyFx => {
+    const d = defaultEffect(k) as unknown as AnyFx;
+    return d.global ? { ...d, angle: light.angle, ...(k === 'bevel' ? { altitude: light.altitude } : {}) } : d;
+  };
+  const count = useMemo(() => effectCount(style), [style]);
 
   if (!doc || !orig) return null;
   const close = () => setUi({ dialog: null, styleDialog: null });
   const apply = () => {
     doc.previewLayers = null;
-    const next = pixel ? cleanStyle(style) : undefined;
-    const p = patch();
-    const before = JSON.stringify([pixel?.style ?? null, orig.fillOpacity ?? 1, cleanBlendIf(orig.blendIf) ?? null]);
-    if (JSON.stringify([next ?? null, p.fillOpacity ?? 1, p.blendIf ?? null]) !== before)
-      doc.commit(shareLight(updateLayer(doc.history.current, layerId, { ...(pixel ? { style: next } : {}), ...p } as Partial<PixelLayer>), next), !pixel ? 'Overvloeiopties' : !next && pixel.style ? 'Laagstijl wissen' : 'Laagstijl');
+    // uitgezette effecten blijven bewaard als er iets aan ingesteld was
+    let keep = style;
+    for (const { id } of FX_LIST) keep = setFxList(keep, id, fxList(style, id).filter((f) => f.enabled || JSON.stringify({ ...f, enabled: true }) !== JSON.stringify(fresh(id))));
+    const next = able ? cleanStyle({ ...keep, off: undefined }, true) : undefined;
+    const p = patch(), sig = (l: any) => JSON.stringify([l.style ?? null, l.fillOpacity ?? 1, cleanBlendIf(l.blendIf) ?? null, l.blend, l.opacity, !!l.fxGroup]);
+    if (sig({ style: next, ...p }) !== sig(orig))
+      doc.commit(shareLight(updateLayer(doc.history.current, layerId, { ...(able ? { style: next } : {}), ...p } as Partial<Layer>), next), !able || (JSON.stringify(next) === JSON.stringify(orig.style)) ? 'Overvloeiopties' : !next && orig.style ? 'Laagstijl wissen' : 'Laagstijl');
     else doc.emit();
     close();
   };
-  const k = sel.k;
-  const def = (k === 'blend' ? {} : defaultEffect(k)) as unknown as Any;
-  const fx = k === 'blend' ? undefined : getFx(style, k, sel.i);
+  const fxSel = sel.k === 'blend' || sel.k === 'styles' ? null : (sel as FxSel);
+  const k = fxSel?.k, def = k ? fresh(k) : null;
+  const list = k ? fxList(style, k) : [];
+  const fx = fxSel ? list[fxSel.i] : undefined;
+  const set = (p: Vals) => fxSel && setStyle((s) => patchFx(getFx(s, fxSel.k, fxSel.i) ? s : putFx(s, fxSel.k, fxSel.i, fresh(fxSel.k)), fxSel.k, fxSel.i, { enabled: true, ...(fxSel.sub === 'contour' ? { contourOn: true } : {}), ...p }));
+  const aim = (angle: number, altitude?: number) => fxSel && setStyle((s) => aimFx(patchFx(getFx(s, fxSel.k, fxSel.i) ? s : putFx(s, fxSel.k, fxSel.i, fresh(fxSel.k)), fxSel.k, fxSel.i, { enabled: true }), fxSel.k, fxSel.i, angle, altitude));
+  const toggleGlobal = (on: boolean) => {
+    if (!fxSel) return;
+    if (!on) return set({ global: undefined });
+    // het licht dat er al is: van een ander effect in deze stijl, anders van het document
+    const other = (['bevel', 'dropShadow', 'innerShadow'] as FxKey[]).flatMap((x) => fxList(style, x)).find((x) => x.global && x.enabled) as Vals | undefined;
+    const a = { angle: other?.angle ?? light.angle, altitude: other?.altitude ?? light.altitude };
+    set({ global: true, angle: a.angle, ...(fxSel.k === 'bevel' ? { altitude: a.altitude } : {}) });
+  };
   const toggle = (id: FxKey, i: number, on: boolean) => {
-    setStyle((s) => putFx(s, id, i, { ...(getFx(s, id, i) ?? (defaultEffect(id) as unknown as Any)), enabled: on }));
+    setStyle((s) => putFx(s, id, i, { ...(getFx(s, id, i) ?? fresh(id)), enabled: on }));
     setSel({ k: id, i });
+  };
+  const toggleSub = (sub: 'contour' | 'texture', on: boolean) => {
+    setStyle((s) => {
+      const b = (getFx(s, 'bevel', 0) ?? fresh('bevel')) as Vals;
+      return putFx(s, 'bevel', 0, { ...b, ...(on ? { enabled: true } : {}), ...(sub === 'contour' ? { contourOn: on } : { texture: { ...complete('bevel', b as AnyFx, fresh('bevel')).texture, on } }) } as AnyFx);
+    });
+    setSel({ k: 'bevel', i: 0, sub });
   };
   const add = (id: FxKey) => {
-    const i = (isMulti(id) ? (style.more?.[id]?.length ?? 0) : 0) + 1;
-    setStyle((s) => putFx(s, id, i, { ...(getFx(s, id, i - 1) ?? (defaultEffect(id) as unknown as Any)), enabled: true }));
+    const l = fxList(style, id), i = l.length;
+    setMenu(false);
+    setStyle((s) => putFx(s, id, i, { ...(l[i - 1] ? structuredClone(l[i - 1]) : fresh(id)), enabled: true }));
     setSel({ k: id, i });
   };
-  const remove = (id: FxKey, i: number) => {
-    if (!isMulti(id)) return;
-    setStyle((s) => ({ ...s, more: { ...s.more, [id]: (s.more?.[id] as unknown[]).filter((_, j) => j !== i - 1) } }));
-    setSel({ k: id, i: 0 });
+  const remove = () => {
+    if (!fxSel || !fx) return;
+    setStyle((s) => setFxList(s, fxSel.k, fxList(s, fxSel.k).filter((_, j) => j !== fxSel.i)));
+    setSel({ k: fxSel.k, i: Math.max(0, fxSel.i - 1) });
   };
-  const set = (key: string, v: unknown) => k !== 'blend' && setStyle((s) => putFx(s, k, sel.i, { ...(getFx(s, k, sel.i) ?? def), enabled: true, [key]: v }));
-  /** Met 'zelfde licht' draait elke hoek in deze stijl mee; bij Toepassen ook die van de andere lagen. */
-  const setAngle = (v: number) => (fx?.global ? k !== 'blend' && setStyle((s) => lightStyle(putFx(s, k, sel.i, { ...getFx(s, k, sel.i)!, angle: v }), v)) : set('angle', v));
-  const setGlobal = (on: boolean) => {
-    if (k === 'blend') return;
-    const angle = doc.state.lightAngle ?? num('angle');
-    setStyle((s) => { const n = putFx(s, k, sel.i, { ...(getFx(s, k, sel.i) ?? def), enabled: true, global: on || undefined, ...(on ? { angle } : {}) }); return on ? lightStyle(n, angle) : n; });
+  const shift = (by: -1 | 1) => {
+    if (!fxSel) return;
+    const l = [...list], to = fxSel.i + by;
+    [l[fxSel.i], l[to]] = [l[to], l[fxSel.i]];
+    setStyle((s) => setFxList(s, fxSel.k, l));
+    setSel({ k: fxSel.k, i: to });
   };
-  const num = (key: string) => Number(fx?.[key] ?? def[key]);
-  const val = (key: string) => (fx?.[key] ?? def[key]) as string | boolean;
-  const has = (key: string) => key in def;
-  // oude laagstijlen kennen alleen een begin- en eindkleur
-  const stops = (fx?.stops ?? (fx?.from ? [{ pos: 0, hex: fx.from, alpha: 1 }, { pos: 1, hex: fx.to, alpha: 1 }] : def.stops)) as GradientStop[];
-  const info = k === 'blend' ? { nl: 'Overvloeiopties', en: 'Blending Options' } : FX_LIST.find((f) => f.id === k)!;
+  const pick = async (p: StylePreset) => {
+    setPicked(p.id);
+    const s = fitPreset(p, await styleSize(doc, orig), ui().styleFit);
+    setStyle(s);
+    setFill(p.fillOpacity ?? 1);
+  };
+  const saveNew = async (name: string) => {
+    setNaming(false);
+    const clean = cleanStyle(style), n = name.trim().slice(0, 80);
+    if (!clean || !n) return;
+    const old = own.find((p) => !p.group && p.name.toLowerCase() === n.toLowerCase());
+    const p: StylePreset = { id: old?.id ?? newId('st'), name: n, style: structuredClone(clean), ...(fill < 1 ? { fillOpacity: fill } : {}), ref: (await styleSize(doc, orig)) ?? undefined };
+    await saveStyles(old ? own.map((x) => (x.id === p.id ? p : x)) : [...own, p]);
+    setPicked(p.id);
+    toast(`Stijl ${n} staat bij je eigen stijlen.`);
+  };
+  const makeDefault = () => {
+    if (!k || !fx) return;
+    const { enabled: _e, ...v } = fx;
+    void saveFxDefault(k, v).then(() => { bump((n) => n + 1); toast('Nieuwe effecten van deze soort beginnen voortaan zo.'); }, oops);
+  };
+  const resetDefault = async (factory: boolean) => {
+    if (!fxSel) return;
+    if (factory) await saveFxDefault(fxSel.k, null).catch(oops);
+    setStyle((s) => putFx(s, fxSel.k, fxSel.i, fresh(fxSel.k)));
+    bump((n) => n + 1);
+  };
+  const hasOwn = !!k && ownDefaults().some((d) => d.k === k);
+  const title = able ? 'Laagstijl' : 'Overvloeiopties', en = able ? 'Layer Style' : 'Blending Options';
+  const buttons = (
+    <>
+      <button type="button" className="primary" onClick={apply}>Toepassen</button>
+      <button type="button" onClick={close}>Annuleren</button>
+    </>
+  );
+  if (mini)
+    return (
+      <Floating title="Licht en schaduw" en="Layer Style" place="style-mini" className="style-mini" onClose={close}>
+        <div className="form">
+          <p className="hint">Sleep de lamp om het licht te draaien, dichter bij het midden is hoger. Sleep de punt van een lijn om de schaduw te verplaatsen.</p>
+          {!fxList(style, 'dropShadow').some((f) => f.enabled) && <button type="button" onClick={() => toggle('dropShadow', 0, true)}><Icon.plus size={14} /> Slagschaduw toevoegen</button>}
+          <footer>
+            <button type="button" title="Alle instellingen tonen (Layer Style)" onClick={() => setMini(false)}>Alle instellingen</button>
+            <span className="spacer" />
+            <button type="button" onClick={close}>Annuleren</button>
+            <button type="button" className="primary" onClick={apply}>Toepassen</button>
+          </footer>
+        </div>
+      </Floating>
+    );
+  const row = (id: FxKey, i: number) => {
+    const f = FX_LIST.find((x) => x.id === id)!, on = !!getFx(style, id, i)?.enabled;
+    return (
+      <li key={`${id}${i}`} role="option" tabIndex={0} aria-selected={k === id && fxSel!.i === i && !fxSel!.sub} className={k === id && fxSel!.i === i && !fxSel!.sub ? 'active' : ''} title={f.en} data-fx={id} onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.key === ' ' ? toggle(id, i, !on) : setSel({ k: id, i }); } }} onClick={() => setSel({ k: id, i })}>
+        <input type="checkbox" tabIndex={-1} checked={on} onClick={(e) => e.stopPropagation()} onChange={(e) => toggle(id, i, e.target.checked)} aria-label={i ? `${f.nl} ${i + 1}` : f.nl} />
+        <span>{f.nl}{i ? ` ${i + 1}` : ''}</span>
+        {isMulti(id) && <button type="button" className="icon-btn" title={`Nog een: ${f.nl.toLowerCase()} (Add)`} onClick={(e) => { e.stopPropagation(); add(id); }}><Icon.plus size={12} /></button>}
+      </li>
+    );
+  };
+  const bevel = complete('bevel', getFx(style, 'bevel', 0), fresh('bevel'));
+  const subRow = (sub: 'contour' | 'texture', nl: string, e2: string, on: boolean) => (
+    <li key={sub} role="option" tabIndex={0} aria-selected={k === 'bevel' && fxSel!.sub === sub} className={`sub ${k === 'bevel' && fxSel!.sub === sub ? 'active' : ''}`} title={e2} data-fx={sub} onKeyDown={(e) => { if (e.key === 'Enter') setSel({ k: 'bevel', i: 0, sub }); }} onClick={() => setSel({ k: 'bevel', i: 0, sub })}>
+      <input type="checkbox" tabIndex={-1} checked={on} onClick={(e) => e.stopPropagation()} onChange={(e) => toggleSub(sub, e.target.checked)} aria-label={nl} />
+      <span>{nl}</span>
+    </li>
+  );
+  const page = (id: 'styles' | 'blend', nl: string, e2: string) => <li key={id} role="option" tabIndex={0} aria-selected={sel.k === id} className={`fx-page ${sel.k === id ? 'active' : ''}`} title={e2} data-fx={id} onKeyDown={(e) => { if (e.key === 'Enter') setSel({ k: id, i: 0 }); }} onClick={() => setSel({ k: id, i: 0 })}><span>{nl}</span></li>;
+  const info = sel.k === 'blend' ? { nl: 'Overvloeiopties', en: 'Blending Options' } : sel.k === 'styles' ? { nl: 'Stijlen', en: 'Styles' } : fxSel!.sub === 'contour' ? { nl: 'Contour', en: 'Contour' } : fxSel!.sub === 'texture' ? { nl: 'Structuur', en: 'Texture' } : FX_LIST.find((f) => f.id === k)!;
+  const vals = k ? complete(k, fx, def!) : null;
   return (
-    <Floating title={pixel ? 'Laagstijl' : 'Overvloeiopties'} en={pixel ? 'Layer Style' : 'Blending Options'} onClose={close}>
-      <div className="form">
-      {pixel && <StylePresets style={style} fill={fill} onPick={(p) => { setStyle(structuredClone(p.style)); setFill(p.fillOpacity ?? 1); const f = FX_LIST.find((x) => p.style[x.id]); if (f) setSel({ k: f.id, i: 0 }); }} />}
-      <div className={pixel ? 'fx-dialog' : 'fx-dialog only-blend'}>
-        {pixel && (
-        <ul className="fx-list" role="listbox" aria-label="Effecten">
-          <li className={`fx-blend ${k === 'blend' ? 'active' : ''}`} title="Blending Options" onClick={() => setSel({ k: 'blend', i: 0 })}>
-            <span>Overvloeiopties</span>
-          </li>
-          {FX_LIST.flatMap((f) =>
-            [0, ...((isMulti(f.id) && style.more?.[f.id]) || []).map((_, j) => j + 1)].map((i) => (
-              <li key={`${f.id}${i}`} className={k === f.id && sel.i === i ? 'active' : ''} title={f.en} onClick={() => setSel({ k: f.id, i })}>
-                <input type="checkbox" checked={!!getFx(style, f.id, i)?.enabled} onClick={(e) => e.stopPropagation()} onChange={(e) => toggle(f.id, i, e.target.checked)} aria-label={i ? `${f.nl} ${i + 1}` : f.nl} />
-                <span>{f.nl}{i ? ` ${i + 1}` : ''}</span>
-                {isMulti(f.id) && (i === 0 ? (
-                  <button type="button" className="icon-btn" title={`Nog een: ${f.nl.toLowerCase()} (Add)`} onClick={(e) => { e.stopPropagation(); add(f.id); }}><Icon.plus size={12} /></button>
-                ) : (
-                  <button type="button" className="icon-btn" title="Weghalen (Remove)" onClick={(e) => { e.stopPropagation(); remove(f.id, i); }}><Icon.trash size={12} /></button>
-                ))}
-              </li>
-            )),
-          )}
-        </ul>
+    <Floating title={title} en={en} place={able ? 'style' : 'blend'} className={able ? 'style-dialog' : ''} onClose={close} extra={able && <button type="button" className="icon-btn" title="Kleiner venster, om licht en schaduw op de foto te verslepen" onClick={() => setMini(true)}><Icon.move size={15} /></button>}>
+      <div className={able ? 'fx-dialog' : 'fx-dialog only-blend'}>
+        {able && (
+          <div className="fx-side">
+            <ul className="fx-list" role="listbox" aria-label="Effecten">
+              {page('styles', 'Stijlen', 'Styles')}
+              {page('blend', 'Overvloeiopties', 'Blending Options')}
+              {FX_LIST.flatMap((f) => [
+                ...Array.from({ length: Math.max(1, fxList(style, f.id).length) }, (_, i) => row(f.id, i)),
+                ...(f.id === 'bevel' ? [subRow('contour', 'Contour', 'Contour', !!getFx(style, 'bevel', 0) && (bevel.contourOn ?? (bevel.contour !== 'linear'))), subRow('texture', 'Structuur', 'Texture', !!bevel.texture.on)] : []),
+              ])}
+            </ul>
+            <div className="fx-foot">
+              <button type="button" className="icon-btn" aria-expanded={menu} title="Effect toevoegen of opruimen (Effects)" onClick={() => setMenu(!menu)}><i>fx</i></button>
+              <button type="button" className="icon-btn" disabled={!fxSel || !fx || fxSel.i === 0} title="Omhoog: ligt boven de andere van dezelfde soort (Move Effect Up)" onClick={() => shift(-1)}><span className="flip"><Icon.chevronDown size={14} /></span></button>
+              <button type="button" className="icon-btn" disabled={!fxSel || !fx || fxSel.i >= list.length - 1} title="Omlaag (Move Effect Down)" onClick={() => shift(1)}><Icon.chevronDown size={14} /></button>
+              <button type="button" className="icon-btn" disabled={!fx} title="Effect weghalen (Delete Effect)" onClick={remove}><Icon.trash size={14} /></button>
+              {menu && (
+                <div className="fx-menu" role="menu">
+                  {FX_LIST.filter((f) => isMulti(f.id)).map((f) => <button key={f.id} type="button" role="menuitem" title={f.en} onClick={() => add(f.id)}>{f.nl} toevoegen</button>)}
+                  <hr />
+                  <button type="button" role="menuitem" title="Delete Hidden Effects" onClick={() => { setMenu(false); setStyle((s) => cleanStyle(s) ?? {}); if (fxSel) setSel({ k: fxSel.k, i: 0 }); }}>Uitgezette effecten weghalen</button>
+                  <button type="button" role="menuitem" title="Clear Layer Style" onClick={() => { setMenu(false); setStyle({}); if (fxSel) setSel({ k: fxSel.k, i: 0 }); }}>Alle effecten weghalen</button>
+                </div>
+              )}
+            </div>
+          </div>
         )}
         <div className="fx-form">
-          <h3 title={info.en}>{info.nl}{sel.i ? ` ${sel.i + 1}` : ''}</h3>
-          {k === 'blend' && (
+          <h3 title={info.en}>{info.nl}{fxSel?.i ? ` ${fxSel.i + 1}` : ''}</h3>
+          {sel.k === 'styles' && (
             <>
-              {orig.kind !== 'group' && <Slider label="Vuldekking" en="Fill Opacity" value={Math.round(fill * 100)} def={100} min={0} max={100} unit="%" onChange={(v) => setFill(v / 100)} />}
-              {pixel && <p className="hint">Vuldekking maakt alleen de laag zelf doorzichtig; de effecten blijven staan.</p>}
-              <h4 title="Blend If">Overvloeien op helderheid</h4>
-              <BlendIfEditor value={range} onChange={setRange} />
+              <FitCheck />
+              <StyleGrid onPick={(p) => void pick(p).catch(oops)} current={picked} />
             </>
           )}
-          {has('kind') && (
+          {sel.k === 'blend' && (
             <>
-              <label className="slider" title="Soort (Style)">
-                <span className="slider-label">Soort</span>
-                <select value={String(val('kind'))} onChange={(e) => set('kind', e.target.value)}>{KINDS.map(([id, nl, en]) => <option key={id} value={id} title={en}>{nl}</option>)}</select>
-              </label>
-              <label className="slider" title="Afwerking (Technique)">
-                <span className="slider-label">Afwerking</span>
-                <select value={String(val('technique'))} onChange={(e) => set('technique', e.target.value)}>
-                  <option value="smooth" title="Smooth">Zacht afgerond</option>
-                  <option value="chisel" title="Chisel Hard">Strak gebeiteld</option>
-                </select>
-              </label>
+              <Section nl="Algemeen" en="General Blending">
+                <Mode label="Modus" value={base.blend} pass={orig.kind === 'group'} onChange={(blend) => setBase({ ...base, blend })} />
+                <Slider label="Dekking" en="Opacity" value={Math.round(base.opacity * 100)} def={100} min={0} max={100} unit="%" onChange={(v) => setBase({ ...base, opacity: v / 100 })} />
+              </Section>
+              <Section nl="Geavanceerd" en="Advanced Blending">
+                {able && <Slider label="Vuldekking" en="Fill Opacity" value={Math.round(fill * 100)} def={100} min={0} max={100} unit="%" onChange={(v) => setFill(v / 100)} />}
+                {able && <p className="hint">Vuldekking maakt alleen de laag zelf doorzichtig; de effecten blijven staan.</p>}
+                {able && <Check label="Effecten binnen de laag samen mengen" en="Blend Interior Effects as Group" value={base.fxGroup} onChange={(fxGroup) => setBase({ ...base, fxGroup })} />}
+              </Section>
+              <Section nl="Overvloeien op helderheid" en="Blend If">
+                <BlendIfEditor value={range} onChange={setRange} />
+              </Section>
             </>
           )}
-          {has('pattern') && <PatternGrid cur={(fx?.pattern ?? def.pattern) as PatternRef} onPick={(p) => set('pattern', p)} />}
-          {has('color') && (
-            <label className="slider" title="Kleur (Color)">
-              <span className="slider-label">Kleur</span>
-              <input type="color" value={String(val('color'))} onChange={(e) => set('color', e.target.value)} />
-            </label>
-          )}
-          {has('stops') && (
+          {k && (
             <>
-              <div className="fx-stops"><StopsEditor stops={stops} onChange={(v) => set('stops', v)} /></div>
-              <label className="slider" title="Vorm van het verloop (Style)">
-                <span className="slider-label">Vorm</span>
-                <select value={String(val('shape'))} onChange={(e) => set('shape', e.target.value)}>{SHAPES.map(([id, nl, en]) => <option key={id} value={id} title={en}>{nl}</option>)}</select>
-              </label>
+              <EffectForm key={`${k}${fxSel!.i}${fxSel!.sub ?? ''}`} k={k} sub={fxSel!.sub} f={vals!} d={def!} set={set} aim={aim} toggleGlobal={toggleGlobal} />
+              {!fxSel!.sub && (
+                <div className="btn-row fx-defaults">
+                  <button type="button" disabled={!fx} title="Nieuwe effecten van deze soort beginnen voortaan met deze waarden (Make Default)" onClick={makeDefault}>Standaard maken</button>
+                  <button type="button" title="Terug naar de standaardwaarden (Reset to Default)" onClick={() => void resetDefault(false)}>Standaard herstellen</button>
+                  {hasOwn && <button type="button" title="Je eigen standaard vergeten en de waarden van YeluStudio terugzetten" onClick={() => void resetDefault(true)}>Beginwaarden</button>}
+                </div>
+              )}
             </>
-          )}
-          {has('blend') && (
-            <label className="slider" title="Overvloeimodus (Blend Mode)">
-              <span className="slider-label">Overvloeien</span>
-              <select value={String(val('blend'))} onChange={(e) => set('blend', e.target.value as BlendMode)}>
-                {BLEND_MODES.map((b) => (
-                  <option key={b.id} value={b.id} title={b.en}>
-                    {b.nl}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          {has('opacity') && <Slider label="Dekking" en="Opacity" value={Math.round(num('opacity') * 100)} def={Math.round(Number(def.opacity) * 100)} min={0} max={100} unit="%" onChange={(v) => set('opacity', v / 100)} />}
-          {has('position') && (
-            <label className="slider" title="Positie (Position)">
-              <span className="slider-label">Positie</span>
-              <select value={String(val('position'))} onChange={(e) => set('position', e.target.value)}>
-                <option value="outside" title="Outside">Buiten</option>
-                <option value="inside" title="Inside">Binnen</option>
-                <option value="center" title="Center">Midden</option>
-              </select>
-            </label>
-          )}
-          {has('angle') && <Slider label="Hoek" en="Angle" value={num('angle')} def={Number(def.angle)} min={-180} max={180} unit="°" onChange={setAngle} />}
-          {(k === 'dropShadow' || k === 'innerShadow' || k === 'bevel') && (
-            <label className="check" title="Use Global Light"><input type="checkbox" checked={!!fx?.global} onChange={(e) => setGlobal(e.target.checked)} />Zelfde lichthoek voor alle lagen</label>
-          )}
-          {has('scale') && <Slider label="Schaal" en="Scale" value={num('scale')} def={Number(def.scale)} min={k === 'patternOverlay' ? 5 : 10} max={k === 'patternOverlay' ? 1000 : 150} unit="%" onChange={(v) => set('scale', v)} />}
-          {has('altitude') && <Slider label="Hoogte" en="Altitude" value={num('altitude')} def={Number(def.altitude)} min={0} max={90} unit="°" onChange={(v) => set('altitude', v)} />}
-          {has('distance') && <Slider label="Afstand" en="Distance" value={num('distance')} def={Number(def.distance)} min={0} max={500} unit="px" onChange={(v) => set('distance', v)} />}
-          {has('spread') && <Slider label={k.startsWith('inner') ? 'Smoren' : 'Spreiden'} en={k.startsWith('inner') ? 'Choke' : 'Spread'} value={Math.round(num('spread') * 100)} def={Math.round(Number(def.spread) * 100)} min={0} max={100} unit="%" onChange={(v) => set('spread', v / 100)} />}
-          {has('depth') && <Slider label="Diepte" en="Depth" value={num('depth')} def={Number(def.depth)} min={1} max={1000} unit="%" onChange={(v) => set('depth', v)} />}
-          {has('size') && <Slider label="Grootte" en="Size" value={num('size')} def={Number(def.size)} min={k === 'stroke' ? 1 : 0} max={250} unit="px" onChange={(v) => set('size', v)} />}
-          {has('soften') && <Slider label="Verzachten" en="Soften" value={num('soften')} def={Number(def.soften)} min={0} max={16} unit="px" onChange={(v) => set('soften', v)} />}
-          {has('highlight') && <Slider label="Licht" en="Highlight Opacity" value={Math.round(num('highlight') * 100)} def={Math.round(Number(def.highlight) * 100)} min={0} max={100} unit="%" onChange={(v) => set('highlight', v / 100)} />}
-          {has('shadow') && <Slider label="Schaduw" en="Shadow Opacity" value={Math.round(num('shadow') * 100)} def={Math.round(Number(def.shadow) * 100)} min={0} max={100} unit="%" onChange={(v) => set('shadow', v / 100)} />}
-          {has('hiColor') && (
-            <label className="slider" title="Kleur van het licht en van de schaduw (Highlight / Shadow Color)">
-              <span className="slider-label">Licht, schaduw</span>
-              <span className="fx-colors">
-                <input type="color" aria-label="Kleur van het licht" value={String(val('hiColor'))} onChange={(e) => set('hiColor', e.target.value)} />
-                <input type="color" aria-label="Kleur van de schaduw" value={String(val('loColor'))} onChange={(e) => set('loColor', e.target.value)} />
-              </span>
-            </label>
-          )}
-          {has('contour') && <ContourSelect value={String(val('contour'))} onChange={(v) => set('contour', v)} />}
-          {has('invert') && (
-            <label className="check" title="Omkeren (Invert)">
-              <input type="checkbox" checked={!!val('invert')} onChange={(e) => set('invert', e.target.checked)} />
-              Omkeren
-            </label>
-          )}
-          {has('down') && (
-            <label className="check" title="Richting omlaag (Direction Down)">
-              <input type="checkbox" checked={!!val('down')} onChange={(e) => set('down', e.target.checked)} />
-              Ingedrukt (omlaag)
-            </label>
-          )}
-          {has('reverse') && (
-            <label className="check" title="Omkeren (Reverse)">
-              <input type="checkbox" checked={!!val('reverse')} onChange={(e) => set('reverse', e.target.checked)} />
-              Omkeren
-            </label>
           )}
         </div>
-      </div>
-      {pixel && <p className="hint">{effectCount(style)} effect{effectCount(style) === 1 ? '' : 'en'} aan. De effecten volgen de vorm van de laag en blijven altijd aan te passen.</p>}
-      <footer>
-        <button type="button" onClick={() => { if (k === 'blend') { setFill(1); setRange({}); } else setStyle((s) => putFx(s, k, sel.i, defaultEffect(k) as unknown as Any)); }} title={k === 'blend' ? 'Alles weer normaal (Reset)' : 'Standaardwaarden van dit effect (Reset)'}>
-          Standaard
-        </button>
-        <span className="spacer" />
-        <button type="button" onClick={close}>
-          Annuleren
-        </button>
-        <button type="button" className="primary" onClick={apply}>
-          Toepassen
-        </button>
-      </footer>
+        <div className="fx-actions">
+          {buttons}
+          {!able && <button type="button" title="Alles weer normaal (Reset)" onClick={() => { setRange({}); setFill(1); setBase({ blend: orig.kind === 'group' ? 'passThrough' : 'normal', opacity: 1, fxGroup: false }); }}>Standaard</button>}
+          {able && (naming ? (
+            <form className="fx-new" onSubmit={(e) => { e.preventDefault(); void saveNew(new FormData(e.currentTarget).get('n')!.toString()).catch(oops); }}>
+              <input name="n" data-esc autoFocus placeholder="Naam" aria-label="Naam van de stijl" defaultValue={own.find((p) => p.id === picked)?.name ?? ''} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setNaming(false); } }} />
+              <button type="submit">Stijl bewaren</button>
+            </form>
+          ) : (
+            <button type="button" disabled={!count} title="Bewaart deze combinatie bij je eigen stijlen (New Style)" onClick={() => setNaming(true)}>Nieuwe stijl…</button>
+          ))}
+          <Check label="Voorbeeld" en="Preview: aan of uit op de foto" value={shown} onChange={setShown} />
+          {able && <StyleSwatch style={style} fill={fill} />}
+          {able && <p className="hint">{count} effect{count === 1 ? '' : 'en'} aan</p>}
+        </div>
       </div>
     </Floating>
   );
+}
+
+/** Meeschalen: een stijl past dan op een klein logo even goed als op een grote foto. */
+export function FitCheck() {
+  const on = useUi((s) => s.styleFit);
+  return <Check label="Meeschalen met de laag" en="Past de maten van een stijl aan de grootte van de laag aan (Scale Styles)" value={on} onChange={(styleFit) => setUi({ styleFit })} />;
 }

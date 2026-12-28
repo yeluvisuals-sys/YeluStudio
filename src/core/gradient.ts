@@ -97,6 +97,40 @@ export function gradientRamp(stops: GradientStop[], color: (hex: string) => [num
   return out;
 }
 
+/** Losse kleurpunten en dekkingspunten, zoals de verloopeditor ze toont. */
+export function splitStops(stops: GradientStop[]): { colors: GradientStop[]; alphas: GradientStop[] } {
+  const by = (a: GradientStop, b: GradientStop) => a.pos - b.pos;
+  if (isSplit(stops)) return { colors: stops.filter((s) => s.k !== 'o').sort(by), alphas: stops.filter((s) => s.k !== 'c').sort(by) };
+  const s = [...stops].sort(by);
+  // overal dekkend: twee dekkingspunten aan de uiteinden volstaan
+  const solid = s.every((x) => x.alpha >= 0.9995);
+  return {
+    colors: s.map((x) => ({ ...x, alpha: 1, k: 'c' as const })),
+    alphas: solid ? [0, 1].map((pos) => ({ pos, hex: '#000000', alpha: 1, k: 'o' as const })) : s.map((x) => ({ ...x, k: 'o' as const })),
+  };
+}
+
+/** Terug naar één lijst; overal dekkend wordt een gewone lijst kleurpunten. */
+export function joinStops(colors: GradientStop[], alphas: GradientStop[]): GradientStop[] {
+  if (alphas.every((x) => x.alpha >= 0.9995)) return colors.map(({ k: _k, ...x }) => ({ ...x, alpha: 1 }));
+  return [...colors.map((x) => ({ ...x, alpha: 1, k: 'c' as const })), ...alphas.map((x) => ({ ...x, hex: '#000000', k: 'o' as const }))].sort((a, b) => a.pos - b.pos);
+}
+
+/** Hoogstens `max` gewone punten die er zo goed als hetzelfde uitzien (voor het verloopgereedschap). */
+export function plainStops(stops: GradientStop[], max: number, smooth = 0): GradientStop[] {
+  if (!isSplit(stops) && !smooth && stops.length <= max && stops.every((s) => (s.mid ?? 0.5) === 0.5)) return stops;
+  const at = [...new Set([0, 1, ...stops.map((s) => s.pos)])].sort((a, b) => a - b);
+  while (at.length < max) {
+    // het grootste gat halveren
+    let k = 0;
+    for (let i = 1; i < at.length - 1; i++) if (at[i + 1] - at[i] > at[k + 1] - at[k]) k = i;
+    if (at[k + 1] - at[k] < 0.02) break;
+    at.splice(k + 1, 0, (at[k] + at[k + 1]) / 2);
+  }
+  const pick = at.length <= max ? at : Array.from({ length: max }, (_, i) => at[Math.round((i * (at.length - 1)) / (max - 1))]);
+  return pick.map((pos) => ({ pos, ...gradientAt(stops, pos, smooth) }));
+}
+
 const parse = (hex: string): [number, number, number] => {
   const v = parseInt(hex.replace('#', '').slice(0, 6), 16) || 0;
   return [(v >> 16) / 255, ((v >> 8) & 255) / 255, (v & 255) / 255];

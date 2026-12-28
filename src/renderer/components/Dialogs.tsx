@@ -487,6 +487,7 @@ function Toasts() {
         <div key={t.id} className={`toast ${t.kind}`}>
           {t.kind !== 'info' && <Icon.warning size={16} />}
           <span>{t.text}</span>
+          {t.action && <button onClick={() => { t.action!.run(); setUi({ toasts: ui().toasts.filter((x) => x.id !== t.id) }); }}>{t.action.label}</button>}
           <button className="icon-btn" title="Sluiten (Close)" onClick={() => setUi({ toasts: ui().toasts.filter((x) => x.id !== t.id) })}>
             <Icon.close size={12} />
           </button>

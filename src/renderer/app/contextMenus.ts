@@ -1,4 +1,5 @@
 // Wat er in de rechtsklikmenu's staat: op de foto (per gereedschap), op een laag en op een masker.
+import { canStyle } from '../doc/layerStyles';
 import type { Item } from '../components/MenuBar';
 import { labelItems } from '../components/MenuBar';
 import { find } from '../../core/document';
@@ -51,10 +52,10 @@ export function layerMenu(d: DocSession, layerId: string, x: number, y: number) 
   const l = find(d.state.layers, layerId)!.layer;
   const px = l.kind === 'pixel' ? l : null;
   setUi({ menu: { x, y, items: [
-    ...(px ? id('layer.style', 'layer.blendOptions', '-') : []),
+    ...(canStyle(l) ? id('layer.style', 'layer.dragLight', 'layer.blendOptions', '-') : []),
     ...id('layer.duplicate', 'layer.copyToDoc', 'layer.delete', '-', 'layer.group', ...(l.kind === 'group' ? ['layer.ungroup'] : []), 'layer.clip', 'layer.link', '-'),
     ...(px?.smart && !px.text && !px.shape ? id('layer.editContents', 'layer.replaceContents', 'layer.rasterize') : px?.smart ? id('layer.rasterize') : id('layer.toSmart')), 'sep',
-    ...(px ? [...id('layer.copyStyle', 'layer.pasteStyle', 'layer.clearStyle', 'layer.styleToLayers'), 'sep' as const] : []),
+    ...(canStyle(l) ? [...id('layer.copyStyle', 'layer.pasteStyle', 'layer.scaleStyle', 'layer.clearStyle', 'layer.styleToLayers'), 'sep' as const] : []),
     ...id('layer.toSelection', 'layer.exportEach', '-', 'layer.mergeDown', 'layer.mergeVisible', 'layer.flatten'), 'sep',
     { sub: 'Kleurlabel', en: 'Color', items: labelItems() },
   ] } });

@@ -580,17 +580,25 @@ if (process.argv.includes('--self-test')) {
   handle('removeTips', async (ids: string[]) => {
     for (const id of ids) await fs.promises.rm(tipFile(id), { force: true });
   });
-  handle('openBrushFiles', async () => {
-    const r = await dialog.showOpenDialog(win!, { title: 'Penselen laden', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Penselen (.abr, .yelupenseel)', extensions: ['abr', 'yelupenseel'] }] });
+  const readPicked = async (title: string, filter: Electron.FileFilter) => {
+    const r = await dialog.showOpenDialog(win!, { title, properties: ['openFile', 'multiSelections'], filters: [filter] });
     if (r.canceled) return [];
     return Promise.all(
       r.filePaths.map(async (f) => {
         if ((await fs.promises.stat(f)).size > 1024 ** 3) throw new Error(`${path.basename(f)} is groter dan 1 GB.`);
         const b = await fs.promises.readFile(f);
         const ext = path.extname(f);
-        return { name: path.basename(f, ext), ext: ext.slice(1).toLowerCase(), data: b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) };
+        return { name: path.basename(f, ext), ext: ext.slice(1).toLowerCase(), data: toArrayBuffer(b) };
       }),
     );
+  };
+  handle('openBrushFiles', () => readPicked('Penselen laden', { name: 'Penselen (.abr, .yelupenseel)', extensions: ['abr', 'yelupenseel'] }));
+  handle('openDataFiles', (title: string, kind: string, exts: string[]) => readPicked(title, { name: `${kind} (${exts.map((e) => '.' + e).join(', ')})`, extensions: exts }));
+  handle('saveDataFile', async (title: string, kind: string, name: string, ext: string, data: ArrayBuffer) => {
+    const r = await dialog.showSaveDialog(win!, { title, defaultPath: name.replace(/[\\/:*?"<>|]/g, '-') + '.' + ext, filters: [{ name: kind, extensions: [ext] }] });
+    if (r.canceled || !r.filePath) return null;
+    await fs.promises.writeFile(r.filePath, Buffer.from(data));
+    return r.filePath;
   });
   handle('saveBrushFile', async (name: string, text: string) => {
     const r = await dialog.showSaveDialog(win!, { title: 'Penseelset bewaren', defaultPath: name.replace(/[\\/:*?"<>|]/g, '-') + '.yelupenseel', filters: [{ name: 'Penseelset van YeluStudio', extensions: ['yelupenseel'] }] });

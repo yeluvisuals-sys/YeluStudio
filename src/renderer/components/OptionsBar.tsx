@@ -6,6 +6,10 @@ import { largest } from '../../core/crop';
 import { cropDocument } from '../doc/cropOps';
 import { NOTE_COLORS } from '../doc/marks';
 import { sourceEntry } from '../doc/historyBrush';
+import { createPortal } from 'react-dom';
+import { isSplit, plainStops, type GradientDef } from '../../core/gradient';
+import { DEFAULT_STOPS, GRADIENT_GROUPS } from '../doc/gradientPresets';
+import { GradientEditor, gradientBg } from './GradientEditor';
 import { Icon } from './icons';
 import { ACTION_BY_ID } from '../../core/keymap';
 import { useRef, useState } from 'react';
@@ -142,52 +146,42 @@ const GRADIENT_LABELS: Record<GradientType, [string, string]> = {
   diamond: ['Ruit', 'Diamond Gradient'],
 };
 
-export const DEFAULT_STOPS: GradientStop[] = [
-  { pos: 0, hex: '#1f3b73', alpha: 1 },
-  { pos: 0.5, hex: '#e0662e', alpha: 1 },
-  { pos: 1, hex: '#f7d774', alpha: 1 },
-];
-export const GRADIENT_PRESETS: { name: string; stops: GradientStop[] }[] = [
-  { name: 'Zonsondergang', stops: DEFAULT_STOPS },
-  { name: 'Blauw uur', stops: [{ pos: 0, hex: '#0b1d3a', alpha: 1 }, { pos: 0.6, hex: '#3c6eb4', alpha: 1 }, { pos: 1, hex: '#a9c7ea', alpha: 1 }] },
-  { name: 'Koper', stops: [{ pos: 0, hex: '#5a2e12', alpha: 1 }, { pos: 0.45, hex: '#c87533', alpha: 1 }, { pos: 0.7, hex: '#f3c49b', alpha: 1 }, { pos: 1, hex: '#7a3d17', alpha: 1 }] },
-  { name: 'Regenboog', stops: ['#e53935', '#fb8c00', '#fdd835', '#43a047', '#1e88e5', '#8e24aa'].map((hex, i) => ({ pos: i / 5, hex, alpha: 1 })) },
-  { name: 'Zwart naar transparant', stops: [{ pos: 0, hex: '#000000', alpha: 1 }, { pos: 1, hex: '#000000', alpha: 0 }] },
-];
-
 /** Balk met kleurpunten: klik op de balk = punt toevoegen, slepen = verschuiven, dubbelklik = verwijderen. */
 export function StopsEditor({ stops, onChange }: { stops: GradientStop[]; onChange: (s: GradientStop[]) => void }) {
+  const own = useUi((s) => s.gradients);
   const [sel, setSel] = useState(0);
+  const [edit, setEdit] = useState<GradientStop[] | null>(null);
   const bar = useRef<HTMLDivElement>(null);
-  const sorted = [...stops].sort((a, b) => a.pos - b.pos);
-  const css = `linear-gradient(90deg, ${sorted.map((s) => `${s.hex}${Math.round(s.alpha * 255).toString(16).padStart(2, '0')} ${(s.pos * 100).toFixed(1)}%`).join(', ')})`;
   const at = (x: number) => { const r = bar.current!.getBoundingClientRect(); return Math.min(1, Math.max(0, (x - r.left) / r.width)); };
-  const cur = stops[Math.min(sel, stops.length - 1)];
+  // staan kleur en dekking los van elkaar, dan toont de balk alleen de kleurpunten; de rest zit in Bewerken
+  const split = isSplit(stops), shown = stops.map((s, i) => ({ s, i })).filter((x) => x.s.k !== 'o');
+  const at0 = shown.find((x) => x.i === sel) ?? shown[0], cur = at0?.s;
   const upd = (i: number, p: Partial<GradientStop>) => onChange(stops.map((s, k) => (k === i ? { ...s, ...p } : s)));
+  const all = [...GRADIENT_GROUPS.map((g) => ({ nl: g.nl, list: g.list })), ...(own.length ? [{ nl: 'Eigen verlopen', list: own as GradientDef[] }] : [])];
   return (
     <>
       <label className="opt" title="Voorinstelling (Gradient Preset)">
-        <select value="" onChange={(e) => { const p = GRADIENT_PRESETS[+e.target.value]; if (p) { onChange(p.stops); setSel(0); } }}>
+        <select value="" aria-label="Voorinstelling" onChange={(e) => { const [g, i] = e.target.value.split('.').map(Number), p = all[g]?.list[i]; if (p) { onChange(p.smooth ? plainStops(p.stops, 8, p.smooth) : p.stops); setSel(0); } }}>
           <option value="">Voorinstelling…</option>
-          {GRADIENT_PRESETS.map((p, i) => <option key={p.name} value={i}>{p.name}</option>)}
+          {all.map((g, k) => <optgroup key={k} label={g.nl}>{g.list.map((p, i) => <option key={i} value={`${k}.${i}`}>{p.name}</option>)}</optgroup>)}
         </select>
       </label>
       <div
         ref={bar}
         className="grad-bar"
         title="Kleurpunten (Color Stops): klik om toe te voegen, sleep om te verschuiven, dubbelklik om te verwijderen"
-        style={{ background: `${css}, repeating-conic-gradient(#888 0 25%, #555 0 50%) 0 0 / 8px 8px` }}
+        style={{ background: gradientBg(stops) }}
         onPointerDown={(e) => {
           if (e.target !== bar.current) return;
           const pos = at(e.clientX);
-          onChange([...stops, { pos, hex: cur?.hex ?? '#ffffff', alpha: 1 }]);
+          onChange([...stops, { pos, hex: cur?.hex ?? '#ffffff', alpha: 1, ...(split ? { k: 'c' as const } : {}) }]);
           setSel(stops.length);
         }}
       >
-        {stops.map((s, i) => (
+        {shown.map(({ s, i }) => (
           <span
             key={i}
-            className={'grad-stop' + (i === sel ? ' active' : '')}
+            className={'grad-stop' + (i === at0?.i ? ' active' : '')}
             style={{ left: `${s.pos * 100}%`, background: s.hex }}
             onPointerDown={(e) => {
               e.stopPropagation();
@@ -198,16 +192,18 @@ export function StopsEditor({ stops, onChange }: { stops: GradientStop[]; onChan
               el.addEventListener('pointermove', mv);
               el.addEventListener('pointerup', () => el.removeEventListener('pointermove', mv), { once: true });
             }}
-            onDoubleClick={() => { if (stops.length > 2) { onChange(stops.filter((_, k) => k !== i)); setSel(0); } }}
+            onDoubleClick={() => { if (shown.length > 2) { onChange(stops.filter((_, k) => k !== i)); setSel(0); } }}
           />
         ))}
       </div>
       {cur && (
         <>
-          <input type="color" title="Kleur van het punt (Stop Color)" value={cur.hex} onChange={(e) => upd(sel, { hex: e.target.value })} />
-          <Num label="Dekking punt" en="Stop Opacity" value={Math.round(cur.alpha * 100)} def={100} min={0} max={100} unit="%" onChange={(v) => upd(sel, { alpha: v / 100 })} />
+          <input type="color" title="Kleur van het punt (Stop Color)" value={cur.hex} onChange={(e) => upd(at0.i, { hex: e.target.value })} />
+          {!split && <Num label="Dekking punt" en="Stop Opacity" value={Math.round(cur.alpha * 100)} def={100} min={0} max={100} unit="%" onChange={(v) => upd(at0.i, { alpha: v / 100 })} />}
         </>
       )}
+      <button type="button" title="Verloopeditor (Gradient Editor)" onClick={() => setEdit(stops)}>Bewerken…</button>
+      {edit && createPortal(<GradientEditor value={{ name: 'Eigen verloop', stops: edit }} onChange={(g) => onChange(g.smooth ? plainStops(g.stops, 8, g.smooth) : g.stops)} onClose={(ok) => { if (!ok) onChange(edit); setEdit(null); }} />, document.body)}
     </>
   );
 }

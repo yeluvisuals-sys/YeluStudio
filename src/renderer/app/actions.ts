@@ -16,7 +16,8 @@ import { DocSession } from '../doc/session';
 import { fadeSource } from '../doc/fillOps';
 import { convertColor, hexToRgb } from '../../core/color';
 import { nextZoom, zoomAt } from '../../core/viewport';
-import { mapLayer, newId, updateLayer, type Layer, type PixelLayer, type Rgba } from '../../core/document';
+import { canStyle, effectCount } from '../doc/layerStyles';
+import { find, mapLayer, newId, updateLayer, type Layer, type Rgba } from '../../core/document';
 import { copyRawSettings, pasteRawSettings, pasteRawSettingsAll, virtualCopy } from './rawSync';
 import { isRawPath, type EncodeOptions, type ExportPreset, type SpaceId } from '../../shared/api';
 import { batchRawSize, encodeOptionsFor, FORMAT_EXT, prepareExport } from './exportPresets';
@@ -310,7 +311,7 @@ function paintCheck(d: DocSession): boolean {
 }
 
 /** gekopieerde laagstijl, om op andere lagen te plakken */
-let styleClip: { style?: LayerStyle; fillOpacity?: number; blendIf?: BlendIf } | null = null;
+let styleClip: { style?: LayerStyle; fillOpacity?: number; blendIf?: BlendIf; fxGroup?: boolean } | null = null;
 
 export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   'file.new': () => setUi({ dialog: 'new' }),
@@ -730,6 +731,16 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     if (!l) return toast('Kies eerst een laag.', 'warning');
     setUi({ dialog: 'layerStyle', styleDialog: { layerId: l.id } });
   }),
+  'layer.styles': () => panels.show('styles'),
+  'layer.dragLight': requireDoc((d) => {
+    const l = d.activeLayer;
+    if (!l || !canStyle(l) || !effectCount(l.style)) return toast('Kies eerst een laag met een laagstijl. Daarna sleep je het licht en de schaduw op de foto.', 'warning');
+    setUi({ dialog: 'layerStyle', styleDialog: { layerId: l.id, mini: true } });
+  }),
+  'layer.scaleStyle': requireDoc((d) => {
+    if (!d.selectedLayerIds().some((id) => find(d.state.layers, id)?.layer.style)) return toast('Kies eerst een laag met een laagstijl.', 'warning');
+    setUi({ dialog: 'scaleStyle' });
+  }),
   'layer.blendOptions': requireDoc((d) => {
     const l = d.activeLayer;
     if (!l) return toast('Kies eerst een laag.', 'warning');
@@ -737,8 +748,8 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   }),
   'layer.copyStyle': requireDoc((d) => {
     const l = d.activeLayer;
-    if (!l || (!l.blendIf && (l.fillOpacity ?? 1) === 1 && !(l.kind === 'pixel' && l.style))) return toast('De actieve laag heeft geen laagstijl.', 'info');
-    styleClip = { style: l.kind === 'pixel' ? l.style : undefined, fillOpacity: l.fillOpacity, blendIf: l.blendIf };
+    if (!l || (!l.blendIf && (l.fillOpacity ?? 1) === 1 && !l.style)) return toast('De actieve laag heeft geen laagstijl.', 'info');
+    styleClip = { style: l.style, fillOpacity: l.fillOpacity, blendIf: l.blendIf, fxGroup: l.fxGroup };
     toast('Laagstijl gekopieerd. Kies andere lagen en plak ze daar.', 'info');
   }),
   'layer.pasteStyle': requireDoc((d) => {
@@ -746,7 +757,7 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     const { style, ...rest } = styleClip;
     let st = d.history.current;
     const ids = d.selectedLayerIds();
-    for (const id of ids) st = { ...st, layers: mapLayer(st.layers, id, (l) => ({ ...l, ...rest, ...(l.kind === 'pixel' ? { style } : {}) }) as Layer) };
+    for (const id of ids) st = { ...st, layers: mapLayer(st.layers, id, (l) => ({ ...l, ...rest, ...(canStyle(l) ? { style } : {}) }) as Layer) };
     if (ids.length) d.commit(st, 'Laagstijl plakken');
   }),
   'layer.addVectorMask': requireDoc((d) => {
@@ -759,9 +770,11 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   'layer.deleteVectorMask': requireDoc((d) => d.deleteVectorMask()),
   'layer.rasterizeVectorMask': requireDoc((d) => (d.activeLayer?.vectorMask ? runTask('Vectormasker rasteren', () => d.rasterizeVectorMask()) : toast('De actieve laag heeft geen vectormasker.', 'info'))),
   'layer.clearStyle': requireDoc((d) => {
-    const l = d.activeLayer;
-    if (!l || l.kind !== 'pixel' || !l.style) return toast('De actieve laag heeft geen laagstijl.', 'info');
-    d.commit(updateLayer(d.history.current, l.id, { style: undefined } as Partial<PixelLayer>), 'Laagstijl wissen');
+    const ids = d.selectedLayerIds().filter((id) => find(d.state.layers, id)?.layer.style);
+    if (!ids.length) return toast('De actieve laag heeft geen laagstijl.', 'info');
+    let st = d.history.current;
+    for (const id of ids) st = updateLayer(st, id, { style: undefined });
+    d.commit(st, 'Laagstijl wissen');
   }),
   'layer.rasterize': requireDoc((d) => {
     const l = d.activeLayer;

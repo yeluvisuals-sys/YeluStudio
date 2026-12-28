@@ -160,6 +160,8 @@ export interface Toast {
   id: number;
   kind: 'info' | 'warning' | 'error';
   text: string;
+  /** knop in de melding, bijvoorbeeld om iets terug te zetten */
+  action?: { label: string; run: () => void };
 }
 
 export interface Task {
@@ -178,7 +180,7 @@ export interface ProofSettings {
   bpc: boolean;
 }
 
-export type DialogId = null | 'guide' | 'guideLayout' | 'findText' | 'toolbar' | 'fileInfo' | 'fill' | 'strokeSel' | 'fade' | 'focusArea' | 'trim' | 'imageSize' | 'artboard' | 'exportMany' | 'applyImage' | 'calculations' | 'canvasSize' | 'grid' | 'social' | 'gallery' | 'tether' | 'portrait' | 'lensBlur' | 'sky' | 'reflection' | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange' | 'freqSep' | 'makePath' | 'raw' | 'crop' | 'geometry' | 'liquify' | 'filter' | 'layerStyle' | 'batch' | 'recordAction' | 'merge' | 'panorama' | 'genFill' | 'genExpand' | 'puppet' | 'caScale' | 'proof' | 'print' | 'glare' | 'fringe' | 'spell' | 'textSelect' | 'prompt' | 'inkProfile' | 'pages' | 'workspace' | 'series' | 'sheet' | 'match' | 'lamps' | 'distractions' | 'variants';
+export type DialogId = null | 'guide' | 'guideLayout' | 'findText' | 'toolbar' | 'fileInfo' | 'fill' | 'strokeSel' | 'fade' | 'focusArea' | 'trim' | 'imageSize' | 'artboard' | 'exportMany' | 'applyImage' | 'calculations' | 'canvasSize' | 'grid' | 'social' | 'gallery' | 'tether' | 'portrait' | 'lensBlur' | 'sky' | 'reflection' | 'new' | 'export' | 'shortcuts' | 'recovery' | 'convert' | 'about' | 'prefs' | 'selModify' | 'refineEdge' | 'colorRange' | 'freqSep' | 'makePath' | 'raw' | 'crop' | 'geometry' | 'liquify' | 'filter' | 'layerStyle' | 'scaleStyle' | 'batch' | 'recordAction' | 'merge' | 'panorama' | 'genFill' | 'genExpand' | 'puppet' | 'caScale' | 'proof' | 'print' | 'glare' | 'fringe' | 'spell' | 'textSelect' | 'prompt' | 'inkProfile' | 'pages' | 'workspace' | 'series' | 'sheet' | 'match' | 'lamps' | 'distractions' | 'variants';
 
 export interface ConfirmRequest {
   title: string;
@@ -315,6 +317,11 @@ interface UiState extends UiChoices {
   symmetry: { type: import('../../core/brushDabs').SymmetryType | null; n: number; center: { docId: string; x: number; y: number } | null };
   /** eigen bewaarde laagstijlen */
   styles: import('../doc/stylePresets').StylePreset[];
+  /** kant-en-klare stijlen schalen mee met de grootte van de laag */
+  styleFit: boolean;
+  /** eigen contouren en verlopen */
+  contours: import('./library').OwnContour[];
+  gradients: import('./library').OwnGradient[];
   /** toestand van gekoppelde bestanden, per document en pad; null = niet gevonden */
   links: Record<string, (import('../../shared/api').FileStat & { path: string }) | null>;
   /** wat apart geëxporteerd wordt: laagcomposities of tekengebieden */
@@ -327,7 +334,9 @@ interface UiState extends UiChoices {
   tether?: { dir: string; count: number; last: string | null; raw: { mode: 'default' | 'sidecar' | 'preset'; presetId?: string }; closePrev: boolean } | null;
   /** het filter in het venster Filter; met filterId: een bestaand slim filter aanpassen */
   /** venster Laagstijl: welke laag en welk effect eerst */
-  styleDialog: { layerId?: string; focus?: import('../doc/layerStyles').FxKey | 'blend' } | null;
+  styleDialog: { layerId?: string; focus?: import('../doc/layerStyles').FxKey | 'blend' | 'styles'; /** hoeveelste effect van die soort */ i?: number; /** klein venster: slepen op de foto */ mini?: boolean } | null;
+  /** de laagstijl die nu bewerkt wordt, voor de handgrepen op de foto */
+  styleLive: import('../doc/styleLive').StyleLive | null;
   /** actie die nu opgenomen wordt (naam en aantal stappen) */
   recording: { name: string; steps: number } | null;
   /** bij Opnemen: aanvullen van deze actie (anders een nieuwe) */
@@ -443,10 +452,14 @@ export const useUi = create<UiState>(() => ({
   strokeOpts: { width: 3, color: null, where: 'inside', mode: 'normal', opacity: 1, newLayer: false },
   symmetry: { type: null, n: 6, center: null },
   styles: [],
+  styleFit: true,
+  contours: [],
+  gradients: [],
   links: {},
   exportMany: 'boards',
   filterDialog: null,
   styleDialog: null,
+  styleLive: null,
   recording: null,
   recordAppendTo: null,
   mergeStart: null,
@@ -496,8 +509,8 @@ export function useActiveDoc(): DocSession | null {
 }
 
 let toastId = 0;
-export function toast(text: string, kind: Toast['kind'] = 'info', ms = 5000) {
-  const t = { id: ++toastId, kind, text };
+export function toast(text: string, kind: Toast['kind'] = 'info', ms = 5000, action?: Toast['action']) {
+  const t: Toast = { id: ++toastId, kind, text, action };
   setUi({ toasts: [...ui().toasts, t] });
   setTimeout(() => setUi({ toasts: ui().toasts.filter((x) => x.id !== t.id) }), kind === 'error' ? Math.max(ms, 9000) : ms);
 }

@@ -18,6 +18,7 @@ export const PANEL_NAMES: { id: string; nl: string; en: string }[] = [
   { id: 'navigator', nl: 'Navigator', en: 'Navigator' },
   { id: 'info', nl: 'Info', en: 'Info' },
   { id: 'swatches', nl: 'Stalen', en: 'Swatches' },
+  { id: 'styles', nl: 'Stijlen', en: 'Styles' },
   { id: 'brushes', nl: 'Penselen', en: 'Brushes' },
   { id: 'cloneSource', nl: 'Kloonbron', en: 'Clone Source' },
   { id: 'history', nl: 'Geschiedenis', en: 'History' },
