@@ -164,7 +164,6 @@ await suite('maskers10', async ({ win, ev, change, run, open }) => {
 
   // ---------- masker per slim filter ----------
   await ev(() => { const d = window.__yelu.activeDoc(); d.setUiState({ activeLayerId: d.state.layers[0].id }); });
-  console.log(await ev(() => { const d = window.__yelu.activeDoc(); return JSON.stringify([d.activeLayer?.name, !!d.activeLayer?.smart, d.state.layers.map((l) => l.name), window.__yelu.ui().dialog, window.__yelu.ui().toasts?.map((t) => t.text)]); }));
   await run('layer.toSmart');
   // selectie links, dan Omkeren-achtig filter: Drempel is duidelijk te zien
   await change(() => ev(() => { const d = window.__yelu.activeDoc(); d.commit({ ...d.state, selection: { tiles: { '0,0': { solid: 1 }, '0,1': { solid: 1 } } } }, 'sel'); }));
