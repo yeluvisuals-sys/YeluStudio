@@ -200,7 +200,7 @@ export interface Prefs {
   actions: RecordedAction[];
   historyMemoryMB: number;
   /** de geheugengrens is afgestemd op het werkgeheugen van deze computer */
-  memoryChecked?: boolean;
+  memoryChecked?: boolean | 2;
   autosaveSeconds: number;
   keymap: Record<string, string[]>;
   recentFiles: string[];

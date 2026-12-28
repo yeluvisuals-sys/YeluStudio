@@ -858,7 +858,7 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             out.extend_from_slice(&pixels_to_f16(&o.px));
             Ok((json!({"ok": true}), out))
         }
-        "filter_halo" => Ok((json!({"ok": true, "halo": filter::halo(cmd)?}), vec![])),
+        "filter_halo" => Ok((json!({"ok": true, "halo": filter::halo(cmd)?, "blur": filter::blur(cmd)}), vec![])),
         "liquify_begin" => {
             let (w, h) = dims(cmd)?;
             let px = f16_to_pixels(&payload)?;
@@ -1180,12 +1180,43 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
     }
 }
 
+/// Geheugen dat na een zware bewerking vrij is, teruggeven aan Windows zodra de motor even niets doet.
+/// Anders houdt het proces het bij voor een volgende keer.
+#[cfg(windows)]
+fn trim_when_idle(commands: &'static std::sync::atomic::AtomicU64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn HeapSetInformation(heap: *mut std::ffi::c_void, class: i32, info: *const u32, len: usize) -> i32;
+    }
+    let _ = std::thread::Builder::new().name("opruimen".into()).spawn(move || {
+        let (mut seen, mut trimmed) = (0, 0);
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(3));
+            let now = commands.load(Relaxed);
+            // oneven = er loopt een bewerking
+            if now == seen && now != trimmed && now % 2 == 0 {
+                // HeapOptimizeResources (3), versie 1, voor alle heaps
+                let info = [1u32, 0];
+                unsafe { HeapSetInformation(std::ptr::null_mut(), 3, info.as_ptr(), 8) };
+                trimmed = now;
+            }
+            seen = now;
+        }
+    });
+}
+#[cfg(not(windows))]
+fn trim_when_idle(_: &'static std::sync::atomic::AtomicU64) {}
+
 fn main() -> Result<()> {
+    static COMMANDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    trim_when_idle(&COMMANDS);
     let stdin = io::stdin();
     let stdout = io::stdout();
     let mut r = BufReader::with_capacity(1 << 20, stdin.lock());
     let mut w = BufWriter::with_capacity(1 << 20, stdout.lock());
     while let Some((cmd, payload)) = read_msg(&mut r)? {
+        COMMANDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let id = cmd["id"].clone();
         let (mut head, out) = match std::panic::catch_unwind(|| handle(&cmd, payload)) {
             Ok(Ok(v)) => v,
@@ -1197,6 +1228,7 @@ fn main() -> Result<()> {
         };
         head["id"] = id;
         write_msg(&mut w, &head, &out)?;
+        COMMANDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
     Ok(())
 }

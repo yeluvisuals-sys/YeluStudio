@@ -14,6 +14,12 @@ import { cancelTransform, startTransform } from './components/transformTool';
 // alle 'lange taken' (> 50 ms waarin de interface niet reageert) tijdens de hele meting
 const longTasks: { at: number; ms: number; phase: string }[] = [];
 let phase = 'opstarten';
+/** begin van elk onderdeel (klok van de computer), om het geheugen per onderdeel te kunnen aflezen */
+const phases: Record<string, number> = {};
+const start = (name: string) => {
+  phase = name;
+  phases[name] = Date.now();
+};
 try {
   new PerformanceObserver((l) => l.getEntries().forEach((e) => longTasks.push({ at: Math.round(e.startTime), ms: Math.round(e.duration), phase }))).observe({ type: 'longtask', buffered: true });
 } catch {
@@ -64,7 +70,7 @@ export async function runBench(photo: string | null) {
     out.memoryGB = (navigator as any).deviceMemory ?? null;
     out.gpuReadyMs = Math.round(performance.now());
     out.cores = navigator.hardwareConcurrency;
-    phase = 'openen';
+    start('openen');
 
     let t0 = performance.now();
     if (photo) await openFiles([photo]);
@@ -75,7 +81,7 @@ export async function runBench(photo: string | null) {
     out.doc = { w: d.state.width, h: d.state.height, space: d.state.space };
     await sleep(1500);
 
-    phase = 'lagen';
+    start('lagen');
     for (let i = 0; i < 9; i++) d.addLayer();
     out.layers = d.state.layers.length;
     await sleep(500);
@@ -99,10 +105,10 @@ export async function runBench(photo: string | null) {
         await d.endStroke();
       }
     });
-    phase = 'na schilderen';
+    start('na schilderen');
     out.paint = { pointMs: stats(dabMs), frameMs: paint.frameMs };
 
-    phase = 'zoomen';
+    start('zoomen');
     // zoomen en pannen
     const zoom = await frames(async () => {
       for (let i = 0; i < 60; i++) {
@@ -116,7 +122,7 @@ export async function runBench(photo: string | null) {
     out.zoomPan = { frameMs: zoom.frameMs };
 
     // andere laag kiezen (alleen de interface moet bijwerken)
-    phase = 'laag kiezen';
+    start('laag kiezen');
     const ids = d.state.layers.map((l) => l.id);
     const pick = await frames(async () => {
       for (let i = 0; i < 30; i++) {
@@ -127,7 +133,7 @@ export async function runBench(photo: string | null) {
     out.layerSelect = { frameMs: pick.frameMs };
 
     // aanpassingslaag (curven) live wijzigen, zoals met een schuifje
-    phase = 'curven';
+    start('curven');
     const adj = d.addAdjustment(defaultAdjustment('curves'));
     const curve = await frames(async () => {
       for (let i = 0; i < 40; i++) {
@@ -139,7 +145,7 @@ export async function runBench(photo: string | null) {
     out.curvesLive = { frameMs: curve.frameMs };
 
     // kleurbalans live (niet per kanaal te splitsen: de zwaarste soort tabel)
-    phase = 'kleurbalans';
+    start('kleurbalans');
     const cb = d.addAdjustment(defaultAdjustment('colorBalance'));
     const bal = await frames(async () => {
       for (let i = 0; i < 40; i++) {
@@ -152,14 +158,14 @@ export async function runBench(photo: string | null) {
     out.colorBalanceLive = { frameMs: bal.frameMs };
 
     // filter op de achtergrondlaag (gaussiaans vervagen 8 px), volledige foto
-    phase = 'filter';
+    start('filter');
     d.setUiState({ activeLayerId: ids[ids.length - 1], editMask: false });
     t0 = performance.now();
     await applyFilter(d, { filter: 'gaussianBlur', radius: 8 }, 'Gaussiaans vervagen');
     out.gaussianFullMs = Math.round(performance.now() - t0);
     await sleep(500);
 
-    phase = 'ongedaan maken';
+    start('ongedaan maken');
     // ongedaan maken / opnieuw
     t0 = performance.now();
     for (let i = 0; i < 3; i++) d.undo();
@@ -167,7 +173,7 @@ export async function runBench(photo: string | null) {
     out.undoRedoMs = Math.round(performance.now() - t0);
 
     // voorbeeld van een filter terwijl er aan de schuif getrokken wordt
-    phase = 'filtervoorbeeld';
+    start('filtervoorbeeld');
     const base = ids[ids.length - 1];
     const live = new FilterLive(d, base, { busy() {}, error() {} });
     const firsts: number[] = [];
@@ -186,7 +192,7 @@ export async function runBench(photo: string | null) {
     await sleep(500);
 
     // laagstijl op de volle fotolaag: eerste beeld, klaar, en hoe vloeiend het intussen blijft
-    phase = 'laagstijl';
+    start('laagstijl');
     const fx = await frames(async () => {
       t0 = performance.now();
       d.setLayerProps(base, { style: { dropShadow: { enabled: true, color: '#000000', opacity: 0.6, blend: 'multiply', angle: 120, distance: 12, spread: 0, size: 16, contour: 'linear' }, bevel: { enabled: true, size: 46, depth: 100, angle: 90, altitude: 32, soften: 3, highlight: 0.75, shadow: 0.75, down: false, kind: 'inner', technique: 'smooth', hiColor: '#ffffff', loColor: '#000000', contour: 'linear' } } as any }, 'Laagstijl');
@@ -201,7 +207,7 @@ export async function runBench(photo: string | null) {
     await sleep(500);
 
     // vrije transformatie van de volle fotolaag: tijd tot je kunt slepen
-    phase = 'transformeren';
+    start('transformeren');
     d.setUiState({ activeLayerId: base, editMask: false });
     const starts: number[] = [];
     const xf = await frames(async () => {
@@ -221,7 +227,7 @@ export async function runBench(photo: string | null) {
     const px = await d.compositePixels();
     out.compositeFullMs = Math.round(performance.now() - t0);
     out.compositeBytes = px.byteLength;
-    phase = 'klaar';
+    start('klaar');
     out.ok = true;
   } catch (e: any) {
     out.ok = false;
@@ -230,5 +236,6 @@ export async function runBench(photo: string | null) {
   await sleep(1000);
   out.longTasks = { n: longTasks.length, totalMs: longTasks.reduce((a, b) => a + b.ms, 0), worst: [...longTasks].sort((a, b) => b.ms - a.ms).slice(0, 15) };
   out.memory = (performance as any).memory ? { usedMB: Math.round((performance as any).memory.usedJSHeapSize / 1e6) } : null;
+  out.phases = phases;
   window.yelu.benchDone(out);
 }
