@@ -118,7 +118,7 @@ export async function openPsd(path: string, progress: (f: number) => void, signa
     const wanted = usedPatterns(info.layers);
     for (const p of info.patterns ?? []) {
       if (!wanted.has(p.id) || p.w > PATTERN_LIMIT || p.h > PATTERN_LIMIT || !p.w || !p.h) continue;
-      const px = new Uint8Array((await api().engineCall('psd_pattern', { id: p.id }, NONE)).payload);
+      const px = new Uint8Array((await api().engineCall('psd_pattern', { pattern: p.id }, NONE)).payload);
       if (info.space !== 'srgb')
         for (let i = 0; i < px.length; i += 4) {
           const c = convertColor([px[i] / 255, px[i + 1] / 255, px[i + 2] / 255], info.space, 'srgb');
@@ -330,7 +330,7 @@ export async function savePsd(d: DocSession, path: string, progress: (f: number)
             const c = convertColor([px[i] / 255, px[i + 1] / 255, px[i + 2] / 255], 'srgb', st.space);
             for (let k = 0; k < 3; k++) px[i + k] = Math.round(Math.min(1, Math.max(0, c[k])) * 255);
           }
-        await api().engineCall('psd_pattern_add', { id: uuid, name: ref.name, w: p.w, h: p.h }, px.buffer);
+        await api().engineCall('psd_pattern_add', { pattern: uuid, name: ref.name, w: p.w, h: p.h }, px.buffer);
       }
     };
 

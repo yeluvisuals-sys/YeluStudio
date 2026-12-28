@@ -544,8 +544,9 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
                 return Err(anyhow!("ongeldig patroon"));
             }
             let mut slot = PSD_OUT.lock().map_err(|_| anyhow!("PSD bezet"))?;
+            // de sleutel heet `pattern`: `id` is in het protocol het nummer van de opdracht
             slot.as_mut().ok_or_else(|| anyhow!("geen PSD gestart"))?.patterns.push(psdmeta::PatternIn {
-                id: cmd["id"].as_str().unwrap_or("").to_string(),
+                id: cmd["pattern"].as_str().unwrap_or("").to_string(),
                 name: cmd["name"].as_str().unwrap_or("Patroon").to_string(),
                 w: w as u32,
                 h: h as u32,
@@ -667,7 +668,7 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
         "psd_pattern" => {
             let slot = PSD_IN.lock().map_err(|_| anyhow!("PSD bezet"))?;
             let rd = slot.as_ref().ok_or_else(|| anyhow!("geen PSD geopend"))?;
-            Ok((json!({"ok": true}), rd.pattern(cmd["id"].as_str().unwrap_or(""))?))
+            Ok((json!({"ok": true}), rd.pattern(cmd["pattern"].as_str().unwrap_or(""))?))
         }
         "psd_layer_mask" => {
             let slot = PSD_IN.lock().map_err(|_| anyhow!("PSD bezet"))?;

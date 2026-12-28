@@ -71,14 +71,15 @@ await suite('vullagen10', async ({ app, win, ev, change, run, open, photo }) => 
   await ev(() => { const y = window.__yelu; y.setUi({ activeId: y.ui().docs[0].id }); });
   await waitIdle(win);
 
-  // als PSD: de vullaag komt mee als pixellaag met haar masker
+  // als PSD: de vullaag blijft een vullaag met haar masker (sinds blok 6)
   const psd = file.replace('.yelu', '.psd');
   await app.evaluate(({ dialog }, f) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: f }); }, psd);
   await ev(() => void window.__yelu.run('file.savePsd'));
   await win.waitForFunction(() => [...document.querySelectorAll('.toast')].some((t) => /PSD/.test(t.textContent)), null, { timeout: 120000 });
-  ok(/vullaag/.test(await ev(() => [...document.querySelectorAll('.toast')].map((t) => t.textContent).join(' '))), 'melding: vullaag als gewone pixels');
+  ok(!/als gewone pixels/.test(await ev(() => [...document.querySelectorAll('.toast')].map((t) => t.textContent).join(' '))), 'vullaag blijft bewerkbaar in de PSD');
   await open(psd);
-  ok((await ev(() => window.__yelu.activeDoc().state.layers.length)) === 2 && near(await px(cx + 40, cy + 30), now, 0.01), 'PSD: vullaag als eigen laag, zelfde beeld');
+  const inPsd = await ev(() => window.__yelu.activeDoc().state.layers.map((l) => l.adjust?.type ?? l.kind)), seen = await px(cx + 40, cy + 30);
+  ok(inPsd.length === 2 && near(seen, now, 0.01), `PSD: vullaag als eigen laag, zelfde beeld (${inPsd}; ${seen.map((v) => v.toFixed(3))} en ${now.map((v) => v.toFixed(3))})`);
   await ev(() => { const y = window.__yelu; y.setUi({ activeId: y.ui().docs[0].id }); });
   await waitIdle(win);
 
