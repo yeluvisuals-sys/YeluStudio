@@ -57,7 +57,7 @@ await suite('selectie10', async ({ win, ev, change, run, open }) => {
   ok(await ev(() => window.__yelu.ui().tool === 'histbrush'), 'Shift+Y kiest het historiepenseel');
   await change(() => dragDoc(win, [[480, 500], [540, 500]]));
   ok(near(await px(500, 500), orig, 0.003) && (await px(680, 500))[0] > 0.9, 'historiepenseel brengt plaatselijk de eerste stap terug');
-  await win.getByText('Geschiedenis', { exact: true }).first().click();
+  await win.locator('[data-flyout=history]').click();
   await win.waitForSelector('.hist-src.on');
   await shot(win, 'histbron10');
   ok((await win.locator('.hist-src.on').count()) === 1, 'de bron is aangeduid in Geschiedenis');
