@@ -112,7 +112,7 @@ await suite('klonen10', async ({ win, ev, change, run, open }) => {
   const host = await win.locator('.canvas-host').boundingBox();
   const scr = (x, y) => ev(([x, y]) => { const v = window.__yelu.activeDoc().view, r = document.querySelector('.canvas-host').getBoundingClientRect(); return [r.x + r.width / 2 + (x - v.cx) * v.zoom, r.y + r.height / 2 + (y - v.cy) * v.zoom]; }, [x, y]);
   const click = async (x, y, mod) => { const p = await scr(x, y); if (mod) await win.keyboard.down(mod); await win.mouse.click(p[0], p[1]); if (mod) await win.keyboard.up(mod); };
-  await win.locator('.options-bar button:has-text("Kloonbron")').click();
+  await win.locator('.options-bar button[aria-label="Kloonbron"]').click();
   await win.waitForSelector('.clone-panel');
   await win.locator('.options-bar label[title^="Waaruit"] select').selectOption('below');
   await click(230, 220, 'Alt');

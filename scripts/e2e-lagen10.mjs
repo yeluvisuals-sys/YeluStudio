@@ -85,6 +85,7 @@ await suite('lagen10', async ({ win, ev, change, run, open }) => {
   await win.waitForTimeout(300);
   ok((await ev(() => window.__yelu.activeDoc().state.layers.length)) === 4 && (await win.locator('.badge.lock').count()) === 1, 'alles vergrendeld: verwijderen gaat niet, slotje zichtbaar');
   // zoeken en filteren
+  await win.click('.layer-controls button[title^="Lagen zoeken"]');
   await win.fill('.layer-search input', 'achter');
   ok((await win.locator('.layers-panel .layer-list .layer-row').count()) === 1, 'zoeken op naam');
   await win.fill('.layer-search input', '');

@@ -3,7 +3,7 @@
 // De vensters liggen naast het beeld (geen donkere achtergrond), zodat je het resultaat ziet.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { activeDoc, runTask, setUi, ui, useUi } from '../app/store';
-import { resetOn } from '../panels/NumSlider';
+import { resetOn, fillVars } from '../panels/NumSlider';
 import type { DocSession } from '../doc/session';
 import type { Selection } from '../../core/document';
 import { SELECT_MODES, type SelectMode } from '../../core/selection';
@@ -52,7 +52,7 @@ export function Floating({ title, en, children, onClose }: { title: string; en: 
 
 export function Slider({ label, en, value, def, min, max, step = 1, unit, onChange }: { label: string; en: string; value: number; def: number; min: number; max: number; step?: number; unit: string; onChange: (v: number) => void }) {
   return (
-    <label className="slider" title={`${label} (${en}). Dubbelklik om terug te zetten.`} onDoubleClick={resetOn(() => onChange(def))}>
+    <label className="slider" style={fillVars(min, max, value)} title={`${label} (${en}). Dubbelklik om terug te zetten.`} onDoubleClick={resetOn(() => onChange(def))}>
       <span className="slider-label">{label}</span>
       <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} />
       <input

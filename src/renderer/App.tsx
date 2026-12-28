@@ -60,7 +60,7 @@ const BODY: Record<string, () => React.ReactElement> = {
   actions: () => <ActionsPanel />,
 };
 const PANELS: Record<string, React.FunctionComponent<IDockviewPanelProps>> = Object.fromEntries(Object.entries(BODY).map(([id, f]) => [id, () => f()]));
-const LAYOUT_KEY = 'yelu.layout.v2';
+const LAYOUT_KEY = 'yelu.layout.v3';
 
 /** Panelen die als knop in de smalle strook naast de panelen zitten en uitklappen (zoals de pictogrammen in Photoshop). */
 const STRIP = ['navigator', 'info', 'swatches', 'brushes', 'cloneSource', 'history', 'comps', 'actions'];
@@ -75,12 +75,12 @@ function FlyoutStrip({ open, setOpen }: { open: string | null; setOpen: (id: str
           key={f.id}
           className={'flyout-btn' + (open === f.id ? ' active' : '')}
           title={`${f.nl} (${f.en})`}
+          aria-label={f.nl}
           aria-pressed={open === f.id}
           data-flyout={f.id}
           onClick={() => setOpen(open === f.id ? null : f.id)}
         >
           <f.icon size={18} />
-          <span>{f.nl}</span>
         </button>
       ))}
     </div>
@@ -109,7 +109,7 @@ function Flyout({ id, close, pin }: { id: string; close: () => void; pin: () => 
 
 function RightDock() {
   const apiRef = useRef<DockviewApi | null>(null);
-  const [width, setWidth] = useState(() => Number(localStorage.getItem('yelu.dockWidth')) || 320);
+  const [width, setWidth] = useState(() => Number(localStorage.getItem('yelu.dockWidth')) || BUILTINS[0].width);
   const [flyout, setFlyout] = useState<string | null>(null);
   const open = useRef<string | null>(null);
   open.current = flyout;
@@ -153,7 +153,7 @@ function RightDock() {
     try {
       const saved = localStorage.getItem(LAYOUT_KEY);
       if (saved) e.api.fromJSON(JSON.parse(saved));
-      else applyBuiltin(e.api, BUILTINS[0]);
+      else panels.workspace(currentWorkspace());
     } catch {
       applyBuiltin(e.api, BUILTINS[0]);
     }
@@ -192,7 +192,7 @@ function RightDock() {
           onDoubleClick={() => panels.workspace(currentWorkspace())}
           title="Sleep om de breedte te wijzigen. Dubbelklik om de werkruimte te herstellen (Reset Workspace)."
         />
-        <DockviewReact components={PANELS} onReady={onReady} theme={{ ...themeDark, className: 'dockview-theme-dark yelu-dock' }} />
+        <DockviewReact components={PANELS} onReady={onReady} theme={{ ...themeDark, gap: 8, className: 'dockview-theme-dark yelu-dock' }} />
       </div>
     </>
   );
@@ -371,21 +371,24 @@ export function App() {
     >
       <MenuBar />
       {view === 'library' ? (
-        <LibraryView />
+        <>
+          <LibraryView />
+          <StatusBar />
+        </>
       ) : (
         <>
-          <OptionsBar />
           <div className="workspace">
             <Toolbar />
             <div className="center">
+              <OptionsBar />
               <DocTabs />
               {doc && gpu ? <div className="views"><CanvasView key={doc.id} doc={doc} />{beside && <CompareView key={beside.id} doc={beside} main={doc} />}</div> : <div className="canvas-host empty"><Welcome /></div>}
+              <StatusBar />
             </div>
             <RightDock />
           </div>
         </>
       )}
-      <StatusBar />
       <Dialogs />
       <ContextMenu />
       {dragOver && <div className="drop-hint">{dragOver === 'layer' ? <span>Loslaten om als laag in deze foto te zetten.<br />Laat los op de tabbladen om apart te openen.</span> : 'Loslaten om te openen'}</div>}

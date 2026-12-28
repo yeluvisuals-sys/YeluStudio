@@ -11,7 +11,7 @@ import { ACTION_BY_ID } from '../../core/keymap';
 import { useRef, useState } from 'react';
 // Optiebalk boven het canvas: instellingen van het gekozen gereedschap.
 import { useUi, setUi, ui, activeDoc, panels, BRUSH_KEY, isBrushTool, type GradientStop } from '../app/store';
-import { resetOn } from '../panels/NumSlider';
+import { resetOn, fillVars } from '../panels/NumSlider';
 import { run } from '../app/actions';
 import { definePattern } from '../app/library';
 import { PatternGrid } from '../panels/AdjustEditors';
@@ -364,7 +364,7 @@ function MagicEraserOptions() {
 
 function Num({ label, en, value, def, min, max, unit, onChange }: { label: string; en: string; value: number; def: number; min: number; max: number; unit: string; onChange: (v: number) => void }) {
   return (
-    <label className="opt" title={`${label} (${en}). Dubbelklik om terug te zetten.`} onDoubleClick={resetOn(() => onChange(def))}>
+    <label className="opt" style={fillVars(min, max, value)} title={`${label} (${en}). Dubbelklik om terug te zetten.`} onDoubleClick={resetOn(() => onChange(def))}>
       <span>{label}</span>
       <input type="range" min={min} max={max} value={value} onChange={(e) => onChange(Number(e.target.value))} />
       <input
@@ -700,7 +700,13 @@ function PatternStampOptions() {
 export function OptionsBar() {
   const xform = useUi((s) => s.xform);
   return (
-    <div className="options-row">
+    <div
+      className="options-row"
+      onWheel={(e) => {
+        const bar = (e.target as Element).closest('.options-bar');
+        if (bar && !e.shiftKey) bar.scrollLeft += e.deltaY;
+      }}
+    >
       {!xform && <ToolPresets />}
       <ToolOptions />
     </div>
@@ -762,7 +768,7 @@ function ToolOptions() {
     const c = all.clone;
     const tn = all.tone;
     return (
-      <div className={`options-bar${isStamp || isMixer || tool === 'patternstamp' ? ' tight' : ''}`}>
+      <div className="options-bar">
         <span className="opt-title">{TOOL_BY_ID[tool].nl}</span>
         {tipTool(tool) && (
           <button className="brush-btn" title={`Penselen: ${b.tip?.name ?? 'Rond'} (Brushes), F5`} onClick={() => run('view.brushes')}>
@@ -831,7 +837,7 @@ function ToolOptions() {
               <span>Uitgelijnd</span>
             </label>
             <SampleSelect value={c.sample} onChange={(sample) => setUi({ clone: { ...c, sample } })} />
-            <button title="Vijf bronnen, schaal, hoek, spiegelen en perspectief (Clone Source)" onClick={() => run('view.cloneSource')}>Kloonbron…</button>
+            <button className="icon-btn" aria-label="Kloonbron" title="Kloonbron: vijf bronnen, schaal, hoek, spiegelen en perspectief (Clone Source)" onClick={() => run('view.cloneSource')}><Icon.stamp size={16} /></button>
             <span className="opt-note" title={tool === 'heal' ? 'Kleur en licht passen zich aan de omgeving aan zodra je de muis loslaat.' : undefined}>{all.slot.docId && docs.some((d) => d.id === all.slot.docId) ? 'Bron gekozen (Alt+klik: andere bron).' : 'Alt+klik om de bron te kiezen.'}</span>
           </>
         )}

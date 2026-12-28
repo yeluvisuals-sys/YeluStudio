@@ -65,7 +65,7 @@ await suite('dubbelklik', async ({ win, ev, change, run, open }) => {
   await ev(() => { const y = window.__yelu; y.setUi({ tool: 'brush' }); });
   const size = slider('.options-bar', 'Grootte');
   await setRange(size, 900);
-  await size.locator('span').first().dblclick();
+  await size.locator('input[type=range]').dblclick({ position: { x: 12, y: 10 } });
   ok((await ev(() => window.__yelu.ui().brush.size)) === 60, 'penseelgrootte terug op 60');
 
   // venster: filter met onthouden waarde

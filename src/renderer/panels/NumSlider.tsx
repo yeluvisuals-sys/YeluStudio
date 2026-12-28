@@ -1,10 +1,20 @@
 // Schuifregelaar met getalvak, gedeeld door de panelen en vensters.
-import { useState, type MouseEvent } from 'react';
+import { useState, type CSSProperties, type MouseEvent } from 'react';
 
 /** Dubbelklik op een regelaar of zijn naam zet terug; in het getalvak blijft het gewoon tekst selecteren. */
 export const resetOn = (reset: () => void) => (e: MouseEvent) => {
   if ((e.target as HTMLInputElement).type !== 'number') reset();
 };
+
+/**
+ * Vulling van een schuif in het veld: van het begin tot de waarde, of vanaf nul als het bereik
+ * onder nul begint. De opmaak (styles.css) tekent het stuk tussen --a en --b.
+ */
+export function fillVars(min: number, max: number, value: number): CSSProperties {
+  const at = (v: number) => (max > min ? Math.min(1, Math.max(0, (v - min) / (max - min))) * 100 : 0);
+  const zero = at(min < 0 && max > 0 ? 0 : min), v = at(value);
+  return { '--a': `${Math.min(zero, v)}%`, '--b': `${Math.max(zero, v)}%` } as CSSProperties;
+}
 
 interface SliderProps {
   label: string;
@@ -24,7 +34,7 @@ interface SliderProps {
 export function NumSlider({ label, en, min, max, step = 1, value, def, unit, track, onChange, onReset = () => onChange(def) }: SliderProps) {
   const digits = step < 0.1 ? 2 : step < 1 ? 1 : 0;
   return (
-    <label className="slider raw-slider adj-slider" title={`${label} (${en}). Dubbelklik om terug te zetten.`} onDoubleClick={resetOn(onReset)}>
+    <label className="slider raw-slider adj-slider" style={track ? undefined : fillVars(min, max, value)} title={`${label} (${en}). Dubbelklik om terug te zetten.`} onDoubleClick={resetOn(onReset)}>
       <span className="slider-label">{label}</span>
       <input type="range" min={min} max={max} step={step} value={value} style={track ? { background: track } : undefined} className={track ? 'colored' : undefined} onChange={(e) => onChange(Number(e.target.value))} />
       <input

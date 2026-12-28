@@ -1,6 +1,6 @@
 // Instellingen van een aanpassingslaag in het Eigenschappenpaneel. Elke wijziging is meteen
 // zichtbaar op de foto; één sleepbeweging wordt één stap in de geschiedenis.
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { DocSession } from '../doc/session';
 import type { AdjustLayer } from '../../core/document';
 import { ADJUST_INFO, isFill, BW_NAMES, BW_NAMES_EN, HSL_BANDS, HSL_BANDS_EN, curveFn, defaultAdjustment, resetCurvePoint, type Adjustment, type Channel, type Levels, type Pt } from '../../core/adjust';
@@ -12,6 +12,8 @@ import { curveX, pickCurves, pickLevels, putPoint } from '../../core/tonePick';
 import { AdjustEditor, AdjustPresets } from './AdjustEditors';
 import { autoExisting } from '../doc/autoColor';
 import { runTask } from '../app/store';
+import { useHistogram } from './HistogramPanel';
+import type { Histogram } from '../components/RawDialog';
 
 export { NumSlider };
 
@@ -37,7 +39,6 @@ const RGB_CURVES: CurveChannel[] = CHANNELS.map((c) => ({ ...c, color: CH_COLOR[
 function ChannelSelect<T extends string>({ value, onChange, list = CHANNELS as { id: T; nl: string; en: string }[] }: { value: T; onChange: (c: T) => void; list?: { id: T; nl: string; en: string; color?: string }[] }) {
   return (
     <div className="adj-row channel-row" role="radiogroup" aria-label="Kanaal" title="Kanaal (Channel)">
-      <span>Kanaal</span>
       <div className="channel-chips">
         {list.map((c) => (
           <button
@@ -66,9 +67,10 @@ interface EditorProps<T extends Adjustment['type']> { a: Of<T>; set: (a: Adjustm
 
 function CurvesEditor({ a, set, doc, layerId }: EditorProps<'curves'>) {
   const ch = useRef<Channel>('rgb');
+  const { h } = useHistogram(doc, layerId);
   return (
     <>
-      <CurveBox curves={a.curves} onChange={(curves) => set({ ...a, curves: curves as Record<Channel, Pt[]> })} onGestureEnd={() => gesture++} onChannel={(c) => (ch.current = c)} />
+      <CurveBox backdrop={h} curves={a.curves} onChange={(curves) => set({ ...a, curves: curves as Record<Channel, Pt[]> })} onGestureEnd={() => gesture++} onChannel={(c) => (ch.current = c)} />
       <TonePick
         doc={doc}
         layerId={layerId}
@@ -87,7 +89,7 @@ function CurvesEditor({ a, set, doc, layerId }: EditorProps<'curves'>) {
 }
 
 /** Curve-editor met kanalen (standaard RGB, rood, groen, blauw); punten van 0…1. Ook gebruikt in het RAW-venster. */
-export function CurveBox<K extends string>({ curves, onChange, onGestureEnd, onChannel, channels = RGB_CURVES, unit = 255 }: { curves: Record<K, Pt[]>; onChange: (c: Record<K, Pt[]>) => void; onChannel?: (c: K) => void; onGestureEnd?: () => void; channels?: CurveChannel[]; unit?: number }) {
+export function CurveBox<K extends string>({ curves, onChange, onGestureEnd, onChannel, channels = RGB_CURVES, unit = 255, backdrop }: { /** histogram achter de curve */ backdrop?: Histogram | null; curves: Record<K, Pt[]>; onChange: (c: Record<K, Pt[]>) => void; onChannel?: (c: K) => void; onGestureEnd?: () => void; channels?: CurveChannel[]; unit?: number }) {
   const [ch, setCh] = useState<K>(channels[0].id as K);
   const def = channels.find((c) => c.id === ch)!;
   const tint = def.id !== 'rgb' && def.id !== 'all' && def.id !== 'l';
@@ -161,6 +163,16 @@ export function CurveBox<K extends string>({ curves, onChange, onGestureEnd, onC
     const x = k / 128;
     d += `${k ? 'L' : 'M'}${(x * SZ).toFixed(1)} ${((1 - clamp(f(x))) * SZ).toFixed(1)}`;
   }
+  const hills = useMemo(() => {
+    if (!backdrop) return '';
+    const { r, g, b } = backdrop;
+    const v = ch === 'r' ? r : ch === 'g' ? g : ch === 'b' ? b : r.map((n, i) => (n + g[i] + b[i]) / 3);
+    let max = 1; // de uiterste vakjes (clipping) bepalen de schaal niet
+    for (let i = 1; i < 255; i++) max = Math.max(max, v[i]);
+    let p = `M0 ${SZ}`;
+    for (let i = 0; i < 256; i++) p += `L${((i / 255) * SZ).toFixed(1)} ${(SZ - Math.min(1, Math.sqrt(v[i] / max)) * SZ * 0.8).toFixed(1)}`;
+    return p + `L${SZ} ${SZ}Z`;
+  }, [backdrop, ch]);
   const isIdent = (q: Pt[]) => q.length === 2 && q[0][0] === 0 && q[0][1] === 0 && q[1][0] === 1 && q[1][1] === 1;
   const others = channels.filter((c, i) => c.id !== ch && (i > 0 || c.id === 'l') && !isIdent(curves[c.id as K]));
   return (
@@ -195,6 +207,7 @@ export function CurveBox<K extends string>({ curves, onChange, onGestureEnd, onC
             <rect x={0} y={0} width={SZ} height={SZ} fill={`url(#cv-tint-${ch})`} pointerEvents="none" />
           </>
         )}
+        {hills && <path className="hills" d={hills} fill={def.color} pointerEvents="none" />}
         {[1, 2, 3].map((k) => (
           <g key={k} className="grid">
             <line x1={(k * SZ) / 4} y1={0} x2={(k * SZ) / 4} y2={SZ} />

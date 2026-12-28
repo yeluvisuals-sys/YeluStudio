@@ -5,7 +5,7 @@ import { useRef, useEffect, useState, type DragEvent } from 'react';
 import { runTask, setUi, useActiveDoc, useUi } from '../app/store';
 import { LABELS, layerToSelection, moveLayersTo, moveMaskTo, soloLayer } from '../doc/layerTools';
 import { layerMenu, maskMenu } from '../app/contextMenus';
-import { resetOn } from './NumSlider';
+import { resetOn, fillVars } from './NumSlider';
 import { hasEffects } from '../doc/layerStyles';
 import { run } from '../app/actions';
 import { linkState } from '../doc/linkOps';
@@ -392,6 +392,9 @@ function places(ls: Layer[], parentId: string | null = null): { layer: Layer; pa
 
 export function LayersPanel() {
   const filter = useUi((s) => s.layerFilter);
+  const [search, setSearch] = useState(false);
+  // een filter dat nog aanstaat blijft zichtbaar, anders lijken er lagen te ontbreken
+  const searching = search || !!filter.text || !!filter.kind;
   const doc = useActiveDoc();
   if (!doc) return <div className="panel-empty">Geen document geopend.</div>;
   const st = doc.state;
@@ -402,13 +405,6 @@ export function LayersPanel() {
   const found = text || kind ? places(st.layers).filter((p) => (!text || p.layer.name.toLowerCase().includes(text)) && (!kind || kind.test(p.layer))) : null;
   return (
     <div className="layers-panel">
-      <div className="layer-search">
-        <input type="search" aria-label="Laag zoeken" placeholder="Laag zoeken" title="Zoeken op naam (Filter by Name)" value={filter.text} onChange={(e) => setUi({ layerFilter: { ...filter, text: e.target.value } })} />
-        <select aria-label="Soort laag" title="Filteren op soort (Filter by Kind)" value={filter.kind} onChange={(e) => setUi({ layerFilter: { ...filter, kind: e.target.value } })}>
-          <option value="">Alle soorten</option>
-          {KINDS.map((k) => <option key={k.id} value={k.id}>{k.nl}</option>)}
-        </select>
-      </div>
       <div className="layer-controls">
         <select
           title="Overvloeimodus (Blend Mode)"
@@ -427,8 +423,8 @@ export function LayersPanel() {
             </optgroup>
           ))}
         </select>
-        <label className="opacity" title="Dekking (Opacity). Dubbelklik om terug te zetten." onDoubleClick={resetOn(() => l && doc.setLayerProps(l.id, { opacity: 1 }, 'Dekking', 'opacity:' + l.id))}>
-          Dekking
+        <label className="opacity" style={fillVars(0, 100, (l?.opacity ?? 1) * 100)} title="Dekking (Opacity). Dubbelklik om terug te zetten." onDoubleClick={resetOn(() => l && doc.setLayerProps(l.id, { opacity: 1 }, 'Dekking', 'opacity:' + l.id))}>
+          <span>Dekking</span>
           <input
             type="range"
             min={0}
@@ -447,15 +443,11 @@ export function LayersPanel() {
           />
           %
         </label>
-        <label className="opacity" title="Vuldekking (Fill): alleen de laag zelf, de laagstijl blijft staan. Dubbelklik om terug te zetten." onDoubleClick={resetOn(() => l && l.kind !== 'group' && fill(100))}>
-          Vulling
-          <input type="range" min={0} max={100} value={Math.round((l?.fillOpacity ?? 1) * 100)} disabled={!l || l.kind === 'group'} onChange={(e) => fill(Number(e.target.value))} />
-          <input type="number" min={0} max={100} value={Math.round((l?.fillOpacity ?? 1) * 100)} disabled={!l || l.kind === 'group'} onChange={(e) => fill(Number(e.target.value))} />
-          %
-        </label>
+        <button className={`icon-btn ${searching ? 'active' : ''}`} aria-expanded={searching} title="Lagen zoeken en filteren (Filter Layers)" onClick={() => { if (searching) setUi({ layerFilter: { text: '', kind: '' } }); setSearch(!searching); }}>
+          <Icon.search size={16} />
+        </button>
       </div>
-      <div className="layer-locks">
-        <span>Vergrendelen</span>
+      <div className="layer-locks" role="group" aria-label="Vergrendelen">
         {LOCKS.map((k) => {
           const I = Icon[k.icon], on = !!l?.locks?.[k.id];
           return (
@@ -464,7 +456,23 @@ export function LayersPanel() {
             </button>
           );
         })}
+        <span className="grow" />
+        <label className="opacity" style={fillVars(0, 100, (l?.fillOpacity ?? 1) * 100)} title="Vuldekking (Fill): alleen de laag zelf, de laagstijl blijft staan. Dubbelklik om terug te zetten." onDoubleClick={resetOn(() => l && l.kind !== 'group' && fill(100))}>
+          <span>Vulling</span>
+          <input type="range" min={0} max={100} value={Math.round((l?.fillOpacity ?? 1) * 100)} disabled={!l || l.kind === 'group'} onChange={(e) => fill(Number(e.target.value))} />
+          <input type="number" min={0} max={100} value={Math.round((l?.fillOpacity ?? 1) * 100)} disabled={!l || l.kind === 'group'} onChange={(e) => fill(Number(e.target.value))} />
+          %
+        </label>
       </div>
+      {searching && (
+        <div className="layer-search">
+          <input type="search" autoFocus aria-label="Laag zoeken" placeholder="Laag zoeken" title="Zoeken op naam (Filter by Name)" value={filter.text} onChange={(e) => setUi({ layerFilter: { ...filter, text: e.target.value } })} />
+          <select aria-label="Soort laag" title="Filteren op soort (Filter by Kind)" value={filter.kind} onChange={(e) => setUi({ layerFilter: { ...filter, kind: e.target.value } })}>
+            <option value="">Alle soorten</option>
+            {KINDS.map((k) => <option key={k.id} value={k.id}>{k.nl}</option>)}
+          </select>
+        </div>
+      )}
       {doc.maskViewLayer && (
         <div className="notice">
           Je ziet alleen het laagmasker.{' '}

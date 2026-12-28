@@ -6,7 +6,7 @@ import { ensureRawClean, makeRawClean, rawCleanReady } from '../app/rawAi';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { LocalOverlay, LocalPanel, frameOf, type BrushState, BRUSH_START } from './LocalPanel';
 import { activeDoc, runTask, setUi, toast, ui, useUi } from '../app/store';
-import { resetOn } from '../panels/NumSlider';
+import { resetOn, fillVars } from '../panels/NumSlider';
 import { addDoc } from '../app/actions';
 import { DocSession } from '../doc/session';
 import { find } from '../../core/document';
@@ -181,7 +181,7 @@ function RawSlider({ d, value, onChange }: { d: SliderDef; value: number; onChan
   const def = RAW_DEFAULTS[d.key];
   const step = d.step ?? 1;
   return (
-    <label className="slider raw-slider" title={`${d.label} (${d.en}). Dubbelklik om terug te zetten.`} onDoubleClick={resetOn(() => onChange(def))}>
+    <label className="slider raw-slider" style={fillVars(d.min, d.max, value)} title={`${d.label} (${d.en}). Dubbelklik om terug te zetten.`} onDoubleClick={resetOn(() => onChange(def))}>
       <span className="slider-label">{d.label}</span>
       <input type="range" min={d.min} max={d.max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} />
       <input

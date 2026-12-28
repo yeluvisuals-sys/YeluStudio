@@ -111,10 +111,10 @@ function createWindow() {
     height: 1000,
     minWidth: 1000,
     minHeight: 640,
-    backgroundColor: '#2a2a2a',
+    backgroundColor: '#242424',
     title: 'YeluStudio',
     titleBarStyle: 'hidden',
-    titleBarOverlay: { color: '#262626', symbolColor: '#d6d6d6', height: 34 },
+    titleBarOverlay: { color: '#242424', symbolColor: '#e4e4e4', height: 40 },
     show: false,
     webPreferences: {
       preload: path.join(__dirname, '..', 'preload', 'preload.js'),

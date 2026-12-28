@@ -50,7 +50,7 @@ export interface Builtin {
 }
 
 export const BUILTINS: Builtin[] = [
-  { id: 'standaard', nl: 'Standaard', en: 'Essentials', width: 320, groups: [{ panels: ['histogram'], share: 0.17 }, { panels: ['properties'], share: 0.37 }, { panels: ['layers', 'paths', 'channels'], share: 0.46 }] },
+  { id: 'standaard', nl: 'Standaard', en: 'Essentials', width: 320, groups: [{ panels: ['properties', 'histogram'], share: 0.48 }, { panels: ['layers', 'paths', 'channels'], share: 0.52 }] },
   { id: 'retoucheren', nl: 'Retoucheren', en: 'Photography: Retouching', width: 320, groups: [{ panels: ['navigator', 'histogram'], share: 0.28 }, { panels: ['properties', 'history'], share: 0.3 }, { panels: ['layers', 'channels', 'paths'], share: 0.42 }] },
   { id: 'kleur', nl: 'Kleur en toon', en: 'Color and Tone', width: 360, groups: [{ panels: ['histogram', 'info'], share: 0.24 }, { panels: ['properties'], share: 0.46 }, { panels: ['layers', 'channels', 'paths'], share: 0.3 }] },
   { id: 'ontwerp', nl: 'Ontwerp', en: 'Graphic and Web', width: 340, groups: [{ panels: ['swatches', 'info', 'histogram'], share: 0.24 }, { panels: ['properties'], share: 0.34 }, { panels: ['layers', 'comps', 'paths', 'channels'], share: 0.42 }] },
@@ -71,6 +71,6 @@ export function applyBuiltin(api: DockviewApi, b: Builtin) {
   const hasLayers = b.groups.at(-1)?.panels.includes('layers');
   const above_ = b.groups.slice(0, -1);
   const shares = above_.reduce((n, g) => n + g.share, 0);
-  const room = hasLayers ? Math.min(total * shares, Math.max(total - 340, total * 0.4)) : total * shares;
+  const room = hasLayers ? Math.min(total * shares, Math.max(total - 360, total * 0.4)) : total * shares;
   for (const g of above_) api.getPanel(g.panels[0])?.group.api.setSize({ height: Math.round((room * g.share) / shares) });
 }

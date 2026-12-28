@@ -5,7 +5,7 @@ import { frameMap } from '../../core/frame';
 import { toHalf } from '../../core/half';
 import { ensureModel } from '../app/ai';
 import { runTask, toast } from '../app/store';
-import { resetOn } from '../panels/NumSlider';
+import { resetOn, fillVars } from '../panels/NumSlider';
 
 const api = () => window.yelu;
 const KINDS: { kind: LocalKind; nl: string; en: string }[] = [
@@ -172,7 +172,7 @@ export function LocalPanel({ s, set, sel, setSel, part, setPart, frame, img, bru
 
 function Slide({ nl, en, def = 0, min, max, step = 1, value, onChange }: { nl: string; en: string; def?: number; min: number; max: number; step?: number; value: number; onChange: (v: number) => void }) {
   return (
-    <label className="slider raw-slider" title={`${nl} (${en}). Dubbelklik om terug te zetten.`} onDoubleClick={resetOn(() => onChange(def))}>
+    <label className="slider raw-slider" style={fillVars(min, max, value)} title={`${nl} (${en}). Dubbelklik om terug te zetten.`} onDoubleClick={resetOn(() => onChange(def))}>
       <span className="slider-label">{nl}</span>
       <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} />
       <input type="number" min={min} max={max} step={step} value={Number(value.toFixed(step < 1 ? 2 : 0))} onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) onChange(Math.max(min, Math.min(max, v))); }} />

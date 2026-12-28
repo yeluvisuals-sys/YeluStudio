@@ -12,6 +12,9 @@ export function tip(actionId: string, keymap: Record<string, string[]>): string 
   return a ? `${a.nl} (${a.en})${k ? ` — ${k}` : ''}` : actionId;
 }
 
+/** Hier begint een nieuwe soort gereedschap: een beetje witruimte in plaats van een lijn. */
+const STARTS = ['eyedropper', 'pen', 'hand'];
+
 function ToolButton({ group, keymap }: { group: ToolGroup; keymap: Record<string, string[]> }) {
   const tool = useUi((s) => s.tool);
   useUi((s) => s.toolInGroup);
@@ -28,7 +31,7 @@ function ToolButton({ group, keymap }: { group: ToolGroup; keymap: Record<string
   }, [open]);
   let timer = 0;
   return (
-    <div className="tool-group">
+    <div className={`tool-group ${STARTS.includes(group.id) ? 'starts' : ''}`}>
       <button
         className={`tool-btn ${active ? 'active' : ''}`}
         title={`${cur.nl} (${cur.en})${key ? ` — ${key}` : ''}${group.tools.length > 1 ? '\nRechtsklik of lang indrukken voor meer' : ''}`}
@@ -99,7 +102,6 @@ export function Toolbar() {
           ⋯
         </button>
       </div>
-      <div className="toolbar-sep" />
       <div className="toolbar-foot">
         <div className="color-well">
           <label className="well fg" style={{ background: fg }} title="Voorgrondkleur (Foreground Color) — klik om te kiezen">
@@ -109,7 +111,7 @@ export function Toolbar() {
             <input type="color" value={bg} onChange={(e) => setUi({ bg: e.target.value })} />
           </label>
           <button className="mini-btn swap" title={tip('color.swap', keymap)} onClick={() => run('color.swap')}>
-            <Icon.swap size={14} />
+            <Icon.swap size={18} />
           </button>
           <button className="mini-btn reset" title={tip('color.reset', keymap)} onClick={() => run('color.reset')}>
             <span className="reset-icon" />
