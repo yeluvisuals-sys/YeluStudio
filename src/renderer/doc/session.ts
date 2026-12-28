@@ -1,5 +1,6 @@
 // Eén open document: toestand, geschiedenis, tegels op de videokaart, autosave en opslaan.
 import { GpuBlur } from '../gpu/blur';
+import { GpuGather } from '../gpu/gather';
 import { Gpu, TILE } from '../gpu/gpu';
 import { TileStore } from '../gpu/tiles';
 import { Compositor, compile } from '../gpu/compositor';
@@ -62,6 +63,7 @@ export class DocSession {
   readonly tiles: TileStore;
   /** vervagen op de videokaart */
   readonly blur: GpuBlur;
+  readonly gather: GpuGather;
   readonly compositor: Compositor;
   readonly history: History;
   view: View = { zoom: 1, rotation: 0, cx: 0, cy: 0 };
@@ -101,6 +103,7 @@ export class DocSession {
     });
     this.compositor = new Compositor(gpu, this.tiles);
     this.blur = new GpuBlur(gpu, this.tiles);
+    this.gather = new GpuGather(gpu, this.tiles);
     this.history = new History({ release: (ids) => this.tiles.release(ids) });
     this.history.reset(state, label);
     this.tiles.onLoaded = () => this.emit();

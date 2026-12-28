@@ -8,6 +8,8 @@ import { BLEND_MODES, composite, type BlendMode } from '../../src/core/blend';
 import { newDocument, newPixelLayer, newGroup, type DocState, type Layer, type MaskTileRef } from '../../src/core/document';
 import { MaskOps } from '../../src/renderer/gpu/maskops';
 import { GpuBlur, type BlurSpec } from '../../src/renderer/gpu/blur';
+import { GpuGather } from '../../src/renderer/gpu/gather';
+import { gatherSpec, sharpenSpec } from '../../src/renderer/gpu/filterSpec';
 import { CloneSource } from '../../src/renderer/gpu/clone';
 import { rasterize, rectPoly, ellipsePoly } from '../../src/core/selection';
 
@@ -408,6 +410,63 @@ export async function runGpuTests(results: Result[]): Promise<Result[]> {
     }
     const effen = await blur.run({ '0,0': { solid: [1, 0, 0, 1] }, '1,0': { solid: [1, 0, 0, 1] } }, { width: 1024, height: 512 }, { boxes: [15, 15, 17] });
     results.push({ name: 'vervagen op de videokaart: effen blijft effen', ok: Object.values(effen).every((t) => typeof t !== 'string') && Object.keys(effen).length === 2 });
+  }
+  {
+    // verscherpen en de filters met losse punten: gelijk aan de rechtstreekse berekening
+    const w = 700, h = 600, size = { width: w, height: h };
+    const fn = (x: number, y: number): [number, number, number, number] => [((x * 3 + y) % 101) / 100, x % 64 < 32 ? 0.8 : 0.3, y % 37 < 18 ? 1 : 0.1, x < 600 ? 1 : 0.5];
+    const tiles: Record<string, any> = {};
+    for (const [tx, ty] of [[0, 0], [1, 0], [0, 1]]) tiles[`${tx},${ty}`] = store.upload('color', gradientTile((x, y) => fn(x + tx * TILE, y + ty * TILE)), 0, TILE * 8, TILE, TILE);
+    tiles['1,1'] = { solid: [0.25, 0.5, 0.75, 1] };
+    store.flushMips();
+    const cl = (v: number, n: number) => Math.max(0, Math.min(n - 1, v));
+    const at = (x: number, y: number) => { x = cl(x, w); y = cl(y, h); return x >= 512 && y >= 512 ? [0.25, 0.5, 0.75, 1] : fn(x, y).map((v) => fromHalf(toHalf(v))); };
+    const pre = (x: number, y: number) => { const c = at(x, y); return [c[0] * c[3], c[1] * c[3], c[2] * c[3], c[3]]; };
+    const straight = (c: number[]) => (c[3] > 1e-7 ? [c[0] / c[3], c[1] / c[3], c[2] / c[3], c[3]] : [0, 0, 0, 0]);
+    const lin = (px: number, py: number) => {
+      const x = Math.floor(px - 0.5), y = Math.floor(py - 0.5), fx = px - 0.5 - x, fy = py - 0.5 - y;
+      const [a, b, c, d] = [pre(x, y), pre(x + 1, y), pre(x, y + 1), pre(x + 1, y + 1)];
+      return a.map((_, i) => (a[i] * (1 - fx) + b[i] * fx) * (1 - fy) + (c[i] * (1 - fx) + d[i] * fx) * fy);
+    };
+    const mean = (n: number, f: (i: number) => number[]) => { const s = [0, 0, 0, 0]; for (let i = 0; i < n; i++) f(i).forEach((v, k) => (s[k] += v / n)); return straight(s); };
+    const blurAt = (x: number, y: number, k: number[]) => { const r = k.length >> 1, s = [0, 0, 0, 0]; for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) pre(x + i, y + j).forEach((v, c) => (s[c] += v * k[i + r] * k[j + r])); return straight(s); };
+    const blur = new GpuBlur(gpu, store), gather = new GpuGather(gpu, store);
+    const cases: [string, any, (x: number, y: number) => number[]][] = [];
+    for (const p of [{ filter: 'unsharpMask', amount: 150, radius: 2, threshold: 20 }, { filter: 'smartSharpen', amount: 120, radius: 1.5, reduceNoise: 40 }, { filter: 'highPass', radius: 3 }] as any[]) {
+      const s = sharpenSpec(p)! as { kernel: number[] };
+      cases.push([p.filter, p, (x, y) => {
+        const o = at(x, y), b = blurAt(x, y, s.kernel);
+        return o.map((v, i) => { const d = v - b[i]; return i === 3 ? v : p.filter === 'highPass' ? 0.5 + d : p.filter === 'smartSharpen' ? v + 1.2 * d * (1 - 0.4 * Math.exp(-Math.abs(d) * 40)) : Math.abs(d) + 1e-6 >= 20 / 255 ? v + 1.5 * d : v; });
+      }]);
+    }
+    for (const method of ['spin', 'zoom']) {
+      const p = { filter: 'radialBlur', method, amount: 20, quality: 'draft', centerX: 0.4, centerY: 0.6 };
+      cases.push([`radialBlur ${method}`, p, (x, y) => {
+        const cx = w * 0.4, cy = h * 0.6, dx = x + 0.5 - cx, dy = y + 0.5 - cy, e = method === 'spin' ? (20 * Math.PI) / 180 : 0.1;
+        const n = Math.max(1, Math.min(64, Math.ceil(e * Math.hypot(dx, dy))));
+        return mean(n + 1, (i) => { const k = i / n; if (method === 'zoom') return lin(cx + dx * (1 - e * k), cy + dy * (1 - e * k)); const a = (k - 0.5) * e; return lin(cx + dx * Math.cos(a) - dy * Math.sin(a), cy + dx * Math.sin(a) + dy * Math.cos(a)); });
+      }]);
+    }
+    cases.push(['motionBlur', { filter: 'motionBlur', angle: 30, distance: 41 }, (x, y) => mean(42, (i) => { const t = i / 41 - 0.5; return lin(x + 0.5 + Math.cos(Math.PI / 6) * 41 * t, y + 0.5 - Math.sin(Math.PI / 6) * 41 * t); })]);
+    cases.push(['surfaceBlur', { filter: 'surfaceBlur', radius: 6, threshold: 40 }, (x, y) => {
+      const o = at(x, y), t = (40 / 255) * 2.5;
+      return o.map((v0, c) => { if (c === 3) return v0; let a = 0, s = 0; for (let j = -6; j <= 6; j++) for (let i = -6; i <= 6; i++) { const v = at(x + i, y + j)[c], q = Math.max(0, 1 - Math.abs(v - v0) / t); a += v * q; s += q; } return a / s; });
+    }]);
+    for (const [naam, p, want] of cases) {
+      const b = sharpenSpec(p), g = gatherSpec(p);
+      const got = b ? await blur.run(tiles, size, b) : await gather.run(tiles, size, g!);
+      const back = new Map<string, Uint16Array>();
+      for (const [key, t] of Object.entries(got)) if (typeof t === 'string') back.set(key, new Uint16Array(await store.readback(t)));
+      let max = 0, waar = '';
+      for (const y of [0, 5, 300, 511, 512, 599]) for (const x of [0, 7, 300, 511, 512, 598, 602, 699]) {
+        const t = got[`${x >> 9},${y >> 9}`], px = back.get(`${x >> 9},${y >> 9}`), o = ((y & 511) * TILE + (x & 511)) * 4;
+        const v = px ? [0, 1, 2, 3].map((i) => fromHalf(px[o + i])) : ((t as any)?.solid ?? [0, 0, 0, 0]);
+        want(x, y).forEach((e, i) => { const d = Math.abs(e - v[i]); if (d > max) { max = d; waar = `${x},${y},${i} ${e.toFixed(4)}/${v[i].toFixed(4)}`; } });
+      }
+      // de interpolatie van de videokaart rekent met 1/256 pixel
+      results.push({ name: `filter op de videokaart: ${naam}`, ok: max < (g && g.kind !== 'surface' ? 0.004 : 0.0015), detail: `max fout ${max.toFixed(5)} (${waar})` });
+      store.release(Object.values(got).filter((t): t is string => typeof t === 'string' && !Object.values(tiles).includes(t)));
+    }
   }
   {
     // tegels delen een textuur: een vrijgekomen plaats is weer leeg, de buren blijven, verkleinde versies komen terug

@@ -1,5 +1,6 @@
 // Filters live tonen. Het voorbeeld rekent alleen wat op het scherm staat, op de fijnheid van het
 // scherm: dat zijn altijd een paar megapixels, hoe groot de foto ook is. De volle foto volgt bij Toepassen.
+import { gatherSpec } from '../gpu/filterSpec';
 import type { DocSession } from './session';
 import { TILE, find, tileKey, type PixelLayer, type SmartFilter, type SmartObject, type TileRef } from '../../core/document';
 import { lodForZoom, visibleRect } from '../../core/viewport';
@@ -241,6 +242,8 @@ export class FilterLive {
     const sharp = lod;
     const ms = cost.get(job.params.filter) ?? 0;
     let first = 0; // aantal pixels op de fijnheid van het scherm
+    // op de videokaart: geen beeld heen en weer sturen, dus meteen zo fijn als het scherm
+    const onGpu = (p: FilterParams[]) => (p.length === 1 && !list[0].mix && (l.smart || !st.selection) ? gatherSpec(p[0]) : null);
     let plan: { size: { width: number; height: number }; area: Region; src: Region; params: FilterParams[]; rough: boolean };
     for (; ; lod++) {
       const ts = TILE >> lod, k = 2 ** lod;
@@ -263,32 +266,33 @@ export class FilterLive {
       if (lod >= max) break;
       if (n > MAX_PX) continue;
       first ||= n;
-      if (fine || ms * n <= QUICK || lod >= sharp + 3) break;
+      if (onGpu(params) || fine || ms * n <= QUICK || lod >= sharp + 3) break;
     }
     const { size, area, src, params } = plan;
-    const coarse = !fine && src.w * src.h < first;
+    const spec = onGpu(params), gather = spec && d.gather.fits(spec, size) ? spec : null;
+    const coarse = !gather && !fine && src.w * src.h < first;
     const sel = !l.smart ? (st.selection ?? null) : null;
     const key = [lod, src.x, src.y, src.w, src.h].join();
     let base = this.srcs.get(key);
-    if (!base) {
+    if (!base && !gather) {
       const [px, mask] = await Promise.all([gatherColor(d, from, src, signal, lod), sel ? gatherMask(d, sel.tiles, 0, src, signal, lod) : null]);
       base = { px, mask };
       if (this.srcs.size >= 3) this.srcs.delete(this.srcs.keys().next().value!);
       this.srcs.set(key, base);
     }
     const ts = TILE >> lod;
-    let cur: Pixels | null = { rect: src, px: base.px };
+    let cur: Pixels | null = base ? { rect: src, px: base.px } : null;
     const t0 = performance.now();
     if (this.running?.job === job) Object.assign(this.running, { px: src.w * src.h, since: t0 });
-    for (let i = 0; i < params.length && cur; i++) {
+    for (let i = 0; i < params.length && cur && !gather; i++) {
       const last = i === params.length - 1;
       const mix = list[i].mix;
-      const out = await runFilter(d, cur, params[i], base.mask, signal, size, { call: this.call, tile: ts, area: last ? area : src });
+      const out = await runFilter(d, cur, params[i], base!.mask, signal, size, { call: this.call, tile: ts, area: last ? area : src });
       stop(signal);
       cur = mix ? await mixFilter(d, cur, out ?? { rect: cur.rect, px: new Uint16Array(cur.px.length) }, mix, signal, lod) : out;
     }
     stop(signal);
-    this.learn(job, src.w * src.h, performance.now() - t0);
+    if (!gather) this.learn(job, src.w * src.h, performance.now() - t0);
     // tegels van dezelfde instellingen die al klaar waren en nu buiten beeld liggen, blijven staan
     const keep = this.shown?.key === job.key ? this.shown : null;
     const tiles: Record<string, TileRef> = { ...(l.smart ? l.tiles : from) };
@@ -300,9 +304,15 @@ export class FilterLive {
     }
     const only = new Set<string>();
     for (let y = area.y / ts; y * ts < area.y + area.h; y++) for (let x = area.x / ts; x * ts < area.x + area.w; x++) only.add(tileKey(x, y));
-    if (cur) {
+    let made: Record<string, TileRef | undefined> | null = null;
+    if (gather) {
+      const res = await d.gather.run(from, size, gather, { only, lod, signal });
+      made = Object.fromEntries([...only].map((k) => [k, res[k]]));
+    } else if (cur) {
       const R = align(cur, ts, size);
-      const made = scatterColor(d, R.px, R.rect, only, lod);
+      made = scatterColor(d, R.px, R.rect, only, lod);
+    }
+    if (made) {
       for (const k of only) {
         done.add(k);
         if (made[k] !== undefined) tiles[k] = made[k]!;

@@ -7,10 +7,10 @@
 // geheugen die nog nodig zijn (een ring), dus het tijdelijke geheugen is klein.
 import { TILE, type Gpu } from './gpu';
 import type { TileStore } from './tiles';
+import type { BlurSpec, SharpenMix } from './filterSpec';
 import { parseKey, tileKey, type TileRef } from '../../core/document';
 
-/** `boxes` = breedtes (oneven) van opeenvolgende gemiddelden; `kernel` = gewichten van één doorgang. */
-export type BlurSpec = { boxes: number[] } | { kernel: number[] };
+export type { BlurSpec } from './filterSpec';
 
 /** kolombreedte in tegels */
 const COLS = 2;
@@ -29,15 +29,23 @@ export const blurFits = (b: BlurSpec) => (TILE + 2 * blurReach(b)) * BW * 16 <= 
 
 type Axis = 'h' | 'v';
 
-function shader(axis: Axis, first: boolean, last: boolean, kernel: boolean) {
+/** Vervaagde kleur `b` met het origineel `o` mengen, per filter. */
+const MIX: Record<SharpenMix['op'], string> = {
+  unsharp: 'select(o.rgb, o.rgb + p.amount * d, abs(d) + vec3f(1e-6) >= vec3f(p.t))',
+  smart: 'o.rgb + p.amount * d * (vec3f(1.0) - p.t * exp(-abs(d) * 40.0))',
+  highPass: 'vec3f(0.5) + d',
+};
+
+function shader(axis: Axis, first: boolean, last: boolean, kernel: boolean, mix?: SharpenMix['op']) {
   const halfIn = axis === 'h' && first, halfOut = axis === 'v' && last;
   const ringIn = axis === 'v' && first, ringOut = axis === 'h' && last;
   return /* wgsl */ `
-struct P { len: u32, lines: u32, r: u32, seg: u32, inStride: u32, outStride: u32, at: i32, limit: i32, ring: u32, row: u32, norm: f32 }
+struct P { len: u32, lines: u32, r: u32, seg: u32, inStride: u32, outStride: u32, at: i32, limit: i32, ring: u32, row: u32, norm: f32, amount: f32, t: f32 }
 @group(0) @binding(0) var<uniform> p: P;
 @group(0) @binding(1) var<storage, read> src: array<${halfIn ? 'vec2u' : 'vec4f'}>;
 @group(0) @binding(2) var<storage, read_write> dst: array<${halfOut ? 'vec2u' : 'vec4f'}>;
 ${kernel ? '@group(0) @binding(3) var<storage, read> weights: array<f32>;' : ''}
+${halfOut && mix ? '@group(0) @binding(4) var<storage, read> orig: array<vec2u>;' : ''}
 
 fn load(line: u32, i: u32) -> vec4f {
 ${
@@ -63,6 +71,11 @@ ${
   halfOut
     ? `  var c = vec4f(0.0, 0.0, 0.0, v.a);
   if (v.a > 1e-7) { c = vec4f(v.rgb / v.a, v.a); }
+${mix ? `  let b = orig[i * p.outStride + line];
+  let o = vec4f(unpack2x16float(b.x), unpack2x16float(b.y));
+  let d = o.rgb - c.rgb;
+  c = o;
+  if (o.a > 0.0) { c = vec4f(${MIX[mix]}, o.a); }` : ''}
   let q = round11(c);
   dst[i * p.outStride + line] = vec2u(pack2x16float(q.xy), pack2x16float(q.zw));`
     : ringOut
@@ -102,12 +115,12 @@ export class GpuBlur {
   private pipes = new Map<string, GPUComputePipeline>();
   constructor(private gpu: Gpu, private tiles: TileStore) {}
 
-  private pipe(axis: Axis, first: boolean, last: boolean, kernel: boolean) {
-    const key = `${axis}${+first}${+last}${+kernel}`;
+  private pipe(axis: Axis, first: boolean, last: boolean, kernel: boolean, mix?: SharpenMix['op']) {
+    const key = `${axis}${+first}${+last}${+kernel}${mix ?? ''}`;
     let p = this.pipes.get(key);
     if (!p) {
       const d = this.gpu.device;
-      p = d.createComputePipeline({ layout: 'auto', compute: { module: d.createShaderModule({ code: shader(axis, first, last, kernel) }), entryPoint: 'main' } });
+      p = d.createComputePipeline({ layout: 'auto', compute: { module: d.createShaderModule({ code: shader(axis, first, last, kernel, mix) }), entryPoint: 'main' } });
       this.pipes.set(key, p);
     }
     return p;
@@ -117,10 +130,11 @@ export class GpuBlur {
    * Vervaagt tegels van een beeld van `width` x `height`. Geeft de nieuwe tegels terug; wat buiten het
    * bereik van de laag ligt, ontbreekt. Bij afbreken worden de nieuwe tegels weer vrijgegeven.
    */
-  async run(input: Record<string, TileRef>, size: { width: number; height: number }, spec: BlurSpec, onProgress?: (f: number) => void, signal?: AbortSignal): Promise<Record<string, TileRef>> {
+  async run(input: Record<string, TileRef>, size: { width: number; height: number }, spec: BlurSpec, onProgress?: (f: number) => void, signal?: AbortSignal, only?: Set<string>): Promise<Record<string, TileRef>> {
     const { width, height } = size;
     const dev = this.gpu.device;
     const kernel = 'kernel' in spec ? spec.kernel : null;
+    const mix = spec.mix;
     const radii = blurRadii(spec);
     const R = blurReach(spec);
     const nx = Math.ceil(width / TILE), ny = Math.ceil(height / TILE);
@@ -132,6 +146,9 @@ export class GpuBlur {
     const need = new Set<string>();
     for (let ty = 0; ty < ny; ty++)
       for (let tx = 0; tx < nx; tx++) {
+        const own = input[tileKey(tx, ty)];
+        // verscherpen houdt de vorm van de laag: waar niets was, komt niets
+        if ((only && !only.has(tileKey(tx, ty))) || (mix && own === undefined)) continue;
         let any = false, solid: string | null = null, same = true;
         for (let y = Math.max(0, ty - pad); y <= Math.min(ny - 1, ty + pad); y++)
           for (let x = Math.max(0, tx - pad); x <= Math.min(nx - 1, tx + pad); x++) {
@@ -142,7 +159,7 @@ export class GpuBlur {
             solid = s;
           }
         if (!any) continue;
-        if (same) out[tileKey(tx, ty)] = input[tileKey(tx, ty)];
+        if (same) out[tileKey(tx, ty)] = mix?.op === 'highPass' ? { solid: [0.5, 0.5, 0.5, (own as { solid: number[] }).solid[3]] } : own;
         else need.add(tileKey(tx, ty));
       }
     if (!need.size) return out;
@@ -165,26 +182,29 @@ export class GpuBlur {
     const tmp = radii.length > 1 ? [buf(tmpSize), buf(radii.length > 2 ? tmpSize : 16)] : [];
     const weights = kernel && buf(kernel.length * 4);
     if (weights) dev.queue.writeBuffer(weights, 0, new Float32Array(kernel!));
+    const orig = mix && buf(BW * TILE * 8);
     const uniform = buf(SLOT * 64, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     const solids = new Map<string, GPUTexture>();
 
     let slots: ArrayBuffer[] = [];
     const pass = (enc: GPUCommandEncoder, axis: Axis, k: number, from: GPUBuffer, to: GPUBuffer, o: { len: number; lines: number; inStride: number; outStride: number; at: number; limit: number; row: number }) => {
-      const pipe = this.pipe(axis, k === 0, k === last, !!kernel);
+      const mixing = axis === 'v' && k === last ? mix?.op : undefined;
+      const pipe = this.pipe(axis, k === 0, k === last, !!kernel, mixing);
       const r = radii[k];
       const seg = kernel ? 16 : Math.min(512, Math.max(64, 2 ** Math.ceil(Math.log2(4 * r + 1))));
-      const u = new ArrayBuffer(48);
+      const u = new ArrayBuffer(64);
       new Uint32Array(u).set([o.len, o.lines, r, seg, o.inStride, o.outStride, 0, 0, ringRows, o.row]);
       new Int32Array(u).set([o.at, o.limit], 6);
-      new Float32Array(u)[10] = 1 / (2 * r + 1);
+      new Float32Array(u).set([1 / (2 * r + 1), mix?.amount ?? 0, mix?.t ?? 0], 10);
       const offset = slots.length * SLOT;
       slots.push(u);
       const entries: GPUBindGroupEntry[] = [
-        { binding: 0, resource: { buffer: uniform, offset, size: 48 } },
+        { binding: 0, resource: { buffer: uniform, offset, size: 64 } },
         { binding: 1, resource: { buffer: from } },
         { binding: 2, resource: { buffer: to } },
       ];
       if (weights) entries.push({ binding: 3, resource: { buffer: weights } });
+      if (mixing) entries.push({ binding: 4, resource: { buffer: orig! } });
       const cp = enc.beginComputePass();
       cp.setPipeline(pipe);
       cp.setBindGroup(0, dev.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries }));
@@ -267,7 +287,14 @@ export class GpuBlur {
             await flush();
           }
           hi = to;
+          if (orig) await this.tiles.ensure(keys.flatMap((k) => (typeof input[k] === 'string' ? [input[k] as string] : [])));
           steps.push((enc) => {
+            for (const k of orig ? keys : []) {
+              const ref = input[k], x = parseKey(k)[0] * TILE - bx;
+              const t = typeof ref === 'string' ? this.tiles.get(ref) : solidTex(enc, ref.solid as number[]);
+              if (!t) throw new Error('tegel bestaat niet');
+              enc.copyTextureToBuffer(this.gpu.at(t), { buffer: orig!, offset: x * 8, bytesPerRow: BW * 8 }, [Math.min(TILE, bw - x), h]);
+            }
             let left = R;
             for (let k = 0; k < radii.length; k++) {
               left -= radii[k];
