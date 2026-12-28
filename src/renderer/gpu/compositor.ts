@@ -81,7 +81,7 @@ let emitSpace: SpaceId = 'srgb';
 /** levert de berekende laagstijl-effecten van een laag (of null) */
 export interface FxSource {
   version: number;
-  get(l: PixelLayer): FxRender | null;
+  get(l: Layer): FxRender | null;
   /** het werkende laagmasker, met zachte rand */
   mask(l: Layer): Mask | null;
   /** het vectormasker als tegels (of null zolang het berekend wordt) */
@@ -106,7 +106,12 @@ function emitLayer(l: Layer, ops: Op[], over?: { mode: number; opacity: number; 
   const mask = over?.noMask ? null : activeMask(l);
   // als basis van een uitknipgroep geldt overvloeien op helderheid voor de hele groep
   const x = over?.noMask ? null : extraOf(l, over ? 'mask' : 'all');
-  const fill = over?.noMask || l.kind === 'group' ? 1 : (l.fillOpacity ?? 1);
+  const fill = over?.noMask ? 1 : (l.fillOpacity ?? 1);
+  const fx = l.style && emitFx && !over?.noMask ? emitFx.get(l) : null;
+  if (fx && (fx.below.length || fx.inner.length || fx.above.length)) {
+    emitStyled(l, fx, ops, over?.mode ?? modeCode(l.blend), over?.opacity ?? l.opacity, mask, clipped, fill, !over);
+    return;
+  }
   if (l.kind === 'adjust') {
     const mode = over?.mode ?? modeCode(l.blend);
     const opacity = (over?.opacity ?? l.opacity) * fill;
@@ -115,16 +120,11 @@ function emitLayer(l: Layer, ops: Op[], over?: { mode: number; opacity: number; 
     return;
   }
   if (l.kind === 'pixel') {
-    const fx = l.style && emitFx ? emitFx.get(l) : null;
-    if (fx && (fx.below.length || fx.inner.length || fx.above.length)) {
-      emitStyled(l, fx, ops, over?.mode ?? modeCode(l.blend), over?.opacity ?? l.opacity, mask, clipped, fill, !over);
-      return;
-    }
     ops.push({ k: 'layer', l, clipped, mode: over?.mode ?? modeCode(l.blend), opacity: (over?.opacity ?? l.opacity) * fill, mask, x });
     return;
   }
   const g = l as GroupLayer;
-  const opacity = over?.opacity ?? g.opacity;
+  const opacity = (over?.opacity ?? g.opacity) * fill;
   if (g.blend === 'passThrough' && !g.artboard && !clipped && !over && !x?.bi) {
     if (opacity >= 1 && !mask && !x) {
       emitList(g.children, ops);
@@ -147,20 +147,33 @@ function emitLayer(l: Layer, ops: Op[], over?: { mode: number; opacity: number; 
  * met de effecten erin (uitgeknipt op haar vorm) als groep, en de lijn erboven. De dekking van de
  * laag geldt voor alles.
  */
-function emitStyled(l: PixelLayer, fx: FxRender, ops: Op[], mode: number, opacity: number, mask: Mask | null, clipped: boolean, fill: number, bi: boolean) {
+function emitStyled(l: Layer, fx: FxRender, ops: Op[], mode: number, opacity: number, mask: Mask | null, clipped: boolean, fill: number, bi: boolean) {
   const x = extraOf(l, bi ? 'all' : 'mask');
   for (const p of fx.below) ops.push({ k: 'layer', l: p, clipped, mode: modeCode(p.blend), opacity: p.opacity * opacity, mask: null });
   if (fx.shaped) {
     // vuldekking: de pixels zelf vervagen, de effecten (al op de vorm geknipt) niet
-    ops.push({ k: 'layer', l, clipped, mode, opacity: opacity * fill, mask, x });
+    if (fill > 0) emitBase(l, ops, clipped, mode, opacity * fill, mask, x);
     for (const p of fx.inner) ops.push({ k: 'layer', l: p, clipped, mode: modeCode(p.blend), opacity: p.opacity * opacity, mask: null });
   } else if (fx.inner.length) {
     ops.push({ k: 'push' });
-    ops.push({ k: 'layer', l, clipped: false, mode: 0, opacity: 1, mask, x: extraOf(l, 'mask') });
+    emitBase(l, ops, false, 0, 1, mask, extraOf(l, 'mask'));
     for (const p of fx.inner) ops.push({ k: 'layer', l: p, clipped: true, mode: modeCode(p.blend), opacity: p.opacity, mask: null });
     ops.push({ k: 'merge', mode: clipped ? -1 - mode : mode, opacity, mask: null, x: bi ? extraOf(l, 'bi') : null, sig: `fx:${l.id}:${fx.sig}:${mode}:${opacity}:${clipped}` });
-  } else ops.push({ k: 'layer', l, clipped, mode, opacity, mask, x });
+  } else emitBase(l, ops, clipped, mode, opacity, mask, x);
   for (const p of fx.above) ops.push({ k: 'layer', l: p, clipped, mode: modeCode(p.blend), opacity: p.opacity * opacity, mask: null });
+}
+
+/** De laag zelf, zonder haar effecten: de pixels, de vulling of de inhoud van de groep. */
+function emitBase(l: Layer, ops: Op[], clipped: boolean, mode: number, opacity: number, mask: Mask | null, x: Extra | null) {
+  if (l.kind === 'pixel') ops.push({ k: 'layer', l, clipped, mode, opacity, mask, x });
+  else if (l.kind === 'adjust') {
+    const lutKey = `${emitSpace}:${adjustHash(l.adjust)}`;
+    ops.push({ k: 'adjust', l, space: emitSpace, lutKey, mode, opacity, mask, x, clipped, sig: `${lutKey}:${mode}:${opacity}:${clipped ? 1 : 0}:${emitSize}` });
+  } else {
+    ops.push({ k: 'push' });
+    emitList(l.children, ops);
+    ops.push({ k: 'merge', mode: clipped ? -1 - mode : mode, opacity, mask, x, sig: `fxg:${l.id}:${mode}:${opacity}:${clipped}` });
+  }
 }
 
 /** Lagen van onder naar boven, met uitknipgroepen. */
@@ -1205,6 +1218,34 @@ export class Compositor {
       for (const t of tmps) t.destroy();
     }
     return out.buffer;
+  }
+
+  /** Alleen de dekking van een programma over een gebied (in pixels van detailniveau `lod`, op tegelgrenzen), als half floats. */
+  async readAlpha(p: Program, R: { x: number; y: number; w: number; h: number }, lod: number, signal?: AbortSignal): Promise<Uint16Array> {
+    await this.prepareGuides(p, signal);
+    const ts = TILE >> lod, out = new Uint16Array(R.w * R.h);
+    const keys: string[] = [];
+    for (let ty = Math.floor(R.y / ts); ty * ts < R.y + R.h; ty++) for (let tx = Math.floor(R.x / ts); tx * ts < R.x + R.w; tx++) keys.push(tileKey(tx, ty));
+    for (let i = 0; i < keys.length; i += 8) {
+      if (signal?.aborted) throw new DOMException('Geannuleerd', 'AbortError');
+      const batch = keys.slice(i, i + 8);
+      await this.tiles.ensure(batch.flatMap((k) => tilesNeeded(p, k)));
+      const enc = this.gpu.device.createCommandEncoder();
+      const accs = this.exact(() => batch.map((k) => this.composeTile(enc, p, k, lod)));
+      this.submit(enc);
+      await Promise.all(
+        batch.map(async (k, j) => {
+          const acc = accs[j];
+          if (!acc) throw new Error('tegel kon niet geladen worden');
+          const [tx, ty] = parseKey(k);
+          const x0 = tx * ts - R.x, y0 = ty * ts - R.y, w = Math.min(ts, R.w - x0), h = Math.min(ts, R.h - y0);
+          const px = new Float32Array(await this.gpu.readTexture(acc, 16, w, h));
+          this.releaseAcc(acc);
+          for (let y = 0; y < h; y++) for (let x = 0, a = y * w * 4 + 3, o = (y0 + y) * R.w + x0; x < w; x++, a += 4) out[o + x] = toHalf(px[a]);
+        }),
+      );
+    }
+    return out;
   }
 
   /** De samengestelde kleur (werkruimte, 32-bit) van één documentpixel, of het gemiddelde van size × size pixels errond. */

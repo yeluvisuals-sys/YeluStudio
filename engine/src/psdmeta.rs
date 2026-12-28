@@ -119,15 +119,12 @@ pub fn apply(file: &mut PsdFile, layers: Vec<Layer>, patterns: &[PatternIn], doc
             doc.paths.push(NamedPath { name: p["name"].as_str().unwrap_or("Pad").to_string(), path: get(&p["path"], "pad")?, ..Default::default() });
         }
     }
-    doc.global_light = GlobalLight { angle: 120.0, altitude: 30.0 };
+    doc.global_light = GlobalLight {
+        angle: doc_meta["light"]["angle"].as_f64().unwrap_or(120.0) as f32,
+        altitude: doc_meta["light"]["altitude"].as_f64().unwrap_or(30.0) as f32,
+    };
     for p in patterns {
-        let mut s = Surface::new(fmt8());
-        let px: Vec<f32> = p.px.iter().map(|&b| b as f32 / 255.0).collect();
-        let r = Rect::new(0, 0, p.w as i32, p.h as i32);
-        s.try_write_region(r, &px).map_err(|e| anyhow!("patroon: {e}"))?;
-        let mut q = Pattern::new(p.name.clone(), s, p.w, p.h);
-        q.id = p.id.clone();
-        doc.patterns.push(q);
+        doc.patterns.push(pattern(&p.id, &p.name, p.w, p.h, &p.px)?);
     }
     for l in layers {
         doc.layers.push(l);
@@ -177,7 +174,7 @@ pub struct Imported {
 }
 
 /// Vervangt elke kleur door `{rgb: [r, g, b], alpha}`; `conv` zet die om naar de werkruimte.
-fn plain_colors(v: &mut Value, conv: &dyn Fn([f32; 3]) -> [f32; 3]) {
+pub fn plain_colors(v: &mut Value, conv: &dyn Fn([f32; 3]) -> [f32; 3]) {
     match v {
         Value::Object(o) => {
             if o.len() == 3 && o.contains_key("mode") && o.contains_key("c") && o.contains_key("alpha") {
@@ -296,10 +293,21 @@ pub fn read(file: &mut PsdFile, conv: &dyn Fn([f32; 3]) -> [f32; 3]) -> Result<I
     }
     out.doc = json!({
         "ppi": doc.resolution_dpi,
+        "light": {"angle": doc.global_light.angle, "altitude": doc.global_light.altitude},
         "guides": {"h": doc.guides.horizontal, "v": doc.guides.vertical},
         "paths": doc.paths.iter().map(|p| Ok(json!({"name": p.name, "path": serde_json::to_value(&p.path)?}))).collect::<Result<Vec<_>>>()?,
     });
     Ok(out)
+}
+
+/// Een patroon uit RGBA-pixels, 8 bit.
+pub fn pattern(id: &str, name: &str, w: u32, h: u32, px: &[u8]) -> Result<Pattern> {
+    let mut s = Surface::new(fmt8());
+    let px: Vec<f32> = px.iter().map(|&b| b as f32 / 255.0).collect();
+    s.try_write_region(Rect::new(0, 0, w as i32, h as i32), &px).map_err(|e| anyhow!("patroon: {e}"))?;
+    let mut q = Pattern::new(name.to_string(), s, w, h);
+    q.id = id.to_string();
+    Ok(q)
 }
 
 /// Een patroon als RGBA, 8 bit.

@@ -5,7 +5,7 @@ import { adjustFn, bandWeights, hslToRgb, defaultAdjustment, type Adjustment, ty
 import { BLEND_BY_ID, type BlendMode } from '../../core/blend';
 import { BLEND_IF_CHANNELS, cleanBlendIf, type BlendIf, type BlendRange } from '../../core/blendIf';
 import { convertColor, hexToRgb, rgbToHex } from '../../core/color';
-import { CONTOURS } from '../../core/contour';
+import { CONTOURS, contourPoints, curveTable, type Contour, type ContourPt } from '../../core/contour';
 import type { FxBevel, FxGlow, FxGradient, FxOverlay, FxPattern, FxSatin, FxShadow, FxStroke, LayerStyle, Locks, ShapeInfo, TextInfo, TextRun, TextRunStyle, VectorMask } from '../../core/document';
 import type { GradientStop } from '../../core/gradient';
 import { toHalf } from '../../core/half';
@@ -20,6 +20,8 @@ export interface MapCtx {
   ppi: number;
   /** wat niet precies over te zetten was, in gewone taal */
   notes: Set<string>;
+  /** het gedeelde licht van het document */
+  light?: { angle: number; altitude: number };
 }
 
 // ---------------------------------------------------------------- kleuren, modi, verlopen
@@ -41,34 +43,40 @@ const shapeIn = (s: string) => SHAPES.find((x) => x[1] === s)?.[0] ?? 'linear';
 
 const stopsOut = (stops: GradientStop[], c: MapCtx) => {
   const s = [...stops].sort((a, b) => a.pos - b.pos);
-  return { stops: s.map((x) => [x.pos, colorOut(x.hex, c)]), opacity_stops: s.map((x) => [x.pos, x.alpha]) };
+  return { stops: s.filter((x) => x.k !== 'o').map((x) => [x.pos, colorOut(x.hex, c)]), opacity_stops: s.filter((x) => x.k !== 'c').map((x) => [x.pos, x.alpha]) };
+};
+/** de precieze punten met middelpunten en vloeiendheid (de gewone punten zijn de grove vorm) */
+const interpolationOut = (stops: GradientStop[], smooth: number | undefined, c: MapCtx): J => {
+  const s = [...stops].sort((a, b) => a.pos - b.pos), g = stopsOut(stops, c);
+  const mids = (l: GradientStop[]) => l.slice(0, -1).map((x) => x.mid ?? 0.5);
+  return { method: 'Gcls', smoothness: smooth ?? 0, stops: g.stops, midpoints: mids(s.filter((x) => x.k !== 'o')), opacity_stops: g.opacity_stops, opacity_midpoints: mids(s.filter((x) => x.k !== 'c')) };
 };
 
-function lerpAt(list: [number, number][], t: number) {
-  if (!list.length) return 1;
-  if (t <= list[0][0]) return list[0][1];
-  for (let i = 1; i < list.length; i++) if (t <= list[i][0]) {
-    const [a, b] = [list[i - 1], list[i]];
-    return a[1] + ((b[1] - a[1]) * (t - a[0])) / Math.max(1e-6, b[0] - a[0]);
-  }
-  return list[list.length - 1][1];
-}
-
-/** Kleur- en dekkingspunten samen; de oorspronkelijke punten uit het bestand als die er zijn. */
-function stopsIn(g: J, c: MapCtx): GradientStop[] {
+/** De punten van een verloop; kleur en dekking samen als ze op dezelfde plaatsen staan, anders los van elkaar. */
+export function stopsIn(g: J, c: MapCtx): GradientStop[] {
   const src = g.interpolation?.stops?.length >= 2 ? g.interpolation : g;
-  let colors: [number, J][] = src.stops ?? [];
-  let ops: [number, number][] = (src === g ? g.opacity_stops : src.opacity_stops?.length ? src.opacity_stops : g.opacity_stops) ?? [];
+  type P<T> = [number, T, number];
+  const own = src !== g;
+  let colors: P<J>[] = ((src.stops ?? []) as [number, J][]).map((x, i) => [x[0], x[1], (own && src.midpoints?.[i]) || 0.5]);
+  const opsRaw = (own && src.opacity_stops?.length ? src.opacity_stops : g.opacity_stops) ?? [];
+  let ops: P<number>[] = (opsRaw as [number, number][]).map((x, i) => [x[0], x[1], (own && src.opacity_stops?.length && src.opacity_midpoints?.[i]) || 0.5]);
   // een dicht uitgerekend verloop uitdunnen tot werkbare punten
-  const thin = <T,>(l: T[], n: number) => (l.length <= n ? l : Array.from({ length: n }, (_, i) => l[Math.round((i * (l.length - 1)) / (n - 1))]));
-  colors = thin([...colors].sort((a, b) => a[0] - b[0]), 16);
-  ops = thin([...ops].sort((a, b) => a[0] - b[0]), 16);
-  const rgb = (t: number): [number, number, number] => [0, 1, 2].map((k) => lerpAt(colors.map(([p, v]) => [p, v.rgb[k]]), t)) as [number, number, number];
-  const pos = [...new Set([...colors.map((x) => x[0]), ...ops.map((x) => x[0])].map((v) => Math.round(v * 1e4) / 1e4))].sort((a, b) => a - b);
-  const alpha = (t: number) => (ops.length ? lerpAt(ops, t) : lerpAt(colors.map(([p, v]) => [p, v.alpha ?? 1]), t));
-  const out = pos.map((p) => ({ pos: p, hex: rgbIn(rgb(p), c), alpha: alpha(p) }));
-  return out.length >= 2 ? out : [{ pos: 0, hex: '#000000', alpha: 1 }, { pos: 1, hex: '#ffffff', alpha: 1 }];
+  const thin = <T,>(l: P<T>[], n: number) => (l.length <= n ? l : Array.from({ length: n }, (_, i): P<T> => [...l[Math.round((i * (l.length - 1)) / (n - 1))].slice(0, 2), 0.5] as unknown as P<T>));
+  colors = thin([...colors].sort((a, b) => a[0] - b[0]), 32);
+  ops = thin([...ops].sort((a, b) => a[0] - b[0]), 32);
+  if (!colors.length) return [{ pos: 0, hex: '#000000', alpha: 1 }, { pos: 1, hex: '#ffffff', alpha: 1 }];
+  const pos = (v: number) => Math.round(v * 1e4) / 1e4, mid = (m: number) => (Math.abs(m - 0.5) < 0.005 ? {} : { mid: m });
+  const hex = (v: J) => rgbIn(v.rgb, c);
+  const solid = ops.every((o) => o[1] >= 0.999);
+  const same = ops.length === colors.length && ops.every((o, i) => pos(o[0]) === pos(colors[i][0]) && Math.abs(o[2] - colors[i][2]) < 0.005);
+  const out: GradientStop[] =
+    solid || same
+      ? colors.map(([p, v, m], i) => ({ pos: pos(p), hex: hex(v), alpha: ops.length ? (same ? ops[i][1] : 1) : (v.alpha ?? 1), ...mid(m) }))
+      : [...colors.map(([p, v, m]): GradientStop => ({ pos: pos(p), hex: hex(v), alpha: 1, k: 'c', ...mid(m) })), ...ops.map(([p, v, m]): GradientStop => ({ pos: pos(p), hex: '#000000', alpha: v, k: 'o', ...mid(m) }))].sort((a, b) => a.pos - b.pos);
+  if (out.length === 1) out.push({ ...out[0], pos: 1 });
+  return out;
 }
+const smoothIn = (g: J): { smooth?: number } => (g.interpolation?.smoothness ? { smooth: g.interpolation.smoothness } : {});
 
 // ---------------------------------------------------------------- aanpassingen
 
@@ -224,94 +232,145 @@ export function fillIn(v: J, c: MapCtx, pattern: (id: string) => PatternRef | nu
 
 // ---------------------------------------------------------------- laagstijlen
 
-const contourOut = (id: string | undefined): J => {
-  const def = CONTOURS.find((x) => x.id === id);
-  if (!def || def.id === 'linear') return 'Linear';
-  return { Custom: { name: def.en, points: def.pts.map(([input, output]) => ({ input, output })), ...(def.sharp ? { corners: def.pts.map(() => true) } : {}) } };
-};
-function contourIn(v: J, c: MapCtx): string {
-  const cu = v?.Custom;
-  if (!cu) return 'linear';
-  const at = (pts: number[][], t: number) => lerpAt(pts as [number, number][], t);
-  const own = (cu.points as J[]).map((p) => [p.input, p.output]);
-  // de ingebouwde contour die er het dichtst bij ligt
-  let best = 'linear', err = Infinity;
-  for (const k of CONTOURS) {
-    let e = 0;
-    for (let i = 0; i <= 20; i++) e = Math.max(e, Math.abs(at(k.pts, i / 20) - at(own, i / 20)));
-    if (e < err) [best, err] = [k.id, e];
+const contourOut = (v: Contour | undefined): J => {
+  if (!v || v === 'linear') return 'Linear';
+  const def = typeof v === 'string' ? CONTOURS.find((x) => x.id === v) : null;
+  if (typeof v === 'string' && !def) return 'Linear';
+  // Photoshop bewaart hoogstens 16 punten
+  let pts = contourPoints(v);
+  if (pts.length > 16) {
+    const t = curveTable(pts);
+    pts = Array.from({ length: 16 }, (_, i): ContourPt => [i / 15, t[Math.round((i / 15) * (t.length - 1))]]);
   }
-  if (err > 0.12) c.notes.add('eigen contouren van laagstijlen (de dichtstbijzijnde ingebouwde)');
-  return best;
+  return { Custom: { name: def ? def.en : (v as { name: string }).name, points: pts.map(([input, output]) => ({ input, output })), ...(pts.some((p) => p[2]) ? { corners: pts.map((p) => !!p[2]) } : {}) } };
+};
+function contourIn(v: J): Contour {
+  const cu = v?.Custom;
+  if (!cu?.points?.length) return 'linear';
+  const round = (x: number) => Math.round(x * 1e4) / 1e4;
+  const pts = (cu.points as J[]).map((p, i): ContourPt => (cu.corners?.[i] ? [round(p.input), round(p.output), true] : [round(p.input), round(p.output)]));
+  const own = curveTable(pts);
+  // een ingebouwde contour (of iets wat er niet van te onderscheiden is) houdt haar naam
+  for (const k of CONTOURS) {
+    const t = curveTable(k.pts), near = String(cu.name).toLowerCase() === k.en.toLowerCase() ? 0.08 : 0.01;
+    let e = 0;
+    for (let i = 0; i <= 1024; i += 16) e = Math.max(e, Math.abs(t[i] - own[i]));
+    if (e < near) return k.id;
+  }
+  return { name: String(cu.name || 'Eigen contour'), pts };
 }
 
 const common = (f: { enabled: boolean; opacity: number; blend: BlendMode }) => ({ enabled: f.enabled, blend: blendOut(f.blend), opacity: f.opacity });
 const commonIn = (x: J) => ({ enabled: x.enabled as boolean, opacity: x.opacity as number, blend: blendIn(x.blend) });
+const flag = <K extends string>(k: K, v: unknown) => (v ? { [k]: true } : {}) as { [P in K]?: true };
+const num = <K extends string>(k: K, v: number | undefined) => (v ? { [k]: v } : {}) as { [P in K]?: number };
 
 export function styleOut(s: LayerStyle, c: MapCtx, pattern: (p: PatternRef) => string): J[] {
   const out: J[] = [];
-  const all = <T,>(one: T | undefined, more: T[] | undefined) => [...(one ? [one] : []), ...(more ?? [])];
-  const shadow = (f: FxShadow, drop: boolean) => ({ common: common(f), color: colorOut(f.color, c), angle: f.angle, use_global_light: false, distance: f.distance, spread: f.spread, size: f.size, contour: contourOut(f.contour), anti_alias: false, noise: 0, knocks_out: drop });
-  const glow = (f: FxGlow) => ({ common: common(f), paint: { Color: colorOut(f.color, c) }, technique: 'Softer', spread: f.spread, size: f.size, contour: contourOut(f.contour), anti_alias: false, range: 0.5, jitter: 0, noise: 0, source: 'Edge' });
+  const L = c.light;
+  const all = <T extends { enabled: boolean }>(one: T | undefined, more: T[] | undefined) => [...(one ? [one] : []), ...(more ?? [])].map((f) => (s.off ? { ...f, enabled: false } : f));
+  const lit = (f: { global?: boolean; angle: number }) => !!(f.global && L && Math.abs(L.angle - f.angle) < 0.01);
+  const shadow = (f: FxShadow, drop: boolean) => ({ common: common(f), color: colorOut(f.color, c), angle: f.angle, use_global_light: lit(f), distance: f.distance, spread: f.spread, size: f.size, contour: contourOut(f.contour), anti_alias: !!f.aa, noise: f.noise ?? 0, knocks_out: drop && f.knock !== false });
+  const grad = (g: J) => ({ ...stopsOut(g.stops, c), style: g.shape === 'burst' ? 'ShapeBurst' : shapeOut(g.shape), angle: g.angle, scale: (g.scale ?? 100) / 100, reverse: g.reverse, align: g.align !== false, offset: [g.x ?? 0, g.y ?? 0] });
+  const glow = (f: FxGlow) => ({
+    common: common(f), paint: f.stops ? { Gradient: { ...grad({ stops: f.stops, angle: 90, reverse: false }) } } : { Color: colorOut(f.color, c) },
+    technique: f.technique === 'precise' ? 'Precise' : 'Softer', spread: f.spread, size: f.size, contour: contourOut(f.contour), anti_alias: !!f.aa, range: f.range ?? 1, jitter: f.jitter ?? 0, noise: f.noise ?? 0, source: f.source === 'center' ? 'Center' : 'Edge',
+  });
   for (const f of all(s.dropShadow, s.more?.dropShadow)) out.push({ DropShadow: shadow(f, true) });
   for (const f of all(s.innerShadow, s.more?.innerShadow)) out.push({ InnerShadow: shadow(f, false) });
-  if (s.outerGlow) out.push({ OuterGlow: glow(s.outerGlow) });
-  if (s.innerGlow) out.push({ InnerGlow: glow(s.innerGlow) });
-  if (s.bevel) {
-    const b = s.bevel, both = (o: number, blend: string) => ({ enabled: true, blend, opacity: o });
+  for (const f of all(s.outerGlow, undefined)) out.push({ OuterGlow: glow(f) });
+  for (const f of all(s.innerGlow, undefined)) out.push({ InnerGlow: glow(f) });
+  for (const b of all(s.bevel, undefined)) {
+    const both = (o: number, blend: BlendMode) => ({ enabled: true, blend: blendOut(blend), opacity: o });
+    const contour = b.contourOn === true || (b.contourOn === undefined && contourOut(b.contour) !== 'Linear');
     out.push({ BevelEmboss: {
-      enabled: b.enabled, style: { inner: 'InnerBevel', outer: 'OuterBevel', emboss: 'Emboss', pillow: 'PillowEmboss' }[b.kind ?? 'inner'], technique: b.technique === 'chisel' ? 'ChiselHard' : 'Smooth',
-      depth: b.depth / 100, up: !b.down, size: b.size, soften: b.soften, angle: b.angle, altitude: b.altitude, use_global_light: false, gloss_contour: contourOut(b.contour),
-      highlight: both(b.highlight, 'Screen'), highlight_color: colorOut(b.hiColor ?? '#ffffff', c), shadow: both(b.shadow, 'Multiply'), shadow_color: colorOut(b.loColor ?? '#000000', c),
+      enabled: b.enabled, style: { inner: 'InnerBevel', outer: 'OuterBevel', emboss: 'Emboss', pillow: 'PillowEmboss', stroke: 'StrokeEmboss' }[b.kind ?? 'inner'], technique: { smooth: 'Smooth', chisel: 'ChiselHard', chiselSoft: 'ChiselSoft' }[b.technique ?? 'smooth'],
+      depth: b.depth / 100, up: !b.down, size: b.size, soften: b.soften, angle: b.angle, altitude: b.altitude, use_global_light: lit(b) && Math.abs(L!.altitude - b.altitude) < 0.01, gloss_contour: contourOut(b.gloss), gloss_anti_alias: !!b.glossAa,
+      highlight: both(b.highlight, b.hiBlend ?? 'screen'), highlight_color: colorOut(b.hiColor ?? '#ffffff', c), shadow: both(b.shadow, b.loBlend ?? 'multiply'), shadow_color: colorOut(b.loColor ?? '#000000', c),
+      ...(contour ? { contour: { contour: contourOut(b.contour), range: b.range ?? 0.5, anti_alias: !!b.contourAa } } : {}),
+      ...(b.texture?.on ? { texture: { name: b.texture.pattern.name, id: pattern(b.texture.pattern), scale: b.texture.scale / 100, depth: b.texture.depth / 100, invert: !!b.texture.invert, link: b.texture.link !== false, phase: [b.texture.x ?? 0, b.texture.y ?? 0] } } : {}),
     } });
   }
-  if (s.satin) out.push({ Satin: { common: common(s.satin), color: colorOut(s.satin.color, c), angle: s.satin.angle, distance: s.satin.distance, size: s.satin.size, contour: contourOut(s.satin.contour), anti_alias: false, invert: s.satin.invert } });
+  for (const f of all(s.satin, undefined)) out.push({ Satin: { common: common(f), color: colorOut(f.color, c), angle: f.angle, distance: f.distance, size: f.size, contour: contourOut(f.contour), anti_alias: !!f.aa, invert: f.invert } });
   for (const f of all(s.colorOverlay, s.more?.colorOverlay)) out.push({ ColorOverlay: { common: common(f), color: colorOut(f.color, c) } });
   for (const f of all(s.gradientOverlay, s.more?.gradientOverlay)) {
     const stops = f.stops ?? [{ pos: 0, hex: f.from, alpha: 1 }, { pos: 1, hex: f.to, alpha: 1 }];
-    out.push({ GradientOverlay: { common: common(f), gradient: { ...stopsOut(stops, c), style: shapeOut(f.shape), angle: f.angle, scale: (f.scale ?? 100) / 100, reverse: f.reverse, align: true, offset: [0, 0] }, dither: true } });
+    out.push({ GradientOverlay: { common: common(f), gradient: grad({ ...f, stops }), dither: f.dither ?? false, interpolation: interpolationOut(stops, f.smooth, c) } });
   }
-  if (s.patternOverlay) out.push({ PatternOverlay: { common: common(s.patternOverlay), name: s.patternOverlay.pattern.name, id: pattern(s.patternOverlay.pattern), scale: s.patternOverlay.scale / 100, angle: s.patternOverlay.angle } });
-  for (const f of all(s.stroke, s.more?.stroke)) out.push({ Stroke: { common: common(f), size: f.size, position: blendOut(f.position), paint: { Color: colorOut(f.color, c) } } });
+  for (const f of all(s.patternOverlay, undefined)) out.push({ PatternOverlay: { common: common(f), name: f.pattern.name, id: pattern(f.pattern), scale: f.scale / 100, angle: f.angle, link: f.link === true, phase: [f.x ?? 0, f.y ?? 0] } });
+  for (const f of all(s.stroke, s.more?.stroke)) {
+    const paint = f.fill === 'gradient' && f.gradient ? { Gradient: grad(f.gradient) } : f.fill === 'pattern' && f.pattern ? { Pattern: { name: f.pattern.pattern.name, id: pattern(f.pattern.pattern), scale: f.pattern.scale / 100 } } : { Color: colorOut(f.color, c) };
+    out.push({ Stroke: { common: common(f), size: f.size, position: blendOut(f.position), paint } });
+  }
   return out;
 }
 
-export function styleIn(items: J[], c: MapCtx, pattern: (id: string) => PatternRef | null): LayerStyle | undefined {
+export function styleIn(items: J[], c: MapCtx, pattern: (id: string, name?: string) => PatternRef | null): LayerStyle | undefined {
   const out: LayerStyle = {};
   const put = (k: 'dropShadow' | 'innerShadow' | 'colorOverlay' | 'gradientOverlay' | 'stroke', f: J) => {
     if (!out[k]) out[k] = f;
     else ((out.more ??= {})[k] ??= [] as J).push(f);
   };
-  const paint = (p: J): string => {
-    if (p.Color) return colorIn(p.Color, c);
-    c.notes.add('verloop of patroon in een gloed of lijn (als één kleur)');
-    const g = p.Gradient ? stopsIn(p.Gradient, c) : null;
-    return g ? g[Math.floor(g.length / 2)].hex : '#808080';
+  const pat = (f: J) => pattern(f.id, f.name);
+  const angle = (f: J): { angle: number; global?: true } => (f.use_global_light ? { angle: c.light?.angle ?? f.angle, global: true } : { angle: f.angle });
+  const grad = (g: J): NonNullable<FxStroke['gradient']> => ({
+    stops: stopsIn(g, c), ...smoothIn(g), shape: g.style === 'ShapeBurst' ? 'burst' : shapeIn(g.style), angle: g.angle, scale: g.scale * 100, reverse: g.reverse,
+    ...(g.align === false ? { align: false } : {}), ...num('x', g.offset?.[0]), ...num('y', g.offset?.[1]),
+  });
+  const shadow = (f: J, drop: boolean): FxShadow => ({
+    ...commonIn(f.common), color: colorIn(f.color, c), ...angle(f), distance: f.distance, spread: f.spread, size: f.size, contour: contourIn(f.contour),
+    ...flag('aa', f.anti_alias), ...num('noise', f.noise), ...(drop && !f.knocks_out ? { knock: false } : {}),
+  });
+  const glow = (f: J): FxGlow => {
+    const g = f.paint.Gradient, stops = g ? stopsIn(g, c) : null;
+    return {
+      ...commonIn(f.common), color: stops ? stops[0].hex : f.paint.Color ? colorIn(f.paint.Color, c) : '#ffffff', ...(stops ? { stops, ...smoothIn(g) } : {}),
+      spread: f.spread, size: f.size, contour: contourIn(f.contour), ...flag('aa', f.anti_alias), ...num('noise', f.noise), ...num('jitter', f.jitter), range: f.range,
+      ...(f.technique === 'Precise' ? { technique: 'precise' as const } : {}), ...(f.source === 'Center' ? { source: 'center' as const } : {}),
+    };
   };
-  const shadow = (f: J): FxShadow => ({ ...commonIn(f.common), color: colorIn(f.color, c), angle: f.angle, distance: f.distance, spread: f.spread, size: f.size, contour: contourIn(f.contour, c) });
-  const glow = (f: J): FxGlow => ({ ...commonIn(f.common), color: paint(f.paint), spread: f.spread, size: f.size, contour: contourIn(f.contour, c) });
+  const stroke = (f: J): FxStroke => {
+    const base = { ...commonIn(f.common), color: '#000000', size: f.size, position: f.position.toLowerCase() } as FxStroke;
+    if (f.paint.Color) return { ...base, color: colorIn(f.paint.Color, c) };
+    if (f.paint.Gradient) {
+      const gradient = grad(f.paint.Gradient);
+      return { ...base, color: gradient.stops[0].hex, fill: 'gradient', gradient };
+    }
+    const p = f.paint.Pattern && pat(f.paint.Pattern);
+    if (p) return { ...base, fill: 'pattern', pattern: { pattern: p, scale: f.paint.Pattern.scale * 100, angle: 0, link: true } };
+    c.notes.add('patroon in een lijn (het patroon zit niet in het bestand)');
+    return { ...base, color: '#808080' };
+  };
   for (const e of items) {
     const [k, f] = Object.entries(e)[0] as [string, J];
-    if (k === 'DropShadow') put('dropShadow', shadow(f));
-    else if (k === 'InnerShadow') put('innerShadow', shadow(f));
+    if (k === 'DropShadow') put('dropShadow', shadow(f, true));
+    else if (k === 'InnerShadow') put('innerShadow', shadow(f, false));
     else if (k === 'OuterGlow') out.outerGlow = glow(f);
-    else if (k === 'InnerGlow') {
-      if (f.source === 'Center') c.notes.add('gloed vanuit het midden (als gloed vanaf de rand)');
-      out.innerGlow = glow(f);
-    } else if (k === 'Stroke') put('stroke', { ...commonIn(f.common), color: paint(f.paint), size: f.size, position: f.position.toLowerCase() } as FxStroke);
+    else if (k === 'InnerGlow') out.innerGlow = glow(f);
+    else if (k === 'Stroke') put('stroke', stroke(f));
     else if (k === 'ColorOverlay') put('colorOverlay', { ...commonIn(f.common), color: colorIn(f.color, c) } as FxOverlay);
     else if (k === 'GradientOverlay') {
-      const g = f.gradient, stops = stopsIn({ ...g, interpolation: f.interpolation }, c);
-      put('gradientOverlay', { ...commonIn(f.common), from: stops[0].hex, to: stops[stops.length - 1].hex, stops, angle: g.angle, reverse: g.reverse, shape: shapeIn(g.style), scale: g.scale * 100 } as FxGradient);
+      const g = grad({ ...f.gradient, interpolation: f.interpolation });
+      const one: FxGradient = { ...commonIn(f.common), from: g.stops[0].hex, to: g.stops[g.stops.length - 1].hex, ...g, shape: g.shape === 'burst' ? 'linear' : g.shape, ...flag('dither', f.dither) };
+      put('gradientOverlay', one);
     } else if (k === 'PatternOverlay') {
-      const p = pattern(f.id);
-      if (p) out.patternOverlay = { ...commonIn(f.common), pattern: p, scale: f.scale * 100, angle: f.angle } as FxPattern;
+      const p = pat(f);
+      if (p) out.patternOverlay = { ...commonIn(f.common), pattern: p, scale: f.scale * 100, angle: f.angle, link: f.link, ...num('x', f.phase?.[0]), ...num('y', f.phase?.[1]) } as FxPattern;
       else c.notes.add('patroonbedekking (het patroon zit niet in het bestand)');
-    } else if (k === 'Satin') out.satin = { ...commonIn(f.common), color: colorIn(f.color, c), angle: f.angle, distance: f.distance, size: f.size, invert: f.invert, contour: contourIn(f.contour, c) } as FxSatin;
+    } else if (k === 'Satin') out.satin = { ...commonIn(f.common), color: colorIn(f.color, c), angle: f.angle, distance: f.distance, size: f.size, invert: f.invert, contour: contourIn(f.contour), ...flag('aa', f.anti_alias) } as FxSatin;
     else if (k === 'BevelEmboss') {
-      if (f.texture) c.notes.add('structuur in schuine kant en reliëf');
-      const kind = ({ InnerBevel: 'inner', OuterBevel: 'outer', Emboss: 'emboss', PillowEmboss: 'pillow', StrokeEmboss: 'emboss' } as const)[f.style as 'Emboss'];
-      out.bevel = { enabled: f.enabled, size: f.size, depth: f.depth * 100, angle: f.angle, altitude: f.altitude, soften: f.soften, highlight: f.highlight.opacity, shadow: f.shadow.opacity, down: !f.up, kind, technique: f.technique === 'Smooth' ? 'smooth' : 'chisel', hiColor: colorIn(f.highlight_color, c), loColor: colorIn(f.shadow_color, c), contour: contourIn(f.gloss_contour, c) } as FxBevel;
+      const kind = ({ InnerBevel: 'inner', OuterBevel: 'outer', Emboss: 'emboss', PillowEmboss: 'pillow', StrokeEmboss: 'stroke' } as const)[f.style as 'Emboss'];
+      const technique = ({ Smooth: 'smooth', ChiselHard: 'chisel', ChiselSoft: 'chiselSoft' } as const)[f.technique as 'Smooth'];
+      const t = f.texture, p = t && pat(t);
+      if (t && !p) c.notes.add('structuur in schuine kant en reliëf (het patroon zit niet in het bestand)');
+      const global = f.use_global_light, light = (global && c.light) || f;
+      out.bevel = {
+        enabled: f.enabled, size: f.size, depth: f.depth * 100, angle: light.angle, altitude: light.altitude, ...flag('global', global), soften: f.soften,
+        highlight: f.highlight.opacity, shadow: f.shadow.opacity, hiBlend: blendIn(f.highlight.blend), loBlend: blendIn(f.shadow.blend), down: !f.up, kind, technique,
+        hiColor: colorIn(f.highlight_color, c), loColor: colorIn(f.shadow_color, c), gloss: contourIn(f.gloss_contour), ...flag('glossAa', f.gloss_anti_alias),
+        contourOn: !!f.contour, contour: contourIn(f.contour?.contour), ...(f.contour ? { range: f.contour.range, ...flag('contourAa', f.contour.anti_alias) } : {}),
+        ...(p ? { texture: { on: true, pattern: p, scale: t.scale * 100, depth: t.depth * 100, invert: t.invert, link: t.link, x: t.phase[0], y: t.phase[1] } } : {}),
+      } as FxBevel;
     }
   }
   return Object.keys(out).length ? out : undefined;

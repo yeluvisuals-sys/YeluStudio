@@ -35,6 +35,7 @@ mod ops;
 mod pano;
 mod psd;
 mod psdmeta;
+mod psfiles;
 mod raw;
 mod resize;
 mod retouch;
@@ -756,6 +757,11 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
                 .ok_or_else(|| anyhow!("pad ontbreekt"))?;
             let list = presets::import_file(std::path::Path::new(path))?;
             Ok((json!({"ok": true, "presets": list}), Vec::new()))
+        }
+        "ps_read" => psfiles::read(cmd["kind"].as_str().unwrap_or(""), &payload),
+        "ps_write" => {
+            let out = psfiles::write(cmd["kind"].as_str().unwrap_or(""), cmd, &payload)?;
+            Ok((json!({"ok": true}), out))
         }
         "oklch" => {
             // Kleur van de voorvertoning (gecodeerd in `space`) als OkLCh, voor puntkleur.

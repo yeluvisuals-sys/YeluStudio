@@ -13,7 +13,7 @@ import { convertColor, hexToRgb, rgbToHex } from '../../core/color';
 import { applyH, corners, mulH, squareToQuad, type Pt } from '../../core/homography';
 import { layoutLines } from '../../core/textLayout';
 import { patternPixels, patternRef } from '../../core/pattern';
-import { hasEffects } from '../doc/layerStyles';
+import { hasEffects, canStyle } from '../doc/layerStyles';
 import { halfTable } from '../doc/transformOps';
 import { renderSmart } from '../doc/filterOps';
 import { FONT_GROUPS } from '../doc/fonts';
@@ -50,7 +50,7 @@ export interface PsdInfo {
   profile: string | null;
   converted: boolean;
   layers: PsdNode[];
-  doc: { ppi: number; guides: { h: number[]; v: number[] }; paths: { name: string; path: J }[] } | null;
+  doc: { ppi: number; light?: { angle: number; altitude: number }; guides: { h: number[]; v: number[] }; paths: { name: string; path: J }[] } | null;
   patterns: { id: string; name: string; w: number; h: number }[];
 }
 
@@ -92,7 +92,10 @@ function usedPatterns(ns: PsdNode[], out = new Set<string>()): Set<string> {
   for (const n of ns) {
     const c = n.meta?.content;
     if (c?.type === 'fill' && c.v.Pattern) out.add(c.v.Pattern.id);
-    for (const e of n.meta?.effects ?? []) if (e.PatternOverlay) out.add(e.PatternOverlay.id);
+    for (const e of n.meta?.effects ?? []) {
+      const id = e.PatternOverlay?.id ?? e.BevelEmboss?.texture?.id ?? e.Stroke?.paint?.Pattern?.id;
+      if (id) out.add(id);
+    }
     usedPatterns(n.children ?? [], out);
   }
   return out;
@@ -106,7 +109,7 @@ export async function openPsd(path: string, progress: (f: number) => void, signa
   const info = head as unknown as PsdInfo;
   const title = path.split(/[\\/]/).pop() ?? 'PSD';
   const lost = new Tally(), soft = new Tally();
-  const ctx: map.MapCtx = { space: info.space, ppi: info.doc?.ppi || 300, notes: new Set() };
+  const ctx: map.MapCtx = { space: info.space, ppi: info.doc?.ppi || 300, notes: new Set(), light: info.doc?.light ?? { angle: 120, altitude: 30 } };
   let flat = false;
   try {
     const total = Math.max(1, countNodes(info.layers));
@@ -212,7 +215,7 @@ export async function openPsd(path: string, progress: (f: number) => void, signa
               const color = b === 'White' ? '#ffffff' : b === 'Black' ? '#000000' : b?.Custom ? rgbToHex(convertColor(b.Custom.rgb, info.space, 'srgb')) : null;
               g.artboard = { x: r.x0, y: r.y0, w: r.x1 - r.x0, h: r.y1 - r.y0, color };
             }
-            if (n.meta?.effects?.length) lost.add(`laagstijl op groep "${n.name}"`);
+            if (g.artboard && n.meta?.effects?.length) lost.add(`laagstijl op tekengebied "${n.name}"`);
             layer = g;
           } else if (c?.type === 'adjust' || c?.type === 'fill') {
             const a = c.type === 'adjust' ? map.adjustIn(c.v, ctx) : map.fillIn(c.v, ctx, pattern);
@@ -235,6 +238,8 @@ export async function openPsd(path: string, progress: (f: number) => void, signa
               if (bi) layer.blendIf = bi;
               if (locks) layer.locks = locks;
               if (m.fillOpacity < 0.999) layer.fillOpacity = m.fillOpacity;
+              const style = layer.kind !== 'pixel' && canStyle(layer) ? map.styleIn(m.effects ?? [], ctx, pattern) : undefined;
+              if (style) layer.style = style;
             }
             out.push(layer);
           } else lost.add(`laag "${n.name}"`);
@@ -257,6 +262,7 @@ export async function openPsd(path: string, progress: (f: number) => void, signa
       const extra: Partial<DocState> = D
         ? {
             ppi: D.ppi,
+            ...(D.light && { lightAngle: D.light.angle, lightAltitude: D.light.altitude }),
             guides: { h: inside(D.guides.h, info.h), v: inside(D.guides.v, info.w) },
             ...(D.paths.length && { paths: D.paths.map((p) => ({ id: newId('p'), name: p.name, subpaths: map.pathIn(p.path) })) }),
           }
@@ -298,7 +304,7 @@ const toAffine = (m: number[]) => [m[0], m[3], m[1], m[4], m[2], m[5]].map((v) =
 export async function savePsd(d: DocSession, path: string, progress: (f: number) => void, signal?: AbortSignal): Promise<PsdSaveReport> {
   const st = d.state;
   const lost = new Tally(), soft = new Tally();
-  const ctx: map.MapCtx = { space: st.space, ppi: st.ppi ?? 300, notes: new Set() };
+  const ctx: map.MapCtx = { space: st.space, ppi: st.ppi ?? 300, notes: new Set(), light: { angle: st.lightAngle ?? 120, altitude: st.lightAltitude ?? 30 } };
   let count = 0;
   const walk = (ls: Layer[]) => ls.forEach((l) => (count++, l.kind === 'group' && walk(l.children)));
   walk(st.layers);
@@ -414,6 +420,7 @@ export async function savePsd(d: DocSession, path: string, progress: (f: number)
           locks: map.locksOut(l.locks),
           vectorMask: m.baked ? null : map.vectorMaskOut(l.vectorMask),
         };
+        if (canStyle(l) && hasEffects(l.style)) meta.effects = map.styleOut(l.style!, ctx, pattern);
         const common = { name: l.name, blend: l.blend, opacity: l.opacity, visible: l.visible, clipped: l.clipped, maskEnabled: l.mask?.enabled ?? true, mask: m.box, meta };
         if (l.kind === 'group') {
           if (l.artboard) {
@@ -439,7 +446,6 @@ export async function savePsd(d: DocSession, path: string, progress: (f: number)
           }
           meta.content = { type: isFill(l.adjust) ? 'fill' : 'adjust', v };
         } else {
-          if (l.style && hasEffects(l.style)) meta.effects = map.styleOut(l.style, ctx, pattern);
           meta.content = await contentOf(l);
           R = tileRegion(d, Object.keys(l.tiles));
           if (R) px = (await gatherColor(d, l.tiles, R, signal)) as Uint16Array<ArrayBuffer>;
@@ -455,7 +461,7 @@ export async function savePsd(d: DocSession, path: string, progress: (f: number)
     await sendPatterns();
     const comp = await d.compositePixels(undefined, signal);
     abortCheck(signal);
-    const doc = { ppi: ctx.ppi, guides: st.guides, paths: (st.paths ?? []).filter((p) => p.subpaths.length).map((p) => ({ name: p.name, path: map.pathOut(p.subpaths) })) };
+    const doc = { ppi: ctx.ppi, light: ctx.light, guides: st.guides, paths: (st.paths ?? []).filter((p) => p.subpaths.length).map((p) => ({ name: p.name, path: map.pathOut(p.subpaths) })) };
     const r = await api().engineCall('psd_finish', { path, doc }, comp);
     progress(1);
     if (st.channels?.length) soft.add('bewaarde selecties');

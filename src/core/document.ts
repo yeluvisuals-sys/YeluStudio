@@ -64,6 +64,10 @@ interface LayerBase {
   vectorMask?: VectorMask;
   /** vuldekking 0..1: alleen de pixels zelf, niet de laagstijl; ontbreekt = 1 */
   fillOpacity?: number;
+  /** laagstijl (slagschaduw, gloed, lijn, ...); op pixel- en vullagen en op groepen */
+  style?: LayerStyle;
+  /** effecten binnen de laag mengen eerst met de laag zelf en dan pas samen met wat eronder ligt */
+  fxGroup?: boolean;
   /** alleen tonen binnen een bereik van helderheid of kleur */
   blendIf?: BlendIf;
   locks?: Locks;
@@ -241,23 +245,60 @@ export interface ShapeInfo extends ShapeStyle {
 }
 
 /** Laagstijl: effecten die uit de vorm (alfa) van de laag berekend worden en altijd aan te passen blijven. */
-export interface FxShadow { enabled: boolean; color: string; opacity: number; blend: BlendMode; angle: number; distance: number; spread: number; size: number; contour?: string; /** zelfde lichthoek voor alle lagen */ global?: boolean }
-export interface FxGlow { enabled: boolean; color: string; opacity: number; blend: BlendMode; spread: number; size: number; contour?: string }
-export interface FxStroke { enabled: boolean; color: string; opacity: number; blend: BlendMode; size: number; position: 'outside' | 'inside' | 'center' }
+type Contour = import('./contour').Contour;
+/** `aa`: gladde randen bij steile contouren; `noise`: ruis 0..1; `global`: zelfde lichthoek voor alle lagen */
+export interface FxShadow { enabled: boolean; color: string; opacity: number; blend: BlendMode; angle: number; distance: number; spread: number; size: number; contour?: Contour; aa?: boolean; noise?: number; global?: boolean;
+  /** de laag spaart de schaduw uit als ze doorschijnt; ontbreekt = ja */
+  knock?: boolean }
+export interface FxGlow { enabled: boolean; color: string; opacity: number; blend: BlendMode; spread: number; size: number; contour?: Contour; aa?: boolean; noise?: number;
+  /** verloop in plaats van één kleur (links = tegen de rand) */
+  stops?: GradientStop[]; smooth?: number;
+  technique?: 'softer' | 'precise';
+  /** alleen gloed binnen: vanaf de rand of vanuit het midden */
+  source?: 'edge' | 'center';
+  /** welk deel van het verloop de contour beslaat, 0..1; ontbreekt = 1 */
+  range?: number;
+  /** korrel in het verloop, 0..1 */
+  jitter?: number }
+export interface FxStroke { enabled: boolean; color: string; opacity: number; blend: BlendMode; size: number; position: 'outside' | 'inside' | 'center';
+  fill?: 'color' | 'gradient' | 'pattern';
+  gradient?: FxStrokeGradient;
+  pattern?: FxStrokePattern }
+/** `burst` = het verloop volgt de rand van de vorm */
+export interface FxStrokeGradient { stops: GradientStop[]; smooth?: number; shape: FillShape | 'burst'; angle: number; scale: number; reverse: boolean; align?: boolean; x?: number; y?: number; dither?: boolean }
+export interface FxStrokePattern { pattern: PatternRef; scale: number; angle: number; link?: boolean; x?: number; y?: number }
 export interface FxOverlay { enabled: boolean; color: string; opacity: number; blend: BlendMode }
-export interface FxGradient { enabled: boolean; from: string; to: string; opacity: number; blend: BlendMode; angle: number; reverse: boolean; /** kleurpunten; ontbreekt = van `from` naar `to` */ stops?: GradientStop[]; shape?: FillShape; /** % van de laag; ontbreekt = 100 */ scale?: number }
-export interface FxSatin { enabled: boolean; color: string; opacity: number; blend: BlendMode; angle: number; distance: number; size: number; invert: boolean; contour?: string }
-export interface FxPattern { enabled: boolean; pattern: PatternRef; opacity: number; blend: BlendMode; scale: number; angle: number }
+export interface FxGradient { enabled: boolean; from: string; to: string; opacity: number; blend: BlendMode; angle: number; reverse: boolean; /** kleurpunten; ontbreekt = van `from` naar `to` */ stops?: GradientStop[]; smooth?: number; shape?: FillShape; /** % van de laag; ontbreekt = 100 */ scale?: number;
+  /** verschuiving, als deel van de breedte en hoogte */
+  x?: number; y?: number;
+  /** meten op de laag (ja, ook als het ontbreekt) of op het hele document */
+  align?: boolean; dither?: boolean }
+export interface FxSatin { enabled: boolean; color: string; opacity: number; blend: BlendMode; angle: number; distance: number; size: number; invert: boolean; contour?: Contour; aa?: boolean }
+export interface FxPattern { enabled: boolean; pattern: PatternRef; opacity: number; blend: BlendMode; scale: number; angle: number;
+  /** vast aan de laag (ja) of aan het document (nee) */
+  link?: boolean; /** verschuiving in pixels */ x?: number; y?: number }
 export interface FxBevel { enabled: boolean; size: number; depth: number; angle: number; altitude: number; soften: number; highlight: number; shadow: number; down: boolean;
   /** zelfde lichthoek voor alle lagen */
   global?: boolean;
   /** waar de rand komt; ontbreekt = binnen */
-  kind?: 'inner' | 'outer' | 'emboss' | 'pillow';
-  /** zacht afgerond of strak gebeiteld; ontbreekt = zacht */
-  technique?: 'smooth' | 'chisel';
+  kind?: 'inner' | 'outer' | 'emboss' | 'pillow' | 'stroke';
+  /** zacht afgerond, strak gebeiteld of gebeiteld met zachte rand; ontbreekt = zacht */
+  technique?: 'smooth' | 'chisel' | 'chiselSoft';
   hiColor?: string;
   loColor?: string;
-  contour?: string;
+  hiBlend?: BlendMode;
+  loBlend?: BlendMode;
+  /** glanscontour: hoe het licht over de helling loopt */
+  gloss?: Contour;
+  glossAa?: boolean;
+  /** onderdeel Contour: het profiel van de helling */
+  contour?: Contour;
+  contourOn?: boolean;
+  contourAa?: boolean;
+  /** 0..1, ontbreekt = 0,5: hoe ver het profiel over de helling uitgerekt wordt (0,5 = precies de hele helling) */
+  range?: number;
+  /** onderdeel Structuur: een patroon als reliëf in het oppervlak */
+  texture?: { on: boolean; pattern: PatternRef; scale: number; /** % van -1000 tot 1000 */ depth: number; invert?: boolean; link?: boolean; x?: number; y?: number };
 }
 export interface LayerStyle {
   dropShadow?: FxShadow;
@@ -270,6 +311,8 @@ export interface LayerStyle {
   patternOverlay?: FxPattern;
   satin?: FxSatin;
   stroke?: FxStroke;
+  /** alle effecten tijdelijk verborgen (het oog bij Effecten) */
+  off?: boolean;
   /** extra effecten van dezelfde soort, elk met eigen instellingen */
   more?: { [K in MultiFx]?: NonNullable<LayerStyle[K]>[] };
 }
@@ -287,8 +330,6 @@ export interface PixelLayer extends LayerBase {
   text?: TextInfo;
   /** vormlaag (altijd ook een slim object) */
   shape?: ShapeInfo;
-  /** laagstijl (slagschaduw, gloed, lijn, ...) */
-  style?: LayerStyle;
   /** RAW-laag: ontwikkeld uit het originele RAW-bestand van de sessie, altijd opnieuw te ontwikkelen */
   raw?: { settings: RawSettings; /** bijsnijdingen van het document sindsdien, opnieuw toegepast bij ontwikkelen */ crops?: CropStep[] };
 }
@@ -358,6 +399,8 @@ export interface DocState {
   activePathId?: string | null;
   /** lichthoek voor effecten met 'zelfde licht voor alle lagen'; ontbreekt = 120 */
   lightAngle?: number;
+  /** hoogte van het gedeelde licht (0..90); ontbreekt = 30 */
+  lightAltitude?: number;
   /** bewaarde selecties (alfakanalen) */
   channels?: AlphaChannel[];
   /** laagcomposities: bewaarde versies van zichtbaarheid, plaats en uiterlijk */

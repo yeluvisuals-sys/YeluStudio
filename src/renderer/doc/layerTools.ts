@@ -12,7 +12,7 @@ import { combine, setSelection } from './selectionOps';
 import { mapSmart, mapVector, shiftPlane } from './layerOps';
 import { pixelsOf } from './compOps';
 import { renderSmart } from './filterOps';
-import { FX_LIST, hasEffects, isMulti, type FxKey } from './layerStyles';
+import { FX_LIST, hasEffects, isMulti, type FxKey, canStyle } from './layerStyles';
 import { opaqueBounds } from './clipOps';
 
 /** Kleurlabels van lagen (Layer Color). */
@@ -245,7 +245,7 @@ const BEHIND: FxKey[] = ['dropShadow', 'outerGlow'];
 export async function styleToLayers(d: DocSession, onProgress?: (f: number) => void, signal?: AbortSignal) {
   const f = find(d.history.current.layers, d.state.activeLayerId);
   const l = f?.layer;
-  if (!f || !l || l.kind !== 'pixel' || !hasEffects(l.style)) throw new Error('Deze laag heeft geen laagstijl.');
+  if (!f || !l || !canStyle(l) || !hasEffects(l.style)) throw new Error('Deze laag heeft geen laagstijl.');
   const style = l.style!;
   const todo: { key: FxKey; one: LayerStyle; blend: BlendMode }[] = [];
   // FX_LIST staat van boven naar onder, zoals de lagen
@@ -275,24 +275,32 @@ export async function styleToLayers(d: DocSession, onProgress?: (f: number) => v
   d.commit({ ...d.history.current, layers }, 'Laagstijl naar lagen');
 }
 
-/** De effecten met 'zelfde licht' in één stijl op deze hoek. */
-export function lightStyle(s: LayerStyle, angle: number): LayerStyle {
+/** De effecten met globale belichting in één stijl op deze hoek (en het reliëf op deze hoogte). */
+export function lightStyle(s: LayerStyle, angle: number, altitude?: number): LayerStyle {
   const turn = <T extends { global?: boolean; angle: number }>(x: T): T => (x.global && x.angle !== angle ? { ...x, angle } : x);
   const out = { ...s };
   if (s.dropShadow) out.dropShadow = turn(s.dropShadow);
   if (s.innerShadow) out.innerShadow = turn(s.innerShadow);
-  if (s.bevel) out.bevel = turn(s.bevel);
+  if (s.bevel) {
+    out.bevel = turn(s.bevel);
+    if (s.bevel.global && altitude !== undefined && s.bevel.altitude !== altitude) out.bevel = { ...out.bevel, altitude };
+  }
   if (s.more) out.more = { ...s.more, ...(s.more.dropShadow && { dropShadow: s.more.dropShadow.map(turn) }), ...(s.more.innerShadow && { innerShadow: s.more.innerShadow.map(turn) }) };
   return out;
 }
 
-const lit = (s: LayerStyle) => [s.dropShadow, s.innerShadow, s.bevel, ...(s.more?.dropShadow ?? []), ...(s.more?.innerShadow ?? [])].find((x) => x?.enabled && x.global);
+const lit = (s: LayerStyle) => [s.bevel, s.dropShadow, s.innerShadow, ...(s.more?.dropShadow ?? []), ...(s.more?.innerShadow ?? [])].find((x) => x?.enabled && x.global);
 
-/** Na het wijzigen van een laagstijl: staat daar 'zelfde licht' aan, dan volgt de rest van het document. */
+/** Na het wijzigen van een laagstijl: staat daar globale belichting aan, dan volgt de rest van het document. */
 export function shareLight(st: DocState, style: LayerStyle | undefined): DocState {
   const angle = style && lit(style)?.angle;
   if (angle === undefined) return st;
+  const altitude = style!.bevel?.enabled && style!.bevel.global ? style!.bevel.altitude : st.lightAltitude;
   let layers = st.layers;
-  for (const l of flatList(st.layers)) if (l.kind === 'pixel' && l.style && lit(l.style) && lit(l.style)!.angle !== angle) layers = mapLayer(layers, l.id, (x) => ({ ...x, style: lightStyle((x as PixelLayer).style!, angle) }) as Layer);
-  return { ...st, layers, lightAngle: angle };
+  for (const l of flatList(st.layers)) {
+    if (!l.style || !lit(l.style)) continue;
+    const next = lightStyle(l.style, angle, altitude);
+    if (JSON.stringify(next) !== JSON.stringify(l.style)) layers = mapLayer(layers, l.id, (x) => ({ ...x, style: next }) as Layer);
+  }
+  return { ...st, layers, lightAngle: angle, ...(altitude !== undefined && { lightAltitude: altitude }) };
 }

@@ -75,6 +75,33 @@ describe('PSD-vertaling', () => {
     expect(map.styleIn(plain(map.styleOut(s, ctx(), () => 'x')), ctx(), () => null)).toEqual(s);
   });
 
+  it('alle effecten komen gelijk terug, ook wat vroeger verloren ging', () => {
+    const pat = builtinPattern('dots');
+    const own = { name: 'Eigen', pts: [[0, 0], [0.3, 0.9, true], [0.7, 0.2], [1, 1]] as [number, number, boolean?][] };
+    const s = {
+      dropShadow: { enabled: true, color: '#112233', opacity: 0.6, blend: 'multiply', angle: 120, global: true, distance: 8, size: 12, spread: 0.2, contour: own, aa: true, noise: 0.25, knock: false },
+      outerGlow: { enabled: true, color: '#ffffff', stops: [{ pos: 0, hex: '#ffffff', alpha: 1 }, { pos: 1, hex: '#ff0000', alpha: 0 }], opacity: 0.6, blend: 'screen', size: 12, spread: 0.2, contour: 'ring', jitter: 0.5, range: 0.4, technique: 'precise' },
+      innerGlow: { enabled: true, color: '#ff8800', opacity: 0.6, blend: 'screen', size: 12, spread: 0.2, contour: 'linear', range: 0.5, source: 'center' },
+      bevel: { enabled: true, size: 46, depth: 1000, angle: 90, altitude: 32, soften: 5, highlight: 0.5, shadow: 0.6, hiBlend: 'linearDodge', loBlend: 'darken', down: false, kind: 'stroke', technique: 'chiselSoft', hiColor: '#ffffff', loColor: '#101010', gloss: 'ringDouble', glossAa: true, contourOn: true, contour: 'cone', range: 0.7, contourAa: true, texture: { on: true, pattern: pat, scale: 50, depth: -200, invert: true, link: true, x: 3, y: 4 } },
+      satin: { enabled: true, color: '#000000', opacity: 0.5, blend: 'difference', angle: 20, distance: 11, size: 14, invert: true, contour: 'gaussian', aa: true },
+      patternOverlay: { enabled: true, opacity: 0.5, blend: 'normal', pattern: pat, scale: 50, angle: 0, link: true, x: 5, y: 6 },
+      gradientOverlay: { enabled: true, opacity: 1, blend: 'normal', from: '#000000', to: '#ffffff', stops: [{ pos: 0, hex: '#000000', alpha: 1, mid: 0.25 }, { pos: 1, hex: '#ffffff', alpha: 1 }], smooth: 1, angle: 45, reverse: true, shape: 'radial', scale: 80, align: false, x: 0.25, y: -0.25, dither: true },
+      stroke: { enabled: true, color: '#ff0000', opacity: 1, blend: 'normal', size: 4, position: 'center', fill: 'gradient', gradient: { stops: [{ pos: 0, hex: '#ff0000', alpha: 1 }, { pos: 1, hex: '#0000ff', alpha: 1 }], shape: 'burst', angle: 90, scale: 100, reverse: false } },
+      more: { stroke: [{ enabled: true, color: '#000000', opacity: 1, blend: 'normal', size: 9, position: 'inside', fill: 'pattern', pattern: { pattern: pat, scale: 25, angle: 0, link: true } }] },
+    } as LayerStyle;
+    const c = () => ({ ...ctx(), light: { angle: 120, altitude: 30 } });
+    const wire = map.styleOut(s, c(), () => 'x');
+    expect(wire[0].DropShadow.use_global_light).toBe(true);
+    expect(map.styleIn(JSON.parse(JSON.stringify(plain(wire))), c(), () => pat)).toEqual(s);
+  });
+
+  it('verloop met losse dekkingspunten en middelpunten', () => {
+    const g = { stops: [[0, { rgb: [0, 0, 0] }], [1, { rgb: [1, 1, 1] }]], interpolation: { stops: [[0, { rgb: [0, 0, 0] }], [0.5, { rgb: [1, 0, 0] }], [1, { rgb: [1, 1, 1] }]], midpoints: [0.25, 0.5], opacity_stops: [[0, 1], [0.8, 0]], opacity_midpoints: [0.5] } };
+    const s = map.stopsIn(g, ctx());
+    expect(s.filter((x) => x.k === 'c').map((x) => [x.pos, x.hex, x.mid])).toEqual([[0, '#000000', 0.25], [0.5, '#ff0000', undefined], [1, '#ffffff', undefined]]);
+    expect(s.filter((x) => x.k === 'o').map((x) => [x.pos, x.alpha])).toEqual([[0, 1], [0.8, 0]]);
+  });
+
   it('tekst met twee stijlen, een vak en draaiing', () => {
     const t: TextInfo = { content: 'Hallo\nwéreld', x: 100, y: 200, font: 'Arial', size: 50, bold: false, italic: false, color: '#ffffff', align: 'center', leading: 1.2, tracking: 2, runs: [{ n: 6 }, { n: 6, s: { bold: true, color: '#ff0000', size: 80 } }], box: 400, vertical: false };
     const v = plain(map.textOut(t, { base: 40, height: 180, matrix: [1, 0, 0, 1, 0, 0] }, ctx()));
