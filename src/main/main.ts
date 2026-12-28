@@ -6,7 +6,7 @@ import zlib from 'node:zlib';
 import fs from 'node:fs';
 import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { Engine } from './engine';
+import { Engine, warmEngine } from './engine';
 import { SessionStore } from './sessions';
 import { TetherWatch } from './tether';
 import { Library } from './library';
@@ -675,6 +675,7 @@ if (process.argv.includes('--self-test')) {
   ipcMain.on('setTitle', (_e, t: string) => win?.setTitle(t));
 
   createWindow();
+  warmEngine();
 });
 
 app.on('will-quit', stopLlm);

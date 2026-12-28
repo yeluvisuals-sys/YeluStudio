@@ -21,6 +21,15 @@ export function enginePath(): string {
   throw new Error('Beeldmotor niet gevonden. Installeer YeluStudio opnieuw.');
 }
 
+/**
+ * Windows controleert een nieuw programma de eerste keer dat het start (gemeten: 8 tot 11 seconden) en houdt intussen
+ * het venster tegen. Daarom start de motor na het openen van de app één keer leeg, via een tussenproces dat mag wachten.
+ */
+export function warmEngine() {
+  if (process.platform !== 'win32') return;
+  spawn('cmd.exe', ['/d', '/c', `""${enginePath()}""`], { stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true }).on('error', () => undefined);
+}
+
 export class Engine {
   private proc: ChildProcessWithoutNullStreams | null = null;
   private buf: Buffer = Buffer.alloc(0);
