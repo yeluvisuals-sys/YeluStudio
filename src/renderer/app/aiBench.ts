@@ -53,6 +53,8 @@ export const runGpuTest = () =>
   (busy ??= (async () => {
     const aiGpuTest = await measureGpu();
     setUi({ prefs: await window.yelu.setPrefs({ aiGpuTest }) });
+    // de proefmodellen niet laten staan: samen ruim 800 MB
+    await window.yelu.engineOp('ai_unload', {}, new ArrayBuffer(0)).catch(() => undefined);
   })().finally(() => (busy = null)));
 
 export const wantsGpu = (p: Prefs) => (p.aiGpuMode ?? 'auto') === 'on' || ((p.aiGpuMode ?? 'auto') === 'auto' && !!p.aiGpuTest?.on);

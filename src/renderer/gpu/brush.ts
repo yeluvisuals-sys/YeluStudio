@@ -1,7 +1,7 @@
 // Penseel en gum. Elke streek schildert eerst in een streekbuffer per tegel; die wordt
 // samen met de originele tegel in een NIEUWE tegel verwerkt. Het origineel blijft dus
 // ongewijzigd bestaan voor ongedaan maken.
-import { Gpu, MASK_FORMAT, TILE } from './gpu';
+import { type Tex, Gpu, MASK_FORMAT, TILE } from './gpu';
 import type { TileStore } from './tiles';
 import type { StrokeSource } from './clone';
 import { BLEND_BY_ID, type BlendMode } from '../../core/blend';
@@ -66,7 +66,7 @@ interface StrokeTile {
   stroke: GPUTexture;
   orig: TileRef | MaskTileRef | undefined;
   newId: string;
-  newTex: GPUTexture;
+  newTex: Tex;
   /** verschoven kloonbron voor deze tegel */
   src?: GPUTexture;
 }

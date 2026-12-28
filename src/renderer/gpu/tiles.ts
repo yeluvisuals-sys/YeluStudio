@@ -1,14 +1,14 @@
 // Pixeltegels op de videokaart. Een tegel heeft een uniek id en verandert nooit:
 // een bewerking maakt een nieuwe tegel. Tegels die alleen nog in de geschiedenis
 // voorkomen, kunnen naar schijf (de sessiemap) en worden pas teruggeladen als nodig.
-import { Gpu, TILE, MIP_LEVELS, COLOR_FORMAT, MASK_FORMAT } from './gpu';
+import { Gpu, type Tex, TILE, MIP_LEVELS, COLOR_FORMAT, MASK_FORMAT } from './gpu';
 import { newId } from '../../core/document';
 
 export type TileKind = 'color' | 'mask';
 
 interface Entry {
   kind: TileKind;
-  tex: GPUTexture | null;
+  tex: Tex | null;
   persisted: boolean; // staat in de sessiemap op schijf
   lastUse: number;
   /** tijdstip van het laatste gebruik (ms) */
@@ -46,7 +46,7 @@ export class TileStore {
 
   private texFor(kind: TileKind, base = 0) {
     if (kind === 'color') return this.gpu.tileTex(COLOR_FORMAT, TILE >> base, MIP_LEVELS - base);
-    return this.gpu.tex(MASK_FORMAT, TILE >> base, TILE >> base, MIP_LEVELS - base);
+    return this.gpu.slot(MASK_FORMAT, TILE >> base, MIP_LEVELS - base);
   }
 
   private bytesOf(e: Entry) {
@@ -55,7 +55,7 @@ export class TileStore {
   }
 
   /** De textuur en het niveau om een tegel op detailniveau `lod` te lezen (null = nog aan het laden). */
-  level(id: string, lod: number): { texture: GPUTexture; mipLevel: number } | null {
+  level(id: string, lod: number): { tex: Tex; mipLevel: number } | null {
     const t = this.get(id);
     if (!t) return null;
     const e = this.entries.get(id)!;
@@ -78,7 +78,7 @@ export class TileStore {
   }
 
   /** Maakt een nieuwe, lege (transparante/zwarte) tegel. */
-  create(kind: TileKind, base = 0): { id: string; tex: GPUTexture } {
+  create(kind: TileKind, base = 0): { id: string; tex: Tex } {
     const id = newId(kind === 'color' ? 't' : 'm');
     const tex = this.texFor(kind, base);
     this.entries.set(id, { kind, tex, persisted: false, lastUse: ++this.clock, seen: performance.now(), loading: null, base });
@@ -103,7 +103,7 @@ export class TileStore {
   }
 
   /** De textuur, of null als die nog van schijf geladen wordt (laden start dan automatisch). */
-  get(id: string): GPUTexture | null {
+  get(id: string): Tex | null {
     const e = this.entries.get(id);
     if (!e) return null;
     e.lastUse = ++this.clock;
@@ -145,7 +145,7 @@ export class TileStore {
     try {
       const data = await this.fromDisk(id);
       const tex = this.texFor(e.kind);
-      this.gpu.device.queue.writeTexture({ texture: tex }, data, { bytesPerRow: TILE * BYTES[e.kind] }, [TILE, TILE]);
+      this.gpu.device.queue.writeTexture(this.gpu.at(tex), data, { bytesPerRow: TILE * BYTES[e.kind] }, [TILE, TILE]);
       const enc = this.gpu.device.createCommandEncoder();
       this.gpu.genMips(enc, tex, e.kind === 'mask');
       this.gpu.device.queue.submit([enc.finish()]);
@@ -162,13 +162,13 @@ export class TileStore {
     const { id, tex } = this.create(kind, base);
     const src = data instanceof ArrayBuffer ? data : data.buffer;
     const start = data instanceof ArrayBuffer ? 0 : data.byteOffset;
-    this.gpu.device.queue.writeTexture({ texture: tex }, src as ArrayBuffer, { offset: start + offset, bytesPerRow }, [w, h]);
+    this.gpu.device.queue.writeTexture(this.gpu.at(tex), src as ArrayBuffer, { offset: start + offset, bytesPerRow }, [w, h]);
     this.pendingMips.push([tex, kind === 'mask']);
     if (this.pendingMips.length >= 32) this.flushMips();
     return id;
   }
 
-  private pendingMips: [GPUTexture, boolean][] = [];
+  private pendingMips: [Tex, boolean][] = [];
   /** Bouwt de mipmaps van geüploade tegels; roep aan na een reeks upload()-aanroepen. */
   flushMips() {
     if (!this.pendingMips.length) return;
@@ -216,7 +216,7 @@ export class TileStore {
           const e = this.entries.get(r.id);
           const src = e?.tex && this.level(r.id, Math.max(0, lod - e.base));
           if (!e || !src) throw new Error('tegel bestaat niet');
-          enc.copyTextureToBuffer({ ...src, origin: [r.x, r.y] }, { buffer: buf, offset: p.at, bytesPerRow: p.bpr }, [r.w, r.h]);
+          enc.copyTextureToBuffer(this.gpu.at(src.tex, r.x, r.y, src.mipLevel), { buffer: buf, offset: p.at, bytesPerRow: p.bpr }, [r.w, r.h]);
         }
         dev.queue.submit([enc.finish()]);
         await buf.mapAsync(GPUMapMode.READ);

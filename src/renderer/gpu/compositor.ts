@@ -1,6 +1,6 @@
 // Compositie: alle lagen per tegel samenvoegen op de videokaart, met een cache per
 // detailniveau, en het resultaat tonen met zoom, verschuiving, rotatie en kleuromzetting.
-import { ACC_FORMAT, COLOR_FORMAT, MASK_FORMAT, Gpu, TILE, UniformRing } from './gpu';
+import { type Tex, ACC_FORMAT, COLOR_FORMAT, MASK_FORMAT, Gpu, TILE, UniformRing } from './gpu';
 import type { TileStore } from './tiles';
 import { MaskOps } from './maskops';
 import type { Selection } from '../../core/document';
@@ -299,12 +299,12 @@ export function tilesNeeded(p: Program, key: string): string[] {
 interface Checkpoint {
   n: number;
   sigs: string[];
-  stack: GPUTexture[];
+  stack: Tex[];
   bytes: number;
 }
 
 interface CacheEntry {
-  tex: GPUTexture;
+  tex: Tex;
   sigs: string[];
   lastUse: number;
   /** het programma en de stand waarvoor dit zeker nog klopt (dan hoeft er niets vergeleken te worden) */
@@ -350,8 +350,8 @@ const allKeys = (p: { w: number; h: number }) => {
 
 export class Compositor {
   private ring: UniformRing;
-  private pool = new Map<number, GPUTexture[]>();
-  private refs = new Map<GPUTexture, number>();
+  private pool = new Map<number, Tex[]>();
+  private refs = new Map<Tex, number>();
   private cache = new Map<string, CacheEntry>();
   private clock = 0;
   private cacheBytes = 0;
@@ -608,7 +608,7 @@ export class Compositor {
           const e = this.exact(() => this.ensureCached(enc, p, k, lod, tag));
           if (!e) continue;
           const [tx, ty] = parseKey(k);
-          enc.copyTextureToTexture({ texture: e.tex }, { texture: big, origin: [tx * size, ty * size] }, [size, size]);
+          enc.copyTextureToTexture(this.gpu.at(e.tex), { texture: big, origin: [tx * size, ty * size] }, [size, size]);
         }
         this.submit(enc);
       }
@@ -689,18 +689,18 @@ export class Compositor {
     }, 10000);
   }
 
-  private acquire(size: number): GPUTexture {
+  private acquire(size: number): Tex {
     this.poolUsed = performance.now();
     if (!this.poolTimer) this.poolLater();
     const list = this.pool.get(size) ?? [];
-    const t = list.pop() ?? this.gpu.tex(ACC_FORMAT, size, size);
+    const t = list.pop() ?? this.gpu.slot(ACC_FORMAT, size);
     this.refs.set(t, 1);
     return t;
   }
-  private retain(t: GPUTexture) {
+  private retain(t: Tex) {
     this.refs.set(t, (this.refs.get(t) ?? 0) + 1);
   }
-  private releaseAcc(t: GPUTexture) {
+  private releaseAcc(t: Tex) {
     const n = (this.refs.get(t) ?? 1) - 1;
     if (n > 0) {
       this.refs.set(t, n);
@@ -723,11 +723,11 @@ export class Compositor {
    * Stelt één documenttegel samen op detailniveau `lod`.
    * Geeft een rgba32float-textuur terug (vrijgeven met releaseAcc) of null als tegels nog laden.
    */
-  private composeTile(enc: GPUCommandEncoder, p: Program, key: string, lod: number, from: Checkpoint | null = null, saveAt = -1): GPUTexture | null {
+  private composeTile(enc: GPUCommandEncoder, p: Program, key: string, lod: number, from: Checkpoint | null = null, saveAt = -1): Tex | null {
     const size = Math.max(1, TILE >> lod);
     const [tx, ty] = parseKey(key);
     const d = this.gpu.device;
-    const stack: GPUTexture[] = [];
+    const stack: Tex[] = [];
     const fresh = () => {
       const t = this.acquire(size);
       const pass = enc.beginRenderPass({ colorAttachments: [{ view: t.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] });
@@ -763,7 +763,7 @@ export class Compositor {
     /** Zijn de tegels van alle maskers van deze stap er? */
     const ready = (x: Extra | null | undefined) => !x?.v || !!maskBinding(x.v);
 
-    const pass = (o: { x?: Extra | null; op: number; mode: number; srcLevel?: number; acc: GPUTexture; src?: GPUTextureView; srcSolid?: number[]; hasSrc: number; mask: { view: GPUTextureView; has: number; solid: number }; opacity: number; below?: GPUTexture }) => {
+    const pass = (o: { x?: Extra | null; op: number; mode: number; srcLevel?: number; acc: Tex; src?: GPUTextureView; srcSolid?: number[]; hasSrc: number; mask: { view: GPUTextureView; has: number; solid: number }; opacity: number; below?: Tex }) => {
       if (this.ring.full) throw new Error('ring');
       this.passes++;
       const out = this.acquire(size);
@@ -827,7 +827,7 @@ export class Compositor {
           const base = this.tiles.base(r);
           const t = this.tiles.level(r, Math.max(0, lod - base));
           if (!t) return this.abort(stack);
-          src = t.texture.createView();
+          src = t.tex.createView();
           srcLevel = lod >= base ? t.mipLevel : 256 + base - lod;
         } else solid = r.solid;
         const top = stack.pop()!;
@@ -838,7 +838,7 @@ export class Compositor {
         if (!m || !ready(op.x)) return this.abort(stack);
         const top = stack.pop()!;
         const below = stack.pop()!;
-        let out: GPUTexture;
+        let out: Tex;
         if (op.k === 'lerp') out = pass({ op: 3, mode: 0, acc: top, hasSrc: 0, mask: m, opacity: op.opacity, x: op.x, below });
         else if (op.mode < 0) {
           // geknipte groep: resultaat als geknipte laag over de achtergrond
@@ -904,9 +904,9 @@ export class Compositor {
   }
 
   /** de tussenresultaten van de laatste composeTile (met saveAt) */
-  private saved: GPUTexture[] | null = null;
+  private saved: Tex[] | null = null;
 
-  private abort(stack: GPUTexture[]): null {
+  private abort(stack: Tex[]): null {
     for (const t of this.saved ?? []) this.releaseAcc(t);
     this.saved = null;
     for (const t of stack) this.releaseAcc(t);
@@ -925,7 +925,7 @@ export class Compositor {
     return true;
   }
 
-  private copyTo(enc: GPUCommandEncoder, src: GPUTexture, dst: GPUTexture) {
+  private copyTo(enc: GPUCommandEncoder, src: Tex, dst: Tex) {
     const bg = this.gpu.device.createBindGroup({ layout: this.gpu.copyToCache.getBindGroupLayout(0), entries: [{ binding: 0, resource: src.createView() }] });
     const rp = enc.beginRenderPass({ colorAttachments: [{ view: dst.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] });
     rp.setPipeline(this.gpu.copyToCache);
@@ -967,7 +967,7 @@ export class Compositor {
     if (!acc) return e ?? null; // nog aan het laden: oude versie tonen als die er is
     const size = Math.max(1, TILE >> lod);
     if (!e) {
-      e = { tex: this.gpu.tex(COLOR_FORMAT, size, size), sigs, lastUse: 0, p, epoch, cp: null };
+      e = { tex: this.gpu.slot(COLOR_FORMAT, size), sigs, lastUse: 0, p, epoch, cp: null };
       this.cache.set(ck, e);
       this.cacheBytes += size * size * 8;
     }
@@ -1144,7 +1144,7 @@ export class Compositor {
         this.antsScratch = this.gpu.tex(MASK_FORMAT, target.width, target.height);
       }
       const level = Math.min(lod, 9);
-      const tiles: { rect: number[]; tex: GPUTexture | null; solid: number; level: number }[] = [];
+      const tiles: { rect: number[]; tex: Tex | null; solid: number; level: number }[] = [];
       const [ox, oy] = ants.offset ?? [0, 0];
       // een verschoven selectie kan uit tegels komen die zelf buiten beeld liggen
       for (const k of ox || oy ? Object.keys(ants.selection.tiles) : keys) {

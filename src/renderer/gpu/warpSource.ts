@@ -1,6 +1,6 @@
 // Kloonbron met schaal, draaiing of perspectief: elke doeltegel wordt met een projectieve afbeelding
 // uit de brontegels gehaald (bicubisch, en uit een verkleind niveau als de bron veel groter is).
-import { COLOR_FORMAT, Gpu, TILE } from './gpu';
+import { type Tex, COLOR_FORMAT, Gpu, TILE } from './gpu';
 import type { TileStore } from './tiles';
 import { tilesNeeded, type Compositor } from './compositor';
 import type { CloneSampling, StrokeSource } from './clone';
@@ -10,7 +10,7 @@ import { parseKey, tileKey } from '../../core/document';
 const LEVELS = 5;
 
 export class WarpSource implements StrokeSource {
-  private src = new Map<string, GPUTexture | null>();
+  private src = new Map<string, Tex | null>();
   private owned: GPUTexture[] = [];
 
   constructor(
@@ -84,10 +84,10 @@ export class WarpSource implements StrokeSource {
     if (need.length) await this.store.ensure(need);
   }
 
-  private tile(k: string): GPUTexture | null | undefined {
+  private tile(k: string): Tex | null | undefined {
     if (this.src.has(k)) return this.src.get(k)!;
     const d = this.gpu.device;
-    let t: GPUTexture | null = null;
+    let t: Tex | null = null;
     if (this.sampling.kind === 'layer') {
       const r = this.sampling.tiles[k];
       if (typeof r === 'string') {
@@ -131,7 +131,7 @@ export class WarpSource implements StrokeSource {
       this.owned.push(out);
       return out;
     }
-    const parts: [number, number, GPUTexture][] = [];
+    const parts: [number, number, Tex][] = [];
     for (const k of this.keys(a)) {
       const t = this.tile(k);
       if (t === undefined) {
@@ -145,7 +145,7 @@ export class WarpSource implements StrokeSource {
     const W = (a.x1 - a.x0 + 1) * T, H = (a.y1 - a.y0 + 1) * T;
     const atlas = this.gpu.tex(COLOR_FORMAT, W, H);
     enc.beginRenderPass({ colorAttachments: [{ view: atlas.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] }).end();
-    for (const [x, y, t] of parts) enc.copyTextureToTexture(this.gpu.level(t, a.lod), { texture: atlas, origin: [(x - a.x0) * T, (y - a.y0) * T] }, [T, T]);
+    for (const [x, y, t] of parts) enc.copyTextureToTexture(this.gpu.at(t, 0, 0, a.lod), { texture: atlas, origin: [(x - a.x0) * T, (y - a.y0) * T] }, [T, T]);
     // de matrix rekent met de pixel binnen de doeltegel
     const [tx, ty] = parseKey(destKey);
     const ox = tx * TILE, oy = ty * TILE, m = this.m;
