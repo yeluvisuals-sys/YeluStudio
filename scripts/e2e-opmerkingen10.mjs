@@ -27,6 +27,7 @@ await suite('opmerkingen10', async ({ win, ev, change, open }) => {
     await win.locator('.mini-btn.swap').click();
     const k1 = await kleuren();
     ok(sw.width >= 18 && sw.height >= 18 && k0[0] !== k0[1] && k1[0] === k0[1] && k1[1] === k0[0], `${name}: verwisselpijl wisselt de kleuren (${k0} wordt ${k1})`);
+    await win.locator('.mini-btn.swap').click(); // en weer terug
     // elk menu volledig bereikbaar
     const titles = win.locator('.menu-title');
     for (let i = 0; i < (await titles.count()); i++) {
