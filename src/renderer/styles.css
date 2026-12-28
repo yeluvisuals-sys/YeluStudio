@@ -495,8 +495,9 @@ kbd {
 .options-bar > button {
   flex-shrink: 0;
 }
+.layers-panel .opacity > input[type='range'] ~ input[type='number'],
 .options-bar .opt > input[type='range'] ~ input[type='number'] {
-  width: 38px;
+  width: 36px;
 }
 .opt-note {
   flex-shrink: 1000; /* de uitleg wijkt eerst, dan pas de velden */
@@ -517,6 +518,40 @@ kbd {
 .opt .unit,
 .opt-note {
   color: var(--text-dim);
+}
+
+/* laptopscherm: iets krapper, zodat de namen van de velden leesbaar blijven */
+@media (max-width: 1700px) {
+  .options-bar {
+    gap: 6px;
+  }
+  .options-bar .opt[title^='Overvloeimodus'] select,
+  .options-bar .opt[title^='Waaruit gelezen'] select {
+    width: 96px;
+  }
+  .options-bar .opt > input[type='range'] ~ input[type='number'] {
+    width: 33px;
+  }
+  .options-bar .opt:has(> input[type='range']) {
+    padding: 0 6px;
+  }
+}
+/* knop die aanstaat */
+.options-bar button.active:not(.icon-btn, .seg *) {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+/* bevestigen of stoppen blijft altijd in beeld, ook als de balk niet past */
+.opt-done {
+  position: sticky;
+  right: 0;
+  z-index: 3;
+  display: flex;
+  gap: 6px;
+  margin: 0 -8px 0 auto;
+  padding: 0 8px 0 10px;
+  background: var(--bg-1);
+  flex-shrink: 0;
 }
 
 /* ---------- gereedschap ---------- */

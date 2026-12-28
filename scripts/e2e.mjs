@@ -166,7 +166,7 @@ await win.waitForFunction(() => document.querySelectorAll('.hist-row').length > 
 const histRows = await win.locator('.hist-row').count();
 ok(histRows >= 8, `geschiedenispaneel toont ${histRows} stappen`);
 await shot(win, '06-geschiedenis');
-await win.locator('.flyout-head .icon-btn').click();
+await win.locator('.flyout-head button[title^=Sluiten]').click();
 await win.locator('.dv-tab', { hasText: 'Eigenschappen' }).click().catch(() => {});
 
 // zoom, roteren, hulplijnen

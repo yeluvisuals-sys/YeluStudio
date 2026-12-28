@@ -2,27 +2,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { compile } from '../gpu/compositor';
 import type { DocSession } from '../doc/session';
-import type { Layer } from '../../core/document';
+import { layersBelow } from '../../core/layersBelow';
 import type { PickKind } from '../../core/tonePick';
 import { setUi, toast, ui, useUi, type PickDrag } from '../app/store';
 import { Icon } from '../components/icons';
-
-/** De lagen die onder een laag liggen, met de groepen eromheen. */
-function below(ls: Layer[], id: string): Layer[] | null {
-  for (let i = 0; i < ls.length; i++) {
-    const l = ls[i];
-    if (l.id === id) return ls.slice(i + 1);
-    const c = l.kind === 'group' ? below(l.children, id) : null;
-    if (c) return [{ ...l, children: c } as Layer, ...ls.slice(i + 1)];
-  }
-  return null;
-}
 
 /** De kleur in de foto zoals ze bij deze aanpassingslaag binnenkomt (gemiddelde van 5 × 5 pixels). */
 export async function colorUnder(d: DocSession, id: string, x: number, y: number): Promise<[number, number, number] | null> {
   const st = d.state;
   if (x < 0 || y < 0 || x >= st.width || y >= st.height) return null;
-  const c = await d.compositor.samplePixel(compile({ ...st, layers: below(st.layers, id) ?? [] }, { fx: d.fx }), x, y, 5);
+  const c = await d.compositor.samplePixel(compile({ ...st, layers: layersBelow(st.layers, id).layers }, { fx: d.fx }), x, y, 5);
   return c[3] > 0.01 ? [c[0], c[1], c[2]] : null;
 }
 

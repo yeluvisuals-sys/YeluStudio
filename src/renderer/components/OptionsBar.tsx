@@ -491,12 +491,14 @@ function TextOptions() {
       <span className="opt-title">{TOOL_BY_ID[tool]?.nl ?? 'Tekst'}</span>
       {te && (
         <>
-          <button className="primary" title="Toepassen (Commit) — Ctrl+Enter" onClick={() => void commitTextEdit()}>
-            ✓ Toepassen
-          </button>
-          <button title="Annuleren (Cancel) — Esc" onClick={() => cancelTextEdit()}>
-            ✕ Annuleren
-          </button>
+          <span className="opt-done">
+            <button className="primary" title="Toepassen (Commit) — Ctrl+Enter" onClick={() => void commitTextEdit()}>
+              ✓ Toepassen
+            </button>
+            <button title="Annuleren (Cancel) — Esc" onClick={() => cancelTextEdit()}>
+              ✕ Annuleren
+            </button>
+          </span>
         </>
       )}
       <label className="opt" title="Lettertype (Font Family)">
@@ -584,8 +586,10 @@ function PerspectiveOptions({ c, info }: { c: PlaneController; info: { phase: 'l
         <button disabled={!info.n} title="Het laatst aangeraakte vlak wissen (Delete)" onClick={() => c.erase()}>Vlak wissen</button>
       )}
       <span className="opt-note">{warp ? 'Sleep de hoeken. Shift+klik op een rand zet die rand recht.' : info.n ? 'Zet de hoeken op de gevel. Sleep vanaf een rand om er een vlak aan vast te maken.' : 'Sleep een vlak over een muur of gevel.'}</span>
-      <button className="primary" title={warp ? 'Toepassen (Commit), Enter' : 'Naar het vervormen, Enter'} disabled={!info.n} onClick={() => c.confirm() || void commitTransform()}>{warp ? '✓ Toepassen' : 'Verder'}</button>
-      <button title="Annuleren (Cancel), Esc" onClick={() => cancelTransform()}>✕ Annuleren</button>
+      <span className="opt-done">
+        <button className="primary" title={warp ? 'Toepassen (Commit), Enter' : 'Naar het vervormen, Enter'} disabled={!info.n} onClick={() => c.confirm() || void commitTransform()}>{warp ? '✓ Toepassen' : 'Verder'}</button>
+        <button title="Annuleren (Cancel), Esc" onClick={() => cancelTransform()}>✕ Annuleren</button>
+      </span>
     </div>
   );
 }
@@ -660,8 +664,10 @@ function TransformOptions() {
         </select>
       </label>
       <span className="opt-note">{x.warp ? 'Sleep aan de punten, of pak het beeld ergens vast.' : 'Shift = vrij schalen · Alt = vanuit het midden · Ctrl = vervormen · Ctrl+Alt+Shift = perspectief'}</span>
-      <button className="primary" title="Transformatie toepassen (Commit Transform), Enter" onClick={() => void commitTransform()}>✓ Toepassen</button>
-      <button title="Transformatie annuleren (Cancel Transform), Esc" onClick={() => cancelTransform()}>✕ Annuleren</button>
+      <span className="opt-done">
+        <button className="primary" title="Transformatie toepassen (Commit Transform), Enter" onClick={() => void commitTransform()}>✓ Toepassen</button>
+        <button title="Transformatie annuleren (Cancel Transform), Esc" onClick={() => cancelTransform()}>✕ Annuleren</button>
+      </span>
     </div>
   );
 }
