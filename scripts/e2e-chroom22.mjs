@@ -74,6 +74,20 @@ try {
   ok(r.hue[1] + r.hue[0] + r.hue[2] > 0.03 && r.hue[9] + r.hue[10] + r.hue[8] > 0.1, `paars en oranje (${JSON.stringify(r)})`);
   await shot(win, 'chroom22-03-paars');
 
+  await pick('look:pink');
+  t = await tree();
+  ok(flat(t).some((l) => l.n === 'Licht') && flat(t).some((l) => l.n === 'Korrel' && l.clip), 'paars en roze heeft licht en korrel');
+  r = await look('chroom22-roze');
+  ok(r.hue[8] + r.hue[9] + r.hue[10] > 0.4 && r.white > 0.02, `paars en roze (${JSON.stringify(r)})`);
+  await shot(win, 'chroom22-03b-roze');
+  await pick('look:dark');
+  t = await tree();
+  ok(flat(t).filter((l) => l.n === 'Rand').length === 2 && flat(t).some((l) => l.text === 'Panter'), 'donker chroom heeft twee randen en de tekst blijft tekst');
+  r = await look('chroom22-donker');
+  ok(r.hue[6] + r.hue[7] > 0.3 && r.hue[0] + r.hue[1] + r.hue[2] < 0.02, `donkerblauw (${JSON.stringify(r)})`);
+  await shot(win, 'chroom22-03c-donker');
+  await pick('look:purple');
+
   // ---------- 2. de tekst wijzigen, glinsteringen opnieuw ----------
   await step(() => ev(async () => { const T = await window.__yelu.textOps(), d = window.__yelu.activeDoc(); await T.updateTextLayer(d, d.activeLayer.id, { ...d.activeLayer.text, content: 'Yelu' }); }));
   t = await tree();
@@ -105,6 +119,8 @@ try {
   for (const [id, name, o] of [
     ['look:blue', 'voorbeeld-blauw', { content: 'panter', size: 420, x: 170, y: 80 }],
     ['look:purple', 'voorbeeld-paars', { content: 'D', font: 'Playfair Display', bold: true, italic: true, size: 560, x: 440, y: -60 }],
+    ['look:pink', 'voorbeeld-roze', { content: 'CHROME', font: 'Playfair Display', size: 300, x: 60, y: 90 }],
+    ['look:dark', 'voorbeeld-donker', { content: 'S', font: 'Playfair Display', bold: true, italic: true, size: 560, x: 480, y: -60 }],
     ['look:iris', 'voorbeeld-regenboog', { content: 'Gothics', size: 400, x: 120, y: 90 }],
   ]) {
     await step(() => ev(() => { const d = window.__yelu.activeDoc(); d.commit({ ...d.history.current, layers: d.history.current.layers.slice(-1) }, 'leeg'); }));

@@ -2,14 +2,15 @@
 // blijft gewoon te bewerken en komt in een groep met een Curvenlaag, een kleurlaag, een gloed en glinsteringen.
 import type { Adjustment, Pt } from '../../core/adjust';
 import { defaultAdjustment } from '../../core/adjust';
-import { find, insertLayer, mapLayer, newAdjustLayer, newGroup, newPixelLayer, removeLayer, type GroupLayer, type Layer, type LayerStyle } from '../../core/document';
+import { allTileKeys, find, insertLayer, mapLayer, newAdjustLayer, newGroup, newPixelLayer, parseKey, removeLayer, TILE, type GroupLayer, type Layer, type LayerStyle, type TileRef } from '../../core/document';
 import type { BlendMode } from '../../core/blend';
 import type { GradientStop } from '../../core/gradient';
 import { scaleStyle } from '../../core/fxCompute';
 import { placeSparkles, sparkleAt, strokeWidth, type SparkleOpts } from '../../core/sparkles';
+import { hexToRgb } from '../../core/color';
 import { toHalf } from '../../core/half';
 import { canStyle, FX_DEFAULTS as D, layerAlpha } from './layerStyles';
-import { regionKeys, scatterColor } from './region';
+import { scatterColor } from './region';
 import type { DocSession } from './session';
 
 export interface LookClip { name: string; adjust: Adjustment; opacity?: number; blend?: BlendMode }
@@ -19,11 +20,17 @@ export interface Look {
   en: string;
   /** maten voor streken van 100 pixels dik */
   style: LayerStyle;
+  /** extra randen eromheen, van binnen naar buiten: elke stijl komt op een eigen groep */
+  rims?: LayerStyle[];
   /** van onder naar boven */
   clips: LookClip[];
   /** stijl op de groep rond de letters: gloed, rand */
   group: LayerStyle;
   sparkles: SparkleOpts | null;
+  /** gekleurd licht rond de eerste glinstering; straal in keren de dikte van de letters */
+  light?: { color: string; size: number; opacity: number };
+  /** fijne korrel over de letters, 0..1 */
+  grain?: number;
 }
 
 const stops = (...s: [number, string][]): GradientStop[] => s.map(([pos, hex]) => ({ pos, hex, alpha: 1 }));
@@ -33,6 +40,10 @@ const curves = (name: string, c: { rgb?: Pt[]; r?: Pt[]; g?: Pt[]; b?: Pt[] }): 
 };
 const map = (name: string, s: GradientStop[]): LookClip => ({ name, adjust: { type: 'gradientMap', stops: s, reverse: false, dither: true } });
 const own = { global: undefined };
+
+const rim = (size: number, position: 'inside' | 'outside'): NonNullable<LayerStyle['stroke']> => ({
+  ...D.stroke, size, position, fill: 'gradient', gradient: { stops: stops([0, '#707070'], [1, '#ffffff']), smooth: 1, shape: 'linear', angle: 90, scale: 100, reverse: false },
+});
 
 export const LOOKS: Look[] = [
   {
@@ -86,6 +97,36 @@ export const LOOKS: Look[] = [
     },
     sparkles: null,
   },
+  {
+    id: 'look:pink', name: 'Chroom paars en roze', en: 'Purple Pink Chrome',
+    style: {
+      gradientOverlay: { ...D.gradientOverlay, angle: -100, stops: stops([0, '#0c0c0c'], [1, '#f4f4f4']) },
+      bevel: { ...D.bevel, ...own, size: 30, depth: 200, soften: 3, angle: 120, altitude: 30, gloss: 'ring', glossAa: true, highlight: 0.45, shadow: 0.35 },
+    },
+    clips: [
+      curves('Chroomcurve', { rgb: [[0, 0.75], [0.12, 0.15], [0.25, 0.9], [0.4, 0.55], [0.5, 0.08], [0.62, 0.95], [0.75, 0.6], [0.86, 0.15], [1, 0.9]] }),
+      map('Paars en roze', stops([0, '#0d0838'], [0.2, '#2a1a94'], [0.38, '#6a3fd0'], [0.55, '#c566dc'], [0.72, '#f0a4e6'], [0.88, '#fbdcf4'], [1, '#ffffff'])),
+    ],
+    group: {},
+    sparkles: { count: 1, size: 3.2, angle: 20 },
+    light: { color: '#3a1fd0', size: 12, opacity: 0.6 },
+    grain: 0.16,
+  },
+  {
+    id: 'look:dark', name: 'Chroom donker', en: 'Dark Chrome',
+    style: {
+      colorOverlay: { ...D.colorOverlay, color: '#808080' },
+      bevel: { ...D.bevel, ...own, size: 100, depth: 300, soften: 14, angle: 148, altitude: 30, gloss: 'ringDouble', glossAa: true, highlight: 0.9, shadow: 0.9 },
+    },
+    rims: [
+      { stroke: rim(6, 'inside'), bevel: { ...D.bevel, ...own, kind: 'stroke', size: 7, depth: 100, soften: 0, angle: 90, altitude: 30, gloss: 'ring', glossAa: true, highlight: 0.75, shadow: 0.9 } },
+      { stroke: rim(4, 'outside'), bevel: { ...D.bevel, ...own, kind: 'stroke', size: 4, depth: 95, soften: 0, angle: 90, altitude: 30, gloss: 'ringDouble', glossAa: true, highlight: 0.75, shadow: 0 } },
+    ],
+    clips: [map('Donkerblauw', stops([0, '#000000'], [0.2, '#05030f'], [0.34, '#30245f'], [0.5, '#4a78cc'], [0.66, '#8fc0ee'], [0.82, '#dff0f8'], [1, '#f2fafc']))],
+    group: {},
+    sparkles: null,
+    grain: 0.12,
+  },
 ];
 
 /** De look-groep waar deze laag in zit (of die ze zelf is). */
@@ -103,8 +144,9 @@ function coreOf(g: GroupLayer): Layer | null {
   const hit = find(g.children, g.look!.layer)?.layer;
   if (hit) return hit;
   // een gedupliceerde look heeft lagen met een nieuwe naamplaat: de letters liggen onder de aanpassingen
-  const letters = g.children.find((l) => l.kind === 'group');
-  return letters?.kind === 'group' ? (letters.children[letters.children.length - 1] ?? null) : null;
+  let l: Layer | undefined = g.children.find((x) => x.kind === 'group');
+  while (l?.kind === 'group') l = l.children[l.children.length - 1];
+  return l ?? null;
 }
 
 /** Vorm van een laag, verkleind tot een vlotte maat. */
@@ -115,33 +157,57 @@ async function shapeOf(d: DocSession, l: Layer) {
   return { ...s, k, stem: strokeWidth(s.a, s.R.w, s.R.h) * k };
 }
 
-async function sparkleLayer(d: DocSession, l: Layer, o: SparkleOpts) {
-  const s = await shapeOf(d, l);
-  if (!s) return null;
-  const st = d.history.current;
-  const list = placeSparkles(s.a, s.R.w, s.R.h, s.stem / s.k, o).map((q) => ({ ...q, x: (q.x + s.R.x) * s.k, y: (q.y + s.R.y) * s.k, r: Math.max(6, q.r * s.k) }));
-  const near = list.filter((q) => q.x + q.r > 0 && q.y + q.r > 0 && q.x - q.r < st.width && q.y - q.r < st.height);
-  if (!near.length) return null;
-  const T = 512;
-  const x0 = Math.max(0, Math.floor(Math.min(...near.map((q) => q.x - q.r)) / T)) * T, y0 = Math.max(0, Math.floor(Math.min(...near.map((q) => q.y - q.r)) / T)) * T;
-  const x1 = Math.min(Math.ceil(st.width / T), Math.ceil(Math.max(...near.map((q) => q.x + q.r)) / T)) * T, y1 = Math.min(Math.ceil(st.height / T), Math.ceil(Math.max(...near.map((q) => q.y + q.r)) / T)) * T;
-  const tiles: Record<string, NonNullable<ReturnType<typeof scatterColor>[string]>> = {}, one = toHalf(1);
-  for (const key of regionKeys({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 })) {
-    const [tx, ty] = key.split(',').map(Number), X = tx * T, Y = ty * T;
-    const here = near.filter((q) => q.x + q.r > X && q.x - q.r < X + T && q.y + q.r > Y && q.y - q.r < Y + T);
-    if (!here.length) continue;
+/** Tekent een kleur met een sterkte per punt op een nieuwe laag, alleen in de tegels waar iets komt. */
+function drawLayer(d: DocSession, name: string, color: [number, number, number], discs: { x: number; y: number; r: number }[], at: (x: number, y: number) => number) {
+  const st = d.history.current, T = TILE, tiles: Record<string, TileRef> = {}, c = color.map(toHalf);
+  for (const key of allTileKeys(st)) {
+    const [tx, ty] = parseKey(key), X = tx * T, Y = ty * T;
+    if (!discs.some((q) => q.x + q.r > X && q.x - q.r < X + T && q.y + q.r > Y && q.y - q.r < Y + T)) continue;
     const px = new Uint16Array(T * T * 4);
     for (let y = 0, i = 0; y < T; y++)
       for (let x = 0; x < T; x++, i += 4) {
-        let v = 0;
-        for (const q of here) v += (1 - v) * sparkleAt(q, X + x + 0.5, Y + y + 0.5);
+        const v = at(X + x + 0.5, Y + y + 0.5);
         if (v < 1 / 2048) continue;
-        px[i] = px[i + 1] = px[i + 2] = one;
+        for (let k = 0; k < 3; k++) px[i + k] = c[k];
         px[i + 3] = toHalf(v);
       }
     for (const [k, t] of Object.entries(scatterColor(d, px, { x: X, y: Y, w: T, h: T }))) if (t) tiles[k] = t;
   }
-  return { ...newPixelLayer('Glinsteringen', tiles), sparkles: true };
+  return Object.keys(tiles).length ? { ...newPixelLayer(name, tiles), sparkles: true } : null;
+}
+
+/** Glinsteringen, en daaronder het licht eromheen als de look dat heeft. */
+async function sparkleLayers(d: DocSession, l: Layer, o: SparkleOpts, light?: Look['light']): Promise<Layer[]> {
+  const s = await shapeOf(d, l);
+  if (!s) return [];
+  const list = placeSparkles(s.a, s.R.w, s.R.h, s.stem / s.k, o).map((q) => ({ ...q, x: (q.x + s.R.x) * s.k, y: (q.y + s.R.y) * s.k, r: Math.max(6, q.r * s.k) }));
+  if (!list.length) return [];
+  const out: (Layer | null)[] = [drawLayer(d, 'Glinsteringen', [1, 1, 1], list, (x, y) => {
+    let v = 0;
+    for (const q of list) if (Math.abs(q.x - x) < q.r && Math.abs(q.y - y) < q.r) v += (1 - v) * sparkleAt(q, x, y);
+    return v;
+  })];
+  if (light) {
+    const q = list[0], r = Math.max(24, light.size * s.stem);
+    const made = drawLayer(d, 'Licht', hexToRgb(light.color), [{ ...q, r }], (x, y) => Math.max(0, 1 - Math.hypot(x - q.x, y - q.y) / r) ** 2);
+    if (made) out.push({ ...made, blend: 'linearDodge', opacity: light.opacity });
+  }
+  return out.filter((x): x is Layer => !!x);
+}
+
+/** Korrel: één tegel met grijze ruis, overal dezelfde, dus nauwelijks extra geheugen. */
+function grainLayer(d: DocSession, amount: number): Layer {
+  const T = TILE, px = new Uint16Array(T * T * 4), one = toHalf(1);
+  let q = 0x2f6e2b1;
+  for (let i = 0; i < px.length; i += 4) {
+    let v = 0;
+    for (let k = 0; k < 3; k++) { q = (Math.imul(q, 1664525) + 1013904223) | 0; v += (q >>> 8) / 16777216; }
+    px[i] = px[i + 1] = px[i + 2] = toHalf(v / 3);
+    px[i + 3] = one;
+  }
+  const t = d.tiles.upload('color', px, 0, T * 8, T, T, 0);
+  d.tiles.flushMips();
+  return { ...newPixelLayer('Korrel', Object.fromEntries(allTileKeys(d.history.current).map((k) => [k, t]))), clipped: true, blend: 'overlay', opacity: amount };
 }
 
 /** Zet een look op elke gekozen laag, als één stap. Zit de laag al in een look, dan komt de nieuwe in de plaats. */
@@ -160,9 +226,12 @@ export async function applyLook(d: DocSession, look: Look): Promise<number> {
     // uitknippen, stand en masker van de laag zelf blijven; alleen haar stijl verandert
     const inner = { ...core, clipped: false, style: scaleStyle(look.style, k), fillOpacity: undefined } as Layer;
     const clips = look.clips.map((c): Layer => ({ ...newAdjustLayer(c.name, c.adjust), mask: null, clipped: true, opacity: c.opacity ?? 1, blend: c.blend ?? 'normal' }));
-    const letters: GroupLayer = { ...newGroup('Letters', [...clips.reverse(), inner]), style: scaleStyle(look.group, k) };
-    const stars = look.sparkles ? await sparkleLayer(d, core, look.sparkles) : null;
-    const group: GroupLayer = { ...newGroup(look.name, [...(stars ? [stars] : []), letters]), look: { id: look.id, layer: core.id } };
+    if (look.grain) clips.push(grainLayer(d, look.grain));
+    let body = inner;
+    for (const st of look.rims ?? []) body = { ...newGroup('Rand', [body]), style: scaleStyle(st, k) };
+    const letters: GroupLayer = { ...newGroup('Letters', [...clips.reverse(), body]), style: scaleStyle(look.group, k) };
+    const stars = look.sparkles ? await sparkleLayers(d, core, look.sparkles, look.light) : [];
+    const group: GroupLayer = { ...newGroup(look.name, [...stars, letters]), look: { id: look.id, layer: core.id } };
     st = { ...st, layers: mapLayer(st.layers, target.id, () => group) };
     active = core.id;
   }
@@ -189,15 +258,15 @@ export async function addSparkles(d: DocSession): Promise<boolean> {
   const st = d.history.current, g = lookOf(st.layers, st.activeLayerId);
   const l = g ? coreOf(g) : d.activeLayer;
   if (!l || !canStyle(l)) return false;
-  const opts = LOOKS.find((x) => x.id === g?.look?.id)?.sparkles ?? LOOKS[0].sparkles!;
-  const made = await sparkleLayer(d, l, opts);
-  if (!made) return false;
+  const look = LOOKS.find((x) => x.id === g?.look?.id);
+  const made = await sparkleLayers(d, l, look?.sparkles ?? LOOKS[0].sparkles!, look?.light);
+  if (!made.length) return false;
   let layers = st.layers;
-  const f = find(layers, g?.id ?? l.id)!;
-  const near = g ? g.children : f.siblings;
-  const old = near.find((x) => x.kind === 'pixel' && x.sparkles && (g || near.indexOf(x) === f.index - 1));
-  if (old) layers = removeLayer(layers, old.id);
-  layers = g ? insertLayer(layers, g.id, 0, made) : insertLayer(layers, f.parent?.id ?? null, find(layers, l.id)!.index, made);
+  const f = find(layers, g?.id ?? l.id)!, near = g ? g.children : f.siblings;
+  // in een look alle oude weg; bij een losse laag alleen de laag die er vlak boven ligt
+  for (const x of near) if (x.kind === 'pixel' && x.sparkles && (g || near.indexOf(x) === f.index - 1)) layers = removeLayer(layers, x.id);
+  const at = g ? 0 : find(layers, l.id)!.index;
+  made.forEach((m, i) => (layers = insertLayer(layers, g ? g.id : (f.parent?.id ?? null), at + i, m)));
   d.commit({ ...st, layers }, 'Glinsteringen');
   return true;
 }

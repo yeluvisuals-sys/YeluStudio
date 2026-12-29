@@ -87,7 +87,7 @@ export function previewStyle(o: PreviewInput): Uint8ClampedArray<ArrayBuffer> {
       };
       draw('below');
       const j = (y * w + x) * 4;
-      put('normal', o.image ? [o.image[j] / 255, o.image[j + 1] / 255, o.image[j + 2] / 255] : base, shape[y * w + x] * fill);
+      put('normal', o.image ? [o.image[j] / 255, o.image[j + 1] / 255, o.image[j + 2] / 255] : base, (o.image ? o.image[j + 3] / 255 : shape[y * w + x]) * fill);
       draw('inner');
       draw('above');
       const i = (y * w + x) * 4;
@@ -97,9 +97,10 @@ export function previewStyle(o: PreviewInput): Uint8ClampedArray<ArrayBuffer> {
 }
 
 /** Een stijl met lagen (chroom): de laagstijl, de aanpassingen erop, en de stijl van de groep, op zwart. */
-export function previewLook(o: { style: LayerStyle; group: LayerStyle; clips: { adjust: Adjustment; opacity?: number }[]; w: number; h: number; shape: Float32Array; scale: number }): Uint8ClampedArray<ArrayBuffer> {
+export function previewLook(o: { style: LayerStyle; rims?: LayerStyle[]; group: LayerStyle; clips: { adjust: Adjustment; opacity?: number }[]; w: number; h: number; shape: Float32Array; scale: number }): Uint8ClampedArray<ArrayBuffer> {
   const { w, h, shape, scale } = o;
-  const px = previewStyle({ style: o.style, w, h, shape, scale });
+  let px = previewStyle({ style: o.style, w, h, shape, scale });
+  for (const style of o.rims ?? []) px = previewStyle({ style, w, h, shape, scale, image: px });
   for (const c of o.clips) {
     const f = adjustOnce(c.adjust), k = c.opacity ?? 1;
     for (let i = 0; i < px.length; i += 4) {
