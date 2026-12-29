@@ -2,6 +2,7 @@
 // Gebruik: xvfb-run -a -s "-screen 0 1600x1000x24" node scripts/e2e-prompt9.mjs <foto.jpg> [foto.raw]
 import fs from 'node:fs';
 import path from 'node:path';
+import { execSync } from 'node:child_process';
 import { launch, ok, failed, waitIdle, shot, tmp, root, compositePixel } from './e2e-lib.mjs';
 
 const [foto, raw] = process.argv.slice(2);
@@ -83,6 +84,19 @@ try {
   const last = q.messages.at(-1).content;
   ok(q.response_format.json_schema.schema.required.includes('stappen') && last[0].image_url.url.startsWith('data:image/jpeg') && /koude sfeer/.test(last[1].text) && /helderheid \d+%/.test(last[1].text), 'taalmodel krijgt schema, foto en gegevens');
   ok(/verzadiging -100/.test(r) && !/formatteer/.test(r) && /Test\./.test(r), 'antwoord begrensd, onbekende stap geweigerd');
+  // de ingelezen uitleg wordt bewaard, en na een nieuwe start teruggezet in plaats van opnieuw ingelezen
+  const slots = () => (fs.existsSync(log + '.slots') ? fs.readFileSync(log + '.slots', 'utf8').trim().split('\n') : []);
+  const reopen = async () => {
+    try { execSync('pkill -f fake-llama.mjs'); } catch { /* draaide niet */ }
+    await win.keyboard.press('Escape');
+    await win.waitForSelector(D, { state: 'detached' });
+    await win.waitForTimeout(500);
+    await win.keyboard.press('Control+Alt+p');
+    await win.waitForTimeout(3000);
+    return slots().join(',');
+  };
+  ok((await reopen()) === 'save', `uitleg bewaard (${slots()})`);
+  ok((await reopen()) === 'save,restore', `uitleg teruggezet (${slots()})`);
   ok(!errors.length, `geen fouten in de console ${errors.slice(0, 3).join(' | ')}`);
 } catch (e) {
   console.error(e, errors.slice(0, 3));

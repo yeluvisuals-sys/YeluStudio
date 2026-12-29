@@ -36,6 +36,9 @@ pub struct Job {
     i: usize,
     guidance: f32,
     alphas: Vec<f64>,
+    /// het snelle model (LCM): enkele stappen, met nieuwe ruis ertussen
+    lcm: bool,
+    rng: Rng,
 }
 
 static JOB: Mutex<Option<Job>> = Mutex::new(None);
@@ -165,6 +168,7 @@ pub fn start(
     steps: usize,
     guidance: f32,
     seed: u64,
+    lcm: bool,
 ) -> Result<serde_json::Value> {
     if px.len() != w * h || mask.len() != w * h || w == 0 || h == 0 {
         return Err(anyhow!("ongeldig gebied voor generatief vullen"));
@@ -216,7 +220,7 @@ pub fn start(
     let mut rng = Rng(seed.wrapping_mul(0x9E3779B97F4A7C15) | 1);
     let z: Vec<f32> = (0..4 * lw * lh).map(|_| rng.normal()).collect();
     let alphas = alpha_bars();
-    let timesteps = schedule(&alphas, steps.clamp(1, 100));
+    let timesteps = if lcm { lcm_schedule(steps) } else { schedule(&alphas, steps.clamp(1, 100)) };
     let steps = timesteps.len();
     *JOB.lock().map_err(|_| anyhow!("generatief vullen bezet"))? = Some(Job {
         dir: dir.to_path_buf(),
@@ -234,6 +238,8 @@ pub fn start(
         i: 0,
         guidance,
         alphas,
+        lcm,
+        rng,
     });
     Ok(serde_json::json!({"steps": steps, "mw": mw, "mh": mh}))
 }
@@ -287,6 +293,27 @@ fn dpm_step(z: &mut [f32], eps: &[f32], a: f64, next: Option<f64>, prev: &mut Op
     *prev = Some((x0, h));
 }
 
+/// Naast de modelmap van SD 1.5: hetzelfde model met de LCM-LoRA erin verwerkt.
+pub const FAST_UNET: &str = "unet-snel/model.onnx";
+
+/// Tijdstappen van een Latent Consistency Model: gelijk verdeeld over de 50 waarop het getraind is (999, 979, … 19).
+fn lcm_schedule(steps: usize) -> Vec<usize> {
+    let n = steps.clamp(1, 50);
+    (0..n).map(|i| 999 - (i * 50 / n) * 20).collect()
+}
+
+/// Eén stap van een Latent Consistency Model (Luo e.a., 2023): schat meteen het eindbeeld en voegt voor de volgende
+/// stap weer ruis toe.
+fn lcm_step(z: &mut [f32], eps: &[f32], t: usize, a: f64, next: Option<f64>, rng: &mut Rng) {
+    let (al, si, ts) = (a.sqrt(), (1.0 - a).sqrt(), t as f64 * 10.0);
+    let (skip, out) = (0.25 / (ts * ts + 0.25), ts / (ts * ts + 0.25).sqrt());
+    for (z, &e) in z.iter_mut().zip(eps) {
+        let x0 = (*z as f64 - si * e as f64) / al;
+        let d = out * x0 + skip * *z as f64;
+        *z = next.map_or(d, |an| an.sqrt() * d + (1.0 - an).sqrt() * rng.normal() as f64) as f32;
+    }
+}
+
 /// Eén ontruisstap. Geeft het aantal gedane stappen terug.
 pub fn step() -> Result<usize> {
     let mut slot = JOB.lock().map_err(|_| anyhow!("generatief vullen bezet"))?;
@@ -299,42 +326,31 @@ pub fn step() -> Result<usize> {
     let (lw, lh) = (j.mw / 8, j.mh / 8);
     let n = lw * lh;
     let t = j.timesteps[j.i];
-    let mut sample = Vec::with_capacity(2 * 9 * n);
-    for _ in 0..2 {
-        sample.extend(
-            j.z.iter()
-                .chain(j.lat_extra.iter())
-                .map(|&v| f16::from_f32(v)),
-        );
+    // zonder sturing (guidance 1) is alleen de opdracht zelf nodig: half zoveel rekenwerk
+    let b = if j.guidance > 1.0 { 2 } else { 1 };
+    let mut sample = Vec::with_capacity(b * 9 * n);
+    for _ in 0..b {
+        sample.extend(j.z.iter().chain(j.lat_extra.iter()).map(|&v| f16::from_f32(v)));
     }
     let out = ai::run(
-        &j.dir.join("unet/model.onnx"),
+        &j.dir.join(if j.lcm { FAST_UNET } else { "unet/model.onnx" }),
         vec![
-            (
-                "sample",
-                Input::F16(vec![2, 9, lh as i64, lw as i64], sample),
-            ),
-            (
-                "timestep",
-                Input::F16(vec![2], vec![f16::from_f32(t as f32); 2]),
-            ),
-            (
-                "encoder_hidden_states",
-                Input::F16(vec![2, 77, 768], j.cond.clone()),
-            ),
+            ("sample", Input::F16(vec![b as i64, 9, lh as i64, lw as i64], sample)),
+            ("timestep", Input::F16(vec![b as i64], vec![f16::from_f32(t as f32); b])),
+            ("encoder_hidden_states", Input::F16(vec![b as i64, 77, 768], j.cond[(2 - b) * 77 * 768..].to_vec())),
         ],
     )?;
-    let (_, e) = out
-        .get("out_sample")
-        .ok_or_else(|| anyhow!("onverwachte uitvoer van het beeldmodel"))?;
-    if e.len() != 8 * n {
-        return Err(anyhow!(
-            "onverwachte grootte van de uitvoer van het beeldmodel"
-        ));
+    let (_, e) = out.get("out_sample").ok_or_else(|| anyhow!("onverwachte uitvoer van het beeldmodel"))?;
+    if e.len() != b * 4 * n {
+        return Err(anyhow!("onverwachte grootte van de uitvoer van het beeldmodel"));
     }
-    let eps: Vec<f32> = (0..4 * n).map(|k| e[k] + j.guidance * (e[4 * n + k] - e[k])).collect();
+    let eps: Vec<f32> = if b == 1 { e.clone() } else { (0..4 * n).map(|k| e[k] + j.guidance * (e[4 * n + k] - e[k])).collect() };
     let next = j.timesteps.get(j.i + 1).map(|&t| j.alphas[t]);
-    dpm_step(&mut j.z, &eps, j.alphas[t], next, &mut j.prev);
+    if j.lcm {
+        lcm_step(&mut j.z, &eps, t, j.alphas[t], next, &mut j.rng);
+    } else {
+        dpm_step(&mut j.z, &eps, j.alphas[t], next, &mut j.prev);
+    }
     j.i += 1;
     Ok(j.i)
 }
@@ -467,6 +483,22 @@ mod tests {
         assert!(two < one * 0.6, "{one} {two}");
     }
 
+    #[test]
+    fn lcm_stappen() {
+        assert_eq!(lcm_schedule(4), [999, 759, 499, 259]);
+        assert_eq!(lcm_schedule(50).last(), Some(&19));
+        // met een perfecte voorspelling van de ruis staat het eindbeeld er meteen
+        let al = alpha_bars();
+        let ts = lcm_schedule(4);
+        let mut rng = Rng(7);
+        let mut z = vec![0.3f32];
+        for (i, &t) in ts.iter().enumerate() {
+            let (a, x0) = (al[t], 0.8);
+            let e = (z[0] as f64 - a.sqrt() * x0) / (1.0 - a).sqrt();
+            lcm_step(&mut z, &[e as f32], t, a, ts.get(i + 1).map(|&t| al[t]), &mut rng);
+        }
+        assert!((z[0] - 0.8).abs() < 1e-3, "{}", z[0]);
+    }
     /// Volledige run met het echte model (traag): YELU_SD_DIR=... YELU_ORT_DYLIB=... cargo test --release gen_echt -- --ignored --nocapture
     #[test]
     #[ignore]
@@ -494,7 +526,7 @@ mod tests {
             })
             .collect();
         let t = std::time::Instant::now();
-        let info = start(&dir, px, mask, w, h, "a red barn", "", 4, 7.5, 1).expect("start");
+        let info = start(&dir, px, mask, w, h, "a red barn", "", 4, 7.5, 1, false).expect("start");
         eprintln!("start {:?} {info}", t.elapsed());
         for _ in 0..4 {
             step().expect("stap");

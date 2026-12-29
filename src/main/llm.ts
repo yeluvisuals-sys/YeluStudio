@@ -84,8 +84,9 @@ async function start() {
   port = await freePort();
   key = crypto.randomBytes(24).toString('hex');
   vision = !!f.vision;
+  fs.mkdirSync(memoryDir(), { recursive: true });
   const threads = Math.max(2, Math.min(8, Math.ceil(os.cpus().length / 2)));
-  const args = ['-m', path.join(dir, f.model), '--host', '127.0.0.1', '--port', String(port), '-c', '8192', '-np', '1', '-t', String(threads), '--no-webui'];
+  const args = ['-m', path.join(dir, f.model), '--host', '127.0.0.1', '--port', String(port), '-c', '8192', '-np', '1', '-t', String(threads), '--no-webui', '--slot-save-path', memoryDir()];
   if (f.vision) args.push('--mmproj', path.join(dir, f.vision));
   // de sleutel gaat via de omgeving, zodat ze niet in de proceslijst staat
   const p = spawn(exe, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true, env: { ...process.env, LLAMA_API_KEY: key } });
@@ -112,16 +113,44 @@ async function start() {
   throw new Error('Het taalmodel startte niet op tijd.');
 }
 
+/** Het geheugen van het model na het inlezen van de uitleg, bewaard op schijf (alleen de uitleg, geen opdrachten). */
+let memory: string | null = null;
+const memoryDir = () => path.join(app.getPath('userData'), 'taalmodel-geheugen');
+/** Hoort bij precies dit programma, dit model en deze uitleg: verandert er één, dan wordt de uitleg opnieuw ingelezen. */
+function memoryName(messages: unknown[]) {
+  const dir = modelInfo(LLM_ID).dir;
+  const stamp = [serverPath()!, path.join(dir, files(dir).model!)].map((f) => `${path.basename(f)}:${fs.statSync(f).size}`);
+  return crypto.createHash('sha256').update(JSON.stringify([stamp, messages])).digest('hex').slice(0, 24) + '.bin';
+}
+const slot = (action: string, filename: string) => request('POST', `/slots/0?action=${action}`, { filename }).then((r) => r.status === 200, () => false);
+/** Zet de ingelezen uitleg terug: een fractie van een seconde in plaats van een halve minuut lezen. */
+async function recall() {
+  if (!memory || !fs.existsSync(path.join(memoryDir(), memory))) return false;
+  if (await slot('restore', memory)) return true;
+  fs.rmSync(path.join(memoryDir(), memory), { force: true });
+  return false;
+}
+async function remember(name: string) {
+  for (const f of fs.readdirSync(memoryDir())) if (f.endsWith('.bin')) fs.rmSync(path.join(memoryDir(), f), { force: true });
+  if (!(await slot('save', name))) fs.rmSync(path.join(memoryDir(), name), { force: true });
+}
+
 let current: AbortController | null = null;
 export const cancelPrompt = () => current?.abort();
 
 /** Leest uitleg en voorbeelden alvast in, zodat de eerste opdracht niet op dat inlezen wacht. */
 export async function warmLlm(messages: unknown[]) {
-  if (proc || starting || current || llmState() !== 'ready') return;
+  if (llmState() !== 'ready') return;
+  memory = memoryName(messages);
+  if (proc || starting || current) return;
   try {
-    await (starting = start().finally(() => (starting = null)));
+    let known = false;
+    await (starting = start().then(async () => void (known = await recall())).finally(() => (starting = null)));
     armIdle();
-    await request('POST', '/v1/chat/completions', { messages, max_tokens: 1, cache_prompt: true, chat_template_kwargs: { enable_thinking: false } });
+    if (known) return;
+    const r = await request('POST', '/v1/chat/completions', { messages, max_tokens: 1, cache_prompt: true, chat_template_kwargs: { enable_thinking: false } });
+    // is er intussen een opdracht gesteld, dan zit die mee in het geheugen: niet bewaren
+    if (r.status === 200 && !current) await remember(memory);
   } catch (e) {
     console.error('[taalmodel]', e);
   }
@@ -132,7 +161,7 @@ export async function askLlm(messages: unknown[], schema: unknown): Promise<unkn
   if (idle) clearTimeout(idle);
   const ctl = (current = new AbortController());
   try {
-    if (starting || !proc) await (starting ??= start().finally(() => (starting = null)));
+    if (starting || !proc) await (starting ??= start().then(async () => void (await recall())).finally(() => (starting = null)));
     if (idle) clearTimeout(idle);
     if (ctl.signal.aborted) throw new Error('geannuleerd');
     // zonder beeldbestand kan het model de foto niet bekijken: dan alleen de tekst

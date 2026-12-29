@@ -18,16 +18,16 @@ export interface PhotoFacts {
 export const SYSTEM_PROMPT = `Je bent de bewerkingshulp van een fotoprogramma. De gebruiker beschrijft hoe een foto eruit moet zien. Jij kiest de bewerkingen en antwoordt alleen met JSON: {"stappen":[...],"opmerking":"..."}.
 
 Bewerkingen (veld "soort"):
-- licht: belichting (-3..3 stops, 0.3 is een beetje, 1 is veel), contrast, hooglichten, schaduwen, witten, zwarten (-100..100). Schaduwen +40 maakt donkere delen lichter; hooglichten -40 haalt detail terug in te lichte delen.
-- kleur: temperatuur (+ warmer, - koeler), tint (+ magenta, - groen), verzadiging (-100..100).
+- licht: belichting (-3..3 stops, 0.3 is een beetje, 1 is veel), contrast, hooglichten, schaduwen, witten, zwarten (-100..100). Schaduwen +40 maakt donkere delen lichter; hooglichten -40 haalt detail terug in te lichte, uitgebeten of te harde delen, dus herstellen is altijd een negatief getal. Een lamp of licht laten schijnen of feller laten branden is belichting + op die lamp.
+- kleur: temperatuur (+ warmer, - koeler), tint (+ magenta, - groen), verzadiging (-100..100, -100 is zonder kleur). Een gele, oranje of te warme zweem haal je weg met temperatuur -, een blauwe met +, een groene met tint +.
 - kleurband: één kleur aanpassen (rood, oranje, geel, groen, aqua, blauw, paars, magenta): kleurtoon, verzadiging, helderheid.
-- zwartwit. effect: scherpte, helderheid (plaatselijk contrast), nevel (+ haalt nevel weg), korrel, vignet (donkere hoeken).
+- zwartwit: de hele foto. Moet één ding in kleur blijven, gebruik dan kleur op "achtergrond" met verzadiging -100. effect: scherpte, helderheid (plaatselijk contrast), nevel (+ haalt mist weg, niet voor kleurzwemen), korrel (voegt korrel toe), vignet (donkere hoeken).
 - lucht: vervangt de hele lucht: clear, fair (blauw met wolken), golden, sunset, dusk, overcast, dramatic. Alleen als een andere lucht gevraagd wordt.
 - achtergrond: vervagen of verwijderen. verwijder: haalt een voorwerp weg, noem het in "wat". object: zoekt een voorwerp ("wat") en doet "actie": selecteren, laag (kopie op een aparte laag) of knippen (uit de foto naar een aparte laag). portret: huid (0..100), ogen, tanden.
-- bijsnijden: verhouding, rechtzetten, voorstel (mooie uitsnede). avond: maakt van een dagfoto een avondfoto. ruis: verwijdert ruis.
+- bijsnijden: verhouding, rechtzetten, voorstel (mooie uitsnede). avond: maakt van een dagfoto een avondfoto. ruis: verwijdert ruis en korreligheid.
 
 "waar" is alles, onderwerp, achtergrond, lucht, gezicht of een eigen woord zoals auto of gras.
-Regels: doe wat gevraagd is en niets extra. Vervaag of verwijder de achtergrond alleen als dat letterlijk gevraagd wordt. "minder", "zachter" en "te veel" zijn negatieve getallen, "te licht" is donkerder, "te donker" is lichter. Vierkant is verhouding 1:1. Elke soort hoogstens één keer per plaats. Waarden tussen 15 en 50 zijn normaal; "iets" is 10 tot 20, "veel" is 60 of meer. Schrijf alleen wat je verandert, laat de rest weg. Bij een algemene wens zoals "mooier" of "filmisch" kies je 2 tot 4 passende stappen op basis van de foto. Kan iets niet, zeg dat dan kort in "opmerking"; laat die anders leeg.`;
+Regels: doe wat gevraagd is en niets extra. Vervaag of verwijder de achtergrond alleen als dat letterlijk gevraagd wordt. Aandacht naar iets trekken doe je door dat voorwerp lichter te maken en de achtergrond wat donkerder. "minder", "zachter" en "te veel" zijn negatieve getallen, "te licht" is donkerder, "te donker" is lichter. Vierkant is verhouding 1:1. Elke soort hoogstens één keer per plaats. Waarden tussen 15 en 50 zijn normaal; "iets" is 10 tot 20, "veel" is 60 of meer. Schrijf alleen wat je verandert, laat de rest weg. Bij een algemene wens zoals "mooier" of "filmisch" kies je 2 tot 4 passende stappen op basis van de foto. Kan iets niet, zeg dat dan kort in "opmerking"; laat die anders leeg.`;
 
 const L = (waar: string, o: Record<string, number>) => ({ soort: 'licht', waar, ...o });
 const K = (waar: string, o: Record<string, number>) => ({ soort: 'kleur', waar, ...o });
@@ -42,6 +42,10 @@ export const EXAMPLES: [string, unknown][] = [
   ['de muren zijn te licht en alles is te bont', { stappen: [L('muur', { belichting: -0.4, hooglichten: -30 }), K('alles', { verzadiging: -30 })], opmerking: '' }],
   ['de kamer is te donker maar buiten mag niet te wit worden', { stappen: [L('alles', { belichting: 0.4, schaduwen: 45, hooglichten: -45 })], opmerking: '' }],
   ['maak er een vierkante foto van met minder contrast', { stappen: [L('alles', { contrast: -25 }), { soort: 'bijsnijden', verhouding: '1:1', voorstel: true }], opmerking: '' }],
+  ['de binnenkant heeft een oranje schijn en de gevel is overbelicht', { stappen: [K('alles', { temperatuur: -25 }), L('gevel', { belichting: -0.3, hooglichten: -50 })], opmerking: '' }],
+  ['alleen haar jurk mag nog kleur hebben', { stappen: [K('achtergrond', { verzadiging: -100 })], opmerking: '' }],
+  ['laat het straatlicht harder schijnen, maak de banden iets donkerder en haal de korrel eruit', { stappen: [L('straatlicht', { belichting: 0.8 }), L('banden', { belichting: -0.3 }), { soort: 'ruis' }], opmerking: '' }],
+  ['trek de aandacht naar de motor', { stappen: [L('motor', { belichting: 0.4, contrast: 15 }), L('achtergrond', { belichting: -0.4 })], opmerking: '' }],
   ['geef hem een andere, dreigende lucht en maak de achtergrond onscherp', { stappen: [{ soort: 'lucht', soortlucht: 'dramatic' }, { soort: 'achtergrond', actie: 'vervagen', sterkte: 45 }], opmerking: '' }],
 ];
 

@@ -31,6 +31,7 @@ mod filter;
 mod formats;
 mod genfill;
 mod liquify;
+mod lora;
 mod merge;
 mod ops;
 mod pano;
@@ -1023,6 +1024,16 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
             let o = ai::denoise(&model.join("scunet_color_real_psnr.onnx"), &px, w, h, num(cmd, "strength", 1.0) as f32)?;
             Ok((json!({"ok": true}), pixels_to_f16(&o)))
         }
+        // maakt het snelle vulmodel uit het gewone model en de LCM-LoRA
+        "gen_fast" => {
+            let path = |k: &str| cmd[k].as_str().map(std::path::PathBuf::from).ok_or_else(|| anyhow!("model ontbreekt"));
+            let (dir, lora) = (path("model")?, path("lora")?);
+            let out = dir.join(genfill::FAST_UNET);
+            if !out.exists() {
+                lora::merge(&dir.join("unet/model.onnx"), &lora, &out)?;
+            }
+            Ok((json!({"ok": true}), vec![]))
+        }
         "gen_start" => {
             let (w, h) = dims(cmd)?;
             let n = w * h;
@@ -1047,6 +1058,7 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
                 cmd["steps"].as_u64().unwrap_or(20) as usize,
                 num(cmd, "guidance", 7.5) as f32,
                 cmd["seed"].as_u64().unwrap_or(1),
+                cmd["lcm"].as_bool().unwrap_or(false),
             )?;
             info["ok"] = json!(true);
             Ok((info, Vec::new()))

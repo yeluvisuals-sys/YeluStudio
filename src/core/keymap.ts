@@ -26,7 +26,7 @@ export const ACTIONS: ActionDef[] = [
   { id: 'file.revert', nl: 'Terug naar laatst bewaard', en: 'Revert', group: 'Bestand', keys: ['F12'] },
   { id: 'file.info', nl: 'Bestandsinfo…', en: 'File Info', group: 'Bestand', keys: ['Ctrl+Alt+Shift+I'] },
   { id: 'file.closeAll', nl: 'Alle documenten sluiten', en: 'Close All', group: 'Bestand', keys: ['Ctrl+Alt+W'] },
-  { id: 'file.closeOthers', nl: 'Andere documenten sluiten', en: 'Close Others', group: 'Bestand', keys: ['Ctrl+Alt+P'] },
+  { id: 'file.closeOthers', nl: 'Andere documenten sluiten', en: 'Close Others', group: 'Bestand', keys: [] },
   { id: 'image.duplicate', nl: 'Document dupliceren', en: 'Duplicate', group: 'Afbeelding', keys: [] },
   { id: 'file.close', nl: 'Document sluiten', en: 'Close', group: 'Bestand', keys: ['Ctrl+W'] },
   { id: 'edit.undo', nl: 'Ongedaan maken', en: 'Undo', group: 'Bewerken', keys: ['Ctrl+Z'] },
