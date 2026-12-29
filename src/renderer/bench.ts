@@ -227,6 +227,23 @@ export async function runBench(photo: string | null) {
     const px = await d.compositePixels();
     out.compositeFullMs = Math.round(performance.now() - t0);
     out.compositeBytes = px.byteLength;
+    // zware filters op de volle foto
+    start('zware filters');
+    const heavy: Record<string, number> = {};
+    for (const params of [
+      { filter: 'unsharpMask', amount: 120, radius: 1.5, threshold: 0 },
+      { filter: 'motionBlur', angle: 20, distance: 40 },
+      { filter: 'radialBlur', amount: 10, method: 'zoom', quality: 'good', centerX: 0.5, centerY: 0.5 },
+      { filter: 'surfaceBlur', radius: 5, threshold: 15 },
+    ]) {
+      t0 = performance.now();
+      await applyFilter(d, params as any, params.filter);
+      await d.gpu.device.queue.onSubmittedWorkDone();
+      heavy[params.filter] = Math.round(performance.now() - t0);
+      d.undo();
+      await sleep(300);
+    }
+    out.heavyFiltersMs = heavy;
     start('klaar');
     out.ok = true;
   } catch (e: any) {
