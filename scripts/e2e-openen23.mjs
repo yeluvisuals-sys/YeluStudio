@@ -39,7 +39,9 @@ try {
   ok(d[0] === 400 && d[1] === 600, `staande telefoonfoto opent rechtop (${d})`);
   await shot(win, 'openen23-02');
   ok(!errors.length, `geen fouten in de console ${errors.slice(0, 3).join(' | ')}`);
-} finally {
-  await app.close();
+} catch (e) {
+  ok(false, 'onverwachte fout: ' + (e?.stack ?? e));
 }
+console.log(failed() ? `\n${failed()} MISLUKT` : '\nALLES OK');
+app.process().kill('SIGKILL');
 process.exit(failed() ? 1 : 0);
