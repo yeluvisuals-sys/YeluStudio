@@ -67,7 +67,7 @@ try {
   t = await tree();
   ok(t[0].look === 'look:iris' && flat(t).filter((l) => l.look).length === 1, 'een andere look komt in de plaats van de vorige');
   r = await look('chroom22-regenboog');
-  ok(r.hue.filter((v) => v > 0.08).length >= 4, `regenboog: veel tinten door elkaar (${JSON.stringify(r)})`);
+  ok(r.hue[0] + r.hue[1] > 0.12 && r.hue[6] + r.hue[7] > 0.25, `regenboog: koper en blauw door elkaar (${JSON.stringify(r)})`);
   await shot(win, 'chroom22-02-regenboog');
   await pick('look:purple');
   r = await look('chroom22-paars');
