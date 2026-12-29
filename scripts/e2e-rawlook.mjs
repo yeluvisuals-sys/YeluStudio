@@ -32,6 +32,19 @@ try {
   await settled();
   const s0 = await stats();
 
+  // alle groepen open: regelaars even breed en links gelijk, tabteksten binnen hun knop
+  const dicht = win.locator(`${RD} .fold-head[aria-expanded=false]`);
+  const open0 = await win.locator(`${RD} .fold-head`).evaluateAll((l) => l.map((e) => e.getAttribute('aria-expanded')));
+  while (await dicht.count()) await dicht.first().click();
+  const lijn = await ev(() => {
+    const vak = [...document.querySelectorAll('.raw-dialog label.slider')].map((e) => e.getBoundingClientRect());
+    const tabs = [...document.querySelectorAll('.raw-dialog .seg-buttons button')];
+    return { n: vak.length, maten: [...new Set(vak.map((r) => `${Math.round(r.left)}+${Math.round(r.width)}`))], over: tabs.filter((b) => b.scrollWidth > b.clientWidth).map((b) => b.textContent) };
+  });
+  ok(lijn.n > 40 && lijn.maten.length === 1, `alle ${lijn.n} regelaars even breed en links gelijk (${lijn.maten.join(' ')})`);
+  ok(lijn.over.length === 0, `tabteksten overlappen niet (${lijn.over.join(', ')})`);
+  for (const [i, o] of open0.entries()) if (o === 'false') await win.locator(`${RD} .fold-head`).nth(i).click();
+
   // tooncurve: gebieden
   await fold('Tooncurve');
   const tc = `${RD} .fold.open:has(.fold-head:has-text("Tooncurve"))`;
