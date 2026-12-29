@@ -256,7 +256,7 @@ export function App() {
       const prefs = await window.yelu.getPrefs();
       setUi({ prefs, keymap: effectiveKeymap(prefs.keymap) });
       void loadLibraries().catch((e) => console.error(e));
-      startGpuChoice(prefs);
+      if (!location.search.includes('bench')) startGpuChoice(prefs); // de prestatietest mag niet op de AI-meting wachten
       try {
         const g = await Gpu.create();
         if (cancelled) return;

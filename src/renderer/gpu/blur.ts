@@ -1,8 +1,8 @@
 // Gaussiaans en gemiddeld vervagen op de videokaart, van tegels naar tegels. De pixels hoeven
 // de videokaart niet te verlaten: geen terughalen, geen beeldmotor en geen nieuwe upload.
 //
-// De beeldmotor zegt welke gemiddelden of gewichten erbij horen (filter_halo), dus de uitkomst is
-// die van het gewone filter: voorvermenigvuldigd met de alfa, en randpixels van het canvas herhaald.
+// De gemiddelden of gewichten zijn die van de beeldmotor (filterSpec.ts), dus de uitkomst is die van
+// het gewone filter: voorvermenigvuldigd met de alfa, en randpixels van het canvas herhaald.
 // Er wordt gewerkt in kolommen van enkele tegels breed. Per kolom blijven alleen de rijen in het
 // geheugen die nog nodig zijn (een ring), dus het tijdelijke geheugen is klein.
 import { TILE, type Gpu } from './gpu';

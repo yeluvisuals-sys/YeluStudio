@@ -10,7 +10,7 @@ import { GENERATES } from '../app/filtersMore';
 import { halfTable } from './transformOps';
 import { cover, selectionBounds } from './retouchOps';
 import { blurFits } from '../gpu/blur';
-import { gatherSpec, sharpenSpec, type BlurSpec, type GatherSpec } from '../gpu/filterSpec';
+import { blurSpec, gatherSpec, sharpenSpec, type BlurSpec, type GatherSpec } from '../gpu/filterSpec';
 import { mixTiles } from '../gpu/layerMix';
 
 export type FilterParams = Record<string, unknown> & { filter: string };
@@ -32,8 +32,8 @@ const mainCall = (d: DocSession): FilterCall => (op, p, px) => d.api.engineCall(
 /** Een filter dat de videokaart zelf kan berekenen, van tegels naar tegels. */
 type GpuJob = { blur: BlurSpec } | { gather: GatherSpec };
 
-const gpuJob = (d: DocSession, params: FilterParams, st: Size, blur: BlurSpec | null): GpuJob | null => {
-  const b = blur ?? sharpenSpec(params);
+const gpuJob = (d: DocSession, params: FilterParams, st: Size): GpuJob | null => {
+  const b = blurSpec(params) ?? sharpenSpec(params);
   if (b) return blurFits(b) ? { blur: b } : null;
   const gather = gatherSpec(params);
   return gather && d.gather.fits(gather, st) ? { gather } : null;
@@ -74,16 +74,8 @@ async function fadeTiles(d: DocSession, a: Record<string, TileRef>, b: Record<st
   return out;
 }
 
-/** Wat het filter nodig heeft: `halo` = zoveel pixels rond een stuk (null = het hele beeld), `blur` = een
- * vervaging die de videokaart zelf kan berekenen. */
-async function filterNeeds(call: FilterCall, params: FilterParams, st: Size): Promise<{ halo: number | null; blur: BlurSpec | null }> {
-  const { head } = await call('filter_halo', { params, docW: st.width, docH: st.height }, new ArrayBuffer(0));
-  const blur = (head.blur as BlurSpec | null) ?? null;
-  return { halo: (head.halo as number | null) ?? null, blur };
-}
-
 /** Zoveel pixels rond een stuk heeft het filter nodig; null = het hele beeld. */
-export const filterHalo = async (call: FilterCall, params: FilterParams, st: Size) => (await filterNeeds(call, params, st)).halo;
+export const filterHalo = async (call: FilterCall, params: FilterParams, st: Size) => ((await call('filter_halo', { params, docW: st.width, docH: st.height }, new ArrayBuffer(0))).head.halo as number | null) ?? null;
 
 /** Eén filter in de beeldmotor op pixels over `R` (optioneel met selectiemasker over hetzelfde gebied). */
 export async function runFilter(d: DocSession, src: Pixels, params: FilterParams, mask: Uint16Array | null, signal?: AbortSignal, st: Size = d.history.current, o: { call?: FilterCall; area?: Region; tile?: number } = {}): Promise<Pixels | null> {
@@ -183,8 +175,7 @@ export async function renderSmart(d: DocSession, s: SmartObject, onProgress?: (f
   const drop = () => tiles !== s.tiles && d.tiles.release(Object.entries(tiles).flatMap(([k, t]) => (typeof t === 'string' && t !== s.tiles[k] ? [t] : [])));
   while (!s.transform && todo.length && (todo[0].blend ?? 'normal') === 'normal') {
     const f = todo[0];
-    const { blur } = await filterNeeds(call, todo[0].params as FilterParams, st).catch((e) => { drop(); throw e; });
-    const job = gpuJob(d, f.params as FilterParams, st, blur);
+    const job = gpuJob(d, f.params as FilterParams, st);
     if (!job) break;
     const from = tiles, mask = f.mask?.enabled ? f.mask : null, opacity = f.opacity ?? 1;
     const next = await runGpu(d, from, st, job, (p) => onProgress?.((done + p) / (steps + 1)), signal)
@@ -246,9 +237,8 @@ export async function filteredLayer(d: DocSession, l: PixelLayer, params: Filter
   if (!R) throw new Error('Deze laag is leeg.');
   const b = sel && (await selectionBounds(d, sel, signal));
   if (sel && !b) throw new Error('De selectie is leeg.');
-  const { halo, blur } = await filterNeeds(call, params, st);
-  abort(signal);
-  const job = gpuJob(d, params, st, blur);
+  // wat de videokaart kan, wacht niet op de beeldmotor (die kan net aan het bewaren zijn)
+  const job = gpuJob(d, params, st);
   if (job && !sel) return { tiles: await runGpu(d, l.tiles, st, job, onProgress, signal) };
   if (job && b) {
     // met een selectie: alleen de tegels die ze raakt
@@ -259,6 +249,8 @@ export async function filteredLayer(d: DocSession, l: PixelLayer, params: Filter
     const res = await runGpu(d, l.tiles, st, job, onProgress, signal, only);
     return { tiles: await fadeTiles(d, l.tiles, res, only, { tiles: sel!.tiles, fill: 0 }, 1, signal) };
   }
+  const halo = await filterHalo(call, params, st);
+  abort(signal);
   const tiles: Record<string, TileRef> = { ...l.tiles };
   const made: string[] = [];
   const put = (out: Pixels | null) => {

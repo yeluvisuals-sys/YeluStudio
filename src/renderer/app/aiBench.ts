@@ -60,10 +60,24 @@ export const runGpuTest = () =>
 export const wantsGpu = (p: Prefs) => (p.aiGpuMode ?? 'auto') === 'on' || ((p.aiGpuMode ?? 'auto') === 'auto' && !!p.aiGpuTest?.on);
 export const setGpu = (p: Prefs) => op('ai_config', { gpu: wantsGpu(p) }).then(() => undefined, () => undefined);
 
-/** Bij het opstarten: de keuze toepassen, en als er nog niet gemeten is dat doen op een rustig moment. */
+/** Zo lang moet je niets gedaan hebben: de meting houdt de beeldmotor telkens tot 3 seconden bezig. */
+export const IDLE_MS = 60_000;
+/** Hoe lang nog wachten (0 = meten mag), gegeven wanneer er het laatst iets gebeurde. */
+export const waitForIdle = (now: number, last: number, bezig: boolean) => (bezig ? IDLE_MS : Math.max(0, last + IDLE_MS - now));
+
+/** Bij het opstarten: de keuze toepassen, en als er nog niet gemeten is dat doen als je even niets doet. */
 export function startGpuChoice(p: Prefs) {
   if (wantsGpu(p)) void setGpu(p);
   if ((p.aiGpuMode ?? 'auto') !== 'auto' || p.aiGpuTest?.version === __APP_VERSION__ || !navigator.userAgent.includes('Windows')) return;
-  const wait = () => setTimeout(() => (ui().task || ui().dialog ? wait() : void runGpuTest().catch(() => undefined)), 25_000);
-  wait();
+  const events = ['pointerdown', 'pointermove', 'keydown', 'wheel'];
+  let last = performance.now();
+  const seen = () => void (last = performance.now());
+  events.forEach((e) => window.addEventListener(e, seen, { capture: true, passive: true }));
+  const check = () => {
+    const ms = waitForIdle(performance.now(), last, !!ui().task || !!ui().dialog);
+    if (ms > 0) return void setTimeout(check, ms);
+    events.forEach((e) => window.removeEventListener(e, seen, { capture: true }));
+    void runGpuTest().catch(() => undefined);
+  };
+  check();
 }
