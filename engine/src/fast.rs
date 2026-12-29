@@ -202,12 +202,14 @@ fn notes(d: &Path) -> Vec<(PathBuf, Value)> {
 /// Modellen met een vaste invoer: die kunnen gemeten worden voor je ze de eerste keer gebruikt.
 fn seed(models: &[PathBuf]) {
     let img = |n: &str, s: i64| (n.to_string(), "f32", vec![1, 3, s, s]);
-    let known: [(&str, Vec<(String, &'static str, Vec<i64>)>); 7] = [
+    let known: [(&str, Vec<(String, &'static str, Vec<i64>)>); 9] = [
         ("sam2-small/vision_encoder.onnx", vec![img("pixel_values", 1024)]),
         ("birefnet-lite/model.onnx", vec![img("input_image", 1024)]),
         ("lama/lama_fp32.onnx", vec![img("image", 512), ("mask".into(), "f32", vec![1, 1, 512, 512])]),
         ("scunet/scunet_color_real_psnr.onnx", vec![img("input", 256)]),
         ("realesr-general/realesr-general-x4v3.onnx", vec![img("input", 256)]),
+        ("sd15-inpaint/vae_encoder/model.onnx", vec![("sample".into(), "f16", vec![1, 3, 512, 512])]),
+        ("sd15-inpaint/vae_decoder/model.onnx", vec![("latent_sample".into(), "f16", vec![1, 4, 64, 64])]),
         (
             "sd15-inpaint/unet-snel/model.onnx",
             vec![

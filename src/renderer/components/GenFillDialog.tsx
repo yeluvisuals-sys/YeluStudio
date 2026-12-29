@@ -23,7 +23,7 @@ function PromptFields({ prompt, setPrompt, quality, setQuality }: { prompt: stri
         Kwaliteit
         <select value={quality} onChange={(e) => setQuality(e.target.value as GenQuality)}>
           <option value="goed">Goed (18 stappen)</option>
-          <option value="snel">Snel (6 stappen)</option>
+          <option value="snel">Snel (8 stappen)</option>
         </select>
       </label>
       {quality === 'snel' && <p className="hint">De eerste keer wordt hiervoor een klein extra model opgehaald (135 MB) en klaargezet.</p>}

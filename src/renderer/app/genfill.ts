@@ -15,7 +15,7 @@ const api = () => window.yelu;
 export type GenQuality = 'snel' | 'goed';
 interface GenHow { steps: number; guidance: number; lcm: boolean }
 /** Snel gebruikt het LCM-model: enkele stappen, en per stap half zoveel rekenwerk (geen sturing nodig). */
-const GEN: Record<GenQuality, GenHow> = { snel: { steps: 6, guidance: 1, lcm: true }, goed: { steps: 18, guidance: 7.5, lcm: false } };
+const GEN: Record<GenQuality, GenHow> = { snel: { steps: 8, guidance: 1, lcm: true }, goed: { steps: 18, guidance: 7.5, lcm: false } };
 const SLOW_DRAFT: GenHow = { steps: 10, guidance: 7.5, lcm: false };
 
 /** Wat we het model vragen te vermijden (tekst en kaders in een foto zijn bijna altijd fout). */
