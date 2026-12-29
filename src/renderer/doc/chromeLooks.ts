@@ -62,27 +62,27 @@ export const LOOKS: Look[] = [
     },
     clips: [map('Paars en oranje', stops([0, '#000000'], [0.22, '#08000c'], [0.45, '#c223d8'], [0.6, '#f03ad0'], [0.7, '#ff8a1c'], [0.9, '#ff981c'], [1, '#fff3cf']))],
     group: { outerGlow: { ...D.outerGlow, color: '#d420ff', opacity: 0.8, size: 38, noise: 0.35 } },
-    sparkles: { count: 1, size: 0.8, angle: 20 },
+    sparkles: { count: 1, size: 1.1, angle: 20 },
   },
   {
     id: 'look:iris', name: 'Chroom regenboog', en: 'Iridescent Chrome',
     style: {
       gradientOverlay: { ...D.gradientOverlay, angle: 78, stops: stops([0, '#565656'], [0.2, '#a8a8a8'], [0.42, '#626262'], [0.62, '#b8b8b8'], [0.8, '#5a5a5a'], [1, '#a4a4a4']) },
       satin: { ...D.satin, color: '#ffffff', blend: 'overlay', opacity: 0.3, angle: 17, distance: 60, size: 90, contour: 'gaussian', invert: false },
-      bevel: { ...D.bevel, ...own, size: 32, depth: 450, soften: 7, angle: 90, altitude: 30, highlight: 1, shadow: 1 },
+      bevel: { ...D.bevel, ...own, size: 30, depth: 140, soften: 10, angle: 110, altitude: 50, highlight: 1, shadow: 0.95 },
     },
     clips: [
       // drie kanalen die uit elkaar lopen, zoals olie op water
       curves('Regenboogcurve', {
-        r: [[0, 0.75], [0.1, 0.95], [0.2, 0.15], [0.3, 0.75], [0.4, 0.5], [0.5, 0.08], [0.6, 0.1], [0.68, 0.5], [0.76, 0.98], [0.84, 0.3], [0.92, 0.9], [1, 0.95]],
-        g: [[0, 0.78], [0.1, 0.6], [0.2, 0.65], [0.3, 0.3], [0.4, 0.33], [0.5, 0.1], [0.6, 0.45], [0.68, 0.85], [0.76, 0.9], [0.84, 0.35], [0.92, 0.75], [1, 0.97]],
-        b: [[0, 0.82], [0.1, 0.2], [0.2, 0.9], [0.3, 0.12], [0.4, 0.22], [0.5, 0.3], [0.6, 0.82], [0.68, 0.95], [0.76, 0.6], [0.84, 0.9], [0.92, 0.35], [1, 1]],
+        r: [[0, 0.92], [0.05, 0.2], [0.1, 0.95], [0.16, 0.95], [0.22, 0.2], [0.3, 0.72], [0.4, 0.5], [0.5, 0.08], [0.6, 0.1], [0.68, 0.5], [0.76, 0.98], [0.84, 0.3], [0.92, 0.95], [1, 0.3]],
+        g: [[0, 0.93], [0.05, 0.2], [0.1, 0.95], [0.16, 0.45], [0.22, 0.6], [0.3, 0.3], [0.4, 0.33], [0.5, 0.1], [0.6, 0.45], [0.68, 0.85], [0.76, 0.9], [0.84, 0.35], [0.92, 0.95], [1, 0.32]],
+        b: [[0, 0.95], [0.05, 0.25], [0.1, 0.9], [0.16, 0.15], [0.22, 0.85], [0.3, 0.15], [0.4, 0.22], [0.5, 0.3], [0.6, 0.82], [0.68, 0.95], [0.76, 0.6], [0.84, 0.9], [0.92, 0.9], [1, 0.4]],
       }),
       { name: 'Kleur dempen', adjust: defaultAdjustment('blackWhite'), opacity: 0.12 },
     ],
     group: {
       bevel: { ...D.bevel, ...own, size: 10, depth: 272, angle: 90, altitude: 30, hiBlend: 'multiply', hiColor: '#000000', highlight: 0.25, shadow: 0.45 },
-      stroke: { ...D.stroke, color: '#8a8f98', size: 2 },
+      stroke: { ...D.stroke, color: '#5d626c', size: 2 },
     },
     sparkles: null,
   },

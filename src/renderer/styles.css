@@ -2018,8 +2018,8 @@ button.link { all: unset; cursor: pointer; color: var(--accent, #a9c4e8); font-s
 .style-tools input { flex: 1; min-width: 0; }
 .style-tools button { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .style-grid h3, .ge-presets h3 { display: flex; align-items: center; gap: 2px; margin: 0 0 4px; font-size: 12px; font-weight: 500; }
-.fold { flex: 1; display: inline-flex; align-items: center; gap: 4px; padding: 2px 0; background: none; text-align: left; color: var(--text-dim); }
-.fold:hover:not(:disabled) { background: none; color: var(--text); }
+button.fold { flex: 1; display: inline-flex; align-items: center; gap: 4px; padding: 2px 0; background: none; text-align: left; color: var(--text-dim); }
+button.fold:hover:not(:disabled) { background: none; color: var(--text); }
 .style-cells { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 4px; }
 .style-cells button { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0; padding: 4px; background: none; border-radius: 8px; }
 .style-cells button:hover { background: var(--bg-3); }

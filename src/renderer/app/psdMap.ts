@@ -7,7 +7,7 @@ import { BLEND_IF_CHANNELS, cleanBlendIf, type BlendIf, type BlendRange } from '
 import { convertColor, hexToRgb, rgbToHex } from '../../core/color';
 import { CONTOURS, contourPoints, curveTable, type Contour, type ContourPt } from '../../core/contour';
 import type { FxBevel, FxGlow, FxGradient, FxOverlay, FxPattern, FxSatin, FxShadow, FxStroke, LayerStyle, Locks, ShapeInfo, TextInfo, TextRun, TextRunStyle, VectorMask } from '../../core/document';
-import type { GradientStop } from '../../core/gradient';
+import { plainStops, type GradientStop } from '../../core/gradient';
 import { toHalf } from '../../core/half';
 import type { SubPath, Vec } from '../../core/path';
 import { WARP_STYLES, type WarpStyle } from '../../core/warps';
@@ -49,7 +49,7 @@ const stopsOut = (stops: GradientStop[], c: MapCtx) => {
 const interpolationOut = (stops: GradientStop[], smooth: number | undefined, c: MapCtx): J => {
   const s = [...stops].sort((a, b) => a.pos - b.pos), g = stopsOut(stops, c);
   const mids = (l: GradientStop[]) => l.slice(0, -1).map((x) => x.mid ?? 0.5);
-  return { method: 'Gcls', smoothness: smooth ?? 0, stops: g.stops, midpoints: mids(s.filter((x) => x.k !== 'o')), opacity_stops: g.opacity_stops, opacity_midpoints: mids(s.filter((x) => x.k !== 'c')) };
+  return { method: 'classic', smoothness: (smooth ?? 0) * 100, stops: g.stops, midpoints: mids(s.filter((x) => x.k !== 'o')), opacity_stops: g.opacity_stops, opacity_midpoints: mids(s.filter((x) => x.k !== 'c')) };
 };
 
 /** De punten van een verloop; kleur en dekking samen als ze op dezelfde plaatsen staan, anders los van elkaar. */
@@ -76,7 +76,7 @@ export function stopsIn(g: J, c: MapCtx): GradientStop[] {
   if (out.length === 1) out.push({ ...out[0], pos: 1 });
   return out;
 }
-const smoothIn = (g: J): { smooth?: number } => (g.interpolation?.smoothness ? { smooth: g.interpolation.smoothness } : {});
+const smoothIn = (g: J): { smooth?: number } => (g.interpolation?.smoothness ? { smooth: g.interpolation.smoothness / 100 } : {});
 
 // ---------------------------------------------------------------- aanpassingen
 
@@ -271,9 +271,10 @@ export function styleOut(s: LayerStyle, c: MapCtx, pattern: (p: PatternRef) => s
   const all = <T extends { enabled: boolean }>(one: T | undefined, more: T[] | undefined) => [...(one ? [one] : []), ...(more ?? [])].map((f) => (s.off ? { ...f, enabled: false } : f));
   const lit = (f: { global?: boolean; angle: number }) => !!(f.global && L && Math.abs(L.angle - f.angle) < 0.01);
   const shadow = (f: FxShadow, drop: boolean) => ({ common: common(f), color: colorOut(f.color, c), angle: f.angle, use_global_light: lit(f), distance: f.distance, spread: f.spread, size: f.size, contour: contourOut(f.contour), anti_alias: !!f.aa, noise: f.noise ?? 0, knocks_out: drop && f.knock !== false });
-  const grad = (g: J) => ({ ...stopsOut(g.stops, c), style: g.shape === 'burst' ? 'ShapeBurst' : shapeOut(g.shape), angle: g.angle, scale: (g.scale ?? 100) / 100, reverse: g.reverse, align: g.align !== false, offset: [g.x ?? 0, g.y ?? 0] });
+  // een PSD-verloop loopt hier recht van punt tot punt: vloeiendheid en middelpunten worden extra punten
+  const grad = (g: J) => ({ ...stopsOut(plainStops(g.stops, 48, g.smooth ?? 0), c), style: g.shape === 'burst' ? 'ShapeBurst' : shapeOut(g.shape), angle: g.angle, scale: (g.scale ?? 100) / 100, reverse: g.reverse, align: g.align !== false, offset: [g.x ?? 0, g.y ?? 0] });
   const glow = (f: FxGlow) => ({
-    common: common(f), paint: f.stops ? { Gradient: { ...grad({ stops: f.stops, angle: 90, reverse: false }) } } : { Color: colorOut(f.color, c) },
+    common: common(f), paint: f.stops ? { Gradient: { ...grad({ stops: f.stops, smooth: f.smooth, angle: 90, reverse: false }) } } : { Color: colorOut(f.color, c) },
     technique: f.technique === 'precise' ? 'Precise' : 'Softer', spread: f.spread, size: f.size, contour: contourOut(f.contour), anti_alias: !!f.aa, range: f.range ?? 1, jitter: f.jitter ?? 0, noise: f.noise ?? 0, source: f.source === 'center' ? 'Center' : 'Edge',
   });
   for (const f of all(s.dropShadow, s.more?.dropShadow)) out.push({ DropShadow: shadow(f, true) });
