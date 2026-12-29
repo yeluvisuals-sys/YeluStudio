@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanPlan, describeStep, guardPlan, MAX_STEPS, parsePrompt } from './promptPlan';
+import { cleanPlan, describeStep, guardPlan, MAX_STEPS, parsePrompt, plainOrder } from './promptPlan';
 
 const p = (t: string) => parsePrompt(t).stappen.map((s) => describeStep(s));
 
@@ -36,6 +36,7 @@ describe('tekstprompt', () => {
     expect(p('de foto is te donker')).toEqual(['Licht: belichting +0,6 EV', false]);
     expect(p('de lucht is te licht')).toEqual(['Licht (lucht): belichting -0,5 EV', false]);
     expect(p('te warm')).toEqual(['Kleur: koeler +25', false]);
+    expect(p('de kleuren zijn te schreeuwerig')).toEqual(['Kleur: verzadiging -30', false]);
     expect(p('minder fel en zachter contrast')).toEqual(['Kleur: verzadiging -30 | Licht: contrast -30', false]);
     expect(p('de lucht niet donkerder')).toEqual(['', true]);
     expect(p('een zwart-witfoto met veel contrast en wat korrel')).toEqual(['Zwart-wit | Licht: contrast +51 | Effect: korrel +25', false]);
@@ -68,5 +69,17 @@ describe('tekstprompt', () => {
   });
   it('zegt wat het niet begreep', () => {
     expect(parsePrompt('warmer, voeg een draak toe').opmerking).toContain('draak');
+  });
+});
+
+describe('plainOrder: wanneer het taalmodel niet nodig is', () => {
+  const sure = (t: string) => plainOrder(t, parsePrompt(t));
+  it('gewone opdrachten gaan meteen', () => {
+    for (const t of ['iets warmer en meer contrast', 'schaduwen lichter, hooglichten terug', 'haal de prullenbak weg', 'de lucht donkerder', 'te geel', 'maak het gezicht lichter', 'achtergrond wazig en zwart-wit', 'zet de wagen en de boom op een aparte laag', 'snijd bij naar 4:5', 'haal de kabels en de vuilbak weg en maak alles wat lichter'])
+      expect([t, sure(t)]).toEqual([t, true]);
+  });
+  it('bij twijfel beslist het taalmodel', () => {
+    for (const t of ['er zit een vieze gele waas over de foto', 'ik wil enkel de auto in kleur, de rest zwart-wit', 'de koplampen moeten feller branden', 'ik wil een cinematische look met blauwe schaduwen', 'haal alle voorbijgangers weg maar laat de fietser staan', 'bestel een pizza'])
+      expect([t, sure(t)]).toEqual([t, false]);
   });
 });

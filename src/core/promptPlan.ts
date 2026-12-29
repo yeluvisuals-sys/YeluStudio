@@ -207,7 +207,7 @@ export function parsePrompt(text: string): PromptPlan {
       continue;
     }
     // "te donker" vraagt om lichter, "te warm" om koeler, "te veel contrast" om minder
-    const over = has(/\bte (veel |hard |erg )?(donker|licht|helder|fel|warm|koel|koud|kil|scherp|bont|contrast|verzadigd)/);
+    const over = has(/\bte (veel |hard |erg )?(donker|licht|helder|fel|warm|koel|koud|kil|scherp|bont|schreeuwerig|contrast|verzadigd)/);
 
     // een voorwerp selecteren of op een eigen laag zetten
     const action = objectAction(c);
@@ -273,7 +273,7 @@ export function parsePrompt(text: string): PromptPlan {
       steps.push({ soort: 'kleurband', waar: where, kleur: band, kleurtoon: 0, verzadiging: n(has(/donkerder|lichter/) ? 0 : 35 * less), helderheid: n(has(/donkerder/) ? -30 : has(/lichter/) ? 30 : 0) });
       const at = steps.findIndex((s) => s === (l as PromptStep));
       if (at >= 0) steps.splice(at, 1);
-    } else if (has(/verzadig|kleurrijk|levendig|\bfel\b|feller|\bbont|kleur|blauwer|intenser/) && !has(/zwart/)) w.verzadiging = n(30 * (over ? -1 : less));
+    } else if (has(/verzadig|kleurrijk|levendig|\bfel\b|feller|\bbont|schreeuwerig|kleur|blauwer|intenser/) && !has(/zwart/)) w.verzadiging = n(30 * (over ? -1 : less));
     if (cleanPlan({ stappen: [w] }).stappen.length) steps.push(w);
 
     const e = { ...E0 } as Extract<PromptStep, { soort: 'effect' }>;
@@ -290,4 +290,41 @@ export function parsePrompt(text: string): PromptPlan {
     if (steps.length === count) missed.push(c);
   }
   return cleanPlan({ stappen: steps, opmerking: missed.length ? `Niet begrepen: ${missed.map((m) => `"${m}"`).join(', ')}.` : '' });
+}
+
+/** Woorden die de woordherkenning hierboven echt begrijpt, met de vulwoorden die niets aan de betekenis veranderen. */
+const KNOWN = new Set(
+  `de het een deze die dit dat er uit alles klaar hem ze hij zij haar mijn foto beeld afbeelding is zijn ik wil graag even eens aub alsjeblieft maak maken zet geef mag moet kan je jij in op van voor met en ook dan daarna aan bij naar tot door wat meer
+  iets beetje lichtjes subtiel tikje klein veel flink sterk sterke heel erg extra fors echt te hard minder verminder verlaag lager omlaag terug zachter dempen temper verhoog
+  lucht hemel achtergrond gezicht gezichten onderwerp persoon auto wagen product
+  ruis zwart wit zwartwit zwart-wit zwart-witfoto zwartwitfoto monochroom zonsondergang avondrood gouden blauw uur schemer dramatisch dramatische dreigend dreigende bewolkt bewolkte grijze wolken blauwe helderblauwe vervang vervangen andere nieuwe
+  vervaag vervagen wazig wazige onscherp onscherpe bokeh blur dag avond avondfoto avondsfeer nacht verwijder verwijderen weg weghalen wegwerken haal wissen
+  huid rimpels puistjes gladder egaler ogen tanden witter lichter helderder vierkant vierkante instagram story reel tiktok breedbeeld bijsnijden snijd uitsnede crop bij recht rechtzetten waterpas horizon
+  schaduw schaduwen donkerder dieper ophalen open hooglicht hooglichten uitgebeten overbelicht onderbelicht ophelderen belichting licht donker contrast diep diepe
+  warmer warm warme koeler kouder koel koele koud kil kille verzadiging verzadigd kleurrijk kleurrijker levendig levendiger fel feller bont schreeuwerig schreeuwerige kleur kleuren blauwer groener roder geler intenser
+  rood rode oranje geel gele groen groene turquoise cyaan paars paarse roze magenta
+  scherper scherp verscherp verscherpen scherpte detail details structuur punch nevel mist korrel filmisch filmlook analoog vintage vignet randen hoeken
+  selecteer selecteren isoleer aparte apart nieuwe eigen afzonderlijke losse laag layer knip knippen uitknippen kopieer plaats`.split(/\s+/),
+);
+/** Woorden waardoor een zin meer zegt dan de losse woorden: "enkel de auto", "de rest", "alles behalve". */
+const TRICKY = /\b(enkel|alleen|rest|behalve|zonder|niet|geen|laat|zoals|alsof|elk|elke|ieder|tegen|zodat|waar|tussen)\b/;
+
+/**
+ * Is een opdracht zo eenvoudig dat de woordherkenning ze helemaal begrijpt? Bij één onbekend woord ("te
+ * schreeuwerig", "de koplampen feller") kan ze het omgekeerde doen: dan beslist beter het taalmodel.
+ */
+export function plainOrder(text: string, plan: PromptPlan): boolean {
+  if (!plan.stappen.length || plan.opmerking) return false;
+  let t = text.toLowerCase();
+  if (TRICKY.test(t)) return false;
+  // namen van voorwerpen mogen onbekend zijn, zolang het gewone korte namen zijn
+  for (const s of plan.stappen) {
+    if (s.soort !== 'verwijder' && s.soort !== 'object') continue;
+    if (s.wat.split(' ').length > 3) return false;
+    for (const w of s.wat.toLowerCase().split(' ')) t = t.replace(w, ' ');
+  }
+  const words = t.replace(/\d+\s*:\s*\d+/g, ' ').split(/[^a-zà-ÿ-]+/).filter(Boolean);
+  // een waas kan nevel zijn, maar ook een kleurzweem
+  if (/\bwaas\b/.test(t)) return /^\W*(verwijder|haal|minder)?\s*(de|het)?\s*waas( weg)?\W*$/.test(t.trim());
+  return words.every((w) => KNOWN.has(w));
 }
