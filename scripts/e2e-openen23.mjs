@@ -20,7 +20,7 @@ try {
     window.__seen = [];
     new MutationObserver(() => {
       const el = document.querySelector('.opening-photo');
-      if (el && !window.__seen.length) { const b = el.getBoundingClientRect(); window.__seen.push({ docs: window.__yelu.ui().docs.length, w: b.width, h: b.height }); }
+      if (el && !window.__seen.length) { const o = window.__yelu.ui().opening, i = el.querySelector('img'); window.__seen.push({ docs: window.__yelu.ui().docs.length, w: o.w, h: o.h, fit: getComputedStyle(i).objectFit }); }
     }).observe(document.body, { childList: true, subtree: true });
   });
   await win.evaluate((p) => void window.__yelu.openFiles([p]), big);
@@ -29,7 +29,7 @@ try {
   await win.waitForTimeout(500);
   const [s] = await win.evaluate(() => window.__seen);
   ok(s && s.docs === 0, 'de foto was al te zien voor het document klaar was');
-  ok(s && Math.abs(s.w / s.h - 1.5) < 0.02, `voorbeeld heeft de juiste verhouding (${s && s.w}x${s && s.h})`);
+  ok(s && s.w === 4500 && s.h === 3000 && s.fit === 'contain', `voorbeeld is de hele foto, niet uitgerekt (${s && s.w}x${s && s.h}, ${s && s.fit})`);
   ok((await win.locator('.opening-photo').count()) === 0, 'voorbeeld is weg als het document er staat');
   await shot(win, 'openen23-01');
   await win.evaluate((p) => void window.__yelu.openFiles([p]), portrait);
