@@ -1059,6 +1059,7 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
                 num(cmd, "guidance", 7.5) as f32,
                 cmd["seed"].as_u64().unwrap_or(1),
                 cmd["lcm"].as_bool().unwrap_or(false),
+                num(cmd, "free", 0.0) as f32,
             )?;
             info["ok"] = json!(true);
             Ok((info, Vec::new()))

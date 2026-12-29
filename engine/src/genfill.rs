@@ -39,6 +39,11 @@ pub struct Job {
     /// het snelle model (LCM): enkele stappen, met nieuwe ruis ertussen
     lcm: bool,
     rng: Rng,
+    /// voor een opdracht met tekst: zoveel eerste stappen kijkt het model vooral naar de tekst
+    free: usize,
+    /// latente beelden van een leeg vlak en van het origineel (alleen bij `free` > 0)
+    blank: Vec<f32>,
+    orig: Vec<f32>,
 }
 
 static JOB: Mutex<Option<Job>> = Mutex::new(None);
@@ -169,6 +174,7 @@ pub fn start(
     guidance: f32,
     seed: u64,
     lcm: bool,
+    free: f32,
 ) -> Result<serde_json::Value> {
     if px.len() != w * h || mask.len() != w * h || w == 0 || h == 0 {
         return Err(anyhow!("ongeldig gebied voor generatief vullen"));
@@ -188,19 +194,15 @@ pub fn start(
         }
     }
     let cond = text_embeddings(dir, prompt, negative)?;
-    let enc = ai::run(
-        &dir.join("vae_encoder/model.onnx"),
-        vec![(
-            "sample",
-            Input::F16(vec![1, 3, mh as i64, mw as i64], masked),
-        )],
-    )?;
-    let (_, lat) = enc
-        .get("latent_sample")
-        .ok_or_else(|| anyhow!("onverwachte uitvoer van de beeldcodering"))?;
-    if lat.len() != 4 * lw * lh {
-        return Err(anyhow!("onverwachte grootte van de beeldcodering"));
-    }
+    let encode = |img: Vec<f16>| -> Result<Vec<f32>> {
+        let enc = ai::run(&dir.join("vae_encoder/model.onnx"), vec![("sample", Input::F16(vec![1, 3, mh as i64, mw as i64], img))])?;
+        let (_, lat) = enc.get("latent_sample").ok_or_else(|| anyhow!("onverwachte uitvoer van de beeldcodering"))?;
+        if lat.len() != 4 * lw * lh {
+            return Err(anyhow!("onverwachte grootte van de beeldcodering"));
+        }
+        Ok(lat.iter().map(|v| v * LATENT_SCALE).collect())
+    };
+    let lat = encode(masked)?;
     // masker op latente grootte: een vak telt mee zodra er iets in te vullen valt
     let mut lat_extra = vec![0f32; 5 * lw * lh];
     for ly in 0..lh {
@@ -215,13 +217,20 @@ pub fn start(
         }
     }
     for (i, v) in lat.iter().enumerate() {
-        lat_extra[lw * lh + i] = v * LATENT_SCALE;
+        lat_extra[lw * lh + i] = *v;
     }
     let mut rng = Rng(seed.wrapping_mul(0x9E3779B97F4A7C15) | 1);
     let z: Vec<f32> = (0..4 * lw * lh).map(|_| rng.normal()).collect();
     let alphas = alpha_bars();
     let timesteps = if lcm { lcm_schedule(steps) } else { schedule(&alphas, steps.clamp(1, 100)) };
     let steps = timesteps.len();
+    let free = if prompt.trim().is_empty() { 0 } else { (steps as f32 * free.clamp(0.0, 0.9)).round() as usize };
+    let (mut blank, mut orig) = (vec![], vec![]);
+    if free > 0 {
+        blank = encode(vec![f16::ZERO; 3 * mw * mh])?;
+        let whole = (0..3 * mw * mh).map(|i| f16::from_f32(small[i % (mw * mh)][i / (mw * mh)].clamp(0.0, 1.0) * 2.0 - 1.0)).collect();
+        orig = encode(whole)?;
+    }
     *JOB.lock().map_err(|_| anyhow!("generatief vullen bezet"))? = Some(Job {
         dir: dir.to_path_buf(),
         w,
@@ -240,6 +249,9 @@ pub fn start(
         alphas,
         lcm,
         rng,
+        free,
+        blank,
+        orig,
     });
     Ok(serde_json::json!({"steps": steps, "mw": mw, "mh": mh}))
 }
@@ -326,11 +338,25 @@ pub fn step() -> Result<usize> {
     let (lw, lh) = (j.mw / 8, j.mh / 8);
     let n = lw * lh;
     let t = j.timesteps[j.i];
+    // Het model vult een vak in een foto het liefst aan met de omgeving en slaat de opdracht dan over. Daarom legt het in
+    // de eerste stappen, waarin de grote vormen ontstaan, een vrij beeld aan volgens de tekst; buiten de selectie staat
+    // dan het origineel met evenveel ruis. In de andere stappen sluit het aan op de omgeving.
+    let mut extra = j.lat_extra.clone();
+    if j.i < j.free {
+        let a = j.alphas[t];
+        for k in 0..4 * n {
+            if j.lat_extra[k % n] < 0.5 {
+                j.z[k] = (a.sqrt() * j.orig[k] as f64 + (1.0 - a).sqrt() * j.rng.normal() as f64) as f32;
+            }
+        }
+        extra[..n].fill(1.0);
+        extra[n..].copy_from_slice(&j.blank);
+    }
     // zonder sturing (guidance 1) is alleen de opdracht zelf nodig: half zoveel rekenwerk
     let b = if j.guidance > 1.0 { 2 } else { 1 };
     let mut sample = Vec::with_capacity(b * 9 * n);
     for _ in 0..b {
-        sample.extend(j.z.iter().chain(j.lat_extra.iter()).map(|&v| f16::from_f32(v)));
+        sample.extend(j.z.iter().chain(extra.iter()).map(|&v| f16::from_f32(v)));
     }
     let out = ai::run(
         &j.dir.join(if j.lcm { FAST_UNET } else { "unet/model.onnx" }),
@@ -526,7 +552,7 @@ mod tests {
             })
             .collect();
         let t = std::time::Instant::now();
-        let info = start(&dir, px, mask, w, h, "a red barn", "", 4, 7.5, 1, false).expect("start");
+        let info = start(&dir, px, mask, w, h, "a red barn", "", 4, 7.5, 1, false, 0.0).expect("start");
         eprintln!("start {:?} {info}", t.elapsed());
         for _ in 0..4 {
             step().expect("stap");
