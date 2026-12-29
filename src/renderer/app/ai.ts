@@ -169,11 +169,17 @@ async function textShape(d: DocSession, prompt: string, threshold: number, progr
   return toShape(d, res);
 }
 
+const AREA = /\b(sky|clouds?|grass|lawn|water|sea|lake|river|beach|sand|snow|ice|road|street|sidewalk|driveway|floor|ceiling|walls?|mountains?|shadows?|reflection|hair|trees)\b/;
 /** Selecteren > Met tekst: selecteert wat je beschrijft. */
 export async function selectByText(d: DocSession, prompt: string, mode: SelectMode = 'replace', threshold = 0.4) {
-  if (!(await ensureModel('clipseg'))) return;
+  const clip = await ensureModel('clipseg');
+  if (!clip) return;
   await runTask('Selecteren met tekst', async (progress, signal) => {
-    const shape = await textShape(d, prompt, threshold, progress, signal);
+    const words = translatePrompt(prompt);
+    const hit = await findByText(d, clip, words, [threshold], (f) => progress(f * 0.5), signal);
+    // een voorwerp krijgt een precieze omtrek; lucht, gras of water heeft geen vorm om te volgen
+    const sam = AREA.test(words) ? undefined : (await api().aiModels()).find((m) => m.id === 'sam2-small' && m.installed)?.dir;
+    const shape = !hit ? null : sam ? await fineShape(d, sam, hit.rough, hit.found, (f) => progress(0.5 + f * 0.5), signal) : toShape(d, hit.rough);
     if (!shape) return toast(`Niets gevonden voor "${prompt}". Probeer een ander woord, of in het Engels.`, 'warning');
     setSelection(d, await combine(d, d.history.current.selection ?? null, shape, mode), `Selecteren: ${prompt}`);
   });
@@ -532,20 +538,46 @@ async function objectShape(d: DocSession, what: string, progress: (f: number) =>
   const clip = await ensureModel('clipseg');
   if (!clip) throw new Error('zonder het model voor selecteren met tekst kan ik geen voorwerpen zoeken');
   const sam = await ensureModel('sam2-small');
-  const stop = () => { if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError'); };
-  const read = (res: ArrayBuffer) => { const [x, y, w, h] = new Uint32Array(res, 0, 4); return w && h ? blobs(new Uint16Array(res, 16, w * h), w, h, x, y) : []; };
   const prompt = translatePrompt(what.replace(/\b(linkse?|linker|rechtse?|rechter|alle|beide)\b/g, ' ').trim() || what);
-  let rough: ArrayBuffer | null = null, found: Blob[] = [];
-  for (const threshold of [0.4, 0.25]) {
-    rough = await withImage(d, 'ai_text', { model: clip, prompt, threshold }, (f) => progress(f * 0.4), signal);
-    stop();
-    found = read(rough);
-    if (found.length) break;
+  const hit = await findByText(d, clip, prompt, [0.4, 0.25], (f) => progress(f * 0.4), signal);
+  if (!hit) return null;
+  return sam ? fineShape(d, sam, hit.rough, pickBlobs(hit.found, what), (f) => progress(0.4 + f * 0.6), signal) : toShape(d, hit.rough);
+}
+
+const readBlobs = (res: ArrayBuffer) => {
+  const [x, y, w, h] = new Uint32Array(res, 0, 4);
+  return w && h ? blobs(new Uint16Array(res, 16, w * h), w, h, x, y) : [];
+};
+
+/**
+ * Zoekt een woord met het tekstmodel. Dat bekijkt de foto heel klein; vindt het niets, dan kijkt het nog eens van
+ * dichterbij, in vier overlappende stukken (voor kleine dingen zoals een nummerplaat).
+ */
+async function findByText(d: DocSession, clip: string, prompt: string, thresholds: number[], progress: (f: number) => void, signal: AbortSignal): Promise<{ rough: ArrayBuffer; found: Blob[] } | null> {
+  const look = async (threshold: number, crop?: [number, number, number, number]) => {
+    const rough = await withImage(d, 'ai_text', { model: clip, prompt, threshold, crop }, crop ? undefined : (f) => progress(f * 0.5), signal);
+    if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
+    return { rough, found: readBlobs(rough) };
+  };
+  for (const t of thresholds) {
+    const r = await look(t);
+    if (r.found.length) return r;
   }
-  if (!rough || !found.length) return null;
-  if (!sam) return toShape(d, rough);
+  const { width: W, height: H } = d.state;
+  const w = Math.round(W * 0.6), h = Math.round(H * 0.6);
+  let best: { rough: ArrayBuffer; found: Blob[] } | null = null;
+  for (const [i, [x, y]] of [[0, 0], [W - w, 0], [0, H - h], [W - w, H - h]].entries()) {
+    const r = await look(Math.max(0.45, thresholds[0]), [x, y, w, h]);
+    if (r.found.length && (!best || r.found[0].area > best.found[0].area)) best = r;
+    progress(0.5 + (i + 1) / 8);
+  }
+  return best;
+}
+
+/** Van ruwe vlekken naar een precieze omtrek met het objectmodel; past die niet bij de vlek, dan blijft de vlek staan. */
+async function fineShape(d: DocSession, sam: string, rough: ArrayBuffer, picked: Blob[], progress: (f: number) => void, signal: AbortSignal): Promise<Selection | null> {
+  const stop = () => { if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError'); };
   let all: Selection | null = null;
-  const picked = pickBlobs(found, what);
   for (const [i, b] of picked.entries()) {
     const pad = Math.round(Math.max(b.box[2] - b.box[0], b.box[3] - b.box[1]) * 0.04);
     const box = [Math.max(0, b.box[0] - pad), Math.max(0, b.box[1] - pad), Math.min(d.state.width, b.box[2] + pad), Math.min(d.state.height, b.box[3] + pad)];
@@ -558,8 +590,8 @@ async function objectShape(d: DocSession, what: string, progress: (f: number) =>
       return toShape(d, rough);
     }
     stop();
-    progress(0.4 + (0.6 * (i + 1)) / picked.length);
-    const fine = read(res);
+    progress((i + 1) / picked.length);
+    const fine = readBlobs(res);
     // koos het objectmodel iets heel anders (een wiel, of de hele straat), dan is de grove omtrek beter
     const ok = fine.length && agreement(b, fine.reduce<[number, number, number, number]>((a, f) => [Math.min(a[0], f.box[0]), Math.min(a[1], f.box[1]), Math.max(a[2], f.box[2]), Math.max(a[3], f.box[3])], [...fine[0].box])) > 0.4;
     if (!ok) return toShape(d, rough);

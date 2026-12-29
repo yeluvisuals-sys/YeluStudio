@@ -16,6 +16,8 @@ export type GenQuality = 'snel' | 'goed';
 interface GenHow { steps: number; guidance: number; lcm: boolean }
 /** Snel gebruikt het LCM-model: enkele stappen, en per stap half zoveel rekenwerk (geen sturing nodig). */
 const GEN: Record<GenQuality, GenHow> = { snel: { steps: 8, guidance: 1, lcm: true }, goed: { steps: 18, guidance: 7.5, lcm: false } };
+/** Bij een beschrijving volgt het model in dit deel van de stappen eerst de tekst; daarna sluit het aan op de omgeving. */
+const FOLLOW = 0.4;
 const SLOW_DRAFT: GenHow = { steps: 10, guidance: 7.5, lcm: false };
 
 /** Wat we het model vragen te vermijden (tekst en kaders in een foto zijn bijna altijd fout). */
@@ -61,7 +63,7 @@ export async function generate(
 ): Promise<Uint16Array> {
   const payload = join(mask, px);
   const { steps, guidance, lcm } = how;
-  await api().engineOp('gen_start', { w, h, model: dir, prompt: prompt.trim(), negative: NEGATIVE, steps, guidance, seed, lcm }, payload.buffer as ArrayBuffer);
+  await api().engineOp('gen_start', { w, h, model: dir, prompt: prompt.trim(), negative: NEGATIVE, steps, guidance, seed, lcm, free: FOLLOW }, payload.buffer as ArrayBuffer);
   try {
     progress(0.06);
     for (let i = 0; i < steps; i++) {

@@ -47,7 +47,10 @@ try {
     };
     d.api = new Proxy({}, { get: (_t, k) => (k !== 'engineOp' ? real[k] : async (op, p, b) => {
       if (op !== 'ai_text' && op !== 'ai_select') return real.engineOp(op, p, b);
-      log.push({ op, prompt: p.prompt, box: p.box, points: p.points });
+      log.push({ op, prompt: p.prompt, box: p.box, points: p.points, crop: p.crop });
+      // een nummerplaat is te klein voor de hele foto; alleen van dichtbij, rechtsonder, te vinden
+      if (op === 'ai_text' && p.prompt === 'license plate') return p.crop && p.crop[0] > 0 && p.crop[1] > 0 ? mask([[0.8, 0.8, 0.9, 0.85]]) : new ArrayBuffer(16);
+      if (op === 'ai_select' && p.points[0][0] > W * 0.79) return mask([[0.79, 0.79, 0.91, 0.86]]);
       if (op === 'ai_text') return p.prompt === 'giraffe' ? new ArrayBuffer(16) : mask([[0.42, 0.42, 0.78, 0.78], [0.05, 0.45, 0.2, 0.6]]);
       return p.points[0][0] < W * 0.3 ? mask([[0.05, 0.45, 0.2, 0.6]]) : mask([[0.4, 0.4, 0.8, 0.8]]);
     }) });
@@ -95,6 +98,21 @@ try {
   const n = (await state()).layers.length;
   r = await ask('zet de giraffe op een aparte laag');
   ok(/niet gevonden/.test(r) && (await state()).layers.length === n, 'niet gevonden: niets veranderd en duidelijk gezegd');
+  // Selecteren > Met tekst: van dichterbij kijken en de rand laten volgen
+  await win.keyboard.press('Escape');
+  const viaMenu = async (w) => {
+    await ev(() => { window.__ops.length = 0; return window.__yelu.run('select.text'); });
+    await win.locator('.modal input[type="text"], .modal input:not([type])').first().fill(w);
+    await win.keyboard.press('Enter');
+    await win.waitForFunction(() => window.__ops.length > 0, null, { timeout: 30000 });
+    await win.waitForTimeout(300);
+    await waitIdle(win);
+    return ev(() => window.__ops.map((o) => o.op + (o.crop ? '+vak' : '')).join(' '));
+  };
+  let trace = await viaMenu('nummerplaat');
+  ok(trace === 'ai_text ai_text+vak ai_text+vak ai_text+vak ai_text+vak ai_select' && (await state()).sel > 0, `klein voorwerp van dichtbij gevonden (${trace})`);
+  trace = await viaMenu('lucht');
+  ok(trace === 'ai_text', `lucht: geen voorwerp, dus alleen het tekstmodel (${trace})`);
   await shot(win, 'object9-klaar');
   ok(!errors.length, `geen fouten in de console ${errors.slice(0, 3).join(' | ')}`);
 } catch (e) {
