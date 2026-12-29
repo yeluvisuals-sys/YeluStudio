@@ -206,17 +206,16 @@ export interface Prefs {
   recentFiles: string[];
   /** maker en copyright die in elke export komen */
   info?: FileInfo;
-  /** AI-modellen op de videokaart (DirectML): zelf meten (standaard), altijd of nooit */
+  /** snellere AI-motoren: zelf meten en kiezen (standaard; 'on' komt uit oude versies) of alleen de gewone processor */
   aiGpuMode?: 'auto' | 'on' | 'off';
-  aiGpuTest?: AiGpuTest;
 }
 
-/** Meting van een AI-stap op processor en videokaart (ms); `gpu` null = werkte niet. */
-export interface AiGpuTest {
-  version: string;
-  cpu: number;
-  gpu: number | null;
-  on: boolean;
+/** Gemeten AI-model: de gekozen motor en de tijden per motor (ms). */
+export interface AiMotor {
+  model: string;
+  engine: 'ort' | 'dml' | 'ov-cpu' | 'ov-gpu' | null;
+  tried: Record<string, { ms?: number; open?: number; diff?: number; error?: string }> | null;
+  version: string | null;
 }
 
 export const DEFAULT_PREFS: Prefs = {
@@ -496,7 +495,7 @@ export interface RawRender {
 }
 
 /** Bewerkingen die de beeldmotor op een gebied uitvoert (alleen deze zijn toegestaan). */
-export const ENGINE_OPS = ['mask_blur', 'mask_grow', 'mask_shrink', 'mask_border', 'mask_smooth', 'mask_refine', 'wand', 'color_range', 'blur_rgba', 'heal', 'spot_heal', 'freq_sep', 'oklch', 'img_cache', 'img_has', 'magnetic_snap', 'magnetic_trace', 'quick_select', 'red_eye', 'ca_fill', 'filter', 'filter_halo', 'liquify_begin', 'liquify_stroke', 'liquify_global', 'liquify_undo', 'liquify_face', 'ai_faces', 'ai_face_mask', 'raw_prefetch', 'raw_ai', 'ai_tags', 'liquify_apply', 'liquify_end', 'transform', 'resize', 'export_prep', 'merge_begin', 'merge_add', 'merge_add_pixels', 'merge_align', 'merge_run', 'merge_frame', 'merge_mask', 'merge_end', 'pano_prepare', 'pano_render', 'ps_read', 'ps_write', 'psd_begin', 'psd_layer', 'psd_group_begin', 'psd_group_end', 'psd_finish', 'psd_cancel', 'psd_open', 'psd_layer_pixels', 'psd_layer_mask', 'psd_composite', 'psd_close', 'psd_smart_source', 'psd_smart_pixels', 'psd_pattern_add', 'psd_pattern', 'file_pages', 'cmyk_tables', 'ai_info', 'ai_unload', 'ai_sam_ready', 'ai_select', 'ai_subject', 'ai_sky', 'ai_inpaint', 'ai_upscale', 'gen_start', 'gen_step', 'gen_finish', 'gen_cancel', 'ai_denoise', 'ai_prob', 'ca_scale', 'tilt', 'proof_lut', 'proof_profiles', 'deglare', 'defringe', 'ai_text', 'ai_config', 'ai_wires', 'ai_depth', 'depth_blur', 'merge_focus_index', 'merge_focus_mask'] as const;
+export const ENGINE_OPS = ['mask_blur', 'mask_grow', 'mask_shrink', 'mask_border', 'mask_smooth', 'mask_refine', 'wand', 'color_range', 'blur_rgba', 'heal', 'spot_heal', 'freq_sep', 'oklch', 'img_cache', 'img_has', 'magnetic_snap', 'magnetic_trace', 'quick_select', 'red_eye', 'ca_fill', 'filter', 'filter_halo', 'liquify_begin', 'liquify_stroke', 'liquify_global', 'liquify_undo', 'liquify_face', 'ai_faces', 'ai_face_mask', 'raw_prefetch', 'raw_ai', 'ai_tags', 'liquify_apply', 'liquify_end', 'transform', 'resize', 'export_prep', 'merge_begin', 'merge_add', 'merge_add_pixels', 'merge_align', 'merge_run', 'merge_frame', 'merge_mask', 'merge_end', 'pano_prepare', 'pano_render', 'ps_read', 'ps_write', 'psd_begin', 'psd_layer', 'psd_group_begin', 'psd_group_end', 'psd_finish', 'psd_cancel', 'psd_open', 'psd_layer_pixels', 'psd_layer_mask', 'psd_composite', 'psd_close', 'psd_smart_source', 'psd_smart_pixels', 'psd_pattern_add', 'psd_pattern', 'file_pages', 'cmyk_tables', 'ai_info', 'ai_unload', 'ai_sam_ready', 'ai_select', 'ai_subject', 'ai_sky', 'ai_inpaint', 'ai_upscale', 'gen_start', 'gen_step', 'gen_finish', 'gen_cancel', 'ai_denoise', 'ai_prob', 'ca_scale', 'tilt', 'proof_lut', 'proof_profiles', 'deglare', 'defringe', 'ai_text', 'ai_wires', 'ai_depth', 'depth_blur', 'merge_focus_index', 'merge_focus_mask'] as const;
 export type EngineOp = (typeof ENGINE_OPS)[number];
 
 /** Voorinstelling voor het RAW-venster; `settings` bevat alleen wat de preset aanpast. */
@@ -653,6 +652,9 @@ export interface YeluApi {
   aiModelCancel(id: string): Promise<void>;
   aiModelRemove(id: string): Promise<void>;
   /** lokaal taalmodel voor tekstopdrachten */
+  /** Meet het volgende AI-model op een rustig moment; geeft terug hoeveel er nog volgen. */
+  aiPrepare(): Promise<number>;
+  aiOverview(): Promise<AiMotor[]>;
   llmState(): Promise<'ready' | 'download' | 'none'>;
   /** het taalmodel alvast starten en de vaste uitleg laten inlezen */
   llmWarm(messages: unknown[]): Promise<void>;

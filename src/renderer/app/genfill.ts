@@ -79,12 +79,15 @@ export async function generate(
 /** Een willekeurig startpunt, zodat elke poging een andere variant geeft. */
 const newSeed = () => Math.floor(Math.random() * 2 ** 31);
 
-/** Rechthoek met context rond een gebied, met verhouding hoogstens 2:1 (dat ligt het model). */
+/**
+ * Vierkant met context rond een gebied: daarop is het model getraind, en voor die ene maat kan de videokaart klaargezet
+ * worden. Is de foto te smal, dan hoogstens 2:1.
+ */
 export function contextRect(b: Rect, W: number, H: number): Rect {
   const pad = Math.round(Math.max(48, 0.4 * Math.max(b.w, b.h)));
   let r = { x: b.x - pad, y: b.y - pad, w: b.w + 2 * pad, h: b.h + 2 * pad };
-  if (r.w > 2 * r.h) r = { ...r, y: r.y - (r.w / 2 - r.h) / 2, h: r.w / 2 };
-  if (r.h > 2 * r.w) r = { ...r, x: r.x - (r.h / 2 - r.w) / 2, w: r.h / 2 };
+  const s = Math.max(r.w, r.h);
+  r = { x: r.x - (s - r.w) / 2, y: r.y - (s - r.h) / 2, w: s, h: s };
   // binnen het document schuiven in plaats van afknippen (houdt de verhouding)
   r.w = Math.min(r.w, W);
   r.h = Math.min(r.h, H);
@@ -229,12 +232,12 @@ export async function generativeExpand(d: DocSession, e: Expand, prompt: string,
     }
     // de nieuwe laag: alleen wat het model maakt (en een zachte overgang over de rand)
     const gen = new Uint16Array(NW * NH * 4);
-    // één stuk per kant, met genoeg foto erbij als voorbeeld (verhouding hoogstens 2:1)
+    // één stuk per kant, met genoeg foto erbij als voorbeeld (vierkant als het kan, zoals bij vullen)
     const sides: Rect[] = [];
-    if (ex.left) sides.push({ x: 0, y: 0, w: Math.min(NW, Math.max(ex.left * 2, Math.ceil(NH / 2))), h: NH });
-    if (ex.right) { const w = Math.min(NW, Math.max(ex.right * 2, Math.ceil(NH / 2))); sides.push({ x: NW - w, y: 0, w, h: NH }); }
-    if (ex.top) sides.push({ x: 0, y: 0, w: NW, h: Math.min(NH, Math.max(ex.top * 2, Math.ceil(NW / 2))) });
-    if (ex.bottom) { const h = Math.min(NH, Math.max(ex.bottom * 2, Math.ceil(NW / 2))); sides.push({ x: 0, y: NH - h, w: NW, h }); }
+    if (ex.left) sides.push({ x: 0, y: 0, w: Math.min(NW, Math.max(ex.left * 2, NH)), h: NH });
+    if (ex.right) { const w = Math.min(NW, Math.max(ex.right * 2, NH)); sides.push({ x: NW - w, y: 0, w, h: NH }); }
+    if (ex.top) sides.push({ x: 0, y: 0, w: NW, h: Math.min(NH, Math.max(ex.top * 2, NW)) });
+    if (ex.bottom) { const h = Math.min(NH, Math.max(ex.bottom * 2, NW)); sides.push({ x: 0, y: NH - h, w: NW, h }); }
     const seed = newSeed();
     const one = 0.94 / sides.length;
     for (let s = 0; s < sides.length; s++) {

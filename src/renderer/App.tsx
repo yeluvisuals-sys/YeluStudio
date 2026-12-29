@@ -1,6 +1,6 @@
 // Hoofdvenster: menubalk, optiebalk, gereedschap links, canvas in het midden, panelen rechts.
 import { loadLibraries } from './app/library';
-import { startGpuChoice } from './app/aiBench';
+import { startAiPrepare } from './app/aiBench';
 import { LibraryView } from './components/LibraryView';
 import { FILTERS } from './app/filters';
 import { useEffect, useRef, useState } from 'react';
@@ -259,7 +259,7 @@ export function App() {
       const prefs = await window.yelu.getPrefs();
       setUi({ prefs, keymap: effectiveKeymap(prefs.keymap) });
       void loadLibraries().catch((e) => console.error(e));
-      if (!location.search.includes('bench')) startGpuChoice(prefs); // de prestatietest mag niet op de AI-meting wachten
+      if (!location.search.includes('bench')) startAiPrepare(prefs); // de prestatietest mag niet op de AI-meting wachten
       try {
         const g = await Gpu.create();
         if (cancelled) return;

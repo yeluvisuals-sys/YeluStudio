@@ -684,7 +684,7 @@ export async function upscaleImage(d: DocSession, scale: 2 | 4) {
   const out = await runTask(`Opschalen ${scale}× (AI)`, async (progress, signal) => {
     const src = new Uint16Array(await d.compositePixels((f) => progress(f * 0.08), signal));
     const res = new Uint16Array(OW * OH * 4);
-    const T = 256;
+    const T = 232; // met de rand van 12 erbij precies 256: de maat waarvoor het model klaargezet is
     const P = 12;
     const nx = Math.ceil(W / T);
     const ny = Math.ceil(H / T);

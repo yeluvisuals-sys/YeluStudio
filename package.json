@@ -87,6 +87,14 @@
       {
         "from": "engine/ort-win/DirectML.dll",
         "to": "engine/DirectML.dll"
+      },
+      {
+        "from": "engine/openvino-win",
+        "to": "engine",
+        "filter": [
+          "*.dll",
+          "cache.json"
+        ]
       }
     ],
     "win": {

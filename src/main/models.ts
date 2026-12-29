@@ -180,7 +180,7 @@ export const MODELS: ModelDef[] = [
 ];
 
 /** Map van de meegeleverde modellen (in de installatie, of in de projectmap tijdens het ontwikkelen). */
-function bundledDir(id: string): string {
+export function bundledDir(id: string): string {
   const cands = [path.join(process.resourcesPath ?? '', 'models', id), path.join(app.getAppPath(), 'models', id)];
   return cands.find((d) => fs.existsSync(d)) ?? cands[cands.length - 1];
 }

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 static RUNTIME: OnceLock<std::result::Result<String, String>> = OnceLock::new();
-static SESSIONS: OnceLock<Mutex<HashMap<PathBuf, Session>>> = OnceLock::new();
+static SESSIONS: OnceLock<Mutex<HashMap<(PathBuf, bool), Session>>> = OnceLock::new();
 
 /// Waar de ONNX Runtime-bibliotheek staat: naast de beeldmotor, of via YELU_ORT_DYLIB (tests).
 fn runtime_path() -> PathBuf {
@@ -53,21 +53,22 @@ fn threads() -> usize {
 }
 
 /// Opent (of hergebruikt) een model. Een model blijft geladen tot `unload`.
-fn with_session<T>(model: &Path, f: impl FnOnce(&mut Session) -> Result<T>) -> Result<T> {
+fn with_session<T>(model: &Path, dml: bool, f: impl FnOnce(&mut Session) -> Result<T>) -> Result<T> {
     runtime()?;
     if !model.exists() {
         return Err(anyhow!("AI-model niet gevonden: {}", model.display()));
     }
     let map = SESSIONS.get_or_init(|| Mutex::new(HashMap::new()));
     let mut map = map.lock().map_err(|_| anyhow!("AI-modellen vergrendeld"))?;
-    if !map.contains_key(model) {
+    let id = (model.to_path_buf(), dml);
+    if !map.contains_key(&id) {
         let s = Session::builder()?
             .with_optimization_level(GraphOptimizationLevel::Level3)?
             .with_intra_threads(threads())?
             // Geen geheugenarena en geen vooraf geplande buffers: anders houdt ONNX Runtime na een
             // grote berekening (onderwerp op 1024×1024) gigabytes vast en groeit dat bij elke run.
             .with_memory_pattern(false)?
-            .with_execution_providers(providers())?
+            .with_execution_providers(providers(dml))?
             .commit_from_file(model)
             .map_err(|e| {
                 anyhow!(
@@ -75,23 +76,14 @@ fn with_session<T>(model: &Path, f: impl FnOnce(&mut Session) -> Result<T>) -> R
                     model.display()
                 )
             })?;
-        map.insert(model.to_path_buf(), s);
+        map.insert(id.clone(), s);
     }
-    f(map.get_mut(model).expect("net toegevoegd"))
+    f(map.get_mut(&id).expect("net toegevoegd"))
 }
 
-static GPU: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// AI op de videokaart (DirectML) aan of uit; geladen modellen worden opnieuw geopend.
-pub fn set_gpu(on: bool) {
-    if GPU.swap(on, std::sync::atomic::Ordering::SeqCst) != on {
-        unload_all();
-    }
-}
-
-fn providers() -> Vec<ort::execution_providers::ExecutionProviderDispatch> {
+fn providers(dml: bool) -> Vec<ort::execution_providers::ExecutionProviderDispatch> {
     let cpu = ort::execution_providers::CPUExecutionProvider::default().with_arena_allocator(false).build();
-    if GPU.load(std::sync::atomic::Ordering::SeqCst) {
+    if dml {
         // valt vanzelf terug op de processor als DirectML niet beschikbaar is
         vec![ort::execution_providers::DirectMLExecutionProvider::default().build(), cpu]
     } else {
@@ -106,9 +98,11 @@ pub fn unload_all() {
     {
         m.clear();
     }
+    crate::fast::unload();
 }
 
 /// Een tensor met kommagetallen of gehele getallen voor de invoer van een model.
+#[derive(Clone)]
 pub enum Input {
     F32(Vec<i64>, Vec<f32>),
     I64(Vec<i64>, Vec<i64>),
@@ -121,9 +115,25 @@ pub fn run(
     model: &Path,
     inputs: Vec<(&str, Input)>,
 ) -> Result<HashMap<String, (Vec<i64>, Vec<f32>)>> {
-    with_session(model, |s| {
+    if let Some(out) = crate::fast::run(model, &inputs) {
+        return Ok(out);
+    }
+    let (out, ms) = run_ort(model, &inputs, false)?;
+    if let Some(k) = crate::fast::key_of(model, &inputs) {
+        crate::fast::note(model, &crate::fast::describe_inputs(&inputs), &k, ms);
+    }
+    Ok(out)
+}
+
+/// Draait een model met ONNX Runtime (processor, of DirectML) en geeft ook de rekentijd in milliseconden.
+pub fn run_ort(
+    model: &Path,
+    inputs: &[(&str, Input)],
+    dml: bool,
+) -> Result<(HashMap<String, (Vec<i64>, Vec<f32>)>, f64)> {
+    with_session(model, dml, |s| {
         let mut vals: Vec<(String, ort::session::SessionInputValue<'_>)> = Vec::new();
-        for (name, inp) in inputs {
+        for (name, inp) in inputs.iter().cloned() {
             let v: ort::session::SessionInputValue<'_> = match inp {
                 Input::F32(shape, data) if data.is_empty() => {
                     Tensor::<f32>::new(&ort::memory::Allocator::default(), shape)?.into()
@@ -143,7 +153,9 @@ pub fn run(
             };
             vals.push((name.to_string(), v));
         }
+        let t = std::time::Instant::now();
         let out = s.run(vals)?;
+        let ms = t.elapsed().as_secs_f64() * 1000.0;
         let mut res = HashMap::new();
         for (name, v) in out.iter() {
             if let Ok((shape, data)) = v.try_extract_tensor::<f32>() {
@@ -161,13 +173,13 @@ pub fn run(
                 );
             }
         }
-        Ok(res)
+        Ok((res, ms))
     })
 }
 
 /// Naam en vorm van de eerste invoer (−1 = vrij), voor modellen die in meerdere vormen bestaan.
 pub fn first_input(model: &Path) -> Result<(String, Vec<i64>)> {
-    with_session(model, |s| {
+    with_session(model, false, |s| {
         let i = s.inputs.first().ok_or_else(|| anyhow!("model zonder invoer"))?;
         let shape = match &i.input_type {
             ort::value::ValueType::Tensor { shape, .. } => shape.iter().copied().collect(),
@@ -177,9 +189,14 @@ pub fn first_input(model: &Path) -> Result<(String, Vec<i64>)> {
     })
 }
 
+/// Namen van de uitvoer, in volgorde.
+pub fn output_names(model: &Path) -> Result<Vec<String>> {
+    with_session(model, false, |s| Ok(s.outputs.iter().map(|o| o.name.clone()).collect()))
+}
+
 /// Namen en vormen van de in- en uitvoer van een model (voor controle en tests).
 pub fn describe(model: &Path) -> Result<serde_json::Value> {
-    with_session(model, |s| {
+    with_session(model, false, |s| {
         let ins: Vec<_> = s
             .inputs
             .iter()
@@ -1129,16 +1146,22 @@ pub fn upscale(
     if px.len() != w * h || w == 0 || h == 0 {
         return Err(anyhow!("ongeldige tegel voor opschalen"));
     }
-    let n = w * h;
+    // aanvullen tot een veelvoud van 256 (de rand herhalen): zo komen er maar enkele maten voor, die
+    // op de videokaart vooraf klaargezet kunnen worden
+    let (pw, ph) = (w.next_multiple_of(256), h.next_multiple_of(256));
+    let n = pw * ph;
     let mut img = vec![0f32; 3 * n];
-    for (i, p) in px.iter().enumerate() {
-        for c in 0..3 {
-            img[c * n + i] = p[c].clamp(0.0, 1.0);
+    for y in 0..ph {
+        for x in 0..pw {
+            let p = px[y.min(h - 1) * w + x.min(w - 1)];
+            for c in 0..3 {
+                img[c * n + y * pw + x] = p[c].clamp(0.0, 1.0);
+            }
         }
     }
     let out = run(
         model,
-        vec![("input", Input::F32(vec![1, 3, h as i64, w as i64], img))],
+        vec![("input", Input::F32(vec![1, 3, ph as i64, pw as i64], img))],
     )?;
     let (shape, res) = out
         .values()
@@ -1147,8 +1170,9 @@ pub fn upscale(
     if shape.len() != 4 || shape[1] != 3 {
         return Err(anyhow!("onverwachte vorm van het opschaalmodel: {shape:?}"));
     }
-    let (oh, ow) = (shape[2] as usize, shape[3] as usize);
-    let on = ow * oh;
+    let (rh, rw) = (shape[2] as usize, shape[3] as usize);
+    let (oh, ow) = (h * rh / ph, w * rw / pw);
+    let (on, rn) = (ow * oh, rw * rh);
     let (sx, sy) = (w as f32 / ow as f32, h as f32 / oh as f32);
     // bilineair uit de bron (dekking, en de terug te mengen textuur)
     let soft = |x: usize, y: usize| -> [f32; 4] {
@@ -1171,7 +1195,8 @@ pub fn upscale(
             let m = |c: usize, v: f32| {
                 (v.clamp(0.0, 1.0) * (1.0 - keep) + s[c].clamp(0.0, 1.0) * keep).clamp(0.0, 1.0)
             };
-            [m(0, res[i]), m(1, res[on + i]), m(2, res[2 * on + i]), s[3]]
+            let k = y * rw + x;
+            [m(0, res[k]), m(1, res[rn + k]), m(2, res[2 * rn + k]), s[3]]
         })
         .collect();
     Ok((o, ow, oh))

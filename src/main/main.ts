@@ -6,13 +6,13 @@ import zlib from 'node:zlib';
 import fs from 'node:fs';
 import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { Engine, warmEngine } from './engine';
+import { AI_ENGINES, aiDir, Engine, warmEngine } from './engine';
 import { SessionStore } from './sessions';
 import { TetherWatch } from './tether';
 import { Library } from './library';
 import { PresetStore, findSidecar } from './presets';
 import { askLlm, cancelPrompt, llmState, stopLlm, warmLlm } from './llm';
-import { listModels, downloadModel, cancelDownload, removeModel, modelInfo } from './models';
+import { bundledDir, modelsDir, listModels, downloadModel, cancelDownload, removeModel, modelInfo } from './models';
 import { PAGE_EXT, PICTURE_EXT, DEFAULT_PREFS, ENGINE_OPS, LIBRARIES, RAW_DEFAULTS, RAW_EXT, isRawPath, type Prefs, type EncodeOptions, type PrintLayout, type RawSettings, type RawPreset, type SpaceId } from '../shared/api';
 
 // inpakken en wegschrijven van tegels op alle rekenkernen (standaard maar vier tegelijk)
@@ -33,7 +33,9 @@ if (process.env.YELU_SOFTWARE_GPU === '1') {
 }
 if (process.env.YELU_USER_DATA) app.setPath('userData', process.env.YELU_USER_DATA);
 
-const engine = new Engine();
+const engine = new Engine(() => readPrefs().aiGpuMode !== 'off');
+/** Meet op rustige momenten welke AI-motor het snelst is; apart, zodat de app niet wacht en niet mee vastloopt. */
+const aiEngine = new Engine(() => true, true);
 /** Een tweede, kleine motor voor voorbeelden op het scherm: die wacht nooit op zwaar werk en mag halverwege stoppen. */
 const previewEngine = new Engine();
 let previewIdle: NodeJS.Timeout | null = null;
@@ -202,6 +204,7 @@ if (process.argv.includes('--self-test')) {
     else console.log(out);
     engine.stop();
     previewEngine.stop();
+    aiEngine.stop();
     app.exit(out.startsWith('OK') ? 0 : 1);
   });
 } else app.whenReady().then(() => {
@@ -655,9 +658,23 @@ if (process.argv.includes('--self-test')) {
     if (modelInfo(String(id)).installed) await engine.request({ op: 'ai_unload' });
     removeModel(String(id));
   });
-  handle('setPrefs', (p: Partial<Prefs>) => {
+  // één model per keer meten en klaarzetten; geeft terug hoeveel er nog volgen
+  handle('aiPrepare', async () => {
+    try {
+      const models = [modelsDir(), bundledDir('')];
+      const { head } = await aiEngine.request({ op: 'ai_prepare', dir: aiDir(), models, version: AI_ENGINES });
+      await engine.request({ op: 'ai_config', dir: readPrefs().aiGpuMode === 'off' ? null : aiDir() });
+      return Number(head.left) || 0;
+    } finally {
+      aiEngine.stop(); // het geheugen meteen teruggeven
+    }
+  });
+  handle('aiOverview', async () => (await engine.request({ op: 'ai_overview', dir: aiDir() })).head.list);
+  handle('setPrefs', async (p: Partial<Prefs>) => {
+    const before = readPrefs().aiGpuMode;
     const next = { ...readPrefs(), ...p };
     writePrefs(next);
+    if (next.aiGpuMode !== before) await engine.request({ op: 'ai_config', dir: next.aiGpuMode === 'off' ? null : aiDir() });
     return next;
   });
   ipcMain.on('confirmClose', () => {
@@ -686,6 +703,7 @@ if (process.argv.includes('--self-test')) {
     fs.writeFileSync(bench.out, JSON.stringify({ ...result, processMemory: memory, engineOps: ops }, null, 1));
     engine.stop();
     previewEngine.stop();
+    aiEngine.stop();
     app.exit(0);
   });
   ipcMain.on('setTitle', (_e, t: string) => win?.setTitle(t));
@@ -698,5 +716,6 @@ app.on('will-quit', stopLlm);
 app.on('window-all-closed', () => {
   engine.stop();
     previewEngine.stop();
+    aiEngine.stop();
   app.quit();
 });

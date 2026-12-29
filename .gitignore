@@ -5,4 +5,5 @@ release/
 engine/target/
 *.yelu-tmp
 engine/ort-win/
+engine/openvino-win/
 engine/llama-win/

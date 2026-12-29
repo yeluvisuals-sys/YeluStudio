@@ -53,6 +53,8 @@ const api: YeluApi = {
   aiModelDownload: invoke('aiModelDownload') as YeluApi['aiModelDownload'],
   aiModelCancel: invoke('aiModelCancel') as YeluApi['aiModelCancel'],
   aiModelRemove: invoke('aiModelRemove') as YeluApi['aiModelRemove'],
+  aiPrepare: invoke('aiPrepare') as YeluApi['aiPrepare'],
+  aiOverview: invoke('aiOverview') as YeluApi['aiOverview'],
   llmState: invoke('llmState') as YeluApi['llmState'],
   llmWarm: invoke('llmWarm') as YeluApi['llmWarm'],
   llmAsk: invoke('llmAsk') as YeluApi['llmAsk'],

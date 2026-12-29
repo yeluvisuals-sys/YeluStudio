@@ -86,6 +86,13 @@ for f, owner in [('LICENSE-onnxruntime.txt', 'ONNX Runtime 1.22.0 (onnxruntime.d
     if not os.path.exists(fp):
         raise SystemExit(f'{fp} ontbreekt: draai eerst python3 scripts/fetch-ort-dml.py <map met de NuGet-pakketten>')
     add(owner, f, open(fp, encoding='utf-8', errors='replace').read().strip())
+# OpenVINO (Intel, Apache-2.0): snellere rekenmotor voor de AI-modellen
+for f, owner in [('LICENSE', 'OpenVINO 2026.5.1 (openvino*.dll) en oneTBB (tbb*.dll)'), ('runtime-third-party-programs.txt', 'OpenVINO: onderdelen van derden'),
+                 ('onednn_third-party-programs.txt', 'oneDNN in OpenVINO: onderdelen van derden'), ('onetbb_third-party-programs.txt', 'oneTBB: onderdelen van derden')]:
+    fp = os.path.join(root, 'engine', 'openvino-win', 'licenties', f)
+    if not os.path.exists(fp):
+        raise SystemExit(f'{fp} ontbreekt: draai eerst python3 scripts/fetch-openvino.py')
+    add(owner, f, open(fp, encoding='utf-8', errors='replace').read().strip())
 # Meegeleverd AI-model voor opschalen: Real-ESRGAN (Xintao Wang, BSD-3-Clause), door YeluStudio naar ONNX omgezet
 fp = os.path.join(root, 'models', 'realesr-general', 'LICENSE.txt')
 if not os.path.exists(fp):

@@ -24,6 +24,7 @@ mod clip;
 mod color;
 mod denoise;
 mod depth;
+mod fast;
 mod export;
 mod face;
 mod filter;
@@ -966,8 +967,14 @@ fn handle(cmd: &Value, payload: Vec<u8>) -> Result<(Value, Vec<u8>)> {
         }
         "ai_sky" => Ok((json!({"ok": true}), ai::sky(cmd)?)),
         "ai_config" => {
-            ai::set_gpu(cmd["gpu"].as_bool().unwrap_or(false));
+            fast::configure(cmd["dir"].as_str().map(std::path::PathBuf::from));
             Ok((json!({"ok": true}), vec![]))
+        }
+        "ai_overview" => Ok((json!({"ok": true, "list": fast::overview(Path::new(cmd["dir"].as_str().unwrap_or_default()))}), vec![])),
+        "ai_prepare" => {
+            let models: Vec<std::path::PathBuf> = cmd["models"].as_array().into_iter().flatten().filter_map(|m| m.as_str()).map(std::path::PathBuf::from).collect();
+            let dir = cmd["dir"].as_str().ok_or_else(|| anyhow!("map ontbreekt"))?;
+            Ok((fast::prepare(Path::new(dir), &models, cmd["version"].as_str().unwrap_or("0"))?, vec![]))
         }
         "ai_text" => Ok((json!({"ok": true}), ai::text_select(cmd)?)),
         "ai_faces" => Ok((json!({"ok": true}), face::faces_json(cmd)?)),

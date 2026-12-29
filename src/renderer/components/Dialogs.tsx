@@ -15,7 +15,7 @@ import { ArtboardDialog, ExportManyDialog } from './ArtboardDialogs';
 import { GalleryDialog } from './GalleryDialog';
 import { TetherDialog } from './TetherDialog';
 import { PromptDialog } from './PromptDialog';
-import { runGpuTest, setGpu } from '../app/aiBench';
+import { prepareAll, summary } from '../app/aiBench';
 import { SpellDialog } from './SpellDialog';
 import { FindTextDialog } from './FindTextDialog';
 import { GuideDialog, GuideLayoutDialog } from './GuideDialogs';
@@ -32,7 +32,7 @@ import { useUi, setUi, ui, activeDoc, toast, runTask } from '../app/store';
 import { addDoc, newDocument, spaceName } from '../app/actions';
 import { DocSession } from '../doc/session';
 import { ACTIONS, ACTION_BY_ID, conflicts, effectiveKeymap, eventToChord, prettyChord } from '../../core/keymap';
-import type { SpaceId } from '../../shared/api';
+import type { AiMotor, SpaceId } from '../../shared/api';
 import { Icon, Logo } from './icons';
 import { CanvasSizeDialog, GridDialog, ImageSizeDialog } from './SizeDialogs';
 import { SelectionDialogs } from './SelectionDialogs';
@@ -349,8 +349,11 @@ function PrefsDialog() {
   const [space, setSpace] = useState(prefs.defaultSpace);
   const [mem, setMem] = useState(prefs.historyMemoryMB);
   const [auto, setAuto] = useState(prefs.autosaveSeconds);
-  const [aiGpu, setAiGpu] = useState(prefs.aiGpuMode ?? 'auto');
-  const [testing, setTesting] = useState(false);
+  const [aiGpu, setAiGpu] = useState<'auto' | 'off'>(prefs.aiGpuMode === 'off' ? 'off' : 'auto');
+  const [testing, setTesting] = useState('');
+  const [motors, setMotors] = useState<AiMotor[]>([]);
+  const readMotors = () => api().aiOverview().then(setMotors, () => undefined);
+  useEffect(() => void readMotors(), []);
   return (
     <Modal title="Voorkeuren" en="Preferences" onClose={close}>
       <form
@@ -358,7 +361,6 @@ function PrefsDialog() {
         onSubmit={async (e) => {
           e.preventDefault();
           const p = await api().setPrefs({ defaultSpace: space, historyMemoryMB: Math.max(256, mem), autosaveSeconds: Math.max(2, auto), aiGpuMode: aiGpu });
-          void setGpu(p);
           setUi({ prefs: p });
           for (const d of ui().docs) {
             d.historyBudgetMB = p.historyMemoryMB;
@@ -382,19 +384,21 @@ function PrefsDialog() {
           Automatisch bewaren na (seconden zonder wijziging)
           <input type="number" min={2} max={120} value={auto} onChange={(e) => setAuto(Number(e.target.value))} />
         </label>
-        <label title="AI on GPU (DirectML)">
+        <label title="AI Engine">
           AI-functies berekenen op
           <select className="ai-gpu" value={aiGpu} onChange={(e) => setAiGpu(e.target.value as typeof aiGpu)}>
             <option value="auto">Automatisch: wat op deze computer het snelst is</option>
-            <option value="on">De videokaart</option>
-            <option value="off">De processor</option>
+            <option value="off">Alleen de gewone motor op de processor</option>
           </select>
         </label>
         <p className="hint">
-          {prefs.aiGpuTest
-            ? `Gemeten: processor ${(prefs.aiGpuTest.cpu / 1000).toLocaleString('nl-BE', { maximumFractionDigits: 2 })} s, videokaart ${prefs.aiGpuTest.gpu === null ? 'werkt hiervoor niet' : `${(prefs.aiGpuTest.gpu / 1000).toLocaleString('nl-BE', { maximumFractionDigits: 2 })} s`}. Automatisch kiest ${prefs.aiGpuTest.on ? 'de videokaart' : 'de processor'}. `
-            : 'YeluStudio meet dit één keer op een rustig moment. '}
-          <button type="button" className="link" disabled={testing} onClick={async () => { setTesting(true); await runGpuTest().catch((e) => toast(String(e?.message ?? e), 'error')); setTesting(false); }}>{testing ? 'Bezig met meten…' : 'Nu meten'}</button>
+          {summary(motors)}{' '}
+          <button type="button" className="link" disabled={!!testing} onClick={async () => {
+            setTesting('Bezig met meten…');
+            await prepareAll((left) => { setTesting(left ? `Bezig met meten, nog ${left}…` : ''); void readMotors(); }).catch((e) => toast(String(e?.message ?? e), 'error'));
+            setTesting('');
+          }}>{testing || 'Nu meten'}</button>
+          {' '}Dit kan enkele minuten duren; je kunt intussen verder werken.
         </p>
         <footer>
           <button type="button" onClick={close}>Annuleren</button>

@@ -3,6 +3,7 @@
 import { spawn, ChildProcessWithoutNullStreams } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs';
+import os from 'node:os';
 import { app } from 'electron';
 
 interface Pending {
@@ -30,6 +31,11 @@ export function warmEngine() {
   spawn('cmd.exe', ['/d', '/c', `""${enginePath()}""`], { stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true }).on('error', () => undefined);
 }
 
+/** Hoort bij de meegeleverde rekenmotoren: na een andere versie wordt alles opnieuw gemeten. */
+export const AI_ENGINES = 'openvino-2026.5.1-a';
+/** Notities, metingen en klaargezette modellen van de snellere AI-motoren. */
+export const aiDir = () => path.join(app.getPath('userData'), 'ai-motor');
+
 export class Engine {
   private proc: ChildProcessWithoutNullStreams | null = null;
   private buf: Buffer = Buffer.alloc(0);
@@ -39,8 +45,17 @@ export class Engine {
   /** voor de prestatietest: welke opdrachten de motor krijgt */
   log?: (op: string, bytes: number) => void;
 
+  /** `ai`: mag deze motor de snellere AI-motoren gebruiken? `rustig`: met lage voorrang, voor werk op de achtergrond. */
+  constructor(private ai: () => boolean = () => false, private rustig = false) {}
+
   private start() {
-    const p = spawn(enginePath(), [], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const p = spawn(enginePath(), [], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: { ...process.env, YELU_AI_DIR: this.ai() ? aiDir() : '' } });
+    if (this.rustig && p.pid)
+      try {
+        os.setPriority(p.pid, os.constants.priority.PRIORITY_LOW);
+      } catch {
+        /* dan maar met gewone voorrang */
+      }
     this.proc = p;
     this.buf = Buffer.alloc(0);
     this.head = null;
