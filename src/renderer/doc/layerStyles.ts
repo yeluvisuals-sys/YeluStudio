@@ -8,7 +8,7 @@ import { isFill } from '../../core/adjust';
 import { compile } from '../gpu/compositor';
 import type { BlendMode } from '../../core/blend';
 import type { GradientStop } from '../../core/gradient';
-import { computeFx, effectPad, effectsOf, halfTable, isMulti, type FxInput, type FxKey, type FxSink } from '../../core/fxCompute';
+import { computeFx, effectPad, effectsOf, halfTable, isMulti, type FxInput, type FxKey, type FxSink, type FxWhere } from '../../core/fxCompute';
 import { gatherAlpha, regionAround, type Region } from './region';
 import { builtinPattern } from '../../core/pattern';
 import { MaskStore } from './maskStore';
@@ -95,13 +95,20 @@ let worker: Worker | null = null;
 let workerIdle: ReturnType<typeof setTimeout> | null = null;
 let line: Promise<unknown> = Promise.resolve();
 
+/** Waar de uitkomst heen gaat; `n` is het nummer van het onderdeel (van onder naar boven per plaats). */
+interface FxOut {
+  part(n: number, ...a: Parameters<FxSink['part']>): void;
+  tile(n: number, ...a: Parameters<FxSink['tile']>): void;
+}
+
 /** Rekent in de rekendraad (één opdracht tegelijk). Stoppen kan altijd: de draad wordt dan vervangen. */
-function runFx(o: FxInput, sink: FxSink, signal?: AbortSignal): Promise<void> {
+function runFx(o: FxInput, sink: FxOut, signal?: AbortSignal): Promise<void> {
   const job = () =>
     new Promise<void>((resolve, reject) => {
       if (signal?.aborted) return reject(new DOMException('Geannuleerd', 'AbortError'));
       if (typeof Worker === 'undefined') {
-        computeFx(o, sink);
+        let n = -1;
+        computeFx(o, { part: (...a) => sink.part(++n, ...a), tile: (...a) => sink.tile(n, ...a) });
         return resolve();
       }
       worker ??= new Worker(new URL('./fx.worker.ts', import.meta.url), { type: 'module' });
@@ -127,8 +134,8 @@ function runFx(o: FxInput, sink: FxSink, signal?: AbortSignal): Promise<void> {
       signal?.addEventListener('abort', stop);
       w.onmessage = (e) => {
         const m = e.data;
-        if (m.k === 'part') sink.part(m.where, m.name, m.blend, m.opacity);
-        else if (m.k === 'tile') sink.tile(m.key, m.t);
+        if (m.k === 'part') sink.part(m.n, m.where, m.name, m.blend, m.opacity);
+        else if (m.k === 'tile') sink.tile(m.n, m.key, m.t);
         else end(m.k === 'fout' ? new Error(m.message) : undefined);
       };
       w.onerror = (e) => end(new Error(e.message || 'de laagstijl kon niet berekend worden'), true);
@@ -215,20 +222,22 @@ export async function renderEffects(d: DocSession, l: Layer, style: LayerStyle, 
   const R = { x: full.x / k, y: full.y / k, w: Math.ceil(full.w / k), h: Math.ceil(full.h / k) };
   const alpha = await alphaOf(d, l, R, lod, signal);
   const cov = await d.fx.masks.coverage(l, R, halfTable(), lod);
-  let cur: PixelLayer | null = null;
+  // de stukken komen door elkaar binnen: per onderdeel verzamelen, en op het einde in volgorde zetten
+  const parts: { where: FxWhere; layer: PixelLayer }[] = [];
   try {
     await runFx(
       { alpha, cov, R, lod, doc: { width: st.width, height: st.height }, space: st.space, style, keys: tileKeys(d, l), shaped },
       {
-        part: (where, name, blend, opacity) => res[where].push((cur = part(l, name, {}, blend, opacity))),
-        tile: (key, t) => void (cur!.tiles[key] = t instanceof Uint16Array ? d.tiles.upload('color', t, 0, (TILE >> lod) * 8, TILE >> lod, TILE >> lod, lod) : t),
+        part: (n, where, name, blend, opacity) => void (parts[n] = { where, layer: part(l, name, {}, blend, opacity) }),
+        tile: (n, key, t) => void (parts[n].layer.tiles[key] = t instanceof Uint16Array ? d.tiles.upload('color', t, 0, (TILE >> lod) * 8, TILE >> lod, TILE >> lod, lod) : t),
       },
       signal,
     );
   } catch (e) {
-    d.tiles.release(tileIdsOf(res));
+    d.tiles.release(parts.flatMap((p) => Object.values(p.layer.tiles).filter((t): t is string => typeof t === 'string')));
     throw e;
   }
+  for (const p of parts) res[p.where].push(p.layer);
   d.tiles.flushMips();
   res.sig = [...res.below, ...res.inner, ...res.above].map((p) => p.id).join(',');
   return res;

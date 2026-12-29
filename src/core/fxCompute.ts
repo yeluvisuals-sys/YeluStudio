@@ -39,11 +39,17 @@ export interface FxInput {
   keys: string[];
   /** effecten zelf op de vorm knippen (bij een lagere vuldekking) */
   shaped: boolean;
+  /** alleen een deel van de laag: het kader van de hele inhoud, zodat verlopen en patronen doorlopen */
+  box?: [number, number, number, number];
+  /** alleen deze tegels teruggeven; de rest van R is rand waar de effecten nog in kijken */
+  only?: string[];
 }
 export type FxWhere = 'below' | 'inner' | 'above';
 export interface FxSink {
   part(where: FxWhere, name: string, blend: BlendMode, opacity: number): void;
   tile(key: string, t: { solid: [number, number, number, number] } | Uint16Array): void;
+  /** deze tegel is niet gevraagd: niet uitrekenen */
+  skip?(key: string): boolean;
 }
 
 /** Maten in pixels omrekenen naar een beeld dat k keer zo groot is. */
@@ -348,8 +354,11 @@ function alphaTiles(sink: FxSink, a: Float32Array, R: Region, paint: [number, nu
   const at = flat ? null : (paint as ColorAt);
   const c = flat ? flat.map(toHalf) : [0, 0, 0];
   const p = new Float32Array(4);
-  for (let ty = R.y / TILE; ty * TILE < R.y + R.h; ty++)
-    for (let tx = R.x / TILE; tx * TILE < R.x + R.w; tx++) {
+  for (let ty = Math.floor(R.y / TILE); ty * TILE < R.y + R.h; ty++)
+    for (let tx = Math.floor(R.x / TILE); tx * TILE < R.x + R.w; tx++) {
+      const k = tileKey(tx, ty);
+      if (sink.skip?.(k)) continue;
+      // een gevraagde tegel ligt altijd helemaal in R; aan de randen van het document mag hij uitsteken
       const x0 = tx * TILE - R.x, y0 = ty * TILE - R.y;
       const w = Math.min(TILE, R.w - x0), h = Math.min(TILE, R.h - y0);
       let any = false, full = !!flat;
@@ -362,7 +371,6 @@ function alphaTiles(sink: FxSink, a: Float32Array, R: Region, paint: [number, nu
         }
       }
       if (!any) continue;
-      const k = tileKey(tx, ty);
       if (full && w === TILE && h === TILE) {
         sink.tile(k, { solid: [flat![0], flat![1], flat![2], 1] });
         continue;
@@ -589,6 +597,10 @@ function colorTiles(sink: FxSink, R: Region, keys: string[], at: ColorAt, shape:
 
 /** Berekent alle effecten van een laag. */
 export function computeFx(o: FxInput, sink: FxSink) {
+  if (o.only) {
+    const only = new Set(o.only), all = sink;
+    sink = { part: (...a) => all.part(...a), tile: (k, t) => void (only.has(k) && all.tile(k, t)), skip: (k) => !only.has(k) };
+  }
   const { R, cov, shaped, keys } = o;
   const k = 1 / 2 ** o.lod, TS = DOC_TILE >> o.lod;
   const st = { width: o.doc.width * k, height: o.doc.height * k };
@@ -613,8 +625,8 @@ export function computeFx(o: FxInput, sink: FxSink) {
         if (y < by0) by0 = y;
         by1 = y;
       }
-  if (bx1 < 0) return;
-  const box: Box = [bx0 + R.x, by0 + R.y, bx1 + 1 + R.x, by1 + 1 + R.y];
+  if (bx1 < 0 && !o.box) return;
+  const box: Box = o.box ?? [bx0 + R.x, by0 + R.y, bx1 + 1 + R.x, by1 + 1 + R.y];
   let sd: Float32Array | null = null;
   const s = scaleStyle(o.style, k);
   let reach = 2;
