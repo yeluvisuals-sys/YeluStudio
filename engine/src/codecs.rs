@@ -629,7 +629,7 @@ mod tests {
         let mut jpg = Vec::new();
         let exif = b"Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
         let mut e = jpeg_encoder::Encoder::new(&mut jpg, 95);
-        e.add_app_segment(1, exif).unwrap();
+        e.add_app_segment(1, exif.to_vec()).unwrap();
         e.encode(img.as_raw(), 64, 32, jpeg_encoder::ColorType::Rgb).unwrap();
         let p = std::env::temp_dir().join(format!("yelu-staand-{}.jpg", std::process::id()));
         std::fs::write(&p, &jpg).unwrap();

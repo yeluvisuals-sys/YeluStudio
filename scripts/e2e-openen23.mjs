@@ -8,8 +8,8 @@ const big = path.join(tmp, 'openen-groot.jpg'), portrait = path.join(tmp, 'opene
 execFileSync('python3', ['-c', `
 import sys
 from PIL import Image
-g = Image.linear_gradient('L').resize((6000, 4000))
-Image.merge('RGB', (g, g.transpose(0), Image.effect_noise((6000, 4000), 60))).save(sys.argv[1], quality=92)
+g = Image.linear_gradient('L').resize((4500, 3000))
+Image.merge('RGB', (g, g.transpose(0), Image.effect_noise((4500, 3000), 60))).save(sys.argv[1], quality=92)
 im = Image.new('RGB', (600, 400), (20, 40, 200)); im.paste((220, 30, 30), (0, 0, 300, 400))
 e = Image.Exif(); e[0x0112] = 6
 im.save(sys.argv[2], quality=95, exif=e)
