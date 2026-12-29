@@ -13,7 +13,10 @@ import { runTask, setUi, toast, ui } from './store';
 const api = () => window.yelu;
 
 export type GenQuality = 'snel' | 'goed';
-export const GEN_STEPS: Record<GenQuality, number> = { snel: 10, goed: 18 };
+interface GenHow { steps: number; guidance: number; lcm: boolean }
+/** Snel gebruikt het LCM-model: enkele stappen, en per stap half zoveel rekenwerk (geen sturing nodig). */
+const GEN: Record<GenQuality, GenHow> = { snel: { steps: 6, guidance: 1, lcm: true }, goed: { steps: 18, guidance: 7.5, lcm: false } };
+const SLOW_DRAFT: GenHow = { steps: 10, guidance: 7.5, lcm: false };
 
 /** Wat we het model vragen te vermijden (tekst en kaders in een foto zijn bijna altijd fout). */
 const NEGATIVE = 'blurry, low quality, distorted, deformed, watermark, text, letters, logo, signature, frame, border, cartoon, painting';
@@ -51,13 +54,14 @@ export async function generate(
   w: number,
   h: number,
   prompt: string,
-  steps: number,
+  how: GenHow,
   seed: number,
   progress: (f: number) => void,
   signal: AbortSignal,
 ): Promise<Uint16Array> {
   const payload = join(mask, px);
-  await api().engineOp('gen_start', { w, h, model: dir, prompt: prompt.trim(), negative: NEGATIVE, steps, guidance: 7.5, seed }, payload.buffer as ArrayBuffer);
+  const { steps, guidance, lcm } = how;
+  await api().engineOp('gen_start', { w, h, model: dir, prompt: prompt.trim(), negative: NEGATIVE, steps, guidance, seed, lcm }, payload.buffer as ArrayBuffer);
   try {
     progress(0.06);
     for (let i = 0; i < steps; i++) {
@@ -96,11 +100,21 @@ export function contextRect(b: Rect, W: number, H: number): Rect {
   return { x: Math.floor(r.x), y: Math.floor(r.y), w: Math.round(r.w), h: Math.round(r.h) };
 }
 
-async function models() {
+async function models(quality: GenQuality) {
   const dir = await ensureModel('sd15-inpaint');
   if (!dir) return null;
   const up = await ensureModel('realesr-general');
-  return { dir, up };
+  return { dir, up, how: quality === 'snel' && (await fastModel(dir)) ? GEN.snel : quality === 'snel' ? SLOW_DRAFT : GEN.goed };
+}
+
+/** Zet het snelle model klaar (één keer). Lukt dat niet of wil de gebruiker het niet, dan werkt Snel met het gewone model. */
+async function fastModel(dir: string): Promise<boolean> {
+  const lora = await ensureModel('lcm-lora-sd15');
+  if (!lora) return false;
+  return !!(await runTask('Snel vulmodel klaarzetten', async () => {
+    await api().engineOp('gen_fast', { model: dir, lora: `${lora}/pytorch_lora_weights.safetensors` }, new ArrayBuffer(0));
+    return true;
+  }));
 }
 
 const label = (prompt: string) => (prompt.trim() ? `: ${prompt.trim().slice(0, 40)}` : '');
@@ -109,7 +123,7 @@ const label = (prompt: string) => (prompt.trim() ? `: ${prompt.trim().slice(0, 4
 export async function generativeFill(d: DocSession, prompt: string, quality: GenQuality, count = 1) {
   const sel = d.history.current.selection;
   if (!sel) return toast('Selecteer eerst waar iets nieuws moet komen.', 'warning');
-  const m = await models();
+  const m = await models(quality);
   if (!m) return;
   const made = await runTask('Generatief vullen (AI)', async (progress, signal) => {
     const st = d.history.current;
@@ -122,7 +136,7 @@ export async function generativeFill(d: DocSession, prompt: string, quality: Gen
     progress(0.03);
     const out: Uint16Array[] = [], seed = newSeed();
     for (let i = 0; i < count; i++) {
-      out.push(await generate(m.dir, m.up, px, mask, R.w, R.h, prompt, GEN_STEPS[quality], (seed + i * 7919) % 2 ** 31, (f) => progress(0.03 + ((i + f) / count) * 0.95), signal));
+      out.push(await generate(m.dir, m.up, px, mask, R.w, R.h, prompt, m.how, (seed + i * 7919) % 2 ** 31, (f) => progress(0.03 + ((i + f) / count) * 0.95), signal));
       aborted(signal);
     }
     const cur = d.history.current, name = d.nextName('Generatief' + label(prompt));
@@ -217,7 +231,7 @@ export async function generativeExpand(d: DocSession, e: Expand, prompt: string,
   const NH = H + ex.top + ex.bottom;
   if (NW === W && NH === H) return toast('Geef aan hoeveel pixels er bij moeten.', 'warning');
   if (NW * NH > EXPAND_MAX_PX) return toast(`Te groot: het resultaat zou ${Math.round((NW * NH) / 1e6)} MP worden (hoogstens ${EXPAND_MAX_PX / 1e6} MP).`, 'error');
-  const m = await models();
+  const m = await models(quality);
   if (!m) return;
   const gpu = ui().gpu;
   if (!gpu) throw new Error('geen videokaart');
@@ -256,7 +270,7 @@ export async function generativeExpand(d: DocSession, e: Expand, prompt: string,
           }
       }
       if (!todo) continue;
-      const res = await generate(m.dir, m.up, px, mask, R.w, R.h, prompt, GEN_STEPS[quality], seed + s, (f) => progress(0.04 + one * (s + f)), signal);
+      const res = await generate(m.dir, m.up, px, mask, R.w, R.h, prompt, m.how, seed + s, (f) => progress(0.04 + one * (s + f)), signal);
       aborted(signal);
       // in het werkdoek en de nieuwe laag zetten (zacht over wat er al stond)
       for (let y = 0; y < R.h; y++)

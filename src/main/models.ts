@@ -116,6 +116,16 @@ export const MODELS: ModelDef[] = [
     ],
   },
   {
+    id: 'lcm-lora-sd15',
+    title: 'Snel generatief vullen',
+    en: 'LCM-LoRA voor Stable Diffusion 1.5',
+    purpose: 'Laat generatief vullen en uitbreiden in enkele stappen werken. Wordt één keer in het vulmodel verwerkt; dat neemt 1,7 GB extra schijfruimte in.',
+    licence: 'CreativeML OpenRAIL++-M, met gebruiksbeperkingen (niet misleiden, niemand schaden)',
+    licenceUrl: 'https://huggingface.co/latent-consistency/lcm-lora-sdv1-5',
+    source: `${HF}/latent-consistency/lcm-lora-sdv1-5`,
+    files: [{ name: 'pytorch_lora_weights.safetensors', url: `${HF}/latent-consistency/lcm-lora-sdv1-5/resolve/main/pytorch_lora_weights.safetensors`, bytes: 134621556, sha256: '8f90d840e075ff588a58e22c6586e2ae9a6f7922996ee6649a7f01072333afe4' }],
+  },
+  {
     id: 'face-landmarker',
     title: 'Gezichten herkennen',
     en: 'MediaPipe Face Landmarker',
