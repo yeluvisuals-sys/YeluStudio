@@ -219,7 +219,7 @@ function SkyThumb({ id }: { id: string }) {
     c.height = h;
     c.getContext('2d')!.putImageData(new ImageData(img, w, h), 0, 0);
   }, [id]);
-  return <canvas ref={ref} style={{ width: 144, height: 72, borderRadius: 4, display: 'block' }} />;
+  return <canvas ref={ref} style={{ width: '100%', aspectRatio: 2, borderRadius: 4, display: 'block' }} />;
 }
 
 export function SkyDialog() {
@@ -233,7 +233,7 @@ export function SkyDialog() {
   return (
     <Floating title="Lucht vervangen" en="Sky Replacement" onClose={close}>
       <div className="form">
-        <div className="sky-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 144px)', gap: 8 }}>
+        <div className="sky-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
           {SKY_PRESETS.map((p) => (
             <button key={p.id} type="button" className="sky-preset" title={p.en} onClick={() => go(p.id)} style={{ padding: 4, display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'center' }}>
               <SkyThumb id={p.id} />
