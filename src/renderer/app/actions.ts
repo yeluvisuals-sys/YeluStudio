@@ -117,6 +117,7 @@ async function openPaths(paths: string[]) {
       continue;
     }
     if (await askPages(p)) continue;
+    const hide = showWhileOpening(p);
     const d = await runTask(`${p.split(/[\\/]/).pop()} openen`, async () => {
       const img = await api().decodeImage(p, 'auto');
       const s = await DocSession.fromImage(gpu, api(), img);
@@ -126,7 +127,28 @@ async function openPaths(paths: string[]) {
       return s;
     }, false);
     if (d) addDoc(d);
+    hide();
   }
+}
+
+/** Toont de foto al in het venster terwijl ze op volle grootte geladen wordt. Geeft de functie om te stoppen. */
+function showWhileOpening(path: string): () => void {
+  let done = false, url = '';
+  void api().photoBytes(path).then(async (b) => {
+    if (!b || done) return;
+    const img = new Image();
+    url = img.src = URL.createObjectURL(new Blob([b as BlobPart]));
+    await img.decode().catch(() => undefined);
+    if (!done && img.naturalWidth) setUi({ opening: { url, w: img.naturalWidth, h: img.naturalHeight } });
+  }).catch(() => undefined);
+  return () => {
+    done = true;
+    // het document staat klaar; pas na zijn eerste beeld weghalen, anders flitst het venster
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (ui().opening?.url === url) setUi({ opening: null });
+      if (url) URL.revokeObjectURL(url);
+    }));
+  };
 }
 
 export function spaceName(s: SpaceId) {

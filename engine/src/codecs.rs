@@ -84,7 +84,10 @@ fn decode_inner(path: &Path, target: &str, fallback: Space, want_f16: bool) -> R
         icc = tiff_icc(path);
     }
     let color_type = decoder.color_type();
-    let img = DynamicImage::from_decoder(decoder)?;
+    // telefoons bewaren een staande foto liggend, met de draairichting erbij: meteen rechtop zetten
+    let orientation = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut img = DynamicImage::from_decoder(decoder)?;
+    img.apply_orientation(orientation);
     let (width, height) = (img.width(), img.height());
     let source_bit_depth = (color_type.bits_per_pixel() / color_type.channel_count() as u16) as u32;
     let source_float = matches!(color_type, image::ColorType::Rgb32F | image::ColorType::Rgba32F);
@@ -617,5 +620,22 @@ mod tests {
         assert!(!info.warnings.is_empty());
         let d = decode(&p, "auto", Space::Srgb).unwrap();
         assert!(d.pixels[0][0] > 0.98);
+    }
+
+    #[test]
+    fn staande_telefoonfoto_opent_rechtop() {
+        // links rood, rechts blauw; draairichting 6 = een kwartslag met de klok mee
+        let img = image::RgbImage::from_fn(64, 32, |x, _| if x < 32 { image::Rgb([255, 0, 0]) } else { image::Rgb([0, 0, 255]) });
+        let mut jpg = Vec::new();
+        let exif = b"Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
+        let mut e = jpeg_encoder::Encoder::new(&mut jpg, 95);
+        e.add_app_segment(1, exif).unwrap();
+        e.encode(img.as_raw(), 64, 32, jpeg_encoder::ColorType::Rgb).unwrap();
+        let p = std::env::temp_dir().join(format!("yelu-staand-{}.jpg", std::process::id()));
+        std::fs::write(&p, &jpg).unwrap();
+        let d = decode(&p, "auto", Space::Srgb).unwrap();
+        std::fs::remove_file(&p).ok();
+        assert_eq!((d.info.width, d.info.height), (32, 64));
+        assert!(d.pixels[5 * 32 + 16][0] > 0.9 && d.pixels[60 * 32 + 16][2] > 0.9, "rood hoort boven, blauw onder");
     }
 }

@@ -2,7 +2,7 @@ declare const __APP_VERSION__: string;
 // Prestatietest op de echte videokaart (YeluStudio.exe --bench <uitvoer.json> [foto]).
 // Opent een foto (of maakt een leeg document van 33 MP), maakt 10 lagen, schildert, zoomt en
 // meet hoe lang elk beeld duurt. Het resultaat gaat naar het hoofdproces, dat het wegschrijft.
-import { ui, setUi } from './app/store';
+import { ui, setUi, useUi } from './app/store';
 import { newDocument, openFiles } from './app/actions';
 import type { DocSession } from './doc/session';
 import { find as findLayer, type PixelLayer } from '../core/document';
@@ -73,11 +73,16 @@ export async function runBench(photo: string | null) {
     start('openen');
 
     let t0 = performance.now();
+    // wanneer de foto voor het eerst te zien is (de snelle versie, terwijl ze nog laadt)
+    let seenAt = 0;
+    const watch = useUi.subscribe((s) => void (s.opening && !seenAt && (seenAt = performance.now())));
     if (photo) await openFiles([photo]);
     else await newDocument({ title: 'bench', width: 7008, height: 4672, space: 'adobergb', background: 'white' });
     await until(() => ui().docs.length > 0 && !ui().task);
     const d = ui().docs[0] as DocSession;
     out.openMs = Math.round(performance.now() - t0);
+    watch();
+    out.firstViewMs = seenAt ? Math.round(seenAt - t0) : null;
     out.doc = { w: d.state.width, h: d.state.height, space: d.state.space };
     await sleep(1500);
 

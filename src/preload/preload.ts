@@ -82,6 +82,7 @@ const api: YeluApi = {
   runScriptCode: invoke('runScriptCode') as YeluApi['runScriptCode'],
   printImage: invoke('printImage') as YeluApi['printImage'],
   rawOpen: invoke('rawOpen') as YeluApi['rawOpen'],
+  photoBytes: invoke('photoBytes') as YeluApi['photoBytes'],
   rawPreview: invoke('rawPreview') as YeluApi['rawPreview'],
   rawRender: invoke('rawRender') as YeluApi['rawRender'],
   sessionSourcePath: invoke('sessionSourcePath') as YeluApi['sessionSourcePath'],

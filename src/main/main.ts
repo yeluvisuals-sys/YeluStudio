@@ -453,6 +453,14 @@ if (process.argv.includes('--self-test')) {
     }
     return { dir: path.dirname(p), name: path.basename(p), text };
   });
+  handle('photoBytes', async (p: string) => {
+    // alleen wat het venster zelf kan tonen
+    if (!/\.(jpe?g|png|webp)$/i.test(p)) return null;
+    const st = await fs.promises.stat(p).catch(() => null);
+    // kleine foto's staan er meteen; heel grote zouden het laden zelf vertragen
+    if (!st || st.size < 1.5e6 || st.size > 80e6) return null;
+    return new Uint8Array(await fs.promises.readFile(p));
+  });
   handle('rawPreview', async (p: string) => {
     try {
       const { payload } = await engine.request({ op: 'thumb', path: p, size: 1600 });

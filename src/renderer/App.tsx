@@ -243,6 +243,7 @@ export function App() {
   const doc = docs.find((d) => d.id === activeId) ?? null;
   const [dragOver, setDragOver] = useState<'open' | 'layer' | false>(false);
   const hide = useUi((s) => s.hidePanels), full = useUi((s) => s.fullscreen);
+  const opening = useUi((s) => s.opening);
 
   // gekoppelde bestanden kunnen intussen in een ander programma gewijzigd zijn
   useEffect(() => {
@@ -384,7 +385,10 @@ export function App() {
             <div className="center">
               <OptionsBar />
               <DocTabs />
+              <div className="stage">
               {doc && gpu ? <div className="views"><CanvasView key={doc.id} doc={doc} />{beside && <CompareView key={beside.id} doc={beside} main={doc} />}</div> : <div className="canvas-host empty"><Welcome /></div>}
+              {opening && <div className="opening-photo"><img src={opening.url} alt="" /><span className="badge">Foto wordt geladen…</span></div>}
+              </div>
               <StatusBar />
             </div>
             <RightDock />

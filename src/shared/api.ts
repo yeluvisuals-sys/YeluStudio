@@ -625,6 +625,8 @@ export interface YeluApi {
   rawOpen(path: string, direct?: 'full' | 'small'): Promise<RawInfo>;
   /** de ingebouwde JPEG-voorvertoning van een RAW-bestand (rechtop gezet), of null */
   rawPreview(path: string): Promise<Uint8Array | null>;
+  /** het bestand zelf, om een gewone foto al te tonen terwijl ze geladen wordt; null = niet geschikt */
+  photoBytes(path: string): Promise<Uint8Array | null>;
   /** RAW ontwikkelen; maxLong geeft een kleinere voorvertoning. */
   rawRender(path: string, settings: RawSettings, space: SpaceId, maxLong: number | null, batch?: boolean): Promise<RawRender>;
   /** het originele bestand dat bij de sessie bewaard wordt (RAW opnieuw ontwikkelen) */

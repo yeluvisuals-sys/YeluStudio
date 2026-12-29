@@ -300,6 +300,8 @@ interface UiState extends UiChoices {
   keymap: Keymap;
   toasts: Toast[];
   task: Task | null;
+  /** foto die al getoond wordt terwijl ze nog op volle grootte geladen wordt */
+  opening: { url: string; w: number; h: number } | null;
   dialog: DialogId;
   /** bestand met bladzijden dat op een keuze wacht */
   pagesJob: import('./pages').PagesJob | null;
@@ -443,6 +445,7 @@ export const useUi = create<UiState>(() => ({
   keymap: effectiveKeymap({}),
   toasts: [],
   task: null,
+  opening: null,
   dialog: null,
   adjustPresets: [],
   patterns: [],
