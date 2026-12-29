@@ -167,6 +167,7 @@ export const ACTIONS: ActionDef[] = [
   { id: 'view.comps', nl: 'Laagcomposities', en: 'Layer Comps', group: 'Weergave', keys: [] },
   { id: 'layer.style', nl: 'Laagstijl…', en: 'Layer Style…', group: 'Laag', keys: [] },
   { id: 'layer.styles', nl: 'Stijlen', en: 'Styles', group: 'Laag', keys: [] },
+  { id: 'layer.sparkles', nl: 'Glinsteringen plaatsen', en: 'Sparkles', group: 'Laag', keys: [] },
   { id: 'layer.dragLight', nl: 'Licht en schaduw verslepen op de foto', en: 'Global Light on Canvas', group: 'Laag', keys: [] },
   { id: 'layer.scaleStyle', nl: 'Effecten schalen…', en: 'Scale Effects…', group: 'Laag', keys: [] },
   { id: 'layer.blendOptions', nl: 'Overvloeiopties…', en: 'Blending Options…', group: 'Laag', keys: [] },

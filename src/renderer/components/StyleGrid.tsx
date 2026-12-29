@@ -2,7 +2,9 @@
 // en op de bladzijde Stijlen van het venster Laagstijl.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { LayerStyle } from '../../core/document';
-import { previewStyle, squareShape } from '../../core/stylePreview';
+import { strokeWidth } from '../../core/sparkles';
+import { previewLook, previewStyle, squareShape } from '../../core/stylePreview';
+import type { Look } from '../doc/chromeLooks';
 import { exportStyles, loadStyles } from '../app/psFiles';
 import { saveStyles } from '../app/library';
 import { runTask, toast, useUi } from '../app/store';
@@ -11,11 +13,11 @@ import { Icon } from './icons';
 
 const shapes = new Map<string, Float32Array>();
 /** Een vette letter als vorm: daarop zie je een stijl beter dan op een vlak. */
-function letter(n: number): Float32Array {
+function letter(n: number, size = 0.86): Float32Array {
   const hit = shapes.get('a' + n);
   if (hit) return hit;
   const c = new OffscreenCanvas(n, n), g = c.getContext('2d', { willReadFrequently: true })!;
-  g.font = `900 ${n * 0.86}px "Segoe UI Black", "Arial Black", Geist, sans-serif`;
+  g.font = `900 ${n * size}px "Segoe UI Black", "Arial Black", Geist, sans-serif`;
   g.textAlign = 'center';
   const m = g.measureText('A');
   g.fillText('A', n / 2, n / 2 + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2);
@@ -67,6 +69,31 @@ export function StyleThumb({ p }: { p: StylePreset }) {
     };
   }, [p.style, p.fillOpacity]);
   return <span ref={ref} className="style-thumb">{url.trim() && <img src={url} alt="" draggable={false} />}</span>;
+}
+
+/** Voorbeeld van een stijl met lagen: één letter op zwart. */
+export function LookThumb({ look }: { look: Look }) {
+  const [url, setUrl] = useState(() => urls.get(look) ?? '');
+  useEffect(() => {
+    if (urls.has(look)) return;
+    let alive = true;
+    line = line.then(async () => {
+      await next();
+      if (!alive) return;
+      const n = 192, shape = letter(n, 0.72), c = document.createElement('canvas');
+      c.width = c.height = n;
+      try {
+        c.getContext('2d')!.putImageData(new ImageData(previewLook({ ...look, w: n, h: n, shape, scale: strokeWidth(shape, n, n) / 100 }), n, n), 0, 0);
+        urls.set(look, c.toDataURL());
+      } catch (e) {
+        console.warn('voorbeeld van een stijl mislukt', e);
+        urls.set(look, ' ');
+      }
+      if (alive) setUrl(urls.get(look)!);
+    });
+    return () => void (alive = false);
+  }, [look]);
+  return <span className="style-thumb on-black">{url.trim() && <img src={url} alt="" draggable={false} />}</span>;
 }
 
 /** Voorbeeldvakje in het venster Laagstijl. */

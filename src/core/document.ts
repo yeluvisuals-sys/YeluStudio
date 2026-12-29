@@ -330,6 +330,8 @@ export interface PixelLayer extends LayerBase {
   text?: TextInfo;
   /** vormlaag (altijd ook een slim object) */
   shape?: ShapeInfo;
+  /** laag met glinsteringen, die opnieuw geplaatst kan worden */
+  sparkles?: boolean;
   /** RAW-laag: ontwikkeld uit het originele RAW-bestand van de sessie, altijd opnieuw te ontwikkelen */
   raw?: { settings: RawSettings; /** bijsnijdingen van het document sindsdien, opnieuw toegepast bij ontwikkelen */ crops?: CropStep[] };
 }
@@ -342,6 +344,8 @@ export interface GroupLayer extends LayerBase {
   artboard?: Artboard;
   /** varianten van generatief vullen: er is er telkens één zichtbaar */
   variants?: boolean;
+  /** stijl met lagen (chroom): welke, en rond welke laag ze gebouwd is */
+  look?: { id: string; layer: string };
 }
 
 export interface Artboard {

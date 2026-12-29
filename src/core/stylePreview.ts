@@ -4,6 +4,8 @@ import { composite, type BlendMode } from './blend';
 import { computeFx, effectsOf, halfTable, scaleStyle, type FxSink, type FxWhere } from './fxCompute';
 import { hexToRgb } from './color';
 import { toHalf } from './half';
+import { adjustFn, lum, type Adjustment } from './adjust';
+import { gradientRamp, RAMP_N } from './gradient';
 
 type V3 = [number, number, number];
 export interface PreviewInput {
@@ -15,6 +17,8 @@ export interface PreviewInput {
   h: number;
   /** de vorm, 0..1 per pixel */
   shape: Float32Array;
+  /** eigen kleur per pixel (rechte RGBA, 8 bit) in plaats van één kleur */
+  image?: Uint8ClampedArray;
   /** kleur van de laag zelf */
   color?: string;
   /** hoeveel keer kleiner de effecten getekend worden; ontbreekt = vanzelf passend */
@@ -82,11 +86,41 @@ export function previewStyle(o: PreviewInput): Uint8ClampedArray<ArrayBuffer> {
         }
       };
       draw('below');
-      put('normal', base, shape[y * w + x] * fill);
+      const j = (y * w + x) * 4;
+      put('normal', o.image ? [o.image[j] / 255, o.image[j + 1] / 255, o.image[j + 2] / 255] : base, shape[y * w + x] * fill);
       draw('inner');
       draw('above');
       const i = (y * w + x) * 4;
       out[i] = c[0] * 255; out[i + 1] = c[1] * 255; out[i + 2] = c[2] * 255; out[i + 3] = a * 255;
     }
   return out;
+}
+
+/** Een stijl met lagen (chroom): de laagstijl, de aanpassingen erop, en de stijl van de groep, op zwart. */
+export function previewLook(o: { style: LayerStyle; group: LayerStyle; clips: { adjust: Adjustment; opacity?: number }[]; w: number; h: number; shape: Float32Array; scale: number }): Uint8ClampedArray<ArrayBuffer> {
+  const { w, h, shape, scale } = o;
+  const px = previewStyle({ style: o.style, w, h, shape, scale });
+  for (const c of o.clips) {
+    const f = adjustOnce(c.adjust), k = c.opacity ?? 1;
+    for (let i = 0; i < px.length; i += 4) {
+      if (!px[i + 3]) continue;
+      const v = f([px[i] / 255, px[i + 1] / 255, px[i + 2] / 255]);
+      for (let j = 0; j < 3; j++) px[i + j] += (v[j] * 255 - px[i + j]) * k;
+    }
+  }
+  const out = previewStyle({ style: o.group, w, h, shape, scale, image: px });
+  for (let i = 0; i < out.length; i += 4) {
+    for (let j = 0; j < 3; j++) out[i + j] = (out[i + j] * out[i + 3]) / 255;
+    out[i + 3] = 255;
+  }
+  return out;
+}
+
+function adjustOnce(a: Adjustment): (c: V3) => V3 {
+  if (a.type !== 'gradientMap') return adjustFn(a, 'srgb');
+  const ramp = gradientRamp(a.stops, (hex) => hexToRgb(hex) as V3, a.reverse);
+  return (c) => {
+    const i = Math.round(Math.min(1, Math.max(0, lum(c[0], c[1], c[2]))) * (RAMP_N - 1)) * 4;
+    return [ramp[i], ramp[i + 1], ramp[i + 2]];
+  };
 }

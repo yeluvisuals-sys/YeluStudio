@@ -5076,6 +5076,19 @@
   ]
  },
  {
+  "name": "Manufacturing Consent",
+  "group": "Opvallend",
+  "license": "OFL-1.1",
+  "licenseFile": "manufacturingconsent/OFL.txt",
+  "faces": [
+   {
+    "file": "manufacturingconsent/ManufacturingConsent-Regular.ttf",
+    "style": "normal",
+    "weight": "400"
+   }
+  ]
+ },
+ {
   "name": "Megrim",
   "group": "Opvallend",
   "license": "OFL-1.1",

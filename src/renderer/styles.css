@@ -2020,6 +2020,14 @@ button.link { all: unset; cursor: pointer; color: var(--accent, #a9c4e8); font-s
 .style-cells button > span:last-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
 .style-thumb { display: block; width: 100%; aspect-ratio: 1; border-radius: 6px; overflow: hidden; background: #8d8d8d; }
 .style-thumb img { display: block; width: 100%; height: 100%; }
+/* stijlen met lagen */
+.styles-panel h3 { margin: 4px 0 0; font-size: 12px; font-weight: 500; color: var(--text-dim); }
+.look-cells { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.look-cells button { display: flex; flex-direction: column; align-items: stretch; gap: 4px; min-width: 0; height: auto; padding: 4px; background: none; border-radius: 10px; }
+.look-cells button:hover { background: var(--bg-3); }
+.look-cells button.on { background: var(--accent-bg); }
+.look-cells button > span:last-child { font-size: 11px; line-height: 1.25; text-align: center; white-space: normal; }
+.style-thumb.on-black { background: #000; }
 /* contour */
 .contour-field { display: flex; flex-direction: column; gap: 6px; }
 .contour-field .fx-line { grid-template-columns: 104px 34px minmax(0, 1fr) auto; }

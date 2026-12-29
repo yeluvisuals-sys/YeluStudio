@@ -54,7 +54,7 @@ GROUPS = {
         pollerone pressstart2p racingsansone rammettoone ribeye ribeyemarrow righteous rubikbubbles
         rubikmonoone ruslandisplay rye sairastencilone sancreek shrikhand sigmarone silkscreen smokum
         specialelite stalinistone stardosstencil syncopate tiltwarp titanone turretroad ultra unbounded
-        unifrakturcook unifrakturmaguntia vt323 wallpoet
+        unifrakturcook unifrakturmaguntia manufacturingconsent vt323 wallpoet
     ''',
     'Handschrift': '''
         alexbrush allura amaticsc architectsdaughter arizonia badscript ballet berkshireswash calligraffitti

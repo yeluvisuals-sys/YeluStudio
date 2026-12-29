@@ -1,4 +1,5 @@
 // Alle acties van menu's, knoppen en sneltoetsen op één plek.
+import { addSparkles, removeLook } from '../doc/chromeLooks';
 import { saveSelectionAsChannel } from '../doc/channelOps';
 import { autoAlignLayers } from './merge';
 import { checkLinks, linkKey, linkState, linkedLayers, placeLinked, readSource, updateLinked } from '../doc/linkOps';
@@ -774,7 +775,11 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   }),
   'layer.deleteVectorMask': requireDoc((d) => d.deleteVectorMask()),
   'layer.rasterizeVectorMask': requireDoc((d) => (d.activeLayer?.vectorMask ? runTask('Vectormasker rasteren', () => d.rasterizeVectorMask()) : toast('De actieve laag heeft geen vectormasker.', 'info'))),
+  'layer.sparkles': requireDoc((d) => runTask('Glinsteringen plaatsen', async () => {
+    if (!(await addSparkles(d))) toast('Kies eerst een laag met tekst, een vorm of een logo.', 'warning');
+  })),
   'layer.clearStyle': requireDoc((d) => {
+    if (removeLook(d)) return;
     const ids = d.selectedLayerIds().filter((id) => find(d.state.layers, id)?.layer.style);
     if (!ids.length) return toast('De actieve laag heeft geen laagstijl.', 'info');
     let st = d.history.current;

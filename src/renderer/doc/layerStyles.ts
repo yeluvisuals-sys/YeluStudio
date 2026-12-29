@@ -185,6 +185,22 @@ async function alphaOf(d: DocSession, l: Layer, R: Region, lod: number, signal?:
   return d.compositor.readAlpha(compile({ ...st, layers: [bare] }, { fx: d.fx }), R, lod, signal);
 }
 
+/** De vorm van een laag als getallen 0..1, zo nodig verkleind tot hoogstens `max` pixels; null = leeg. */
+export async function layerAlpha(d: DocSession, l: Layer, max: number, signal?: AbortSignal): Promise<{ a: Float32Array; R: Region; lod: number } | null> {
+  const full = regionAround(d.history.current, tileKeys(d, l), 0);
+  if (!full) return null;
+  const lod = lodFor(full, max), k = 2 ** lod;
+  const R = { x: full.x / k, y: full.y / k, w: Math.ceil(full.w / k), h: Math.ceil(full.h / k) };
+  const raw = await alphaOf(d, l, R, lod, signal), cov = await d.fx.masks.coverage(l, R, halfTable(), lod), H = halfTable();
+  const a = Float32Array.from(raw, (v) => Math.min(1, Math.max(0, H[v])));
+  let any = false;
+  for (let i = 0; i < a.length; i++) {
+    if (cov) a[i] *= cov[i];
+    if (a[i] >= 0.5) any = true;
+  }
+  return any ? { a, R, lod } : null;
+}
+
 const fxRegion = (d: DocSession, l: Layer) => regionAround(d.history.current, tileKeys(d, l), effectPad(l.style!));
 
 /** Berekent alle effecten van een laag; met `lod` > 0 een verkleinde versie voor het scherm. */
