@@ -6,7 +6,7 @@ import { convertColor } from '../../core/color';
 import { newDesign } from '../../core/design';
 import { find, flatList, newAdjustLayer, newPixelLayer, updateLayer, type DocState, type Layer, type LayerSlot, type PixelLayer, type ShapeStyle, type SmartObject, type TextInfo, type TileRef } from '../../core/document';
 import { fromHalf, toHalf } from '../../core/half';
-import { TEMPLATE_FORMATS, framePath, reflow, type PhotoTone, type PhotoView, type Template, type TemplateLayer } from '../../core/templates';
+import { TEMPLATE_FORMATS, framePath, reflow, type PhotoTone, type PhotoView, type Template, type TemplateFormat, type TemplateLayer } from '../../core/templates';
 import type { SpaceId, YeluApi } from '../../shared/api';
 import { subjectShape } from '../app/ai';
 import type { Gpu } from '../gpu/gpu';
@@ -155,7 +155,7 @@ function softLayer(d: DocSession, o: Extract<TemplateLayer, { k: 'soft' }>): Pix
   // op tegelgrenzen beginnen
   const X = Math.floor(x0 / 512) * 512, Y = Math.floor(y0 / 512) * 512, W = x1 - X, H = y1 - Y, px = new Uint16Array(W * H * 4);
   const rgb = (c: string) => convertColor([1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16) / 255) as [number, number, number], 'srgb', st.space);
-  const stops = ((o.grad ?? [[o.c ?? '#000000', 1]]) as [string, number][]).map(([c, a], i, all): { c: number[]; a: number; t: number } => ({ c: rgb(c), a, t: i / Math.max(1, all.length - 1) }));
+  const stops = (o.grad ?? [[o.c ?? '#000000', 1] as [string, number]]).map(([c, a], i, all): { c: number[]; a: number; t: number } => ({ c: rgb(c), a, t: i / Math.max(1, all.length - 1) }));
   const an = ((o.angle ?? 0) * Math.PI) / 180, sx = Math.sin(an), sy = Math.cos(an), len = Math.abs(sx) * o.w + Math.abs(sy) * o.h, cx = o.x + o.w / 2, cy = o.y + o.h / 2;
   const s01 = (v: number) => { const t = Math.min(1, Math.max(0, v)); return t * t * (3 - 2 * t); }, e = Math.max(1, (o.blur ?? 0) * 3);
   for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
@@ -263,8 +263,8 @@ async function addLayer(d: DocSession, o: TemplateLayer, fill: TemplateFill, sto
 }
 
 /** Maakt een nieuw document van een ontwerp. */
-export async function buildTemplate(gpu: Gpu, api: YeluApi, t: Template, format: string, fill: TemplateFill, o: { progress?: (f: number) => void; signal?: AbortSignal } = {}): Promise<DocSession> {
-  const f = TEMPLATE_FORMATS.find((x) => x.id === format) ?? TEMPLATE_FORMATS[0];
+export async function buildTemplate(gpu: Gpu, api: YeluApi, t: Template, format: string | TemplateFormat, fill: TemplateFill, o: { progress?: (f: number) => void; signal?: AbortSignal } = {}): Promise<DocSession> {
+  const f = typeof format === 'object' ? format : (TEMPLATE_FORMATS.find((x) => x.id === format) ?? TEMPLATE_FORMATS[0]);
   const list = recolored(reflow(t.layers(), t, f), fill.colors ?? {});
   const base = newPixelLayer('Basis', {});
   const d = await DocSession.fromTree(gpu, api, { title: t.nl, width: f.w, height: f.h, space: 'srgb' }, async () => ({ layers: [base] }), 'Ontwerp');

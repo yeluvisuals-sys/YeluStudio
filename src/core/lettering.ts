@@ -35,6 +35,8 @@ export interface Lettering {
   hang?: 'top' | 'bottom' | 'mid' | 'alt';
   /** breedte per letter (herhaalt) */
   wide?: number[];
+  /** letters lopen bovenaan toe (0..1), negatief = onderaan */
+  cone?: number;
   /** letters los door elkaar: draaien, verspringen en groter of kleiner, 0..1 */
   jit?: number;
   /** bibberende rand, 0..1 */
@@ -98,7 +100,7 @@ export function letterwork(content: string, L: Lettering, shape: (line: string) 
     if (!inked.length) return;
     const Y0 = Math.min(...inked.map((l) => l.y0)), Y1 = Math.max(...inked.map((l) => l.y1));
     // plaats van elke letter in de regel, 0..1
-    const parts = letters.map((l, i) => (L.fill ? (l.polys.length ? 1 : 0.35) : l.polys.length ? l.x1 - l.x0 : l.aw) * (L.wide?.[i % L.wide.length] ?? 1));
+    const parts = letters.map((l, i) => (L.fill ? (l.polys.length ? ((l.x1 - l.x0) / Math.max(1, l.y1 - l.y0) < 0.24 ? 0.5 : 1) : 0.35) : l.polys.length ? l.x1 - l.x0 : l.aw) * (L.wide?.[i % L.wide.length] ?? 1));
     const spaces = letters.map((l, i) => {
       if (!i) return 0;
       const p = letters[i - 1];
@@ -136,6 +138,7 @@ export function letterwork(content: string, L: Lettering, shape: (line: string) 
         const p = bend || L.wob ? dense(p0, L.wob ? 28 : 40) : p0;
         const q: Poly = p.map(([px, py]) => {
           let u = u0 + ((px - l.x0) / w) * (u1 - u0), v = vt + ((py - a) / h) * tall;
+          if (L.cone) { const m = (u0 + u1) / 2, t = L.cone > 0 ? 1 - (py - a) / h : (py - a) / h; u = m + (u - m) * (1 - Math.abs(L.cone) * t); }
           if (L.mirror && row % 2) u = 1 - u;
           u = ox + u * sx + slide;
           v = y + (oy + v * sy) * hh;

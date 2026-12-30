@@ -19,6 +19,8 @@ interface Common {
   style?: { [K in keyof LayerStyle]?: Partial<NonNullable<LayerStyle[K]>> };
   /** meegerekt met het formaat, of juist nooit (standaard: wat van rand tot rand loopt, rekt mee) */
   flex?: boolean;
+  /** hoort bij dit punt: schuift daarmee mee en rekt nooit */
+  pin?: [number, number];
 }
 export interface FillL extends Common { k: 'fill'; c: string }
 export interface ArtL extends Common { k: 'art'; look: ArtLook; set?: Partial<ArtFill> }
@@ -55,7 +57,7 @@ export interface TextL extends Common {
 }
 export interface ShapeL extends Common { k: 'shape'; subs: SubPath[]; fill?: string; stroke?: string; sw?: number; round?: boolean; dash?: [number, number]; rule?: 'nonzero' }
 /** Zachte schaduw of verloop: een gewone pixellaag. */
-export interface SoftL extends Common { k: 'soft'; x: number; y: number; w: number; h: number; oval?: boolean; blur?: number; c?: string; /** verloop van boven naar onder (of onder een hoek), met doorzichtigheid */ grad?: [number, string][]; angle?: number }
+export interface SoftL extends Common { k: 'soft'; x: number; y: number; w: number; h: number; oval?: boolean; blur?: number; c?: string; /** verloop van boven naar onder (of onder een hoek), met doorzichtigheid */ grad?: [string, number][]; angle?: number }
 export interface SkyL extends Common { k: 'sky'; sky: string }
 /** Kader als pad in pixels, vanaf (0,0). */
 export function framePath(f: { w: number; h: number; r?: number | number[]; subs?: SubPath[] }): SubPath[] | null {
@@ -97,42 +99,45 @@ export function scaleStyle<T extends object>(s: T, k: number): T {
   return Object.fromEntries(Object.entries(s).map(([n, e]) => [n, e && typeof e === 'object' ? Object.fromEntries(Object.entries(e).map(([p, v]) => [p, PX.includes(p) && typeof v === 'number' ? v * k : v])) : e])) as T;
 }
 
+/** Plaats langs één kant: dicht bij een rand blijft de afstand tot die rand, het midden vangt het verschil op. */
+function axis(from: number, to: number, k: number) {
+  const a = from * 0.3, b = from * 0.7, s = (to - 0.6 * from * k) / (from * 0.4);
+  return (p: number) => (p <= a ? p * k : p >= b ? to - (from - p) * k : a * k + (p - a) * s);
+}
+
 /**
  * Rekent de lagen om naar een ander formaat. Foto's, letterwerk en vlakken van rand tot rand rekken mee;
  * gewone tekst en losse vormen houden hun verhouding en schuiven naar dezelfde plaats.
  */
 export function reflow(layers: TemplateLayer[], from: { w: number; h: number }, to: { w: number; h: number }): TemplateLayer[] {
-  const kx = to.w / from.w, ky = to.h / from.h, k = Math.min(kx, ky);
-  const place = (b: { x: number; y: number; w: number; h: number }, flex: boolean | undefined) => {
-    const wide = b.x <= 0 && b.x + b.w >= from.w, high = b.y <= 0 && b.y + b.h >= from.h;
-    const sx = flex ?? wide ? kx : k, sy = flex ?? high ? ky : k;
-    // wat aan een rand vastzit, blijft daar
-    const at = (p: number, len: number, all: number, s: number, big: number) => (p <= 0 && p + len < all ? p * s : p + len >= all && p > 0 ? big - (all - p) * s : ((p + len / 2) / all) * big - (len * s) / 2);
-    return { x: at(b.x, b.w, from.w, sx, to.w), y: at(b.y, b.h, from.h, sy, to.h), sx, sy };
+  const k = Math.min(to.w / from.w, to.h / from.h), mx = axis(from.w, to.w, k), my = axis(from.h, to.h, k);
+  const at = (l: TemplateLayer, x: number, y: number): Vec => (l.pin ? [mx(l.pin[0]) + (x - l.pin[0]) * k, my(l.pin[1]) + (y - l.pin[1]) * k] : [mx(x), my(y)]);
+  /** meerekken: de vier randen schuiven elk apart; anders schuift het midden */
+  const place = (l: TemplateLayer, b: { x: number; y: number; w: number; h: number }, flex: boolean) => {
+    if (flex && !l.pin) { const x = mx(b.x), y = my(b.y); return { x, y, w: mx(b.x + b.w) - x, h: my(b.y + b.h) - y }; }
+    const [cx, cy] = at(l, b.x + b.w / 2, b.y + b.h / 2);
+    return { x: cx - (b.w * k) / 2, y: cy - (b.h * k) / 2, w: b.w * k, h: b.h * k };
   };
+  const spans = (b: { x: number; y: number; w: number; h: number }) => (b.x <= 0 && b.x + b.w >= from.w) || (b.y <= 0 && b.y + b.h >= from.h);
   return layers.map((l0): TemplateLayer => {
     const l = l0.style ? { ...l0, style: scaleStyle(l0.style, k) } : l0;
     switch (l.k) {
-      case 'photo': {
-        const p = place(l, l.flex ?? (l.cut || l.rot ? false : true));
-        return { ...l, x: p.x, y: p.y, w: l.w * p.sx, h: l.h * p.sy, r: typeof l.r === 'number' ? l.r * k : l.r?.map((v) => v * k) };
-      }
-      case 'soft': {
-        const p = place(l, l.flex);
-        return { ...l, x: p.x, y: p.y, w: l.w * p.sx, h: l.h * p.sy, blur: (l.blur ?? 0) * k };
-      }
+      case 'photo':
+        return { ...l, ...place(l, l, l.flex ?? !(l.cut || l.rot)), r: typeof l.r === 'number' ? l.r * k : l.r?.map((v) => v * k) };
+      case 'soft':
+        return { ...l, ...place(l, l, l.flex ?? (!l.oval && spans(l))), blur: (l.blur ?? 0) * k };
       case 'text': {
         if (l.fit) {
-          const p = place({ x: l.x, y: l.y, w: l.fit.w, h: l.fit.h }, l.flex ?? !(l.fit.ring || l.fit.keep || l.rot));
-          return { ...l, x: p.x, y: p.y, fit: { ...l.fit, w: l.fit.w * p.sx, h: l.fit.h * p.sy } };
+          const p = place(l, { x: l.x, y: l.y, w: l.fit.w, h: l.fit.h }, l.flex ?? !(l.fit.ring || l.fit.keep || l.rot));
+          return { ...l, x: p.x, y: p.y, fit: { ...l.fit, w: p.w, h: p.h } };
         }
-        // links of rechts uitgelijnde tekst houdt haar afstand tot die kant
-        const al = l.set?.align, x = al === 'right' ? to.w - (from.w - l.x) * k : al === 'center' ? l.x * kx : l.x * (l.x < from.w * 0.25 ? k : kx);
-        return { ...l, x, y: l.y * ky, size: (l.size ?? 40) * k, max: l.max && l.max * (al === 'center' ? kx : k) };
+        const [x, y] = at(l, l.x, l.y);
+        return { ...l, x, y, size: (l.size ?? 40) * k, max: l.max && l.max * k };
       }
       case 'shape': {
-        const b = subBounds(l.subs), p = place(b, l.flex), f = ([x, y]: Vec): Vec => [p.x + (x - b.x) * p.sx, p.y + (y - b.y) * p.sy];
-        return { ...l, sw: l.sw && l.sw * k, subs: l.subs.map((s) => ({ closed: s.closed, anchors: s.anchors.map((a) => ({ p: f(a.p), i: f(a.i), o: f(a.o) })) })) };
+        const b = subBounds(l.subs), flex = !l.pin && (l.flex ?? spans(b)), p = place(l, b, false);
+        const f = ([x, y]: Vec): Vec => (flex ? [mx(x), my(y)] : [p.x + (x - b.x) * k, p.y + (y - b.y) * k]);
+        return { ...l, sw: l.sw && l.sw * k, dash: l.dash, subs: l.subs.map((s) => ({ closed: s.closed, anchors: s.anchors.map((a) => ({ p: f(a.p), i: f(a.i), o: f(a.o) })) })) };
       }
       default:
         return l;
