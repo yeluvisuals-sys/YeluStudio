@@ -110,7 +110,7 @@ export function TextBox({ doc, size }: { doc: DocSession; size: [number, number]
     return () => document.fonts.removeEventListener('loadingdone', again);
   }, []);
   // letterfuncties en afbreekpatronen komen er ook pas bij als ze nodig zijn
-  const need = te ? JSON.stringify([te.info.hyphen, !!te.info.warp, te.info.font, te.info.bold, te.info.italic, te.info.feat, te.info.runs?.map((r) => [r.s?.font, r.s?.bold, r.s?.italic, r.s?.feat])]) : '';
+  const need = te ? JSON.stringify([te.info.hyphen, !!te.info.warp, !!te.info.fit, te.info.font, te.info.bold, te.info.italic, te.info.feat, te.info.runs?.map((r) => [r.s?.font, r.s?.bold, r.s?.italic, r.s?.feat])]) : '';
   useEffect(() => {
     const cur = ui().textEdit;
     if (cur && need) loadTextFonts(cur.info).then(() => setFontsRev((n) => n + 1), () => {});

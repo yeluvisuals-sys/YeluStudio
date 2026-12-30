@@ -326,6 +326,8 @@ interface UiState extends UiChoices {
   /** eigen contouren en verlopen */
   contours: import('./library').OwnContour[];
   gradients: import('./library').OwnGradient[];
+  /** eigen ontwerpen; het document zelf staat als projectbestand in de bibliotheek */
+  templates: import('./templates').OwnTemplate[];
   /** laatst gekozen kleurverloop (paneel Verlopen) */
   art: import('../../core/art').ArtFill;
   /** laatst gekozen designstijl (paneel Design), en of een foto in haar geheel gebruikt wordt */
@@ -465,6 +467,7 @@ export const useUi = create<UiState>(() => ({
   styleFit: true,
   contours: [],
   gradients: [],
+  templates: [],
   art: defaultArt(),
   design: newDesign('paper', 'sticker'),
   designWhole: false,

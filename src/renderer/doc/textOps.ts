@@ -83,7 +83,7 @@ export function drawText(input: TextInfo): Drawn | null {
   const pl = placeText(info, canvasMeasure);
   if (!pl.glyphs.length) return null;
   const ax = info.path ? 0 : info.x, ay = info.path ? 0 : info.y;
-  const contours = info.warp ? textContours(info, canvasMeasure, pl) : null;
+  const contours = info.warp || info.fit ? textContours(info, canvasMeasure, pl) : null;
   if (contours) {
     // gebogen tekst steekt buiten het gewone vak: begrenzing uit de contouren
     pl.x0 = pl.y0 = Infinity;
@@ -96,7 +96,7 @@ export function drawText(input: TextInfo): Drawn | null {
     }
     if (pl.x1 < pl.x0) return null;
   }
-  const big = Math.max(...pl.glyphs.map((g) => g.style.size + Math.abs(g.style.shift ?? 0))), track = Math.max(...pl.glyphs.map((g) => Math.abs(g.style.tracking)));
+  const big = info.fit ? 4 : Math.max(...pl.glyphs.map((g) => g.style.size + Math.abs(g.style.shift ?? 0))), track = info.fit ? 0 : Math.max(...pl.glyphs.map((g) => Math.abs(g.style.tracking)));
   const pad = Math.ceil(big * 0.6 + track);
   const ox = Math.floor(ax + pl.x0) - pad, oy = Math.floor(ay + pl.y0) - pad;
   const cw = Math.ceil(pl.x1 - pl.x0) + 2 * pad + 2, ch = Math.ceil(pl.y1 - pl.y0) + 2 * pad + 2;
@@ -105,7 +105,7 @@ export function drawText(input: TextInfo): Drawn | null {
   const g = c.getContext('2d', { willReadFrequently: true })!;
   g.fillStyle = '#000';
   // elke kleur apart: zo blijft de rand van de letters zuiver van kleur
-  const colors = [...new Set(pl.glyphs.map((q) => q.style.color))];
+  const colors = info.fit ? [info.color] : [...new Set(pl.glyphs.map((q) => q.style.color))];
   const datas: Uint8ClampedArray[] = [];
   let x0 = cw, y0 = ch, x1 = -1, y1 = -1;
   for (const color of colors) {

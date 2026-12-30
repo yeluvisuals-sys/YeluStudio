@@ -17,6 +17,7 @@ export const Icon = {
   info: P(<><circle cx="10" cy="10" r="6.8" /><path d="M10 9v4.5M10 6.3v.4" strokeWidth="1.7" /></>),
   art: P(<><rect x="3" y="3" width="14" height="14" rx="3" /><path d="M3.5 7.5c4-4 7 3 13-1.5M3.5 11.5c4-4 7 3 13-1.5" /><path d="M3.5 15c4-4 7 3 13-1.5V15a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2z" fill="currentColor" stroke="none" fillOpacity={0.6} /></>),
   design: P(<><path d="M4 3h8.5L17 7.5V17H4z" /><path d="M12.5 3v4.5H17" fill="currentColor" fillOpacity={0.6} /><path d="M8 14.2l2.6-6 2.6 6M8.9 12.2h3.4" /></>),
+  template: P(<><rect x="3" y="3" width="14" height="14" rx="1.5" /><path d="M3 11.5h14M10 11.5V17" /><path d="M3.5 11l4-4.5 3 3 2-1.8 4 3.3z" fill="currentColor" stroke="none" fillOpacity={0.6} /></>),
   swatches: P(<><rect x="3" y="3" width="6" height="6" fill="currentColor" fillOpacity={0.6} /><rect x="11" y="3" width="6" height="6" /><rect x="3" y="11" width="6" height="6" /><rect x="11" y="11" width="6" height="6" fill="currentColor" fillOpacity={0.3} /></>),
   pin: P(<><path d="M7.5 3.5h5l-.7 5 2.7 2.7h-9l2.7-2.7z" /><path d="M10 11.2v5.3" /></>),
   ruler: P(<><path d="M2.8 13.2L13.2 2.8l4 4L6.8 17.2z" /><path d="M5.6 10.4l1.6 1.6M8 8l2.2 2.2M10.4 5.6l1.6 1.6" /></>),

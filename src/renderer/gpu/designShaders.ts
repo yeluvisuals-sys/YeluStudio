@@ -269,7 +269,7 @@ fn solid(p: vec3f) -> f32 {
   return min(max(w.x, w.y), 0.0) + length(max(w, vec2f(0.0))) - r;
 }
 fn normalAt(p: vec3f) -> vec3f {
-  let e = max(un(select(0.35, 1.4, U.style > 4.5)), 1.6 * U.size.x / f32(textureDimensions(sdfTex).x));
+  let e = max(un(select(0.35, 1.4, U.style > 4.5 && U.style < 5.5)), 1.6 * U.size.x / f32(textureDimensions(sdfTex).x));
   let k = vec2f(1.0, -1.0);
   return normalize(k.xyy * solid(p + k.xyy * e) + k.yyx * solid(p + k.yyx * e) + k.yxy * solid(p + k.yxy * e) + k.xxx * solid(p + k.xxx * e));
 }
@@ -333,12 +333,21 @@ fn shade(p: vec3f, n0: vec3f, rd: vec3f) -> vec4f {
   var base = tint;
   if (st == 3 && P(9u) < 0.5) { base = mix(U.c[1].rgb, tint, smoothstep(0.55, 0.85, n0.z)); }
   if (st == 3 && P(9u) > 0.5) { base = mix(tint * 0.72, tint, smoothstep(0.55, 0.85, n0.z)); }
+  if (st == 6) { // geruite stof
+    let g = q / un(5.2); let w = vec2f(step(0.5, fract(g.x)), step(0.5, fract(g.y))); base = mix(U.c[1].rgb, tint, (w.x + w.y) * 0.5);
+    let t = q / max(1.4, un(0.42)); base *= 0.90 + 0.13 * sin(t.x * 3.14) * sin(t.y * 3.14) + 0.10 * (fbm(q / un(9.0), 3) - 0.5);
+  }
+  if (st == 7) { base = mix(tint, U.c[1].rgb, sat1((q.y - U.box.y) / U.box.w)); }
   let dif = sat1(dot(n, L) * 0.5 + 0.5); let deep = base * base;
   var c = mix(deep * 0.45, base, smoothstep(0.1, 0.85, dif));
   c = mix(c, vec3f(1.0), 0.10 * smoothstep(0.75, 1.0, dif));
   let H = normalize(L + V);
   let sp = pow(sat1(dot(n, H)), mix(8.0, 160.0, shine)) * shine;
-  if (st == 4) {
+  if (st == 7) { // gelknop: lichte onderkant, harde glans bovenaan
+    c = mix(base * mix(0.62, 1.0, sat1(n.z * 1.3 - 0.2)), U.c[1].rgb, 0.65 * smoothstep(0.05, 0.75, n.y));
+    let top = smoothstep(0.10, 0.22, -n.y) * smoothstep(0.98, 0.80, -n.y) * smoothstep(0.25, 0.5, n.z);
+    c = mix(c, vec3f(1.0), sat1(top * mix(0.35, 0.85, sat1(-n.y * 1.3)) * (0.3 + 0.7 * shine) + sp * 0.8 + fr * 0.25));
+  } else if (st == 4) {
     let v = studio(refl, shine);
     c = mix(c, vec3f(1.0), sat1(smoothstep(0.95, 1.5, v) * 0.75 * shine + fr * 0.35 + sp));
     c += base * 0.12 * smoothstep(0.3, -0.6, n.y) * 0.0 + base * 0.22 * pow(1.0 - sat1(dot(n, V)), 2.0); // licht dat van opzij doorschijnt
@@ -714,6 +723,85 @@ fn lift(q: vec2f) -> f32 {
 }
 `;
 
+const OPTIC = /* wgsl */ `
+fn axis() -> vec2f { return dirOf(P(5u)); }
+fn heart() -> vec2f { return U.box.xy + U.box.zw * vec2f(P(6u), P(7u)) / 100.0; }
+fn tone(c: vec4f, k: f32) -> vec4f { // k onder nul donkerder, erboven lichter
+  let d = c.rgb * (1.0 + min(k, 0.0)); return vec4f(mix(d, vec3f(c.a), max(k, 0.0)), c.a);
+}
+fn inBox(q: vec2f) -> f32 { let m = U.box.xy + U.box.zw * 0.5; let g = select(un(6.0), 0.0, U.full > 0.5); let d = abs(q - m) - U.box.zw * 0.5 - g; return edge(max(d.x, d.y)); }
+fn dark(q: vec2f) -> f32 { if (U.flat_ > 0.5) { return smoothstep(un(0.9), -un(0.9), sd(q)); } let c = low(q, un(0.9)); return (1.0 - lum(un4(c))) * c.a; }
+fn paint(q: vec2f) -> vec4f {
+  let st = i32(U.style); let k = P(0u) / 100.0; let s = P(1u) / 100.0; let sh = P(3u) / 100.0;
+  let d = axis(); let e = vec2f(-d.y, d.x); let m = U.box.xy + U.box.zw * 0.5;
+  if (st == 0) { // ribbelglas: elke rib is een lens
+    let S = un(mix(1.0, 24.0, s * s)); let K = k * mix(16.0, 4.0, s); var c = vec4f(0.0);
+    for (var j = 0; j < 8; j++) {
+      let u = dot(q - m, d) + (f32(j) + 0.5) / 8.0 - 0.5; let f = fract(u / S) - 0.5;
+      let p = q + d * f * S * K; let t = src(p);
+      let g = f * 2.0; c += tone(t, sh * (0.45 * smoothstep(0.1, -0.95, g) - 0.75 * smoothstep(0.05, 1.0, g)));
+    }
+    return c / 8.0;
+  }
+  if (st == 1) { // ribben in een waaier rond een punt
+    let o = heart(); let v = q - o; let r = length(v) + 1e-3; let N = mix(90.0, 10.0, s); let R = un(100.0); var c = vec4f(0.0);
+    let bend = P(4u) / 100.0 * 2.4;
+    for (var j = 0; j < 8; j++) {
+      let jj = (f32(j) + 0.5) / 8.0 - 0.5;
+      let a = atan2(v.y, v.x) + jj / r + bend * log(r / R + 0.08); let f = fract(a / 6.28318 * N) - 0.5;
+      let t = f * k * 1.6; let g = f * 2.0; let rr = r * (1.0 + f * k * 0.7);
+      let b = atan2(v.y, v.x) + t; let p = o + vec2f(cos(b), sin(b)) * rr;
+      c += tone(src(p), sh * (0.5 * smoothstep(0.0, -0.95, g) - 0.8 * smoothstep(0.0, 1.0, g)));
+    }
+    return c / 8.0;
+  }
+  if (st == 2) { // lamellen: stroken om en om verschoven
+    let S = un(mix(1.0, 30.0, s * s)); let u = dot(q - m, d) / S; let i = floor(u); let r = h1(vec2f(i, 3.0));
+    let way = select(-1.0, 1.0, fract(i * 0.5) > 0.25);
+    let c = src(q - e * way * k * un(34.0) * mix(1.0, 0.35 + r, P(4u) / 100.0));
+    let f = fract(u); return tone(c, -sh * 0.6 * smoothstep(0.75, 1.0, f) + sh * 0.25 * smoothstep(0.2, 0.0, f));
+  }
+  if (st == 3) { // echo van omtrekken
+    let n = i32(mix(4.0, 40.0, s)); let L = k * un(110.0) / f32(n); let w = max(0.6, un(mix(0.08, 1.4, P(8u) / 100.0))); var a = 0.0;
+    for (var i = 0; i < n; i++) { let o = q - d * L * f32(i); let x = sd(o); let ring = edge(abs(x) - w * 0.5); let f = 1.0 - sh * f32(i) / f32(n); a = max(a * (1.0 - edge(x) * P(9u)), ring * f); }
+    return ink(U.c[0].rgb, a);
+  }
+  if (st == 4) { // lijnen die in de vorm verspringen of dikker worden
+    let S = un(mix(0.9, 9.0, s)); let h = dark(q); var u = dot(q, d) / S; var th = 0.5;
+    if (U.flat_ > 0.5) { u += h * k; } else { u += (h - 0.5) * k * 1.5; th = mix(0.12, 0.92, sat1(h * 1.15)); }
+    let t = abs(fract(u) - 0.5) * 2.0; let on = sat1((th - (1.0 - t)) * S * 0.5 + 0.5);
+    let cov = inBox(q) * select(1.0, src(q).a, U.flat_ < 0.5);
+    return over(ink(U.c[0].rgb, on * cov), ink(U.c[1].rgb, cov * P(9u)));
+  }
+  if (st == 5) { // twee lijnenvelden door elkaar
+    let S = un(mix(0.8, 6.0, s)); let h = dark(q); let turn = mix(6.0, 90.0, k); let d2 = dirOf(P(5u) + turn);
+    let w1 = 0.5 + 0.5 * sin(q.x / S * 0.0 + dot(q, e) / S * 1.2) * 0.35; let w2 = 0.5 + 0.5 * sin(dot(q, vec2f(-d2.y, d2.x)) / S * 1.2) * 0.35;
+    let a = sat1((w1 - abs(fract(dot(q, d) / S) - 0.5) * 2.0) * S * 0.5 + 0.5); let b = sat1((w2 - abs(fract(dot(q, d2) / S) - 0.5) * 2.0) * S * 0.5 + 0.5);
+    let cov = inBox(q); let c = mix(ink(U.c[1].rgb, a * 0.85), ink(U.c[0].rgb, b), h);
+    return over(c * cov, ink(U.c[2].rgb, cov * P(9u)));
+  }
+  if (st == 6) { // stippen die over een bolle vorm lopen
+    let g = un(1.2); let hz = soft(q).z; let gr = vec2f(soft(q + vec2f(g, 0.0)).z - soft(q - vec2f(g, 0.0)).z, soft(q + vec2f(0.0, g)).z - soft(q - vec2f(0.0, g)).z) / (2.0 * g) * un(100.0);
+    let S = un(mix(1.0, 9.0, s)); let p = q + gr * k * un(5.0); var a = rot(p, P(5u)) / S;
+    let row = floor(a.y); a.x += fract(row * 0.5); let f = fract(a) - 0.5;
+    let light = sat1(0.55 + dot(gr, vec2f(0.5, 0.75)) * 0.55); let r = mix(0.10, 0.56, light) * mix(1.0, 0.55 + hz * 0.7, 0.6);
+    let on = sat1((r - length(f * vec2f(1.0, 0.92))) * S + 0.5); var c = mix(U.c[1].rgb, U.c[0].rgb, on);
+    if (U.flat_ < 0.5) { let l = lum(un4(low(q, S))); c = mix(U.c[1].rgb, U.c[0].rgb, sat1((sqrt(l) * 0.62 - length(f)) * S + 0.5)); }
+    return ink(c, src(q).a);
+  }
+  // splinters: scherven rond een punt, elk een eigen kant op
+  let o = heart(); let n = mix(28.0, 5.0, s); var best = vec4f(0.0); let v = q - o; let a = atan2(v.y, v.x) / 6.28318 * n;
+  for (var i = -1; i <= 1; i++) {
+    let w = floor(a) + f32(i); let id = w - n * floor(w / n); let r = h2(vec2f(id, 7.0)); let mid_ = (w + 0.5) / n * 6.28318; let t = vec2f(cos(mid_), sin(mid_));
+    let p = q - t * (0.25 + r.x) * k * un(26.0) - vec2f(-t.y, t.x) * (r.y - 0.5) * k * un(12.0);
+    let b = p - o; let ang = atan2(b.y, b.x) / 6.28318 * n; let x = ang - w - n * round((ang - w - 0.5) / n);
+    let inn = min(x, 1.0 - x) / n * 6.28318 * length(b); let c = src(p) * sat1(inn - sh * un(1.6) + 0.5);
+    best = over(best, c);
+  }
+  return best;
+}
+`;
+
 const GLITCH = /* wgsl */ `
 fn premulShift(q: vec2f, o: vec2f) -> vec4f {
   let k = P(2u) / 100.0; let m = src(q);
@@ -799,7 +887,7 @@ fn paint(q: vec2f) -> vec4f {
 }
 `;
 
-export const DESIGN_WGSL: Record<string, string> = { paper: COMMON + PAPER, solid: COMMON + SOLID, print: COMMON + PRINT, neon: COMMON + NEON, liquid: COMMON + LIQUID, glitch: COMMON + GLITCH };
+export const DESIGN_WGSL: Record<string, string> = { paper: COMMON + PAPER, solid: COMMON + SOLID, print: COMMON + PRINT, neon: COMMON + NEON, liquid: COMMON + LIQUID, glitch: COMMON + GLITCH, optic: COMMON + OPTIC };
 
 // ---------- voorbereiding: verkleinen, afstanden, vervagen, bolling ----------
 

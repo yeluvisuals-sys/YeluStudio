@@ -220,6 +220,8 @@ export async function carryLayer(from: DocSession, to: DocSession, l: Layer, dx:
   for (const f of s.filters) filters.push(f.mask ? { ...f, mask: await carryMask(from, to, f.mask, dx, dy) } : f);
   const own: SmartObject = { ...s, tiles: await carryColor(from, to, s.tiles, 0, 0, true), filters };
   const smart = dx || dy ? mapSmart(own, move) : own;
+  // de hele foto van een ontwerp verhuist mee
+  if (base.slot?.kind === 'photo' && base.slot.src) base.slot = { ...base.slot, src: { ...base.slot.src, tiles: await carryColor(from, to, base.slot.src.tiles, 0, 0, true) } };
   return { ...base, smart, tiles: await renderSmart(to, smart) };
 }
 

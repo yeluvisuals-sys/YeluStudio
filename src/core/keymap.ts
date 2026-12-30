@@ -10,6 +10,7 @@ export interface ActionDef {
 
 export const ACTIONS: ActionDef[] = [
   { id: 'file.new', nl: 'Nieuw document', en: 'New', group: 'Bestand', keys: ['Ctrl+N'] },
+  { id: 'file.templates', nl: 'Nieuw van een ontwerp…', en: 'New from Template', group: 'Bestand', keys: [] },
   { id: 'file.open', nl: 'Openen', en: 'Open', group: 'Bestand', keys: ['Ctrl+O'] },
   { id: 'file.openProject', nl: 'Project openen', en: 'Open Project', group: 'Bestand', keys: ['Ctrl+Shift+O'] },
   { id: 'file.place', nl: 'Afbeelding plaatsen als laag', en: 'Place Image as Layer', group: 'Bestand', keys: ['Ctrl+Shift+P'] },

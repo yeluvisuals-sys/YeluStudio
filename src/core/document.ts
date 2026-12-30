@@ -199,6 +199,8 @@ export interface TextInfo extends TextStyle {
   path?: { sp: import('./path').SubPath; start: number; flip?: boolean };
   /** vaste vervorming van de letters; buiging en vervorming in % */
   warp?: { style: import('./warps').WarpStyle; bend: number; h: number; v: number };
+  /** letterwerk: de letters vullen een vak of een andere vorm (het vak begint op x, y) */
+  fit?: import('./lettering').Lettering;
   /** id van de alineastijl waaraan de tekst vasthangt */
   ps?: string;
 }
@@ -319,8 +321,16 @@ export interface LayerStyle {
 /** effecten die meer dan één keer op een laag kunnen */
 export type MultiFx = 'dropShadow' | 'innerShadow' | 'colorOverlay' | 'gradientOverlay' | 'stroke';
 
+/** Invulvak van een kant-en-klaar ontwerp: deze laag hoort bij een foto of tekst die je in het paneel Ontwerpen wijzigt. */
+export type LayerSlot =
+  | { kind: 'text'; id: string; label: string; /** letters worden kleiner boven deze breedte (in delen van de gewone grootte) */ max?: number; size?: number }
+  | { kind: 'photo'; id: string; label: string; /** maat en vorm van het kader, in pixels van het ontwerp; waar het staat, zegt de transformatie van het slimme object */ frame: { w: number; h: number; r?: number | number[]; subs?: import('./path').SubPath[] }; view: import('./templates').PhotoView; cut?: boolean; flip?: boolean; tone?: import('./templates').PhotoTone;
+      /** de hele foto, zodat je ze in haar kader kunt verschuiven en in een ander kader kunt zetten; ontbreekt = nog geen foto */
+      src?: { tiles: Record<string, TileRef>; w: number; h: number } };
+
 export interface PixelLayer extends LayerBase {
   kind: 'pixel';
+  slot?: LayerSlot;
   tiles: Record<string, TileRef>;
   /** weggesneden deel dat bewaard is */
   outside?: Outside<TileRef>;
@@ -413,6 +423,8 @@ export interface DocState {
   samplers?: { x: number; y: number }[];
   /** notities op de foto; komen niet in een export */
   notes?: DocNote[];
+  /** gemaakt van dit kant-en-klare ontwerp */
+  template?: { id: string; format?: string; /** kleuren die gewijzigd zijn: van het ontwerp naar nu */ colors?: Record<string, string> };
   /** tekenstijlen en alineastijlen */
   textStyles?: TextPreset[];
 }
@@ -618,6 +630,7 @@ export function assertNotSmart(l: Layer | null | undefined, editMask = false) {
 export function tileIdsOfLayer(l: Layer, out: Set<string>) {
   if (l.kind === 'pixel') for (const t of Object.values(l.tiles)) if (typeof t === 'string') out.add(t);
   if (l.kind === 'pixel' && l.smart) for (const ts of [l.smart.tiles, ...l.smart.filters.map((f) => f.mask?.tiles ?? {})]) for (const t of Object.values(ts)) if (typeof t === 'string') out.add(t);
+  if (l.kind === 'pixel' && l.slot?.kind === 'photo' && l.slot.src) for (const t of Object.values(l.slot.src.tiles)) if (typeof t === 'string') out.add(t);
   if (l.mask) for (const t of Object.values(l.mask.tiles)) if (typeof t === 'string') out.add(t);
   for (const o of [l.mask?.outside, l.kind === 'pixel' ? l.outside : undefined]) if (o) for (const t of Object.values(o.tiles)) if (typeof t === 'string') out.add(t);
   if (l.kind === 'group') for (const c of l.children) tileIdsOfLayer(c, out);

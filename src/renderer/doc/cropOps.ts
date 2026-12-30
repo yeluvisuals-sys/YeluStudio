@@ -135,6 +135,7 @@ function scaleText(t: TextInfo, k: number, f: (p: Pt) => Pt): TextInfo {
   return {
     ...t, x, y, size: t.size * k, tracking: t.tracking * k,
     ...(t.box ? { box: t.box * k } : {}),
+    ...(t.fit ? { fit: { ...t.fit, w: f([t.x + t.fit.w, t.y])[0] - x, h: f([t.x, t.y + t.fit.h])[1] - y } } : {}),
     ...(t.runs ? { runs: t.runs.map((r) => (r.s ? { ...r, s: { ...r.s, ...(r.s.size !== undefined ? { size: r.s.size * k } : {}), ...(r.s.tracking !== undefined ? { tracking: r.s.tracking * k } : {}) } } : r)) } : {}),
     ...(t.path ? { path: { ...t.path, sp: mapSubPath(t.path.sp, f), start: t.path.start * k } } : {}),
   };
