@@ -6,10 +6,11 @@ import { renderSmart } from './filterOps';
 import { fromHalf, toHalf, toHalfArray } from '../../core/half';
 import { convertColor } from '../../core/color';
 import { MaskOps } from '../gpu/maskops';
+import { mixTiles } from '../gpu/layerMix';
 import { UNBOUNDED, gatherAlpha, gatherColor, gatherMask, regionAround, scatterColor, scatterMask, type Region } from './region';
 import { cover, type Rect } from './retouchOps';
 import { union } from '../../core/snap';
-import { assertMovable, editLayers, inverseTable, mapBoard, mapFilterMasks, mapSmart, mapVector, moveLayers } from './layerOps';
+import { assertMovable, editLayers, inverseTable, mapBoard, mapFilterMasks, mapSmart, mapVector, moveLayers, shiftColor, shiftMask, shiftSmart } from './layerOps';
 import type { WarpPlane } from '../../core/warps';
 import { corners, quadToQuad, translation, type Pt } from '../../core/homography';
 
@@ -37,6 +38,8 @@ export interface FloatSource {
   /** laagtegels zonder het stuk dat meegaat (leeg als de hele laag meegaat) */
   rest: Record<string, TileRef>;
   whole: boolean;
+  /** de tegels die meegaan, als er een selectie is */
+  float?: Record<string, TileRef>;
   selection: Selection | null;
   /** de getoonde lagen tijdens het transformeren */
   previewLayers: Layer[];
@@ -228,6 +231,8 @@ function moveVector(l: Layer, src: FloatSource, map: TransformMap) {
 async function moveMask(d: DocSession, m: Mask | null, src: FloatSource, map: TransformMap, signal?: AbortSignal): Promise<Mask | null> {
   if (!m || !Object.keys(m.tiles).length) return m;
   const prev = src.smart?.transform;
+  const s = wholeShift(prev ? ('quad' in prev ? (prev.quad as Pt[]) : null) : corners(src.bounds), map);
+  if (s) return { ...m, outside: undefined, tiles: await shiftMask(d, m.tiles, m.fill, s[0], s[1], signal) };
   if (!prev) return { ...m, outside: undefined, tiles: await warpMask(d, m.tiles, m.fill, src.bounds, map, signal) };
   // slim object dat al getransformeerd was: alleen het verschil telt voor het masker
   if ('planes' in map) {
@@ -317,8 +322,13 @@ export async function beginTransform(d: DocSession, signal?: AbortSignal): Promi
   const bounds = await exactBounds(R, (S, lod) => gatherAlpha(d, float, S, lod, signal));
   if (!bounds) throw new Error(sel ? 'In de selectie staan geen pixels van deze laag.' : 'Deze laag is leeg.');
   const previewLayers = mapLayer(st.layers, l.id, (x) => (sel ? ({ ...(x as PixelLayer), tiles: rest } as Layer) : ({ ...x, visible: false } as Layer)));
-  const free = (kept: boolean) => d.tiles.release(kept ? made : [...made, ...left]);
-  return { layerId: l.id, R, ...colorSource(d, float, R, bounds), bounds, rest, whole: !sel, selection: sel, previewLayers, free };
+  const free = (kept: boolean) => {
+    // wat na het neerleggen niet meer op de laag staat, mag ook weg
+    const f = kept ? find(d.history.current.layers, l.id)?.layer : null;
+    const used = new Set<unknown>(f?.kind === 'pixel' ? Object.values(f.tiles) : []);
+    d.tiles.release([...made, ...left].filter((id) => !used.has(id)));
+  };
+  return { layerId: l.id, R, ...colorSource(d, float, R, bounds), bounds, rest, whole: !sel, float: sel ? float : undefined, selection: sel, previewLayers, free };
 }
 
 /** Kleurtegels als bron. */
@@ -388,31 +398,70 @@ async function runEngine(d: DocSession, src: Uint16Array, R: Region, bounds: Rec
   return { rect: { x, y, w, h }, px: new Uint16Array(res, 16, w * h * 4) };
 }
 
+/** Is dit een verschuiving over hele pixels? Dan blijven de pixels zelf gelijk en hoeft er niets berekend te worden. */
+function wholeShift(from: Pt[] | null | undefined, map: TransformMap): Pt | null {
+  const to = 'quad' in map ? map.quad : null;
+  const t = from && to ? translation(from, to) : null;
+  return t && t.every((v) => Math.abs(v - Math.round(v)) < 1e-6) ? [Math.round(t[0]), Math.round(t[1])] : null;
+}
+
+/** De losse pixels van een selectie `t` verschuiven en over de rest van de laag leggen, op de videokaart. */
+async function dropShifted(d: DocSession, src: FloatSource, t: Pt, signal?: AbortSignal): Promise<Record<string, TileRef>> {
+  const tiles: Record<string, TileRef> = { ...src.rest };
+  const top = await shiftColor(d, src.float!, t[0], t[1], signal, (k) => src.rest[k] !== undefined);
+  const both: string[] = [];
+  for (const [k, s] of Object.entries(top)) {
+    if (tiles[k] === undefined || (typeof s !== 'string' && s.solid[3] >= 1)) tiles[k] = s;
+    else both.push(k);
+  }
+  const mixed: string[] = [];
+  try {
+    for (let i = 0; i < both.length; i += 16) {
+      const part = both.slice(i, i + 16);
+      await d.tiles.ensure(part.flatMap((k) => [src.rest[k], top[k]]).filter((r): r is string => typeof r === 'string'));
+      if (signal?.aborted) throw new DOMException('Geannuleerd', 'AbortError');
+      mixTiles(d.gpu, d.tiles, part.map((k) => ({ a: src.rest[k], s: top[k] })), { op: 'over', blend: 'normal', opacity: 1 }).forEach((id, j) => mixed.push((tiles[part[j]] = id)));
+    }
+  } catch (e) {
+    d.tiles.release([...mixed, ...Object.values(top).filter((r): r is string => typeof r === 'string')]);
+    throw e;
+  }
+  d.tiles.release(both.map((k) => top[k]).filter((r): r is string => typeof r === 'string'));
+  return tiles;
+}
+
 /** Zet het resultaat op de laag (en verplaatst de selectie mee). */
 export async function applyTransform(d: DocSession, src: FloatSource, map: TransformMap, interp: string, label: string, onProgress?: (f: number) => void, signal?: AbortSignal) {
   if (src.many) return applyMany(d, src, map, interp, label, onProgress, signal);
   if (src.selectionOnly) {
-    const tiles = await warpMask(d, src.selection!.tiles, 0, src.bounds, map, signal);
+    const t = wholeShift(corners(src.bounds), map);
+    const tiles = t ? await shiftMask(d, src.selection!.tiles, 0, t[0], t[1], signal) : await warpMask(d, src.selection!.tiles, 0, src.bounds, map, signal);
     d.commit({ ...d.history.current, selection: Object.keys(tiles).length ? { tiles } : null, lastSelection: src.selection }, label);
     return;
   }
   const cur = find(d.history.current.layers, src.layerId)?.layer;
   if (!cur) throw new Error('De laag bestaat niet meer.');
   if (src.maskOnly) {
-    const m = cur.mask!;
-    d.commit(updateLayer(d.history.current, cur.id, { mask: { ...m, outside: undefined, tiles: await warpMask(d, m.tiles, m.fill, src.bounds, map, signal) } }), 'Masker verplaatsen', undefined, 'move');
+    const m = cur.mask!, t = wholeShift(corners(src.bounds), map);
+    const tiles = t ? await shiftMask(d, m.tiles, m.fill, t[0], t[1], signal) : await warpMask(d, m.tiles, m.fill, src.bounds, map, signal);
+    d.commit(updateLayer(d.history.current, cur.id, { mask: { ...m, outside: undefined, tiles } }), 'Masker verplaatsen', undefined, 'move');
     return;
   }
-  if (src.whole && !src.smart && 'quad' in map) {
-    // gewoon verschuiven: exact dezelfde pixels
-    const t = translation(corners(src.bounds), map.quad);
-    if (t && t.every((v) => Math.abs(v - Math.round(v)) < 1e-6)) return moveLayers(d, new Map([[src.layerId, t]]), label, onProgress, signal);
+  const prev = src.smart?.transform;
+  const shift = wholeShift(prev ? ('quad' in prev ? (prev.quad as Pt[]) : null) : corners(src.bounds), map);
+  // gewoon verschuiven: exact dezelfde pixels
+  if (shift && src.whole && !src.smart) return moveLayers(d, new Map([[src.layerId, shift]]), label, onProgress, signal);
+  if (shift && src.float && cur.kind === 'pixel') {
+    const tiles = await dropShifted(d, src, shift, signal);
+    const sel = await shiftMask(d, src.selection!.tiles, 0, shift[0], shift[1], signal);
+    d.commit({ ...updateLayer(d.history.current, src.layerId, { tiles } as Partial<PixelLayer>), selection: Object.keys(sel).length ? { tiles: sel } : null, lastSelection: src.selection }, label, undefined, 'move');
+    return;
   }
   const mask = src.whole && !cur.maskLoose ? await moveMask(d, cur.mask, src, map, signal) : cur.mask;
   const vec = src.whole ? moveVector(cur, src, map) : {};
   if (src.smart) {
     const smart = await mapFilterMasks({ ...src.smart, transform: map as SmartObject['transform'] }, async (m) => (await moveMask(d, m, src, map, signal))!.tiles);
-    const tiles = await renderSmart(d, smart, onProgress, signal);
+    const tiles = shift && cur.kind === 'pixel' ? await shiftSmart(d, src.smart, cur.tiles, smart, shift[0], shift[1], onProgress, signal) : await renderSmart(d, smart, onProgress, signal);
     d.commit(updateLayer(d.history.current, src.layerId, { smart, tiles, mask, ...vec } as Partial<PixelLayer>), label, undefined, 'move');
     return;
   }

@@ -9,6 +9,7 @@ import { newDocument, newPixelLayer, newGroup, type DocState, type Layer, type M
 import { MaskOps } from '../../src/renderer/gpu/maskops';
 import { GpuBlur, type BlurSpec } from '../../src/renderer/gpu/blur';
 import { GpuGather } from '../../src/renderer/gpu/gather';
+import { shiftTiles } from '../../src/renderer/gpu/shift';
 import { gatherSpec, sharpenSpec } from '../../src/renderer/gpu/filterSpec';
 import { CloneSource } from '../../src/renderer/gpu/clone';
 import { rasterize, rectPoly, ellipsePoly } from '../../src/core/selection';
@@ -487,6 +488,39 @@ export async function runGpuTests(results: Result[]): Promise<Result[]> {
     const na = await px(ids[0], 2);
     results.push({ name: 'tegels delen een textuur: hergebruikte plaats leeg, buren heel, verkleinde versies terug', ok: leeg.every((v) => v === 0) && buren.every((v) => v === 0.5) && Math.abs(voor - 0.5) < 1e-3 && na === voor, detail: `leeg ${Math.max(...leeg)}, buren ${Math.min(...buren)}, klein ${voor} ${na}` });
     store.release([...ids.filter((_, i) => !(i % 2)), ...nieuw.map((n) => n.id)]);
+  }
+  {
+    // verschuiven over hele pixels: exact dezelfde pixels, ook over tegelgrenzen, aan de rand en bij effen tegels
+    const size = { width: 1300, height: 900 };
+    const f = (x: number, y: number) => [((x * 7 + y) % 101) / 128, ((x + y * 3) % 89) / 128, 0.25, 0.5 + (x % 7) / 16];
+    const a = store.upload('color', gradientTile((x, y) => f(x, y) as [number, number, number, number]), 0, TILE * 8, TILE, TILE);
+    const mpx = new Uint16Array(TILE * TILE).map((_, i) => toHalf((i % 113) / 128));
+    const m = store.upload('mask', mpx, 0, TILE * 2, TILE, TILE);
+    store.flushMips();
+    const solid = [0.5, 0.25, 0.75, 1] as [number, number, number, number];
+    const colorAt = (x: number, y: number) => (x < 0 || y < 0 || x >= size.width || y >= size.height ? [0, 0, 0, 0] : x < 512 && y < 512 ? f(x, y) : x < 1024 && y < 512 ? solid : [0, 0, 0, 0]);
+    const maskAt = (x: number, y: number) => (x >= 0 && y >= 0 && x < 512 && y < 512 ? [((y * TILE + x) % 113) / 128] : [1]);
+    let fout = '', leeg = true;
+    for (const [dx, dy] of [[0, 0], [37, -21], [-600, 300], [512, 0], [1200, 850], [-3, 700]]) {
+      for (const kind of ['color', 'mask'] as const) {
+        const got = kind === 'color' ? await shiftTiles<any>(gpu, store, kind, { '0,0': a, '1,0': { solid } }, size, size, dx, dy) : await shiftTiles<any>(gpu, store, kind, { '0,0': m }, size, size, dx, dy, 1);
+        const at = kind === 'color' ? colorAt : maskAt, ch = kind === 'color' ? 4 : 1;
+        const back = new Map<string, Uint16Array>();
+        for (const [k, t] of Object.entries(got)) if (typeof t === 'string') back.set(k, new Uint16Array(await store.readback(t)));
+        for (let y = 0; y < size.height; y += 1) for (let x = y % 5; x < size.width; x += 5) {
+          const k = `${x >> 9},${y >> 9}`, px = back.get(k), o = ((y & 511) * TILE + (x & 511)) * ch;
+          const w = at(x - dx, y - dy);
+          for (let c = 0; c < ch; c++) {
+            const v = px ? px[o + c] : toHalf(got[k] ? [got[k].solid].flat()[c] : kind === 'mask' ? 1 : 0);
+            if (v !== toHalf(w[c])) fout ||= `${kind} ${dx},${dy} op ${x},${y},${c}: ${fromHalf(v)} i.p.v. ${w[c]}`;
+          }
+        }
+        for (const px of back.values()) if (px.every((v) => v === toHalf(kind === 'mask' ? 1 : 0))) leeg = false;
+        store.release([...back.keys()].map((k) => got[k]));
+      }
+    }
+    results.push({ name: 'verschuiven op de videokaart: exact dezelfde pixels', ok: !fout && leeg, detail: fout || (leeg ? '' : 'lege tegel bewaard') });
+    store.release([a, m]);
   }
   return results;
 }

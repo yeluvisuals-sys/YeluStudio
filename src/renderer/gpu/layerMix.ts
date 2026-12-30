@@ -36,6 +36,23 @@ ${BLEND_WGSL}
 }
 `;
 
+/** Gewoon erover leggen, zonder selectie of overvloeimodus: een kort programma, veel sneller. */
+const OVER_WGSL = /* wgsl */ `
+struct U { op: u32, blend: u32, lock: u32, mask: u32, hasA: u32, hasS: u32, hasSel: u32, opacity: f32, a: vec4f, s: vec4f, sel: vec4f };
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var ta: texture_2d<f32>;
+@group(0) @binding(2) var ts: texture_2d<f32>;
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  let p = vec2i(pos.xy);
+  var a = u.a; if (u.hasA == 1u) { a = textureLoad(ta, p, 0); }
+  var s = u.s; if (u.hasS == 1u) { s = textureLoad(ts, p, 0); }
+  let k = s.a * u.opacity;
+  let ao = k + a.a * (1.0 - k);
+  if (ao <= 0.0) { return vec4f(0.0); }
+  return vec4f((k * s.rgb + a.a * a.rgb * (1.0 - k)) / ao, ao);
+}
+`;
+
 type Ref = TileRef | MaskTileRef;
 /** a = wat er al staat, s = wat erover komt, sel = hoe sterk (leeg = overal) */
 export interface MixJob {
@@ -46,7 +63,7 @@ export interface MixJob {
   sel?: MaskTileRef;
 }
 
-const made = new WeakMap<Gpu, [GPURenderPipeline, GPURenderPipeline]>();
+const made = new WeakMap<Gpu, [GPURenderPipeline, GPURenderPipeline, GPURenderPipeline]>();
 
 function pipes(gpu: Gpu) {
   let p = made.get(gpu);
@@ -54,16 +71,17 @@ function pipes(gpu: Gpu) {
   const d = gpu.device;
   const tex = (binding: number): GPUBindGroupLayoutEntry => ({ binding, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'unfilterable-float' } });
   const layout = d.createPipelineLayout({ bindGroupLayouts: [d.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } }, tex(1), tex(2), tex(3)] })] });
-  const vs = d.createShaderModule({ code: FULLSCREEN_VS }), fs = d.createShaderModule({ code: MIX_WGSL });
-  const mk = (format: GPUTextureFormat) => d.createRenderPipeline({ layout, vertex: { module: vs, entryPoint: 'vs' }, fragment: { module: fs, entryPoint: 'fs', targets: [{ format }] }, primitive: { topology: 'triangle-list' } });
-  made.set(gpu, (p = [mk(COLOR_FORMAT), mk(MASK_FORMAT)]));
+  const vs = d.createShaderModule({ code: FULLSCREEN_VS }), fs = d.createShaderModule({ code: MIX_WGSL }), over = d.createShaderModule({ code: OVER_WGSL });
+  const mk = (format: GPUTextureFormat, module = fs) => d.createRenderPipeline({ layout, vertex: { module: vs, entryPoint: 'vs' }, fragment: { module, entryPoint: 'fs', targets: [{ format }] }, primitive: { topology: 'triangle-list' } });
+  made.set(gpu, (p = [mk(COLOR_FORMAT), mk(MASK_FORMAT), mk(COLOR_FORMAT, over)]));
   return p;
 }
 
 /** Nieuwe tegels; alle tegels die als id meekomen moeten geladen zijn. */
 export function mixTiles(gpu: Gpu, store: TileStore, jobs: MixJob[], o: { op: 'over' | 'fade'; blend: BlendMode; opacity: number; mask?: boolean; lockAlpha?: boolean }): string[] {
   if (!jobs.length) return [];
-  const d = gpu.device, pipe = pipes(gpu)[o.mask ? 1 : 0];
+  const d = gpu.device, simple = o.op === 'over' && o.blend === 'normal' && !o.mask && !o.lockAlpha && jobs.every((j) => !j.sel);
+  const pipe = pipes(gpu)[o.mask ? 1 : simple ? 2 : 0];
   const STEP = 256;
   const buf = d.createBuffer({ size: jobs.length * STEP, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const data = new ArrayBuffer(jobs.length * STEP);

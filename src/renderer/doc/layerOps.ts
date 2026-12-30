@@ -2,7 +2,8 @@
 import type { DocSession } from './session';
 import { TILE, find, flatList, locksOf, mapLayer, parseKey, type Artboard, type Layer, type Mask, type MaskTileRef, type SmartObject, type TileRef } from '../../core/document';
 import { mapSubPath } from '../../core/crop';
-import { gatherColor, gatherMask, regionAround, scatterColor, scatterMask, type Region } from './region';
+import { gatherColor, type Region } from './region';
+import { shiftTiles } from '../gpu/shift';
 import { renderSmart } from './filterOps';
 import { opaqueBounds } from './clipOps';
 import { selectionBounds } from './retouchOps';
@@ -27,12 +28,9 @@ export function shiftPlane(st: Size, src: Uint16Array, R: Region, dx: number, dy
   return { px, T };
 }
 
-export async function shiftColor(d: DocSession, tiles: Record<string, TileRef>, dx: number, dy: number, signal?: AbortSignal): Promise<Record<string, TileRef>> {
+export async function shiftColor(d: DocSession, tiles: Record<string, TileRef>, dx: number, dy: number, signal?: AbortSignal, half?: (key: string) => boolean): Promise<Record<string, TileRef>> {
   const st = d.history.current;
-  const R = regionAround(st, Object.keys(tiles), 0);
-  if (!R) return {};
-  const o = shiftPlane(st, await gatherColor(d, tiles, R, signal), R, dx, dy, 4);
-  return o ? (Object.fromEntries(Object.entries(scatterColor(d, o.px, o.T)).filter(([, t]) => t)) as Record<string, TileRef>) : {};
+  return shiftTiles(d.gpu, d.tiles, 'color', tiles, st, st, dx, dy, 0, signal, half);
 }
 
 let INV: Uint16Array | null = null;
@@ -48,15 +46,18 @@ export function inverseTable() {
 /** Een masker of selectie verschuiven; wat vrijkomt krijgt de waarde buiten de tegels (`fill`: 0 of 1). */
 export async function shiftMask(d: DocSession, tiles: Record<string, MaskTileRef>, fill: number, dx: number, dy: number, signal?: AbortSignal): Promise<Record<string, MaskTileRef>> {
   const st = d.history.current;
-  const R = regionAround(st, Object.keys(tiles), 0);
-  if (!R) return {};
-  const src = await gatherMask(d, tiles, fill, R, signal);
-  const inv = fill >= 0.5 ? inverseTable() : null;
-  if (inv) for (let i = 0; i < src.length; i++) src[i] = inv[src[i]];
-  const o = shiftPlane(st, src, R, dx, dy, 1);
-  if (!o) return {};
-  if (inv) for (let i = 0; i < o.px.length; i++) o.px[i] = inv[o.px[i]];
-  return scatterMask(d, o.px, o.T);
+  return shiftTiles(d.gpu, d.tiles, 'mask', tiles, st, st, dx, dy, fill, signal);
+}
+
+/**
+ * De getoonde tegels van een slim object na een verschuiving over hele pixels. Lag het helemaal binnen het
+ * beeld en staan er geen filters aan, dan zijn dat dezelfde pixels, verschoven; anders wordt het opnieuw berekend.
+ */
+export async function shiftSmart(d: DocSession, old: SmartObject, tiles: Record<string, TileRef>, next: SmartObject, dx: number, dy: number, onProgress?: (f: number) => void, signal?: AbortSignal): Promise<Record<string, TileRef>> {
+  const st = d.history.current, b = old.bounds;
+  const pts = !old.transform ? [[b.x, b.y], [b.x + b.w, b.y + b.h]] : 'quad' in old.transform ? old.transform.quad : null;
+  const inside = pts?.every((p) => p[0] >= 0 && p[1] >= 0 && p[0] <= st.width && p[1] <= st.height);
+  return inside && !old.filters.some((f) => f.enabled) ? shiftColor(d, tiles, dx, dy, signal) : renderSmart(d, next, onProgress, signal);
 }
 
 /** Alle punten van de transformatie van een slim object door `f`. */
@@ -134,7 +135,7 @@ export async function shiftLayer(d: DocSession, l: Layer, dx: number, dy: number
   if (l.kind !== 'pixel') return { ...l, mask, ...vec } as Layer;
   if (l.smart) {
     const smart = await mapFilterMasks(mapSmart(l.smart, (p) => [p[0] + dx, p[1] + dy]), (m) => shiftMask(d, m.tiles, m.fill, dx, dy, signal));
-    return { ...l, mask, ...vec, smart, tiles: await renderSmart(d, smart, undefined, signal) } as Layer;
+    return { ...l, mask, ...vec, smart, tiles: await shiftSmart(d, l.smart, l.tiles, smart, dx, dy, undefined, signal) } as Layer;
   }
   return { ...l, mask, ...vec, tiles: await shiftColor(d, l.tiles, dx, dy, signal) } as Layer;
 }
