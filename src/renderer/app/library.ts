@@ -14,6 +14,7 @@ import type { BrushPreset } from '../../core/brushPresets';
 import { cleanSwatches, type Swatch } from '../../core/swatches';
 import type { ToolPreset } from './toolPresets';
 import { setUi, toast, ui } from './store';
+import type { OwnTemplate } from './templates';
 
 export interface AdjustPreset {
   id: string;
@@ -27,11 +28,11 @@ export interface OwnGradient extends GradientDef { id: string; /** map in de lij
 
 export async function loadLibraries() {
   const get = window.yelu.getLibrary;
-  const [adjustPresets, patterns, styles, brushes, swatches, toolPresets, contours, gradients, fxDefaults] = await Promise.all([get('adjustPresets'), get('patterns'), get('styles'), get('brushes'), get('swatches'), get('toolPresets'), get('contours'), get('gradients'), get('fxDefaults')]);
+  const [adjustPresets, patterns, styles, brushes, swatches, toolPresets, contours, gradients, fxDefaults, templates] = await Promise.all([get('adjustPresets'), get('patterns'), get('styles'), get('brushes'), get('swatches'), get('toolPresets'), get('contours'), get('gradients'), get('fxDefaults'), get('templates')]);
   setOwnDefaults(fxDefaults as OwnDefault[]);
   setUi({
     adjustPresets: (adjustPresets as AdjustPreset[]).filter((p) => p?.id && p.adjust?.type), patterns: (patterns as PatternRef[]).filter((p) => p?.id && p.data), styles: (styles as StylePreset[]).filter((p) => p?.id && p.style), brushes: (brushes as BrushPreset[]).filter((p) => p?.id && p.size > 0), swatches: cleanSwatches(swatches), toolPresets: (toolPresets as ToolPreset[]).filter((p) => p?.id && p.tool && p.values),
-    contours: (contours as OwnContour[]).filter((p) => p?.id && p.pts?.length > 1), gradients: (gradients as OwnGradient[]).filter((p) => p?.id && p.stops?.length > 1),
+    contours: (contours as OwnContour[]).filter((p) => p?.id && p.pts?.length > 1), gradients: (gradients as OwnGradient[]).filter((p) => p?.id && p.stops?.length > 1), templates: (templates as OwnTemplate[]).filter((p) => p?.id && p.name),
   });
 }
 

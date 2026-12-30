@@ -247,6 +247,14 @@ export class DocSession {
     return s;
   }
 
+  /** Los van het bestand waaruit het geopend is: een nieuw, nog niet bewaard document. */
+  asNew(title: string, label: string) {
+    this.filePath = null;
+    this.savedState = null;
+    this.history.reset({ ...this.history.current, title }, label);
+    this.scheduleAutosave();
+  }
+
   static async recover(gpu: Gpu, api: YeluApi, id: string) {
     const r = await api.sessionRecover(id);
     const s = await DocSession.fromState(gpu, api, id, r.state as DocState, 'Hersteld na crash');
@@ -630,6 +638,13 @@ export class DocSession {
     this.savedSnaps = snaps;
     this.emit();
     await this.autosave();
+  }
+
+  /** Bewaart een kopie zonder momentopnames; dit document zelf blijft bij zijn eigen bestand. */
+  async saveCopy(path: string, title: string) {
+    const st = { ...this.history.current, title }, ids = [...tileIds(st)];
+    await this.tiles.persist(ids);
+    await this.api.projectSave(this.id, path, st, ids, null);
   }
 
   async compositePixels(onProgress?: (f: number) => void, signal?: AbortSignal, region?: { x: number; y: number; w: number; h: number }) {

@@ -44,6 +44,7 @@ import { SwatchesPanel } from './panels/SwatchesPanel';
 import { StylesPanel } from './panels/StylesPanel';
 import { ArtPanel } from './panels/ArtPanel';
 import { DesignPanel } from './panels/DesignPanel';
+import { TemplatePanel } from './panels/TemplatePanel';
 import { applyBuiltin, BUILTINS, currentWorkspace, ownWorkspaces, PANEL_NAMES, PANEL_TITLES, setCurrent } from './app/workspaces';
 import { checkLinks } from './doc/linkOps';
 
@@ -58,6 +59,7 @@ const BODY: Record<string, () => React.ReactElement> = {
   swatches: () => <SwatchesPanel />,
   gradients: () => <ArtPanel />,
   design: () => <DesignPanel />,
+  templates: () => <TemplatePanel />,
   styles: () => <StylesPanel />,
   brushes: () => <BrushesPanel />,
   cloneSource: () => <ClonePanel />,
@@ -69,8 +71,8 @@ const PANELS: Record<string, React.FunctionComponent<IDockviewPanelProps>> = Obj
 const LAYOUT_KEY = 'yelu.layout.v3';
 
 /** Panelen die als knop in de smalle strook naast de panelen zitten en uitklappen (zoals de pictogrammen in Photoshop). */
-const STRIP = ['navigator', 'info', 'swatches', 'gradients', 'design', 'styles', 'brushes', 'cloneSource', 'history', 'comps', 'actions'];
-const STRIP_ICON: Record<string, keyof typeof Icon> = { navigator: 'zoom', info: 'info', swatches: 'swatches', gradients: 'art', design: 'design', styles: 'styles', brushes: 'brush', cloneSource: 'stamp', history: 'history', comps: 'comps', actions: 'actions' };
+const STRIP = ['navigator', 'info', 'swatches', 'gradients', 'design', 'templates', 'styles', 'brushes', 'cloneSource', 'history', 'comps', 'actions'];
+const STRIP_ICON: Record<string, keyof typeof Icon> = { navigator: 'zoom', info: 'info', swatches: 'swatches', gradients: 'art', design: 'design', templates: 'template', styles: 'styles', brushes: 'brush', cloneSource: 'stamp', history: 'history', comps: 'comps', actions: 'actions' };
 const FLYOUTS = PANEL_NAMES.filter((p) => STRIP.includes(p.id)).map((p) => ({ ...p, icon: Icon[STRIP_ICON[p.id]], body: BODY[p.id] }));
 
 function FlyoutStrip({ open, setOpen }: { open: string | null; setOpen: (id: string | null) => void }) {
@@ -125,7 +127,7 @@ function RightDock() {
   const dock = (api: DockviewApi, id: string) => {
     const there = api.getPanel(id);
     if (there) return there.api.setActive();
-    const near = ['paths', 'channels', 'layers', 'comps', 'actions', 'history'].includes(id) ? ['layers', 'channels', 'paths'] : ['histogram', 'navigator', 'info', 'swatches', 'gradients', 'design', 'styles', 'properties'];
+    const near = ['paths', 'channels', 'layers', 'comps', 'actions', 'history'].includes(id) ? ['layers', 'channels', 'paths'] : ['histogram', 'navigator', 'info', 'swatches', 'gradients', 'design', 'templates', 'styles', 'properties'];
     const ref = [...near, ...api.panels.map((p) => p.id)].find((x) => api.getPanel(x));
     api.addPanel({ id, component: id, title: PANEL_TITLES[id], ...(ref && { position: { referencePanel: ref, direction: 'within' as const } }) });
     api.getPanel(id)?.api.setActive();
@@ -223,6 +225,7 @@ function Welcome() {
         <button className="primary" onClick={() => run('file.open')} title="Open (Ctrl+O)">Foto openen…</button>
         <button onClick={() => run('file.openProject')} title="Open Project (Ctrl+Shift+O)">Project openen…</button>
         <button onClick={() => run('file.new')} title="New (Ctrl+N)">Nieuw document…</button>
+        <button onClick={() => run('file.templates')} title="New from Template">Ontwerp kiezen…</button>
       </div>
       {recent.length > 0 && (
         <div className="recent">

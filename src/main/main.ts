@@ -612,6 +612,16 @@ if (process.argv.includes('--self-test')) {
   handle('removeTips', async (ids: string[]) => {
     for (const id of ids) await fs.promises.rm(tipFile(id), { force: true });
   });
+  const templateFile = (id: string) => {
+    if (!/^[a-z0-9-]{4,60}$/i.test(id)) throw new Error('onbekend ontwerp');
+    return path.join(app.getPath('userData'), 'bibliotheek', 'ontwerpen', id + '.yelu');
+  };
+  handle('templateFile', async (id: string) => {
+    const file = templateFile(id);
+    await fs.promises.mkdir(path.dirname(file), { recursive: true });
+    return file;
+  });
+  handle('removeTemplate', (id: string) => fs.promises.rm(templateFile(id), { force: true }));
   const readPicked = async (title: string, filter: Electron.FileFilter) => {
     const r = await dialog.showOpenDialog(win!, { title, properties: ['openFile', 'multiSelections'], filters: [filter] });
     if (r.canceled) return [];

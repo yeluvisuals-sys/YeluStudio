@@ -191,7 +191,7 @@ export interface RecordedAction {
   steps: ActionStep[];
 }
 
-export const LIBRARIES = ['adjustPresets', 'patterns', 'styles', 'brushes', 'swatches', 'toolPresets', 'contours', 'gradients', 'fxDefaults'] as const;
+export const LIBRARIES = ['adjustPresets', 'patterns', 'styles', 'brushes', 'swatches', 'toolPresets', 'contours', 'gradients', 'fxDefaults', 'templates'] as const;
 export type LibraryName = (typeof LIBRARIES)[number];
 
 export interface Prefs {
@@ -689,6 +689,9 @@ export interface YeluApi {
   saveTip(id: string, px: ArrayBuffer): Promise<void>;
   loadTip(id: string): Promise<ArrayBuffer | null>;
   removeTips(ids: string[]): Promise<void>;
+  /** waar een eigen ontwerp bewaard wordt (de map wordt gemaakt) */
+  templateFile(id: string): Promise<string>;
+  removeTemplate(id: string): Promise<void>;
   /** penselen kiezen (.abr van Photoshop of een eigen set) */
   openBrushFiles(): Promise<{ name: string; ext: string; data: ArrayBuffer }[]>;
   /** Kleine bestanden laten kiezen en inlezen (stijlen, contouren, verlopen, patronen, curven). */

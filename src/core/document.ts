@@ -424,7 +424,7 @@ export interface DocState {
   /** notities op de foto; komen niet in een export */
   notes?: DocNote[];
   /** gemaakt van dit kant-en-klare ontwerp */
-  template?: { id: string; format?: string };
+  template?: { id: string; format?: string; /** kleuren die gewijzigd zijn: van het ontwerp naar nu */ colors?: Record<string, string> };
   /** tekenstijlen en alineastijlen */
   textStyles?: TextPreset[];
 }

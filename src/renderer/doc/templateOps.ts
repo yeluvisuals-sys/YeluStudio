@@ -36,13 +36,17 @@ const floats = () => (table ??= Float32Array.from({ length: 65536 }, (_, i) => {
 export async function photoFrom(d: DocSession, o: { long: number; cut: boolean; progress?: (f: number) => void; signal?: AbortSignal }): Promise<PhotoPixels> {
   const { width: W, height: H, space } = d.history.current, T = floats();
   let mask: Uint16Array | null = null;
-  if (o.cut) {
+  const all = new Uint16Array(await d.compositePixels(undefined, o.signal));
+  stop(o.signal);
+  // een beeld met een doorzichtige achtergrond is al uitgeknipt
+  let clear = 0;
+  for (let i = 3; i < all.length; i += 64) if (all[i] < 0x3400) clear++;
+  const free = clear > (all.length / 64) * 0.02;
+  if (o.cut && !free) {
     const sel = await subjectShape(d, (f) => o.progress?.(f * 0.8), o.signal ?? new AbortController().signal);
     stop(o.signal);
     if (sel) mask = await gatherMask(d, sel.tiles, 0, { x: 0, y: 0, w: W, h: H }, o.signal);
   }
-  const all = new Uint16Array(await d.compositePixels(undefined, o.signal));
-  stop(o.signal);
   const n = Math.max(1, Math.floor(Math.max(W, H) / o.long)), w = Math.floor(W / n), h = Math.floor(H / n);
   const px = n === 1 ? all : new Uint16Array(w * h * 4), alpha = mask ? new Float32Array(w * h) : undefined;
   for (let y = 0, i = 0; y < h; y++)
@@ -55,7 +59,7 @@ export async function photoFrom(d: DocSession, o: { long: number; cut: boolean; 
       if (mask) { let s = 0; for (let v = 0; v < n; v++) for (let u = 0; u < n; u++) s += T[mask[(y * n + v) * W + x * n + u]]; const a = s / (n * n); alpha![i] = a < 0.04 ? 0 : a; }
     }
   o.progress?.(1);
-  return { px, w, h, space, alpha };
+  return { px, w, h, space, alpha: alpha ?? (o.cut && free ? Float32Array.from({ length: w * h }, (_, i) => (px[i * 4 + 3] ? 1 : 0)) : undefined) };
 }
 
 /** De foto bewaren bij haar laag; een uitgeknipte foto wordt eerst op maat van het onderwerp gesneden. */
@@ -276,7 +280,7 @@ export async function buildTemplate(gpu: Gpu, api: YeluApi, t: Template, format:
       o.progress?.((i + 1) / list.length);
     }
     const st = d.history.current, layers = st.layers.filter((l) => l.id !== base.id);
-    d.history.reset({ ...st, layers, activeLayerId: layers.find((l) => l.kind === 'pixel' && l.text)?.id ?? layers[0].id, selectedIds: undefined, template: { id: t.id, format: f.id } } as DocState, `Ontwerp: ${t.nl}`);
+    d.history.reset({ ...st, layers, activeLayerId: layers.find((l) => l.kind === 'pixel' && l.text)?.id ?? layers[0].id, selectedIds: undefined, template: { id: t.id, format: f.id, ...(fill.colors && Object.keys(fill.colors).length && { colors: fill.colors }) } } as DocState, `Ontwerp: ${t.nl}`);
     d.scheduleAutosave();
     return d;
   } catch (e) {
@@ -293,7 +297,7 @@ export function openFields(st: DocState): { photos: (OpenField & { slot: PhotoSl
   const photos = new Map<string, OpenField & { slot: PhotoSlot }>(), texts = new Map<string, OpenField & { text: string }>();
   for (const l of flatList(st.layers)) {
     if (l.kind !== 'pixel') continue;
-    if (l.slot?.kind === 'photo') { const h = photos.get(l.slot.id); if (h) h.layers.push(l); else photos.set(l.slot.id, { id: l.slot.id, label: l.slot.label, layers: [l], slot: l.slot }); }
+    if (l.slot?.kind === 'photo' && l.smart) { const h = photos.get(l.slot.id); if (h) h.layers.push(l); else photos.set(l.slot.id, { id: l.slot.id, label: l.slot.label, layers: [l], slot: l.slot }); }
     else if (l.text && l.smart) { const id = l.slot?.id ?? l.id, h = texts.get(id); if (h) h.layers.push(l); else texts.set(id, { id, label: l.slot?.label ?? 'Tekst', layers: [l], text: l.text.content }); }
   }
   return { photos: [...photos.values()].reverse(), texts: [...texts.values()].reverse() };
@@ -388,7 +392,14 @@ export async function recolor(d: DocSession, from: string, to: string, signal?: 
     stop(signal);
     out.set(l.id, patch as Partial<Layer>);
   }
-  if (out.size) d.commit(patchAll(d.history.current, out as Map<string, Partial<PixelLayer>>), 'Kleur van ontwerp', merge);
+  if (!out.size) return;
+  const next = patchAll(d.history.current, out as Map<string, Partial<PixelLayer>>), a = from.toLowerCase(), b = to.toLowerCase();
+  // onthouden, zodat hetzelfde ontwerp in een ander formaat ook deze kleuren krijgt
+  if (next.template) {
+    const colors = Object.fromEntries(Object.entries(next.template.colors ?? {}).map(([k, v]) => [k, v === a ? b : v]));
+    next.template = { ...next.template, colors: { ...colors, ...(!(a in colors) && { [a]: b }) } };
+  }
+  d.commit(next, 'Kleur van ontwerp', merge);
 }
 
 /** Maakt van een gewone fotolaag een invulbaar kader, voor een eigen ontwerp. */
@@ -405,7 +416,7 @@ export async function makePhotoSlot(d: DocSession, l: PixelLayer, label: string,
 /** De ingevulde waarden, om hetzelfde ontwerp in een ander formaat te maken. */
 export async function readFill(d: DocSession): Promise<TemplateFill> {
   const { photos, texts } = openFields(d.history.current), space = d.history.current.space;
-  const out: TemplateFill = { photos: {}, texts: Object.fromEntries(texts.map((t) => [t.id, t.text])), views: {} };
+  const out: TemplateFill = { photos: {}, texts: Object.fromEntries(texts.map((t) => [t.id, t.text])), views: {}, colors: d.history.current.template?.colors };
   for (const p of photos) {
     // de volle foto van een gewoon kader; is er alleen een uitgeknipte, dan zit het onderwerp al vrij
     const l = p.layers.find((x) => !(x.slot as PhotoSlot).cut && (x.slot as PhotoSlot).src) ?? p.layers.find((x) => (x.slot as PhotoSlot).src), s = l?.slot as PhotoSlot | undefined;

@@ -2068,6 +2068,32 @@ button.fold:hover:not(:disabled) { background: none; color: var(--text); }
 .art-noise { display: flex; }
 .art-noise button { flex: 1; }
 .art-panel .check { display: flex; align-items: center; gap: 8px; }
+.design-colors.tpl-colors { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+/* kant-en-klare ontwerpen */
+.flyout.flyout-templates { width: 360px; height: calc(100% - 12px); }
+.tpl-panel .seg button { flex: 1; }
+.design-tabs.tpl-cats { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.design-tabs.tpl-formats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.tpl-cells { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; align-items: end; }
+.tpl-cells button:not(.icon-btn) { display: flex; flex-direction: column; gap: 4px; width: 100%; min-width: 0; height: auto; padding: 4px; background: none; border-radius: 8px; }
+.tpl-cells button:not(.icon-btn):hover { background: var(--bg-3); }
+.tpl-cells img { display: block; width: 100%; height: auto; border-radius: 3px; background: var(--track); }
+.tpl-cells button > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; text-align: center; }
+.tpl-own { position: relative; min-width: 0; }
+.tpl-own .icon-btn { position: absolute; top: 6px; right: 6px; background: var(--bg-2); }
+.tpl-fill { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.tpl-head { display: flex; align-items: center; gap: 10px; }
+.tpl-head strong { font-weight: 500; }
+.tpl-big { align-self: center; max-width: 100%; height: 220px; border-radius: 4px; }
+.tpl-label, .tpl-text > span { font-size: 12px; color: var(--text-dim); }
+.tpl-photo, .tpl-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.tpl-photo > div { display: flex; gap: 6px; }
+.tpl-photo > div > * { flex: 1; min-width: 0; }
+.tpl-picked { display: flex; align-items: center; gap: 6px; }
+.tpl-picked span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tpl-text textarea { width: 100%; resize: vertical; }
+.tpl-edit { display: flex; flex-direction: column; gap: 6px; padding-bottom: 6px; }
+.tpl-make { position: sticky; bottom: 0; }
 /* contour */
 .contour-field { display: flex; flex-direction: column; gap: 6px; }
 .contour-field .fx-line { grid-template-columns: 104px 34px minmax(0, 1fr) auto; }
