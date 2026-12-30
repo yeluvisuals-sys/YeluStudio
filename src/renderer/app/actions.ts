@@ -7,7 +7,7 @@ import { artboardFromLayers, boardsOf, releaseArtboard } from '../doc/artboards'
 import { copy, cut, paste, pasteNew } from './clipboard';
 import { openPsd, savePsd } from './psd';
 import { BRUSH_KEY, activeDoc, confirmDialog, isBrushTool, panels, runTask, setUi, toast, ui, useUi } from './store';
-import { ADJUST_INFO, defaultAdjustment, lutFromCube, type AdjustType } from '../../core/adjust';
+import { ADJUST_INFO, defaultAdjustment, isFill, lutFromCube, type AdjustType } from '../../core/adjust';
 import { autoLayer } from '../doc/autoColor';
 import { definePattern } from './library';
 import { defineBrush } from './brushes';
@@ -37,6 +37,7 @@ import { ALIGN_NL, DISTRIBUTE_NL, alignLayers, distributeLayers } from '../doc/l
 import type { AlignKind, DistributeKind } from '../../core/snap';
 import { contentAwareFill, selectionBounds } from '../doc/retouchOps';
 import { isPenToolId } from '../components/penTool';
+import { addArt, rasterizeFill } from '../doc/artOps';
 import { activePixelLayer, applyFilter, convertToSmart, finishFilterMask, rasterize } from '../doc/filterOps';
 import { SMART_MSG } from '../../core/document';
 import { FILTER_BY_ID } from './filters';
@@ -282,6 +283,11 @@ export async function quitApp() {
 }
 
 function newAdjust(d: DocSession, type: AdjustType) {
+  if (type === 'fillArt') {
+    addArt(d, ui().art);
+    panels.show('gradients');
+    return;
+  }
   const a = defaultAdjustment(type);
   if (a.type === 'modelCurves' && d.state.mode === 'lab') Object.assign(a, inkCurves('lab'));
   else if (a.type === 'modelCurves' && d.state.inkProfile) a.profile = d.state.inkProfile;
@@ -810,7 +816,8 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
   }),
   'layer.rasterize': requireDoc((d) => {
     const l = d.activeLayer;
-    if (!l || l.kind !== 'pixel' || !l.smart) return toast('De actieve laag is geen slim object.', 'info');
+    if (l?.kind === 'adjust' && isFill(l.adjust)) return void runTask('Vullaag rasteren', (_p, signal) => rasterizeFill(d, l, signal));
+    if (!l || l.kind !== 'pixel' || !l.smart) return toast('De actieve laag is geen slim object of vullaag.', 'info');
     rasterize(d);
   }),
   'edit.puppet': requireDoc((d) => {

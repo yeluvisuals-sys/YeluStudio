@@ -15,6 +15,7 @@ export const Icon = {
   eraser: P(<><path d="M8 16h8" /><path d="M3.5 12.5l7-7 5 5-5.5 5.5H7.5z" /><path d="M7 9l4.5 4.5" /></>),
   eyedropper: P(<><path d="M12.5 4.5l3 3" /><path d="M14 3l3 3-2 2-3-3z" /><path d="M12 6.5l-7 7-.5 2.5 2.5-.5 7-7" /></>),
   info: P(<><circle cx="10" cy="10" r="6.8" /><path d="M10 9v4.5M10 6.3v.4" strokeWidth="1.7" /></>),
+  art: P(<><rect x="3" y="3" width="14" height="14" rx="3" /><path d="M3.5 7.5c4-4 7 3 13-1.5M3.5 11.5c4-4 7 3 13-1.5" /><path d="M3.5 15c4-4 7 3 13-1.5V15a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2z" fill="currentColor" stroke="none" fillOpacity={0.6} /></>),
   swatches: P(<><rect x="3" y="3" width="6" height="6" fill="currentColor" fillOpacity={0.6} /><rect x="11" y="3" width="6" height="6" /><rect x="3" y="11" width="6" height="6" /><rect x="11" y="11" width="6" height="6" fill="currentColor" fillOpacity={0.3} /></>),
   pin: P(<><path d="M7.5 3.5h5l-.7 5 2.7 2.7h-9l2.7-2.7z" /><path d="M10 11.2v5.3" /></>),
   ruler: P(<><path d="M2.8 13.2L13.2 2.8l4 4L6.8 17.2z" /><path d="M5.6 10.4l1.6 1.6M8 8l2.2 2.2M10.4 5.6l1.6 1.6" /></>),
@@ -143,6 +144,7 @@ export const ADJUST_ICONS = {
   fillColor: P(<rect x="3.5" y="3.5" width="13" height="13" rx="1.5" fill="currentColor" />),
   fillGradient: P(<><rect x="3" y="3" width="14" height="14" rx="1" /><path d="M3.5 13.5h13M3.5 11h13M3.5 9h13" strokeOpacity={0.6} /><path d="M3.5 14h13v2.5h-13z" fill="currentColor" /></>),
   fillPattern: P(<><rect x="3" y="3" width="14" height="14" rx="1" /><path d="M7.7 3.5v13M12.3 3.5v13M3.5 7.7h13M3.5 12.3h13" /></>),
+  fillArt: P(<><rect x="3" y="3" width="14" height="14" rx="1" /><path d="M3.5 8c4-4.5 7 3 13-1.5M3.5 12c4-4.5 7 3 13-1.5M3.5 16c4-4.5 7 3 13-1.5" /></>),
 };
 
 export function AdjustIcon({ type, size }: { type: keyof typeof ADJUST_ICONS; size?: number }) {

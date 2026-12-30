@@ -1,6 +1,7 @@
 // Videokaart: apparaat, pijplijnen en hulpfuncties.
 import { TipCache } from './tips';
 import { WARP_WGSL, COMPOSITE_WGSL, COPY_WGSL, DAB_WGSL, DISPLAY_WGSL, FULLSCREEN_VS, MIP_WGSL, APPLY_WGSL, ADJUST_LUT_WGSL, ADJUST_WGSL, FILTER_WGSL } from './shaders';
+import { ART_WGSL } from './art';
 
 export const TILE = 512;
 export const MIP_LEVELS = 10; // 512 .. 1
@@ -91,6 +92,13 @@ export class Gpu {
     return new Gpu(device, [info.vendor, info.architecture, info.description].filter(Boolean).join(' ') || 'onbekende videokaart');
   }
 
+  private makeArt: () => GPURenderPipeline;
+  private art?: GPURenderPipeline;
+  /** Kleurverlopen met vorm: pas gemaakt bij het eerste gebruik, zodat opstarten even snel blijft. */
+  get artPipeline(): GPURenderPipeline {
+    return (this.art ??= this.makeArt());
+  }
+
   private constructor(device: GPUDevice, adapterInfo: string) {
     this.device = device;
     this.adapterInfo = adapterInfo;
@@ -133,6 +141,7 @@ export class Gpu {
       });
     this.compositePipeline = frag(COMPOSITE_WGSL, ACC_FORMAT, 'composite');
     this.adjustPipeline = frag(ADJUST_WGSL, ACC_FORMAT, 'adjust');
+    this.makeArt = () => frag(ART_WGSL, ACC_FORMAT, 'adjust');
     this.adjustLutPipeline = frag(ADJUST_LUT_WGSL, ACC_FORMAT, 'adjust');
     this.lutSampler = d.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge', addressModeW: 'clamp-to-edge' });
     this.tipSampler = d.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });

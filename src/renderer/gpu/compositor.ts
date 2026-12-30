@@ -9,6 +9,8 @@ import { TILE as DOC_TILE, newPixelLayer, type Artboard, type Rgba, type AdjustL
 import { inkRev } from '../../core/inks';
 import { buildLut, guideSpec, isFill, isSeparable, LUT_N, usesLut, type Adjustment } from '../../core/adjust';
 import { gradientRamp, RAMP_N } from '../../core/gradient';
+import { artRamp } from '../../core/art';
+import { artUniforms } from './art';
 import { patternPixels } from '../../core/pattern';
 import { fromHalf, toHalf, toHalfArray } from '../../core/half';
 import { convertColor, hexToRgb, linearMatrix, SPACES, trcCode } from '../../core/color';
@@ -459,7 +461,7 @@ export class Compositor {
   /** Kleurentabel van een verloop of de pixels van een patroon, in de werkruimte. */
   private auxTexture(op: AdjustOp): GPUTexture | null {
     const a = op.l.adjust;
-    if (a.type !== 'gradientMap' && a.type !== 'fillGradient' && a.type !== 'fillPattern') return null;
+    if (a.type !== 'gradientMap' && a.type !== 'fillGradient' && a.type !== 'fillPattern' && a.type !== 'fillArt') return null;
     const hit = this.aux.get(op.lutKey);
     if (hit) {
       hit.lastUse = ++this.clock;
@@ -485,7 +487,7 @@ export class Compositor {
       this.gpu.genMips(enc, tex, false, true);
       q.submit([enc.finish()]);
     } else {
-      const r = gradientRamp(a.stops, (hex) => convertColor(hexToRgb(hex), 'srgb', op.space), a.reverse);
+      const r = a.type === 'fillArt' ? artRamp(a.colors, op.space, RAMP_N) : gradientRamp(a.stops, (hex) => convertColor(hexToRgb(hex), 'srgb', op.space), a.reverse);
       tex = this.gpu.tex(COLOR_FORMAT, RAMP_N, 1);
       q.writeTexture({ texture: tex }, toHalfArray(r) as Uint16Array<ArrayBuffer>, { bytesPerRow: RAMP_N * 8 }, [RAMP_N, 1]);
     }
@@ -666,6 +668,7 @@ export class Compositor {
         f.set([FILL_SHAPES.indexOf(a.shape), dx, dy, (len * a.scale) / 100, (p.w * a.x) / 100, (p.h * a.y) / 100, a.dither ? 1 : 0, 0], P0);
         break;
       }
+      case 'fillArt': artUniforms(a, p.w, p.h, f, P0); break;
       case 'fillPattern': {
         const r = (a.angle * Math.PI) / 180;
         const k = 100 / Math.max(1, a.scale);
@@ -872,7 +875,7 @@ export class Compositor {
         const guide = this.opGuide.get(op);
         const lut = usesLut(op.l.adjust);
         const kind = ADJUST_KIND[op.l.adjust.type] ?? 0;
-        const pipe = lut ? this.gpu.adjustLutPipeline : this.gpu.adjustPipeline;
+        const pipe = lut ? this.gpu.adjustLutPipeline : kind === ADJUST_KIND.fillArt ? this.gpu.artPipeline : this.gpu.adjustPipeline;
         const waiting = !guide && !!guideSpec(op.l.adjust); // kaart nog onderweg: laag even zonder effect
         u.u32[0] = op.mode;
         u.u32[1] = m.has;

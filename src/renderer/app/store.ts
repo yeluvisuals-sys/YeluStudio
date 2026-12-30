@@ -17,6 +17,7 @@ import { builtinPattern } from '../../core/pattern';
 import type { TransformInfo } from '../components/transformTool';
 import type { GradientType } from '../gpu/maskops';
 import type { GradientStop } from '../../core/gradient';
+import { defaultArt } from '../../core/art';
 import type { AdjustPreset } from './library';
 import { loadChoices, saveChoices, type UiChoices } from './uiChoices';
 import type { PatternRef } from '../../core/adjust';
@@ -324,6 +325,8 @@ interface UiState extends UiChoices {
   /** eigen contouren en verlopen */
   contours: import('./library').OwnContour[];
   gradients: import('./library').OwnGradient[];
+  /** laatst gekozen kleurverloop (paneel Verlopen) */
+  art: import('../../core/art').ArtFill;
   /** toestand van gekoppelde bestanden, per document en pad; null = niet gevonden */
   links: Record<string, (import('../../shared/api').FileStat & { path: string }) | null>;
   /** wat apart geëxporteerd wordt: laagcomposities of tekengebieden */
@@ -458,6 +461,7 @@ export const useUi = create<UiState>(() => ({
   styleFit: true,
   contours: [],
   gradients: [],
+  art: defaultArt(),
   links: {},
   exportMany: 'boards',
   filterDialog: null,

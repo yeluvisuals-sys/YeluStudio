@@ -7,6 +7,7 @@ import { decode, encode, SPACES } from './color';
 import type { SpaceId } from '../shared/api';
 import { modelCurvesFn, INK_CURVES, type InkModel } from './inks';
 import type { GradientStop } from './gradient';
+import { defaultArt, type ArtFill } from './art';
 import { brightnessContrastFn, channelMixerFn, matchColorFn, photoFilterFn, selectiveColorFn, vibranceFn, type LabStats } from './adjustColor';
 
 export type Pt = [number, number];
@@ -45,7 +46,8 @@ export type Adjustment =
   | { type: 'matchColor'; sourceName: string; source: LabStats | null; target: LabStats | null; amount: number; luminance: number; intensity: number }
   | { type: 'fillColor'; color: string }
   | { type: 'fillGradient'; stops: GradientStop[]; shape: FillShape; angle: number; scale: number; x: number; y: number; reverse: boolean; dither: boolean }
-  | { type: 'fillPattern'; pattern: PatternRef; scale: number; angle: number };
+  | { type: 'fillPattern'; pattern: PatternRef; scale: number; angle: number }
+  | ArtFill;
 
 export type FillShape = 'linear' | 'radial' | 'angle' | 'reflected' | 'diamond';
 
@@ -86,6 +88,7 @@ export const ADJUST_INFO: Record<AdjustType, { nl: string; en: string }> = {
   fillColor: { nl: 'Kleurvulling', en: 'Solid Color' },
   fillGradient: { nl: 'Verloopvulling', en: 'Gradient Fill' },
   fillPattern: { nl: 'Patroonvulling', en: 'Pattern Fill' },
+  fillArt: { nl: 'Kleurverloop', en: 'Gradient Art' },
 };
 
 /** Volgorde in de menu's; een streepje scheidt de groepen. */
@@ -95,7 +98,7 @@ export const ADJUST_MENU: (AdjustType | '-')[] = [
   'invert', 'posterize', 'threshold', 'gradientMap', '-',
   'clarity', 'dehaze', 'grain',
 ];
-export const FILL_TYPES: AdjustType[] = ['fillColor', 'fillGradient', 'fillPattern'];
+export const FILL_TYPES: AdjustType[] = ['fillColor', 'fillGradient', 'fillArt', 'fillPattern'];
 /** Vullagen dekken ook doorzichtige delen; gewone aanpassingen veranderen alleen wat er al ligt. */
 export const isFill = (a: { type: AdjustType }) => FILL_TYPES.includes(a.type);
 /** Aanpassingen die naar de omgeving van een pixel kijken: nodig is een kaart (zie guide.ts). */
@@ -108,7 +111,7 @@ export function guideSpec(a: Adjustment): { kind: 'luma' | 'haze'; radius: numbe
   }
 }
 /** Berekent de videokaart deze aanpassing met een eigen formule (dus zonder 3D-tabel)? */
-const SHADER_TYPES: AdjustType[] = ['posterize', 'threshold', 'gradientMap', 'clarity', 'dehaze', 'shadowsHighlights', 'grain', 'fillColor', 'fillGradient', 'fillPattern'];
+const SHADER_TYPES: AdjustType[] = ['posterize', 'threshold', 'gradientMap', 'clarity', 'dehaze', 'shadowsHighlights', 'grain', 'fillColor', 'fillGradient', 'fillPattern', 'fillArt'];
 export const usesLut = (a: Adjustment) => !SHADER_TYPES.includes(a.type);
 
 export const HSL_BANDS = ['Rood', 'Oranje', 'Geel', 'Groen', 'Aqua', 'Blauw', 'Paars', 'Magenta'];
@@ -181,6 +184,8 @@ export function defaultAdjustment(type: AdjustType): Adjustment {
       return { type, stops: [{ pos: 0, hex: '#000000', alpha: 1 }, { pos: 1, hex: '#000000', alpha: 0 }], shape: 'linear', angle: 90, scale: 100, x: 50, y: 50, reverse: false, dither: true };
     case 'fillPattern':
       return { type, pattern: { id: 'dots', name: 'Stippen', w: 0, h: 0, data: '' }, scale: 100, angle: 0 };
+    case 'fillArt':
+      return defaultArt();
   }
 }
 

@@ -2,7 +2,8 @@
 // vullagen, laagstijlen, tekst, vormen, slimme objecten, tekengebieden, hulplijnen en paden.
 // De pixels van elke laag gaan ook mee: zo ziet het beeld er meteen goed uit, ook zonder het lettertype.
 import { DocSession } from '../doc/session';
-import { UNBOUNDED, gatherColor, gatherMask, regionAround, type Region } from '../doc/region';
+import { UNBOUNDED, gatherColor, gatherMask, regionAround, wholeDoc, type Region } from '../doc/region';
+import { fillPixels } from '../doc/artOps';
 import { TILE, newAdjustLayer, newGroup, newId, newPixelLayer, type DocState, type Layer, type Mask, type PixelLayer, type SmartObject, type TextInfo } from '../../core/document';
 import type { BlendMode } from '../../core/blend';
 import type { SpaceId } from '../../shared/api';
@@ -437,7 +438,12 @@ export async function savePsd(d: DocSession, path: string, progress: (f: number)
         }
         let R: Region | null = null;
         let px = new Uint16Array(0);
-        if (l.kind === 'adjust') {
+        if (l.kind === 'adjust' && l.adjust.type === 'fillArt') {
+          // Photoshop kent deze verlopen niet: het beeld zelf gaat mee, het masker blijft apart
+          soft.add(`kleurverloop "${l.name}" (als gewone pixels)`);
+          R = wholeDoc(d.state);
+          px = (await fillPixels(d, l, signal)) as Uint16Array<ArrayBuffer>;
+        } else if (l.kind === 'adjust') {
           const v = isFill(l.adjust) ? map.fillOut(l.adjust, ctx, pattern) : map.adjustOut(l.adjust, ctx);
           if (!v) {
             lost.add(`aanpassing "${l.name}"`);

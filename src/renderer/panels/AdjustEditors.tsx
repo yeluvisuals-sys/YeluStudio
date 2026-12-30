@@ -12,6 +12,7 @@ import { runTask, toast, ui, useUi } from '../app/store';
 import { StopsEditor } from '../components/OptionsBar';
 import { Icon } from '../components/icons';
 import { NumSlider } from './NumSlider';
+import { ArtControls } from './ArtPanel';
 import { CurveBox } from './AdjustProps';
 
 type Of<T extends Adjustment['type']> = Extract<Adjustment, { type: T }>;
@@ -343,6 +344,7 @@ export function AdjustEditor({ doc, layer, set }: { doc: DocSession; layer: Adju
         </label>
       );
     case 'fillGradient': return <FillGradient a={a} set={set} />;
+    case 'fillArt': return <ArtControls a={a} doc={doc} set={(n, step) => (step ? doc.setAdjust(layer.id, n, null) : set(n))} />;
     case 'fillPattern': return <FillPattern a={a} set={set} doc={doc} id={layer.id} />;
     default: return null;
   }

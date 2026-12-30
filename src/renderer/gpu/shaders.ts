@@ -429,7 +429,7 @@ fn strokeAt(p: vec2i) -> f32 {
 // Aanpassingslaag: de kleur eronder door een 3D-opzoektabel of een eigen formule, gemengd met
 // dekking × masker en de overvloeimodus van de laag. De doorzichtigheid eronder blijft gelijk,
 // behalve bij vullagen: die dekken ook doorzichtige delen. De nummers van `kind` staan in ADJUST_KIND.
-const ADJUST_DECL = /* wgsl */ `
+export const ADJUST_DECL = /* wgsl */ `
 struct U {
   mode: u32, hasMask: u32, maskLevel: u32, kind: u32,
   opacity: f32, maskSolid: f32, lutN: f32, lodScale: f32,
@@ -446,7 +446,7 @@ struct U {
 @group(0) @binding(6) var vmsk: texture_2d<f32>;
 ${BLEND_WGSL}${EXTRA_WGSL}
 `;
-const ADJUST_BEGIN = /* wgsl */ `
+export const ADJUST_BEGIN = /* wgsl */ `
 @fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let p = vec2i(pos.xy);
   let b = textureLoad(acc, p, 0);
@@ -590,7 +590,7 @@ ${ADJUST_BEGIN}
 }
 `;
 /** Nummer van elke formule in ADJUST_WGSL (0 = opzoektabel). */
-export const ADJUST_KIND: Record<string, number> = { posterize: 1, threshold: 2, gradientMap: 3, clarity: 4, dehaze: 5, shadowsHighlights: 6, grain: 7, fillColor: 10, fillGradient: 11, fillPattern: 12 };
+export const ADJUST_KIND: Record<string, number> = { posterize: 1, threshold: 2, gradientMap: 3, clarity: 4, dehaze: 5, shadowsHighlights: 6, grain: 7, fillColor: 10, fillGradient: 11, fillPattern: 12, fillArt: 13 };
 
 // Vervagen / verscherpen voor de penselen: leest een tegel met rand (apron) en schrijft de
 // gefilterde tegel. Buiten het document wordt de rand herhaald (geen zwarte of doorzichtige rand).

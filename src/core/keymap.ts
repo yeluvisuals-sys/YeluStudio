@@ -119,6 +119,7 @@ export const ACTIONS: ActionDef[] = [
   { id: 'adjust.grain', nl: 'Aanpassingslaag: Korrel…', en: 'New Adjustment Layer: Grain', group: 'Laag', keys: [] },
   { id: 'adjust.fillColor', nl: 'Vullaag: Kleur…', en: 'New Fill Layer: Solid Color', group: 'Laag', keys: [] },
   { id: 'adjust.fillGradient', nl: 'Vullaag: Verloop…', en: 'New Fill Layer: Gradient', group: 'Laag', keys: [] },
+  { id: 'adjust.fillArt', nl: 'Vullaag: Kleurverloop…', en: 'New Fill Layer: Gradient Art', group: 'Laag', keys: [] },
   { id: 'adjust.fillPattern', nl: 'Vullaag: Patroon…', en: 'New Fill Layer: Pattern', group: 'Laag', keys: [] },
   { id: 'image.autoTone', nl: 'Automatisch toon', en: 'Auto Tone', group: 'Afbeelding', keys: ['Ctrl+Shift+L'] },
   { id: 'image.autoContrast', nl: 'Automatisch contrast', en: 'Auto Contrast', group: 'Afbeelding', keys: ['Ctrl+Alt+Shift+L'] },

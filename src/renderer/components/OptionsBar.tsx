@@ -241,6 +241,7 @@ function GradientOptions() {
         <input type="checkbox" checked={g.dither} onChange={(e) => set({ dither: e.target.checked })} />
         <span>Ruis tegen strepen</span>
       </label>
+      <button type="button" title="Zijde, golven, vloeibaar, gloed en meer, met of zonder ruis (Gradients)" onClick={() => panels.show('gradients')}>Kant-en-klare verlopen…</button>
       <span className="opt-note">Sleep van begin naar eind. Shift: in stappen van 45°.</span>
     </div>
   );
