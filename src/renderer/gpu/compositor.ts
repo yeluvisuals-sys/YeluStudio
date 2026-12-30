@@ -418,7 +418,7 @@ export class Compositor {
     if (this.luts.size > 24) {
       const old = [...this.luts.entries()].sort((a, b) => a[1].lastUse - b[1].lastUse).slice(0, this.luts.size - 16);
       for (const [k, v] of old) {
-        v.tex.destroy();
+        this.discard(v.tex);
         this.luts.delete(k);
       }
     }
@@ -499,7 +499,7 @@ export class Compositor {
   private trimAux(m: Map<string, { tex: GPUTexture; lastUse: number }>, max: number) {
     if (m.size <= max) return;
     for (const [k, v] of [...m.entries()].sort((a, b) => a[1].lastUse - b[1].lastUse).slice(0, m.size - Math.ceil(max * 0.6))) {
-      v.tex.destroy();
+      this.discard(v.tex);
       m.delete(k);
     }
   }
@@ -727,12 +727,26 @@ export class Compositor {
     if (list.length < 24) {
       list.push(t);
       this.pool.set(t.width, list);
-    } else t.destroy();
+    } else this.discard(t);
+  }
+
+  /**
+   * Texturen die weg mogen. Niet meteen: een opdracht in opbouw kan ze nog gebruiken, en dan weigert de
+   * videokaart die hele opdracht en blijven er blokken leeg. Ze gaan weg zodra de opdracht verstuurd is.
+   */
+  private bin: Tex[] = [];
+  private discard(t: Tex) {
+    this.bin.push(t);
+  }
+  private emptyBin() {
+    for (const t of this.bin) t.destroy();
+    this.bin = [];
   }
 
   private submit(enc: GPUCommandEncoder) {
     this.ring.flush();
     this.gpu.device.queue.submit([enc.finish()]);
+    this.emptyBin();
   }
 
   /**
@@ -1019,6 +1033,7 @@ export class Compositor {
       for (const e of this.cache.values()) this.dropCp(e);
       for (const l of this.pool.values()) for (const t of l) t.destroy();
       this.pool.clear();
+      this.emptyBin();
     }, 20000);
   }
 
@@ -1033,6 +1048,7 @@ export class Compositor {
         if (this.cpBytes <= this.cpBudget * 0.8) break;
         this.dropCp(e);
       }
+    this.emptyBin();
     if (this.cacheBytes <= this.cacheBudget) return;
     const entries = [...this.cache.entries()].filter(([k]) => !keep.has(k)).sort((a, b) => a[1].lastUse - b[1].lastUse);
     for (const [k, e] of entries) {
@@ -1052,6 +1068,7 @@ export class Compositor {
       this.cacheBytes -= e.tex.width * e.tex.height * 8;
       this.cache.delete(k);
     }
+    this.emptyBin();
   }
 
   private displayUniforms(space: SpaceId, out: SpaceId, m: number[], checkerPx: number, f32: Float32Array, clip = false, chan = 0) {
