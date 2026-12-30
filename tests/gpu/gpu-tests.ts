@@ -175,6 +175,44 @@ export async function runGpuTests(results: Result[]): Promise<Result[]> {
     results.push({ name: 'weergave en miniatuur', ok: errors.length === 0 && !!th && th.width === 64, detail: errors.join('; ') });
   }
 
+  // groot document: tussenresultaten die wegvallen, mogen niet verdwijnen zolang de opdracht die ze gebruikt nog loopt
+  {
+    const errors: string[] = [];
+    gpu.device.onuncapturederror = (e) => errors.push(e.error.message);
+    const N = 8 * TILE, S = 512;
+    const target = gpu.device.createTexture({ size: [S, S], format: 'rgba16float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
+    const vol = (c: [number, number, number, number]) => {
+      const tiles: Record<string, { solid: [number, number, number, number] }> = {};
+      for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) tiles[`${x},${y}`] = { solid: c };
+      return tiles;
+    };
+    const base = newDocument({ title: 't', width: N, height: N, space: 'srgb', background: null });
+    const groot = new Compositor(gpu, store);
+    const zien = async (onder: [number, number, number, number], boven: number, midden: number) => {
+      const top = { ...newPixelLayer('boven', vol([0, 0, 0, 1])), opacity: boven }, mid = { ...newPixelLayer('midden', vol([0, 0, 0, 1])), opacity: midden };
+      const st: DocState = { ...base, layers: [top, mid, newPixelLayer('onder', vol(onder))] };
+      groot.render(target, st, compile(st), { view: { zoom: S / N, rotation: 0, cx: N / 2, cy: N / 2 }, width: S, height: S, dpr: 1 }, 'groot');
+      const px = new Uint16Array(await gpu.readTexture(target, 8, S, S));
+      let goed = 0;
+      for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+        const o = ((y * 64 + 32) * S + x * 64 + 32) * 4;
+        if (Math.abs(fromHalf(px[o + 1]) - onder[1]) < 0.02 && Math.abs(fromHalf(px[o]) - onder[1]) < 0.02) goed++;
+      }
+      return goed;
+    };
+    const tel = [
+      await zien([0.5, 0.5, 0.5, 1], 0, 0),
+      await zien([0.5, 0.5, 0.5, 1], 0.001, 0), // bewaart per tegel een tussenresultaat
+      await zien([0.7, 0.7, 0.7, 1], 0.001, 0), // onderaan veranderd: alle tussenresultaten vallen weg
+      await zien([0.7, 0.7, 0.7, 1], 0.002, 0),
+      await zien([0.7, 0.7, 0.7, 1], 0.002, 0.001),
+      await zien([0.3, 0.3, 0.3, 1], 0, 0),
+    ];
+    await gpu.device.queue.onSubmittedWorkDone();
+    groot.destroy();
+    results.push({ name: 'groot document: alle blokken blijven staan als tussenresultaten wegvallen', ok: !errors.length && tel.every((n) => n === 64), detail: `${tel.join(' ')} van 64; ${errors[0] ?? ''}` });
+  }
+
   // weergave tijdens een streek: de cache moet bijwerken als dezelfde tegel verder beschilderd wordt
   {
     const target = gpu.device.createTexture({ size: [256, 256], format: 'rgba16float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
