@@ -1396,7 +1396,7 @@ export class DocSession {
           }
           return tiles;
         };
-        return { ...l, tiles: remap(l.tiles), ...(l.smart ? { smart: { ...l.smart, tiles: remap(l.smart.tiles) } } : {}) };
+        return { ...l, tiles: remap(l.tiles), ...(l.smart ? { smart: { ...l.smart, tiles: remap(l.smart.tiles) } } : {}), ...(l.slot?.kind === 'photo' && l.slot.src ? { slot: { ...l.slot, src: { ...l.slot.src, tiles: remap(l.slot.src.tiles) } } } : {}) };
       });
     this.commit({ ...st, space, layers: conv(st.layers) }, 'Profiel omzetten');
   }

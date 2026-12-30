@@ -5,6 +5,7 @@ import type { SubPath, Vec } from '../../core/path';
 import { RUN_KEYS, drawn, placeText, type Measure, type Placed } from '../../core/textLayout';
 import { parseFeatures } from '../../core/textFeatures';
 import { warpSubPath } from '../../core/warps';
+import { letterwork, type LetterGlyph } from '../../core/lettering';
 import list from './fontList.json';
 
 type HB = typeof import('harfbuzzjs');
@@ -88,7 +89,7 @@ export async function loadOutlines(info: TextInfo) {
 }
 
 /** Of deze tekst als vectoren getekend wordt. */
-export const needsOutlines = (info: TextInfo) => !!info.warp || styles(info).some((s) => !!s.feat);
+export const needsOutlines = (info: TextInfo) => !!info.warp || !!info.fit || styles(info).some((s) => !!s.feat);
 
 /** OpenType-functies die het lettertype zelf heeft. */
 export async function fontFeatures(s: TextRunStyle): Promise<Set<string>> {
@@ -196,8 +197,28 @@ export interface Contours {
   subs: SubPath[];
 }
 
+/** De letters van één regel, elk apart, op een vaste grootte van 1000 pixels. */
+function lineLetters(line: string, s: TextRunStyle): LetterGlyph[] {
+  const st: TextRunStyle = { ...s, size: 1000, tracking: 0, underline: false, strike: false, pos: undefined, shift: undefined, hs: undefined };
+  const chars = [...line], out: LetterGlyph[] = [];
+  let sofar = '';
+  for (const c of chars) {
+    sofar += c;
+    const g = shapeRun(c, st), all = shapeRun(sofar, st);
+    if (!g || !all) throw new Error(`Het lettertype "${s.font}" is niet als bestand te lezen. Kies voor deze tekst een ander lettertype.`);
+    const x = all.w - g.w, mv = (p: Vec): Vec => [p[0] + x, p[1]];
+    out.push({ x, w: g.w, subs: g.subs.map((sp) => ({ closed: true, anchors: sp.anchors.map((a) => ({ p: mv(a.p), i: mv(a.i), o: mv(a.o) })) })) });
+  }
+  return out;
+}
+
 /** De hele tekst als contouren in documentpixels, per kleur. Meldt een lettertype dat niet te lezen is. */
 export function textContours(info: TextInfo, m: Measure, placed: Placed = placeText(info, m)): Contours[] {
+  if (info.fit) {
+    const at = (p: Vec): Vec => [p[0] + info.x, p[1] + info.y];
+    const subs = letterwork(info.content, info.fit, (l) => lineLetters(l, info), info.align === 'left' || info.align === 'right' ? info.align : 'center');
+    return [{ color: info.color, subs: subs.map((sp) => ({ closed: true, anchors: sp.anchors.map((a) => ({ p: at(a.p), i: at(a.i), o: at(a.o) })) })) }];
+  }
   const out = new Map<string, SubPath[]>();
   const ax = info.path ? 0 : info.x, ay = info.path ? 0 : info.y;
   for (const g of placed.glyphs) {

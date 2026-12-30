@@ -2,7 +2,7 @@
 // slim filter op een laag: de tekst of foto zelf blijft bewaard en de stijl blijft aan te passen.
 // Hier staan de stijlen en hun regelaars; het beeld zelf rekent de videokaart uit (renderer/gpu/design.ts).
 
-export type DesignFamily = 'paper' | 'solid' | 'print' | 'neon' | 'liquid' | 'glitch';
+export type DesignFamily = 'paper' | 'solid' | 'print' | 'neon' | 'liquid' | 'glitch' | 'optic';
 
 /** Een regelaar. `slot` is de plaats in de lijst getallen voor de videokaart: nooit verschuiven. */
 export interface DesignParam {
@@ -92,6 +92,8 @@ export const DESIGN: DesignFamilyInfo[] = [
       { id: 'matte', n: 3, nl: 'Mat plastic', en: 'Matte Plastic', set: { turn: -26, tilt: 16, depth: 45, round: 4, puff: 0, persp: 40, angle: 125, shine: 15, shadow: 45, own: 0 }, colors: col(['Voorkant', '#ff5a3c'], ['Zijkant', '#c9341d']), bg: '#ffd9a8' },
       { id: 'balloon', n: 4, nl: 'Ballon', en: 'Inflated', set: { turn: -14, tilt: 10, depth: 6, round: 3, puff: 100, persp: 30, angle: 120, shine: 90, shadow: 35, own: 0 }, colors: col(['Kleur', '#ff4fa3']), bg: '#ffd3ea' },
       { id: 'block', n: 5, nl: 'Retro blok', en: 'Retro Block', set: { turn: -30, tilt: 22, depth: 70, round: 0, puff: 0, persp: 0, angle: 120, shine: 0, shadow: 0, own: 0 }, colors: col(['Voorkant', '#fff1cf'], ['Zijkant', '#e4572e'], ['Onderkant', '#7b1e3a']), bg: '#2ba59a' },
+      { id: 'fabric', n: 6, nl: 'Stof', en: 'Puffy Fabric', set: { turn: -10, tilt: 10, depth: 10, round: 5, puff: 90, persp: 25, angle: 125, shine: 8, shadow: 40 }, colors: col(['Ruit', '#d8452f'], ['Stof', '#fff1e6']), bg: '#8ec5f2' },
+      { id: 'aqua', n: 7, nl: 'Gel', en: 'Glossy Gel', set: { turn: 0, tilt: 8, depth: 12, round: 6, puff: 70, persp: 20, angle: 110, shine: 90, shadow: 30 }, colors: col(['Boven', '#0a6fd6'], ['Onder', '#8ff0ff']), bg: '#dff6ff' },
     ],
   },
   {
@@ -163,6 +165,24 @@ export const DESIGN: DesignFamilyInfo[] = [
       { id: 'dither', n: 6, nl: 'Pixels', en: '1-bit Dither', set: { size: 30, amount: 50 }, colors: col(['Donker', '#1b1464'], ['Licht', '#ff9ecb']), bg: '#ff9ecb' },
     ],
   },
+  {
+    id: 'optic', nl: 'Glas en lijn', en: 'Glass & Lines', shape: false, random: true,
+    hint: 'Ribbelglas, lamellen en lijnpatronen, op letters en op foto’s.',
+    params: [
+      p(0, 'amount', 'Sterkte', 'Amount'), p(1, 'size', 'Grootte', 'Size'), p(2, 'bulge', 'Bolling', 'Bulge'), p(3, 'shade', 'Schaduw en glans', 'Shading'), p(4, 'vary', 'Afwisseling', 'Variation'),
+      p(5, 'angle', 'Richting', 'Direction', 180, -180, '°'), p(6, 'x', 'Midden links-rechts', 'Center X', 150, -50), p(7, 'y', 'Midden boven-onder', 'Center Y', 150, -50), p(8, 'thick', 'Lijndikte', 'Line Weight'), b(9, 'paper', 'Vlak eronder', 'Solid Ground'),
+    ],
+    styles: [
+      { id: 'reeded', n: 0, nl: 'Ribbelglas', en: 'Reeded Glass', set: { amount: 45, size: 45, shade: 45, angle: 0 }, colors: [], bg: '#dfe6ea' },
+      { id: 'fan', n: 1, nl: 'Ribbelwaaier', en: 'Fluted Fan', set: { amount: 60, size: 40, shade: 50, vary: 40, x: 85, y: 95 }, colors: [], bg: '#1b1410' },
+      { id: 'slats', n: 2, nl: 'Lamellen', en: 'Slats', set: { amount: 35, size: 40, shade: 0, vary: 30, angle: 0 }, colors: [], bg: '#e9e5da' },
+      { id: 'echo', n: 3, nl: 'Echo', en: 'Outline Echo', set: { amount: 60, size: 45, shade: 0, angle: -90, thick: 20, paper: 1 }, colors: col(['Lijn', '#1a1a1a']), bg: '#e8e8e6' },
+      { id: 'stripes', n: 4, nl: 'Lijnbeeld', en: 'Line Shift', set: { amount: 50, size: 30, angle: 90, paper: 1 }, colors: col(['Lijn', '#111111'], ['Vlak', '#f4f1ea']), bg: '#f4f1ea' },
+      { id: 'moire', n: 5, nl: 'Moiré', en: 'Moire', set: { amount: 100, size: 25, angle: 45, paper: 1 }, colors: col(['Letters', '#3f8f6b'], ['Lijnen', '#2b4a78'], ['Vlak', '#07080c']), bg: '#07080c' },
+      { id: 'scales', n: 6, nl: 'Schubben', en: 'Dot Relief', set: { amount: 60, size: 28, bulge: 45, angle: 20 }, colors: col(['Stip', '#ffffff'], ['Vlak', '#0a0a0a']), bg: '#8a8a8a' },
+      { id: 'shatter', n: 7, nl: 'Splinters', en: 'Shatter', set: { amount: 35, size: 50, shade: 20, x: 50, y: 50 }, colors: [], bg: '#ffffff' },
+    ],
+  },
 ];
 
 export const DESIGN_SLOTS = 12;
@@ -203,6 +223,14 @@ export function designMargin(d: DesignParams): { ref: number; long: number } {
     case 'neon': return { ref: d.style === 'seventies' ? (v('thick') * 0.55 + 4) / 100 : d.style === 'trail' ? (v('length') * 1.2 + 4) / 100 : (v('reach') * 0.9 + v('gap') * 0.15 + v('thick') * 0.1 + 10) / 100, long: 0 };
     case 'liquid': return { ref: (v('amount') * 0.8 + 8) / 100, long: d.style === 'stretch' ? v('amount') / 100 : 0.05 };
     case 'glitch': return { ref: (v('split') * 0.15 + 4) / 100, long: v('amount') * 0.0032 };
+    case 'optic': {
+      const s = v('size') / 100, k = v('amount') / 100;
+      if (d.style === 'reeded') return { ref: 0.02 + ((0.01 + 0.23 * s * s) * k * (16 - 12 * s)) / 2, long: 0 };
+      if (d.style === 'echo') return { ref: 0.04 + k * 1.1, long: 0 };
+      if (d.style === 'slats') return { ref: 0.02 + k * 0.46, long: 0 };
+      if (d.style === 'shatter') return { ref: 0.02 + k * 0.4, long: 0 };
+      return { ref: d.style === 'fan' ? 0.05 : 0.08, long: d.style === 'fan' ? k * 0.3 : 0 };
+    }
     case 'print': return { ref: (v('shift') * 0.06 + 3) / 100, long: 0 };
   }
 }
