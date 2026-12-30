@@ -6,7 +6,7 @@ import { TILE, find, tileKey, type PixelLayer, type SmartFilter, type SmartObjec
 import { lodForZoom, visibleRect } from '../../core/viewport';
 import { scaleFilter } from '../../core/filterScale';
 import { gatherColor, gatherMask, scatterColor, type Region } from './region';
-import { filterHalo, filteredLayer, mixFilter, renderSmart, runFilter, type FilterCall, type FilterParams, type Pixels } from './filterOps';
+import { filterHalo, filteredLayer, mixFilter, renderSmart, runFilter, smartFrame, type FilterCall, type FilterParams, type Pixels } from './filterOps';
 
 /** Zoveel pixels mag een voorbeeld hoogstens zijn; daarboven wordt het grover. */
 const MAX_PX = 4.5e6;
@@ -287,7 +287,7 @@ export class FilterLive {
     for (let i = 0; i < params.length && cur && !gather; i++) {
       const last = i === params.length - 1;
       const mix = list[i].mix;
-      const out = await runFilter(d, cur, params[i], base!.mask, signal, size, { call: this.call, tile: ts, area: last ? area : src });
+      const out = await runFilter(d, cur, params[i], base!.mask, signal, size, { call: this.call, tile: ts, area: last ? area : src, frame: l.smart ? smartFrame(l.smart, 2 ** lod) : null });
       stop(signal);
       cur = mix ? await mixFilter(d, cur, out ?? { rect: cur.rect, px: new Uint16Array(cur.px.length) }, mix, signal, lod) : out;
     }

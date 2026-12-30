@@ -12,6 +12,8 @@ import { cover, selectionBounds } from './retouchOps';
 import { blurFits } from '../gpu/blur';
 import { blurSpec, gatherSpec, sharpenSpec, type BlurSpec, type GatherSpec } from '../gpu/filterSpec';
 import { mixTiles } from '../gpu/layerMix';
+import { renderDesign } from '../gpu/design';
+import { isDesign } from '../../core/design';
 
 export type FilterParams = Record<string, unknown> & { filter: string };
 
@@ -75,11 +77,12 @@ async function fadeTiles(d: DocSession, a: Record<string, TileRef>, b: Record<st
 }
 
 /** Zoveel pixels rond een stuk heeft het filter nodig; null = het hele beeld. */
-export const filterHalo = async (call: FilterCall, params: FilterParams, st: Size) => ((await call('filter_halo', { params, docW: st.width, docH: st.height }, new ArrayBuffer(0))).head.halo as number | null) ?? null;
+export const filterHalo = async (call: FilterCall, params: FilterParams, st: Size) => isDesign(params) ? null : ((await call('filter_halo', { params, docW: st.width, docH: st.height }, new ArrayBuffer(0))).head.halo as number | null) ?? null;
 
 /** Eén filter in de beeldmotor op pixels over `R` (optioneel met selectiemasker over hetzelfde gebied). */
-export async function runFilter(d: DocSession, src: Pixels, params: FilterParams, mask: Uint16Array | null, signal?: AbortSignal, st: Size = d.history.current, o: { call?: FilterCall; area?: Region; tile?: number } = {}): Promise<Pixels | null> {
+export async function runFilter(d: DocSession, src: Pixels, params: FilterParams, mask: Uint16Array | null, signal?: AbortSignal, st: Size = d.history.current, o: { call?: FilterCall; area?: Region; tile?: number; /** begrenzing van de inhoud, ook buiten het document */ frame?: Region | null } = {}): Promise<Pixels | null> {
   const R = src.rect;
+  if (isDesign(params)) return renderDesign(d.gpu, { rect: R, px: src.px, size: st, space: d.history.current.space, frame: o.frame, tile: o.tile, aa: (o.tile ?? TILE) < TILE ? 1 : 2 }, params, undefined, signal);
   let payload = src.px;
   if (mask) {
     payload = new Uint16Array(mask.length + src.px.length);
@@ -163,6 +166,15 @@ function clean(rec: Record<string, TileRef | undefined>): Record<string, TileRef
   return out;
 }
 
+/** De begrenzing van een slim object na zijn transformatie; die kan buiten het document steken. */
+export function smartFrame(s: SmartObject, k = 1): Region | null {
+  const b = s.bounds, t = s.transform;
+  if (t && !('quad' in t)) return null;
+  const p = t ? t.quad : [[b.x, b.y], [b.x + b.w, b.y + b.h]];
+  const xs = p.map((q) => q[0] / k), ys = p.map((q) => q[1] / k), x = Math.min(...xs), y = Math.min(...ys);
+  return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+}
+
 /** Berekent de tegels van een slim object uit zijn bron: transformatie, dan de slimme filters. */
 export async function renderSmart(d: DocSession, s: SmartObject, onProgress?: (f: number) => void, signal?: AbortSignal, st: Size = d.history.current, call: FilterCall = mainCall(d)): Promise<Record<string, TileRef>> {
   // na bijsnijden kan de bron groter zijn dan het document: met een transformatie telt ze helemaal mee
@@ -202,7 +214,7 @@ export async function renderSmart(d: DocSession, s: SmartObject, onProgress?: (f
   }
   for (const f of todo) {
     if (!cur) break;
-    const res = await runFilter(d, cur, f.params as FilterParams, null, signal, st, { call });
+    const res = await runFilter(d, cur, f.params as FilterParams, null, signal, st, { call, frame: smartFrame(s) });
     cur = await mixFilter(d, cur, res ?? { rect: cur.rect, px: new Uint16Array(cur.px.length) }, f, signal);
     onProgress?.(++done / (steps + 1));
   }

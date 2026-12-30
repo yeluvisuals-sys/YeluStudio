@@ -17,7 +17,7 @@ const PX: Record<string, string[]> = {
 /** Hetzelfde voor merktekens op de foto. */
 const PINS: Record<string, [string, string]> = { fieldBlur: ['pins', 'blur'], irisBlur: ['pins', 'blur'], pathBlur: ['paths', 'speed'] };
 /** Filters waarvan de maten in delen van de foto staan, of die per pixel werken: verkleind klopt het beeld vanzelf. */
-const FREE = new Set(['average', 'radialBlur', 'spinBlur', 'twirl', 'pinch', 'spherize', 'zigZag', 'polarCoordinates', 'shear', 'relight', 'lensFlare', 'lightingEffects', 'solarize', 'colorToAlpha', 'tiles', 'addNoise']);
+const FREE = new Set(['average', 'radialBlur', 'spinBlur', 'twirl', 'pinch', 'spherize', 'zigZag', 'polarCoordinates', 'shear', 'relight', 'lensFlare', 'lightingEffects', 'solarize', 'colorToAlpha', 'tiles', 'addNoise', 'design']);
 /** Werken met hele pixels: een straal onder 1 pixel is verkleind niet te tonen. */
 const WHOLE = new Set(['boxBlur', 'surfaceBlur', 'median', 'dustAndScratches', 'minimum', 'maximum', 'emboss', 'mosaic', 'crystallize', 'pointillize', 'colorHalftone', 'extrude']);
 const LEAST: Record<string, number> = { mosaic: 2, crystallize: 3, pointillize: 3, colorHalftone: 4, extrude: 2, oilPaint: 0.1 };
