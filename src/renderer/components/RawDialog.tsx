@@ -2,9 +2,11 @@
 // fotografen kennen. Bij openen maakt het een document met een RAW-laag; bij bewerken
 // ontwikkelt het de RAW-laag opnieuw. Het originele RAW-bestand wordt nooit gewijzigd.
 import { recordStep } from '../app/automation';
+import { ensureRawClean, makeRawClean, rawCleanReady } from '../app/rawAi';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { LocalOverlay, LocalPanel, type BrushState } from './LocalPanel';
+import { LocalOverlay, LocalPanel, frameOf, type BrushState, BRUSH_START } from './LocalPanel';
 import { activeDoc, runTask, setUi, toast, ui, useUi } from '../app/store';
+import { resetOn, fillVars } from '../panels/NumSlider';
 import { addDoc } from '../app/actions';
 import { DocSession } from '../doc/session';
 import { find } from '../../core/document';
@@ -14,6 +16,7 @@ import { GeometryControls, GuideOverlay } from './GeometryPanel';
 import { CalibrationPanel, EffectsPanel, GradingPanel, MixerPanel, PointColorPanel, ToneCurvePanel } from './RawLook';
 import { Icon } from './icons';
 import { PresetsPanel } from './RawPresets';
+import { neutralAt } from '../app/wbPick';
 
 const api = () => window.yelu;
 
@@ -178,7 +181,7 @@ function RawSlider({ d, value, onChange }: { d: SliderDef; value: number; onChan
   const def = RAW_DEFAULTS[d.key];
   const step = d.step ?? 1;
   return (
-    <label className="slider raw-slider" title={`${d.label} (${d.en}). Dubbelklik om terug te zetten.`} onDoubleClick={() => onChange(def)}>
+    <label className="slider raw-slider" style={fillVars(d.min, d.max, value)} title={`${d.label} (${d.en}). Dubbelklik om terug te zetten.`} onDoubleClick={resetOn(() => onChange(def))}>
       <span className="slider-label">{d.label}</span>
       <input type="range" min={d.min} max={d.max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} />
       <input
@@ -220,21 +223,43 @@ export function RawDialog() {
   const canvas = useRef<HTMLCanvasElement>(null);
   const seq = useRef(0);
   const [localSel, setLocalSel] = useState<string | null>(null);
-  const [brush, setBrush] = useState<BrushState>({ radius: 0.05, feather: 0.5, flow: 1, erase: false });
-  const localCur = (settings.local ?? []).find((l) => l.id === localSel) ?? null;
+  const [localPart, setLocalPart] = useState<string | null>(null);
+  // ingebouwde voorvertoning van de camera, getoond tot de eerste eigen ontwikkeling klaar is
+  const [camera, setCamera] = useState<string | null>(null);
+  // AI-ruis: staat de ruisvrije versie klaar, of hoe ver is ze (0…1)
+  const [clean, setClean] = useState<boolean | number>(false);
+  const cleanFrom = useRef({ t: 0, f: 0 });
+  const cleanStop = useRef<AbortController | null>(null);
+  useEffect(() => () => cleanStop.current?.abort(), []);
+  const [brush, setBrush] = useState<BrushState>(BRUSH_START);
+  const localBase = (settings.local ?? []).find((l) => l.id === localSel) ?? null;
+  const localCur = localBase?.parts?.find((p) => p.id === localPart) ?? localBase;
   const [picker, setPicker] = useState<((lch: [number, number, number]) => void) | null>(null);
+  // pipet voor de witbalans: klik op iets dat grijs of wit hoort te zijn
+  const [wbPick, setWbPick] = useState(false);
   const pickRef = useRef(false);
   const onPick = (cb: ((lch: [number, number, number]) => void) | null) => {
+    setWbPick(false);
     pickRef.current = !!cb;
     setPicker(() => cb);
   };
   /** klik op de voorvertoning tijdens 'Kleur kiezen': gemiddelde van 5×5 pixels, als OkLCh */
   const pickAt = async (e: React.PointerEvent<HTMLDivElement>) => {
     const c = canvas.current;
-    if (!c || !img || !picker) return;
+    if (!c || !img || !(picker || wbPick)) return;
     const r = c.getBoundingClientRect();
     const x = Math.round(((e.clientX - r.left) / r.width) * img.width);
     const y = Math.round(((e.clientY - r.top) / r.height) * img.height);
+    if (wbPick) {
+      if (!path) return;
+      setWbPick(false);
+      pickRef.current = false;
+      const r = await runTask('Witbalans meten', () => neutralAt(path, latest.current, temp, tint, x / img.width, y / img.height));
+      if (r) set({ temperature: r.temperature, tint: r.tint });
+      else if (r === null) toast('Die plek is te licht of te donker om te meten. Klik op iets grijs of wits dat niet uitgebeten is.', 'warning');
+      return;
+    }
+    if (!picker) return;
     const acc = [0, 0, 0];
     let n = 0;
     for (let dy = -2; dy <= 2; dy++)
@@ -270,8 +295,12 @@ export function RawDialog() {
           return close();
         }
       }
+      void api().rawPreview(p).then((j) => {
+        if (j) setCamera(URL.createObjectURL(new Blob([j as BlobPart], { type: 'image/jpeg' })));
+      }).catch(() => undefined);
       const i = await runTask('RAW-bestand inlezen', () => api().rawOpen(p!), false);
       if (!i) return close();
+      setClean(await rawCleanReady(p).catch(() => false));
       setSettings(start);
       setInfo(i);
       setPath(p);
@@ -351,6 +380,7 @@ export function RawDialog() {
   useEffect(() => {
     seq.current++;
   }, [path]);
+  useEffect(() => () => { if (camera) URL.revokeObjectURL(camera); }, [camera]);
 
   // "voor" = standaardinstellingen, één keer
   useEffect(() => {
@@ -398,6 +428,7 @@ export function RawDialog() {
         if (pickRef.current) {
           pickRef.current = false;
           setPicker(null);
+          setWbPick(false);
         } else close();
       } else if (e.key === '\\') {
         e.preventDefault();
@@ -422,6 +453,48 @@ export function RawDialog() {
   const preset =
     settings.temperature === 0 ? 'shot' : (WB_PRESETS.find((p) => p.t === settings.temperature && p.tint === settings.tint)?.id ?? 'custom');
 
+  // één keer rekenen, daarna is de sterkte vrij te kiezen
+  const startClean = async () => {
+    if (!path || typeof clean === 'number') return;
+    const ctl = new AbortController();
+    cleanStop.current = ctl;
+    setClean(0);
+    try {
+      cleanFrom.current = { t: 0, f: 0 };
+      const ok = await makeRawClean(path, (f) => {
+        if (!cleanFrom.current.t) cleanFrom.current = { t: performance.now(), f };
+        setClean(f);
+      }, ctl.signal);
+      setClean(ok);
+      if (ok) setSettings((s) => ({ ...s, aiDenoise: s.aiDenoise || 80 }));
+    } catch (e: any) {
+      setClean(false);
+      if (e?.name !== 'AbortError') toast(`Ruis verwijderen met AI is niet gelukt: ${e?.message ?? e}`, 'error');
+    }
+  };
+  // resterende tijd, zodra er genoeg gemeten is
+  const c0 = cleanFrom.current;
+  const left = typeof clean === 'number' && c0.t && clean > c0.f + 0.01 ? (((performance.now() - c0.t) / (clean - c0.f)) * (1 - clean)) / 60000 : 0;
+  const cleanLeft = left > 0 ? `, nog ${left < 1 ? 'minder dan een minuut' : `${Math.ceil(left)} min`}` : '';
+  const aiNoise =
+    clean === true ? (
+      <RawSlider d={{ key: 'aiDenoise', label: 'AI-sterkte', en: 'AI Denoise Amount', min: 0, max: 100 }} value={settings.aiDenoise} onChange={(v) => set({ aiDenoise: v })} />
+    ) : clean === false ? (
+      <button type="button" className="ai-noise" onClick={startClean} title="Haalt ruis weg uit het RAW-beeld zelf, met een AI-model op deze computer (AI Denoise). Eén keer rekenen, daarna kies je de sterkte.">
+        Ruis verwijderen met AI
+      </button>
+    ) : (
+      <div className="ai-noise busy">
+        <progress value={clean} max={1} />
+        <span>
+          {Math.round(clean * 100)}%{cleanLeft}
+        </span>
+        <button type="button" onClick={() => cleanStop.current?.abort()} title="Stopt; wat al berekend is blijft staan (Cancel)">
+          Stoppen
+        </button>
+      </div>
+    );
+
   const apply = async () => {
     if (!path || !info) return;
     const s = settings;
@@ -431,6 +504,7 @@ export function RawDialog() {
       const gpu = ui().gpu;
       if (!gpu) return;
       const d = await runTask('RAW ontwikkelen', async (_p, signal) => {
+        await ensureRawClean(path, s, _p, signal);
         const r = await api().rawRender(path, s, space, null);
         if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
         return DocSession.fromRaw(gpu, api(), path, r, space, s);
@@ -441,9 +515,10 @@ export function RawDialog() {
       if (!d) return;
       recordStep({ type: 'raw', nl: 'RAW-instellingen', settings: structuredClone(s) });
       await runTask('RAW opnieuw ontwikkelen', async (_p, signal) => {
+        await ensureRawClean(path, s, _p, signal);
         const r = await api().rawRender(path, s, d.state.space, null);
         if (signal.aborted) throw new DOMException('Geannuleerd', 'AbortError');
-        d.applyRaw(job.layerId, r, s);
+        await d.applyRaw(job.layerId, r, s, signal);
       });
     }
   };
@@ -466,10 +541,15 @@ export function RawDialog() {
               <div className="preview-stack">
                 <canvas ref={canvas} />
                 {!showBefore && localCur && localCur.kind !== 'subject' && localCur.kind !== 'sky' && (
-                  <LocalOverlay w={img.width} h={img.height} l={localCur} brush={brush} onChange={(p) => set({ local: (settings.local ?? []).map((l) => (l.id === localCur.id ? { ...l, ...p } : l)) })} />
+                  <LocalOverlay w={img.width} h={img.height} l={localCur} frame={frameOf(summary)} brush={brush} onChange={(p) => set({ local: (settings.local ?? []).map((l) => (l.id === localCur.id ? { ...l, ...p } : { ...l, parts: l.parts?.map((x) => (x.id === localCur.id ? { ...x, ...p } : x)) })) })} />
                 )}
                 {!showBefore && !localCur && <GuideOverlay w={img.width} h={img.height} g={settings.geometry} summary={summary} grid={grid} onGuides={(guides) => setGeo({ guides })} />}
-                {picker && <div className="pick-overlay" title="Klik op de kleur die je wilt aanpassen (Esc om te stoppen)" onPointerDown={pickAt} />}
+                {(picker || wbPick) && <div className="pick-overlay" title={wbPick ? 'Klik op iets dat grijs of wit hoort te zijn (Esc om te stoppen)' : 'Klik op de kleur die je wilt aanpassen (Esc om te stoppen)'} onPointerDown={pickAt} />}
+              </div>
+            ) : camera ? (
+              <div className="preview-stack camera-preview" title="Voorvertoning van de camera; de eigen ontwikkeling volgt meteen (Embedded preview)">
+                <img src={camera} alt="" />
+                <span className="badge">Voorvertoning van de camera</span>
               </div>
             ) : <p className="hint">{info ? 'Voorvertoning wordt gemaakt…' : 'RAW-bestand wordt ingelezen…'}</p>}
             <div className="raw-badges">
@@ -496,7 +576,21 @@ export function RawDialog() {
             <div className="raw-controls">
               <PresetsPanel s={settings} setAll={setSettings} rawPath={path} />
               <section>
-                <h3 title="White Balance">Witbalans</h3>
+                <h3 title="White Balance">
+                  Witbalans
+                  <button
+                    className={'wb-pick' + (wbPick ? ' on' : '')}
+                    aria-pressed={wbPick}
+                    title="Pipet (White Balance Selector): klik in de foto op iets dat grijs of wit hoort te zijn"
+                    onClick={() => {
+                      setPicker(null);
+                      pickRef.current = !wbPick;
+                      setWbPick(!wbPick);
+                    }}
+                  >
+                    <Icon.eyedropper /> Pipet
+                  </button>
+                </h3>
                 <label className="slider raw-slider" title="Voorinstelling witbalans (White Balance preset)">
                   <span className="slider-label">Voorinstelling</span>
                   <select
@@ -531,9 +625,10 @@ export function RawDialog() {
                   {g.sliders.map((d) => (
                     <RawSlider key={d.key} d={d} value={settings[d.key]} onChange={(v) => set({ [d.key]: v })} />
                   ))}
+                  {g.title === 'Ruisreductie' && aiNoise}
                 </section>
               ))}
-              <LocalPanel s={settings} set={set} sel={localSel} setSel={setLocalSel} img={img} brush={brush} setBrush={setBrush} />
+              <LocalPanel s={settings} set={set} sel={localSel} setSel={setLocalSel} part={localPart} setPart={setLocalPart} frame={frameOf(summary)} img={img} brush={brush} setBrush={setBrush} />
               <ToneCurvePanel s={settings} set={set} />
               <MixerPanel s={settings} set={set} />
               <PointColorPanel s={settings} set={set} picking={!!picker} onPick={onPick} />

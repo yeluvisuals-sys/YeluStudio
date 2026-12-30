@@ -9,7 +9,8 @@ export function LensBlurDialog() {
   const [src, setSrc] = useState<LensSource | null>(null);
   const [focus, setFocus] = useState(90);
   const [range, setRange] = useState(15);
-  const [radius, setRadius] = useState(() => (d ? Math.max(4, Math.round(Math.max(d.state.width, d.state.height) / 120)) : 20));
+  const [defRadius] = useState(() => (d ? Math.max(4, Math.round(Math.max(d.state.width, d.state.height) / 120)) : 20));
+  const [radius, setRadius] = useState(defRadius);
   const canvas = useRef<HTMLCanvasElement>(null);
   const busy = useRef(0);
   const close = () => setUi({ dialog: null });
@@ -69,9 +70,9 @@ export function LensBlurDialog() {
     <Floating title="Lensvervaging met diepte" en="Lens Blur (Depth)" onClose={close}>
       <div className="form">
         <canvas ref={canvas} className="lens-preview" onClick={pick} title="Klik om scherp te stellen (Click to focus)" style={{ maxWidth: 560, maxHeight: 380, width: '100%', objectFit: 'contain', cursor: 'crosshair', background: '#222' }} />
-        <Slider label="Scherpstelafstand" en="Focal Distance" value={focus} min={0} max={100} unit="" onChange={setFocus} />
-        <Slider label="Scherptediepte" en="Depth of Field" value={range} min={0} max={100} unit="%" onChange={setRange} />
-        <Slider label="Vervaging" en="Blur Radius" value={radius} min={0} max={200} unit="px" onChange={setRadius} />
+        <Slider label="Scherpstelafstand" en="Focal Distance" value={focus} def={90} min={0} max={100} unit="" onChange={setFocus} />
+        <Slider label="Scherptediepte" en="Depth of Field" value={range} def={15} min={0} max={100} unit="%" onChange={setRange} />
+        <Slider label="Vervaging" en="Blur Radius" value={radius} def={defRadius} min={0} max={200} unit="px" onChange={setRadius} />
         <p className="hint">{src ? 'Klik in het voorbeeld op wat scherp moet blijven. De dieptekaart staat als kanaal "Diepte" in het kanalenpaneel; pas die aan met een penseel als iets verkeerd vervaagt, en open dit venster opnieuw.' : 'Dieptekaart wordt gemaakt…'}</p>
         <footer>
           <button type="button" onClick={close}>Annuleren</button>

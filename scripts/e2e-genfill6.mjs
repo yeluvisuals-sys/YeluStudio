@@ -21,7 +21,7 @@ const ev = (fn, arg) => win.evaluate(fn, arg);
 const state = () => ev(() => { const s = window.__yelu.activeDoc().state; return { w: s.width, h: s.height, n: s.layers.length, names: s.layers.map((l) => l.name) }; });
 const pickFast = async () => {
   await win.locator('.modal textarea').fill('');
-  await win.locator('.modal select').last().selectOption('snel');
+  await win.locator('.modal select:has(option[value="snel"])').selectOption('snel');
 };
 
 try {

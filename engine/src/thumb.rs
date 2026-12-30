@@ -29,7 +29,10 @@ pub fn preview(path: &str, size: u32) -> Result<(DynamicImage, craft_metadata::M
         let jpg = craft_raw::embedded_jpeg_preview_covering(&bytes, size).ok_or_else(|| anyhow!("geen voorvertoning in dit RAW-bestand"))?;
         ImageReader::new(Cursor::new(jpg)).with_guessed_format()?.decode()?
     } else {
-        ImageReader::new(Cursor::new(&bytes)).with_guessed_format()?.decode()?
+        match ImageReader::new(Cursor::new(&bytes)).with_guessed_format()?.decode() {
+            Ok(i) => i,
+            Err(_) => return Ok((crate::formats::thumb_image(Path::new(path))?, m)),
+        }
     };
     // RAW-voorvertoningen zijn niet gedraaid; gewone JPEG's ook niet (de oriëntatie staat in de EXIF)
     let img = orient(img, m.orientation);

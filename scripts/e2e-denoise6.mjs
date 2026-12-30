@@ -26,16 +26,15 @@ im.save(sys.argv[2])
 let { app, win, errors } = await launch();
 const ev = (fn, arg) => win.evaluate(fn, arg);
 // ruis meten: standaardafwijking van het verschil tussen buurpixels in een vlak stuk (lucht)
-const roughness = async () => {
+const roughness = () => ev(async () => {
+  // in één keer teruglezen: pixel per pixel is erg traag op een software-videokaart
+  const d = window.__yelu.activeDoc(), w = Math.min(301, d.state.width - 100);
+  const px = new Uint16Array(await d.compositePixels(undefined, undefined, { x: 100, y: 20, w, h: 40 }));
+  const f = (v) => { const e = (v >> 10) & 31, m = v & 1023; return (v >> 15 ? -1 : 1) * (e ? (1 + m / 1024) * 2 ** (e - 15) : (m / 1024) * 2 ** -14); };
   let s = 0, n = 0;
-  for (let y = 20; y < 60; y += 3)
-    for (let x = 100; x < 400; x += 7) {
-      const a = await compositePixel(win, x, y), b = await compositePixel(win, x + 1, y);
-      s += (a[1] - b[1]) ** 2;
-      n++;
-    }
+  for (let y = 0; y < 40; y++) for (let x = 0; x < w - 1; x++, n++) s += (f(px[(y * w + x) * 4 + 1]) - f(px[(y * w + x + 1) * 4 + 1])) ** 2;
   return Math.sqrt(s / n);
-};
+});
 
 try {
   await ev((p) => window.__yelu.openFiles([p]).catch(() => {}), noisy);

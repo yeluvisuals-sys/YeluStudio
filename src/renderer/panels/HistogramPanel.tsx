@@ -4,11 +4,12 @@ import { useEffect, useState } from 'react';
 import { useActiveDoc, useUi, setUi } from '../app/store';
 import { run, spaceName } from '../app/actions';
 import { compile } from '../gpu/compositor';
+import type { DocSession } from '../doc/session';
+import { layersBelow } from '../../core/layersBelow';
 import { histogram, HistogramView, type Histogram } from '../components/RawDialog';
 
-export function HistogramPanel() {
-  const doc = useActiveDoc();
-  const clipWarn = useUi((s) => s.clipWarn);
+/** Histogram van de foto, of met `under` van alles onder die laag (wat een aanpassingslaag binnenkrijgt). */
+export function useHistogram(doc: DocSession | null, under?: string): { h: Histogram | null; busy: boolean } {
   const [h, setH] = useState<Histogram | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -18,15 +19,16 @@ export function HistogramPanel() {
     let alive = true;
     let timer = 0;
     let tries = 0;
-    let lastLayers: unknown = null;
+    let last: unknown[] | null = null;
     let seq = 0;
     const job = async () => {
       if (!alive) return;
       const my = ++seq;
-      const st = doc.state;
+      const st = under ? { ...doc.state, layers: layersBelow(doc.state.layers, under).layers } : doc.state;
+      if (!st.layers.length) return setH(null);
       setBusy(true);
       try {
-        const img = await doc.compositor.thumbnail(st, compile(st), 360, 'histogram', st.space);
+        const img = await doc.compositor.thumbnail(st, compile(st, { fx: doc.fx }), 360, under ? 'histogram-onder' : 'histogram', st.space);
         if (!alive || my !== seq) return; // er is intussen een nieuwere berekening gestart
         if (!img) {
           if (++tries < 20) timer = window.setTimeout(job, 300);
@@ -41,10 +43,12 @@ export function HistogramPanel() {
       }
     };
     const schedule = () => {
-      if (doc.state.layers === lastLayers) return;
-      lastLayers = doc.state.layers;
+      const now = under ? layersBelow(doc.state.layers, under).refs : [doc.state.layers];
+      if (last && now.length === last.length && now.every((x, i) => x === last![i])) return;
+      last = now;
       clearTimeout(timer);
-      timer = window.setTimeout(job, 350);
+      // pas rekenen als het even rustig is, zodat schuiven en schilderen niets merken
+      timer = window.setTimeout(job, 600);
     };
     schedule();
     const off = doc.subscribe(schedule);
@@ -53,7 +57,14 @@ export function HistogramPanel() {
       clearTimeout(timer);
       off();
     };
-  }, [doc]);
+  }, [doc, under]);
+  return { h, busy };
+}
+
+export function HistogramPanel() {
+  const doc = useActiveDoc();
+  const clipWarn = useUi((s) => s.clipWarn);
+  const { h, busy } = useHistogram(doc);
 
   if (!doc) return <div className="panel-empty">Geen document geopend.</div>;
   const pct = (v: number) => (v * 100 < 0.1 && v > 0 ? '< 0,1' : (v * 100).toFixed(1).replace('.', ','));

@@ -1,17 +1,26 @@
 // Acties (opnemen en afspelen) en batchverwerking.
 // Een actie is een lijst stappen: menuopdrachten zonder venster, filters met hun instellingen,
 // aanpassingslagen (met hun uiteindelijke instellingen), lens en perspectief, en RAW-instellingen.
+import { ensureRawClean } from './rawAi';
+import { autoCrop } from './crop';
+import { cropDocument } from '../doc/cropOps';
+import { canvasTarget, runCanvas, runResize } from './resize';
+import { shrinkToFit } from '../../core/crop';
+import type { PixelLayer } from '../../core/document';
 import type { ActionStep, ExportPreset, GeometrySettings, RawSettings, RecordedAction } from '../../shared/api';
 import { RAW_DEFAULTS } from '../../shared/api';
 import { ACTION_BY_ID } from '../../core/keymap';
 import { find, flatList, updateLayer, type AdjustLayer } from '../../core/document';
 import type { Adjustment } from '../../core/adjust';
-import type { DocSession } from '../doc/session';
+import { DocSession } from '../doc/session';
 import { gatherColor, scatterColor, wholeDoc } from '../doc/region';
-import { applyFilter } from '../doc/filterOps';
+import { applySpec } from './displace';
 import { FILTER_BY_ID } from './filters';
 import { activeDoc, confirmDialog, setUi, ui } from './store';
-import { selectShape, selectionHooks } from '../doc/selectionOps';
+import { magicWand, selectShape, selectionHooks, type WandSettings } from '../doc/selectionOps';
+import { convertColor, hexToRgb, rgbToHex } from '../../core/color';
+import { compile } from '../gpu/compositor';
+import type { BrushSettings } from '../gpu/brush';
 import type { SelectMode } from '../../core/selection';
 import type { StepWhen } from '../../shared/api';
 
@@ -23,6 +32,8 @@ export const RECORDABLE_RUN = new Set([
   'layer.new', 'layer.duplicate', 'layer.cutToLayer', 'layer.delete', 'layer.group', 'layer.ungroup', 'layer.clip',
   'layer.addMask', 'layer.addMaskHide', 'layer.invertMask', 'layer.deleteMask', 'layer.toggleMask',
   'layer.toSmart', 'layer.rasterize', 'layer.clearStyle', 'layer.raise', 'layer.lower', 'layer.selectUp', 'layer.selectDown',
+  'image.rot90', 'image.rot-90', 'image.rot180', 'image.flipH', 'image.flipV',
+  'image.autoTone', 'image.autoContrast', 'image.autoColor',
   'select.all', 'select.deselect', 'select.reselect', 'select.invert',
 ]);
 
@@ -90,6 +101,65 @@ selectionHooks.onShape = (d, polys, mode, label, antiAlias) => {
   const rel = polys.map((p) => p.map(([x, y]) => [+(x / W).toFixed(5), +(y / H).toFixed(5)] as [number, number]));
   recordStep({ type: 'shape', nl: `${label}${mode !== 'replace' ? ` (${MODE_NL[mode] ?? mode})` : ''}`, polys: rel, mode, antiAlias });
 };
+// penseelstreken (elk penseelgereedschap) en de toverstaf
+DocSession.onStroke = (d, s) => {
+  if (!isRecording()) return;
+  const W = d.state.width, H = d.state.height;
+  const lines = s.lines.filter((l) => l.length).map((l) => l.map(([x, y]) => [+(x / W).toFixed(5), +(y / H).toFixed(5)] as [number, number]));
+  if (!lines.length) return;
+  const extra = structuredClone(s.extra) as Record<string, any>;
+  scaleClone(extra, 1 / W, 1 / H);
+  const settings = structuredClone(s.settings);
+  if (settings.sym) settings.sym = { ...settings.sym, cx: settings.sym.cx / W, cy: settings.sym.cy / H };
+  recordStep({ type: 'stroke', nl: s.label, settings: settings as any, mode: s.mode, color: rgbToHex(convertColor(s.color, d.state.space, 'srgb')), extra, lines, diag: Math.hypot(W, H) });
+};
+
+/** De gebruiker klikt met de toverstaf. */
+export function recordWand(d: DocSession, x: number, y: number, settings: WandSettings, mode: SelectMode) {
+  recordStep({ type: 'wand', nl: `Toverstaf${mode !== 'replace' ? ` (${MODE_NL[mode] ?? mode})` : ''}`, x: +(x / d.state.width).toFixed(5), y: +(y / d.state.height).toFixed(5), settings: { ...settings }, mode });
+}
+
+/** Punten in de instellingen van een streek omrekenen (verhouding tot de foto <-> pixels). */
+function scaleClone(extra: Record<string, any>, kx: number, ky: number) {
+  const at = (p: [number, number]): [number, number] => [p[0] * kx, p[1] * ky];
+  if (extra.clone) extra.clone = { ...extra.clone, src: at(extra.clone.src), dst: at(extra.clone.dst), quad: extra.clone.quad?.map(at) ?? null };
+  if (extra.pattern) extra.pattern = { ...extra.pattern, origin: at(extra.pattern.origin) };
+}
+
+async function playStroke(d: DocSession, s: Extract<ActionStep, { type: 'stroke' }>) {
+  const why = d.canPaint();
+  if (why) throw new Error(why);
+  const W = d.state.width, H = d.state.height;
+  const extra = structuredClone(s.extra) as any;
+  if (extra.clone?.offset) {
+    // acties van voor versie 0.13: alleen een verschuiving
+    const { offset, allLayers, heal } = extra.clone;
+    extra.clone = { src: offset, dst: [0, 0], scale: 1, angle: 0, flipX: false, flipY: false, sample: allLayers ? 'all' : 'layer', heal };
+  }
+  if (extra.spot === true) extra.spot = { sample: 'layer' };
+  scaleClone(extra, W, H);
+  if (extra.remove) {
+    const { prepareRemove } = await import('./removeBrush');
+    if (!(await prepareRemove())) throw new Error('het AI-model voor het verwijderpenseel ontbreekt');
+  }
+  const first = s.lines[0][0];
+  for (const k of ['replace', 'bgErase']) {
+    if (!extra[k]) continue;
+    // deze gereedschappen werken op de kleur onder het beginpunt: die is in elke foto anders
+    const c = await d.compositor.samplePixel(compile(d.state, { solo: d.state.activeLayerId }), first[0] * W, first[1] * H);
+    extra[k].sample = [c[0], c[1], c[2]];
+  }
+  const settings = { ...s.settings, size: Math.max(1, (s.settings.size * Math.hypot(W, H)) / s.diag) } as BrushSettings;
+  if (settings.sym) settings.sym = { ...settings.sym, cx: settings.sym.cx * W, cy: settings.sym.cy * H };
+  d.beginStroke(settings, s.mode, convertColor(hexToRgb(s.color), 'srgb', d.state.space), extra);
+  if (!d.painting) throw new Error('op deze laag kun je niet schilderen');
+  for (const [i, line] of s.lines.entries()) {
+    if (i) await d.liftStroke();
+    for (const p of line) await d.strokeTo(p[0] * W, p[1] * H);
+  }
+  if (extra.remove) await (await import('./removeBrush')).applyRemove(d, extra.remove.sample);
+  else await d.endStroke();
+}
 const MODE_NL: Record<string, string> = { add: 'toevoegen', subtract: 'aftrekken', intersect: 'doorsnede' };
 
 /** Een pauze in de actie: bij afspelen doe je zelf iets (bv. penseelstreken) en klik je op Doorgaan. */
@@ -179,10 +249,10 @@ export async function saveActions(list: RecordedAction[]) {
 
 // ---------- afspelen ----------
 
-export function rawLayer(d: DocSession) {
+export function rawLayer(d: DocSession): PixelLayer | null {
   const a = d.activeLayer;
   if (a?.kind === 'pixel' && a.raw) return a;
-  return flatList(d.state.layers).find((l) => l.kind === 'pixel' && l.raw) ?? null;
+  return flatList(d.state.layers).find((l): l is PixelLayer => l.kind === 'pixel' && !!l.raw) ?? null;
 }
 
 export async function applyRawStep(d: DocSession, settings: RawSettings, signal?: AbortSignal) {
@@ -191,9 +261,10 @@ export async function applyRawStep(d: DocSession, settings: RawSettings, signal?
   const src = await api().sessionSourcePath(d.id);
   if (!src) throw new Error('het originele RAW-bestand is niet bij dit document bewaard');
   await api().rawOpen(src);
+  await ensureRawClean(src, settings, undefined, signal);
   const r = await api().rawRender(src, settings, d.state.space, null);
   if (signal?.aborted) throw new DOMException('Geannuleerd', 'AbortError');
-  d.applyRaw(l.id, r, settings);
+  await d.applyRaw(l.id, r, settings, signal);
 }
 
 /** Lens en perspectief op de actieve pixellaag (bij een RAW-laag: opnieuw ontwikkelen). */
@@ -227,6 +298,10 @@ export async function playStep(d: DocSession, s: ActionStep, runAsync: (id: stri
       const W = d.state.width, H = d.state.height;
       return selectShape(d, s.polys.map((p) => p.map(([x, y]) => [x * W, y * H] as [number, number])), s.mode as SelectMode, s.nl, s.antiAlias);
     }
+    case 'stroke':
+      return playStroke(d, s);
+    case 'wand':
+      return magicWand(d, s.x * d.state.width, s.y * d.state.height, s.settings as WandSettings, s.mode as SelectMode, undefined, signal);
     case 'pause': {
       if (batchRunning) return;
       const v = await confirmDialog({ title: 'Actie gepauzeerd', text: `${s.message}\n\nDoe wat nodig is en klik dan op Doorgaan.`, buttons: [{ label: 'Actie stoppen', value: 'stop' }, { label: 'Doorgaan', value: 'go', primary: true }] });
@@ -238,7 +313,7 @@ export async function playStep(d: DocSession, s: ActionStep, runAsync: (id: stri
     case 'filter': {
       const spec = FILTER_BY_ID[s.spec];
       if (!spec) throw new Error(`onbekend filter "${s.spec}"`);
-      return applyFilter(d, spec.build(s.values as any), spec.nl, undefined, signal, { spec: s.spec, values: s.values as any });
+      return applySpec(d, s.spec, s.values as any, undefined, signal);
     }
     case 'adjust': {
       const l = d.addAdjustment(structuredClone(s.adjust) as Adjustment, s.name);
@@ -249,6 +324,23 @@ export async function playStep(d: DocSession, s: ActionStep, runAsync: (id: stri
       return applyGeometry(d, s.geometry, signal);
     case 'raw':
       return applyRawStep(d, s.settings, signal);
+    case 'crop': {
+      if (s.auto) return void (await autoCrop(d, s.auto, s.ratio, undefined, signal));
+      const W = d.state.width, H = d.state.height;
+      let r = { x: s.x * W, y: s.y * H, w: s.w * W, h: s.h * H };
+      const opts = { free: s.free, keep: s.keep, size: s.size, fill: s.fill ? convertColor(hexToRgb(s.fill), 'srgb', d.state.space) : null };
+      if (s.free && !s.ratio) return void (await cropDocument(d, { angle: s.angle, ...r }, s.nl, undefined, signal, opts));
+      if (s.ratio) {
+        // vaste verhouding: ook op een foto met andere maten precies die verhouding
+        const w = Math.min(r.w, r.h * s.ratio), h = w / s.ratio;
+        r = { x: r.x + (r.w - w) / 2, y: r.y + (r.h - h) / 2, w, h };
+      }
+      return void (await cropDocument(d, { angle: s.angle, ...(s.free ? r : shrinkToFit(W, H, s.angle, r)) }, s.nl, undefined, signal, opts));
+    }
+    case 'resize':
+      return void (await runResize(d, s, undefined, signal));
+    case 'canvas':
+      return void (await runCanvas(d, canvasTarget(s, d.state.width, d.state.height), s.color, undefined, signal));
     case 'selectLayer': {
       const list = flatList(d.state.layers);
       const named = list.filter((l) => l.name === s.name);

@@ -159,7 +159,7 @@ await ev(() => {
   const bg = d.state.layers.find((l) => l.name === 'Achtergrond');
   d.setUiState({ activeLayerId: bg.id, editMask: false });
 });
-await win.keyboard.press('w');
+for (let i = 0; i < 4 && (await ev(() => window.__yelu.ui().tool)) !== 'wand'; i++) await win.keyboard.press('w'); // W wisselt tussen de selectiegereedschappen
 await clickDoc(2000, 200);
 await waitLabel('Toverstaf');
 await ev(() => window.__yelu.run('path.fromSelection'));

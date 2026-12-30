@@ -49,7 +49,7 @@ pub fn dhash(img: &image::DynamicImage) -> u64 {
 }
 
 /// Analyse van één bestand.
-pub fn analyze(path: &str) -> Result<Value> {
+pub fn analyze(path: &str, faces: Option<&str>) -> Result<Value> {
     let (img, m) = crate::thumb::preview(path, SIDE)?;
     let img = if img.width().max(img.height()) > SIDE { img.resize(SIDE, SIDE, FilterType::Triangle) } else { img };
     let rgb = img.to_rgb8();
@@ -61,8 +61,17 @@ pub fn analyze(path: &str) -> Result<Value> {
     let hi = rgb.pixels().filter(|p| p.0.iter().any(|&c| c >= 250)).count() as f32 / n;
     let lo = g.iter().filter(|&&v| v <= 0.02).count() as f32 / n;
     let date = m.capture_time.map(|d| format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}", d.year, d.month, d.day, d.hour, d.minute, d.second));
+    // gezichten: ogen dicht en glimlach (mislukt dat, dan werkt de rest gewoon)
+    let faces = match faces {
+        Some(dir) => {
+            let px: Vec<[u8; 4]> = rgb.pixels().map(|p| [p[0], p[1], p[2], 255]).collect();
+            crate::face::detect(std::path::Path::new(dir), &px, w, h).map(|f| crate::face::summary(&f, w)).unwrap_or(Value::Null)
+        }
+        None => Value::Null,
+    };
     Ok(json!({
         "ok": true,
+        "faces": faces,
         "sharp": sharpness(&g, w, h),
         "hash": format!("{:016x}", dhash(&img)),
         "mean": mean, "hi": hi, "lo": lo, "date": date,
@@ -130,7 +139,7 @@ mod tests {
         let list = std::env::var("YELU_CULL_PATHS").unwrap_or_else(|_| "/tmp/claude-0/foto/_DSC1244.jpg".into());
         for p in list.split(':').filter(|p| std::path::Path::new(p).exists()) {
             let t = std::time::Instant::now();
-            let v = analyze(p).unwrap();
+            let v = analyze(p, None).unwrap();
             eprintln!("{p}: {v} in {:?}", t.elapsed());
             assert!(v["sharp"].as_f64().unwrap() > 0.0);
         }

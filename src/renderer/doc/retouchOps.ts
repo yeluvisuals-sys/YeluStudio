@@ -1,9 +1,10 @@
 // Retoucheren met de beeldmotor: rode ogen, inhoudbewust vullen, patch en inhoudbewust verplaatsen.
 // Alles werkt op de pixels van de actieve laag en maakt nieuwe tegels (ongedaan maken blijft werken).
 import type { DocSession } from './session';
-import { TILE, assertNotSmart, parseKey, updateLayer, type MaskTileRef, type PixelLayer, type Selection, type TileRef } from '../../core/document';
+import type { CloneSample } from '../../core/cloneMap';
+import { TILE, assertNotSmart, find, parseKey, updateLayer, type MaskTileRef, type PixelLayer, type Selection, type TileRef } from '../../core/document';
 import { fromHalf, toHalf } from '../../core/half';
-import { engine, gatherColor, gatherMask, regionKeys, scatterColor, scatterMask, type Region } from './region';
+import { engine, gatherColor, gatherMask, regionAround, regionKeys, scatterColor, scatterMask, type Region } from './region';
 
 export interface Rect {
   x: number;
@@ -197,6 +198,61 @@ export async function reduceGlare(d: DocSession, detail: number, amount: number,
   commitTiles(d, l, scatterColor(d, res, R, touched(mask, R)), 'Schittering verminderen');
 }
 
+export interface FringeParams {
+  /** hoe ver de waas naar binnen komt, in pixels */
+  width: number;
+  /** 0..1 */
+  amount: number;
+  /** eerst een zwarte of witte achtergrond eruit rekenen in plaats van de randkleur te vervangen */
+  matte: 'none' | 'black' | 'white';
+}
+
+export interface FringeSource {
+  layerId: string;
+  R: Region;
+  mask: Uint16Array;
+  px: Uint16Array;
+}
+
+/** Wat er nodig is om de kleurranden van de actieve laag weg te werken. */
+export async function fringeSource(d: DocSession, signal?: AbortSignal): Promise<FringeSource> {
+  const l = pixelLayer(d);
+  const R = regionAround(d.history.current, Object.keys(l.tiles), 0);
+  if (!R) throw new Error('Deze laag is leeg.');
+  const m = l.mask?.enabled ? l.mask : null;
+  const mask = m ? await gatherMask(d, m.tiles, m.fill, R, signal) : new Uint16Array(R.w * R.h).fill(toHalf(1));
+  const px = await gatherColor(d, l.tiles, R, signal);
+  let open = false;
+  for (let i = 0; i < mask.length && !open; i++) open = fromHalf(mask[i]) * fromHalf(px[i * 4 + 3]) < 0.98;
+  if (!open) throw new Error('Deze laag heeft geen rand: ze is overal dekkend. Knip eerst iets uit, of geef de laag een masker.');
+  return { layerId: l.id, R, mask, px };
+}
+
+/** De nieuwe tegels zonder kleurranden; alleen tegels waarin iets verandert. */
+export async function defringe(d: DocSession, s: FringeSource, p: FringeParams, signal?: AbortSignal): Promise<Record<string, TileRef>> {
+  const { R, px } = s;
+  const res = await engine(d, 'defringe', { w: R.w, h: R.h, width: p.width, amount: p.amount, ...(p.matte === 'none' ? {} : { matte: p.matte === 'white' ? 1 : 0 }) }, joinPayload(s.mask, px), signal);
+  abort(signal);
+  const keys = new Set<string>();
+  for (const k of regionKeys(R)) {
+    const [tx, ty] = parseKey(k);
+    const x0 = tx * TILE - R.x, y0 = ty * TILE - R.y, w = Math.min(TILE, R.w - x0), h = Math.min(TILE, R.h - y0);
+    search: for (let y = 0; y < h; y++) {
+      const a = ((y0 + y) * R.w + x0) * 4;
+      for (let i = a; i < a + w * 4; i++) if (res[i] !== px[i]) {
+        keys.add(k);
+        break search;
+      }
+    }
+  }
+  return Object.fromEntries(Object.entries(scatterColor(d, res, R, keys)).filter(([, v]) => v)) as Record<string, TileRef>;
+}
+
+export function commitDefringe(d: DocSession, layerId: string, tiles: Record<string, TileRef>) {
+  const l = find(d.history.current.layers, layerId)?.layer;
+  if (l?.kind === 'pixel') d.commit(updateLayer(d.history.current, layerId, { tiles: { ...l.tiles, ...tiles } } as Partial<PixelLayer>), 'Kleurranden wegwerken');
+}
+
 export type PatchMode = 'source' | 'destination';
 
 /**
@@ -305,4 +361,49 @@ export async function aiRemoveObject(d: DocSession, modelDir: string, onProgress
   const res = await engine(d, 'ai_inpaint', { w: R.w, h: R.h, model: modelDir }, joinPayload(mask, px), signal);
   abort(signal);
   commitTiles(d, l, scatterColor(d, res, R, touched(mask, R)), 'Object verwijderen (AI)');
+}
+
+/** Zoals Object verwijderen, maar met een geschilderd masker `m` (0..1) over gebied `R0`; kan ook op een lege laag. `also` = wat het model rondom evenmin mag gebruiken. */
+export async function aiRemoveMask(d: DocSession, modelDir: string, m: Float32Array, R0: Region, sample: CloneSample, onProgress?: (f: number) => void, signal?: AbortSignal, also?: (R: Region) => Float32Array) {
+  const l = pixelLayer(d);
+  const st = d.history.current;
+  let x0 = Infinity, y0 = Infinity, x1 = -1, y1 = -1;
+  for (let y = 0; y < R0.h; y++) for (let x = 0; x < R0.w; x++) if (m[y * R0.w + x] > 0.004) {
+    if (x < x0) x0 = x;
+    if (x > x1) x1 = x;
+    if (y < y0) y0 = y;
+    y1 = y;
+  }
+  if (x1 < 0) return;
+  const b = { x: R0.x + x0, y: R0.y + y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+  const pad = Math.max(48, Math.round(0.6 * Math.max(b.w, b.h)));
+  const R = cover(st, { x: b.x - pad, y: b.y - pad, w: b.w + 2 * pad, h: b.h + 2 * pad })!;
+  const sel = st.selection ? await gatherMask(d, st.selection.tiles, 0, R, signal) : null;
+  const mask = new Uint16Array(R.w * R.h);
+  for (let y = b.y; y < b.y + b.h; y++) for (let x = b.x; x < b.x + b.w; x++) {
+    const v = m[(y - R0.y) * R0.w + x - R0.x], i = (y - R.y) * R.w + x - R.x;
+    if (v > 0) mask[i] = toHalf(sel ? v * fromHalf(sel[i]) : v);
+  }
+  const px = await d.sampleRegion(sample, l, R);
+  onProgress?.(0.25);
+  let hole = mask;
+  if (also) {
+    const m2 = also(R);
+    hole = mask.map((v, i) => (m2[i] > fromHalf(v) ? toHalf(m2[i]) : v));
+  }
+  const res = await engine(d, 'ai_inpaint', { w: R.w, h: R.h, model: modelDir }, joinPayload(hole, px), signal);
+  abort(signal);
+  let out = res;
+  if (sample !== 'layer') {
+    // alleen het opgevulde stuk komt op deze laag
+    out = await gatherColor(d, l.tiles, R, signal);
+    for (let i = 0; i < mask.length; i++) {
+      const k = fromHalf(mask[i]);
+      if (k <= 0) continue;
+      const a0 = fromHalf(out[i * 4 + 3]), a = k + a0 * (1 - k);
+      for (let c = 0; c < 3; c++) out[i * 4 + c] = toHalf((fromHalf(res[i * 4 + c]) * k + fromHalf(out[i * 4 + c]) * a0 * (1 - k)) / a);
+      out[i * 4 + 3] = toHalf(a);
+    }
+  }
+  commitTiles(d, l, scatterColor(d, out, R, touched(mask, R)), 'Verwijderpenseel');
 }

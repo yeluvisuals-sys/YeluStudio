@@ -7,6 +7,10 @@ import { Stroke, invertMaskTiles } from '../../src/renderer/gpu/brush';
 import { BLEND_MODES, composite, type BlendMode } from '../../src/core/blend';
 import { newDocument, newPixelLayer, newGroup, type DocState, type Layer, type MaskTileRef } from '../../src/core/document';
 import { MaskOps } from '../../src/renderer/gpu/maskops';
+import { GpuBlur, type BlurSpec } from '../../src/renderer/gpu/blur';
+import { GpuGather } from '../../src/renderer/gpu/gather';
+import { shiftTiles } from '../../src/renderer/gpu/shift';
+import { gatherSpec, sharpenSpec } from '../../src/renderer/gpu/filterSpec';
 import { CloneSource } from '../../src/renderer/gpu/clone';
 import { rasterize, rectPoly, ellipsePoly } from '../../src/core/selection';
 
@@ -169,6 +173,44 @@ export async function runGpuTests(results: Result[]): Promise<Result[]> {
     const th = await comp.thumbnail(st, compile(st), 64, 'th');
     await gpu.device.queue.onSubmittedWorkDone();
     results.push({ name: 'weergave en miniatuur', ok: errors.length === 0 && !!th && th.width === 64, detail: errors.join('; ') });
+  }
+
+  // groot document: tussenresultaten die wegvallen, mogen niet verdwijnen zolang de opdracht die ze gebruikt nog loopt
+  {
+    const errors: string[] = [];
+    gpu.device.onuncapturederror = (e) => errors.push(e.error.message);
+    const N = 8 * TILE, S = 512;
+    const target = gpu.device.createTexture({ size: [S, S], format: 'rgba16float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
+    const vol = (c: [number, number, number, number]) => {
+      const tiles: Record<string, { solid: [number, number, number, number] }> = {};
+      for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) tiles[`${x},${y}`] = { solid: c };
+      return tiles;
+    };
+    const base = newDocument({ title: 't', width: N, height: N, space: 'srgb', background: null });
+    const groot = new Compositor(gpu, store);
+    const zien = async (onder: [number, number, number, number], boven: number, midden: number) => {
+      const top = { ...newPixelLayer('boven', vol([0, 0, 0, 1])), opacity: boven }, mid = { ...newPixelLayer('midden', vol([0, 0, 0, 1])), opacity: midden };
+      const st: DocState = { ...base, layers: [top, mid, newPixelLayer('onder', vol(onder))] };
+      groot.render(target, st, compile(st), { view: { zoom: S / N, rotation: 0, cx: N / 2, cy: N / 2 }, width: S, height: S, dpr: 1 }, 'groot');
+      const px = new Uint16Array(await gpu.readTexture(target, 8, S, S));
+      let goed = 0;
+      for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+        const o = ((y * 64 + 32) * S + x * 64 + 32) * 4;
+        if (Math.abs(fromHalf(px[o + 1]) - onder[1]) < 0.02 && Math.abs(fromHalf(px[o]) - onder[1]) < 0.02) goed++;
+      }
+      return goed;
+    };
+    const tel = [
+      await zien([0.5, 0.5, 0.5, 1], 0, 0),
+      await zien([0.5, 0.5, 0.5, 1], 0.001, 0), // bewaart per tegel een tussenresultaat
+      await zien([0.7, 0.7, 0.7, 1], 0.001, 0), // onderaan veranderd: alle tussenresultaten vallen weg
+      await zien([0.7, 0.7, 0.7, 1], 0.002, 0),
+      await zien([0.7, 0.7, 0.7, 1], 0.002, 0.001),
+      await zien([0.3, 0.3, 0.3, 1], 0, 0),
+    ];
+    await gpu.device.queue.onSubmittedWorkDone();
+    groot.destroy();
+    results.push({ name: 'groot document: alle blokken blijven staan als tussenresultaten wegvallen', ok: !errors.length && tel.every((n) => n === 64), detail: `${tel.join(' ')} van 64; ${errors[0] ?? ''}` });
   }
 
   // weergave tijdens een streek: de cache moet bijwerken als dezelfde tegel verder beschilderd wordt
@@ -357,6 +399,166 @@ export async function runGpuTests(results: Result[]): Promise<Result[]> {
     const ratio = (v: number[]) => v[0] / v[1];
     const ok = d[1] > 0.6 && bu[1] < 0.42 && Math.abs(ratio(d) - 0.8) < 0.01 && Math.abs(ratio(bu) - 0.8) < 0.01;
     results.push({ name: 'tegenhouden/doordrukken: lichter/donkerder, zelfde kleurtoon', ok, detail: `tegenhouden ${d.map((v) => v.toFixed(3))} doordrukken ${bu.map((v) => v.toFixed(3))}` });
+  }
+  {
+    // vervagen op de videokaart: gelijk aan de rechtstreekse berekening, over tegelgrenzen en tot aan de rand
+    const w = 1300, h = 1100;
+    const fn = (x: number, y: number): [number, number, number, number] => [((x * 7 + y * 13) % 101) / 100, (x % 64) / 64, y % 37 < 18 ? 1 : 0.1, 0.2 + 0.8 * (((x >> 5) + (y >> 5)) % 2)];
+    const tiles: Record<string, any> = {};
+    for (const [tx, ty] of [[0, 0], [1, 0], [2, 0], [0, 1], [1, 2], [2, 2]]) tiles[`${tx},${ty}`] = store.upload('color', gradientTile((x, y) => fn(x + tx * TILE, y + ty * TILE)), 0, TILE * 8, TILE, TILE);
+    tiles['1,1'] = { solid: [0.25, 0.5, 0.75, 1] }; // 2,1 en 0,2 zijn leeg
+    store.flushMips();
+    const src = new Float64Array(w * h * 4);
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++) {
+        const t = tiles[`${x >> 9},${y >> 9}`];
+        if (!t) continue;
+        const c = typeof t === 'string' ? fn(x, y).map((v) => fromHalf(toHalf(v))) : t.solid;
+        for (let i = 0; i < 4; i++) src[(y * w + x) * 4 + i] = i < 3 ? c[i] * c[3] : c[3];
+      }
+    const gauss = Array.from({ length: 13 }, (_, i) => Math.exp(-((i - 6) ** 2) / 8));
+    const sum = gauss.reduce((a, b) => a + b);
+    const specs: [string, BlurSpec][] = [['gewichten', { kernel: gauss.map((v) => v / sum) }], ['drie gemiddelden', { boxes: [15, 15, 17] }], ['grote straal', { boxes: [401, 401, 403] }], ['één gemiddelde', { boxes: [31] }], ['twee gemiddelden', { boxes: [9, 11] }]];
+    const blur = new GpuBlur(gpu, store);
+    for (const [naam, spec] of specs) {
+      const kernels = 'boxes' in spec ? spec.boxes.map((n) => new Array<number>(n).fill(1 / n)) : [spec.kernel];
+      // als één gewichtenrij; genoeg punten nemen om elke tegel en rand te raken
+      const k = kernels.reduce((a, b) => { const o = new Array<number>(a.length + b.length - 1).fill(0); a.forEach((x, i) => b.forEach((y, j) => { o[i + j] += x * y; })); return o; });
+      const r = k.length >> 1;
+      const got = await blur.run(tiles, { width: w, height: h }, spec);
+      const back = new Map<string, Uint16Array>();
+      for (const [key, t] of Object.entries(got)) if (typeof t === 'string') back.set(key, new Uint16Array(await store.readback(t)));
+      let max = 0;
+      for (const y of [0, 3, 511, 512, 700, 1023, 1024, 1099]) {
+        const row = new Float64Array(w * 4);
+        for (let j = -r; j <= r; j++) {
+          const yy = Math.max(0, Math.min(h - 1, y + j)) * w * 4;
+          for (let x = 0; x < w * 4; x++) row[x] += src[yy + x] * k[j + r];
+        }
+        for (const x of [0, 5, 510, 511, 512, 900, 1023, 1024, 1299]) {
+          const c = [0, 0, 0, 0];
+          for (let j = -r; j <= r; j++) for (let i = 0; i < 4; i++) c[i] += row[Math.max(0, Math.min(w - 1, x + j)) * 4 + i] * k[j + r];
+          const px = back.get(`${x >> 9},${y >> 9}`), o = ((y & 511) * TILE + (x & 511)) * 4;
+          for (let i = 0; i < 4; i++) max = Math.max(max, Math.abs((i < 3 ? (c[3] > 1e-7 ? c[i] / c[3] : 0) : c[3]) - (px ? fromHalf(px[o + i]) : 0)));
+        }
+      }
+      const edge = back.get('2,2')!;
+      const buiten = fromHalf(edge[(90 * TILE + 20) * 4 + 3]) + fromHalf(edge[(10 * TILE + 300) * 4 + 3]);
+      results.push({ name: `vervagen op de videokaart: ${naam}`, ok: max < 0.0012 && buiten === 0, detail: `max fout ${max.toFixed(5)}, buiten het beeld ${buiten}` });
+      store.release(Object.values(got).filter((t): t is string => typeof t === 'string'));
+    }
+    const effen = await blur.run({ '0,0': { solid: [1, 0, 0, 1] }, '1,0': { solid: [1, 0, 0, 1] } }, { width: 1024, height: 512 }, { boxes: [15, 15, 17] });
+    results.push({ name: 'vervagen op de videokaart: effen blijft effen', ok: Object.values(effen).every((t) => typeof t !== 'string') && Object.keys(effen).length === 2 });
+  }
+  {
+    // verscherpen en de filters met losse punten: gelijk aan de rechtstreekse berekening
+    const w = 700, h = 600, size = { width: w, height: h };
+    const fn = (x: number, y: number): [number, number, number, number] => [((x * 3 + y) % 101) / 100, x % 64 < 32 ? 0.8 : 0.3, y % 37 < 18 ? 1 : 0.1, x < 600 ? 1 : 0.5];
+    const tiles: Record<string, any> = {};
+    for (const [tx, ty] of [[0, 0], [1, 0], [0, 1]]) tiles[`${tx},${ty}`] = store.upload('color', gradientTile((x, y) => fn(x + tx * TILE, y + ty * TILE)), 0, TILE * 8, TILE, TILE);
+    tiles['1,1'] = { solid: [0.25, 0.5, 0.75, 1] };
+    store.flushMips();
+    const cl = (v: number, n: number) => Math.max(0, Math.min(n - 1, v));
+    const at = (x: number, y: number) => { x = cl(x, w); y = cl(y, h); return x >= 512 && y >= 512 ? [0.25, 0.5, 0.75, 1] : fn(x, y).map((v) => fromHalf(toHalf(v))); };
+    const pre = (x: number, y: number) => { const c = at(x, y); return [c[0] * c[3], c[1] * c[3], c[2] * c[3], c[3]]; };
+    const straight = (c: number[]) => (c[3] > 1e-7 ? [c[0] / c[3], c[1] / c[3], c[2] / c[3], c[3]] : [0, 0, 0, 0]);
+    const lin = (px: number, py: number) => {
+      const x = Math.floor(px - 0.5), y = Math.floor(py - 0.5), fx = px - 0.5 - x, fy = py - 0.5 - y;
+      const [a, b, c, d] = [pre(x, y), pre(x + 1, y), pre(x, y + 1), pre(x + 1, y + 1)];
+      return a.map((_, i) => (a[i] * (1 - fx) + b[i] * fx) * (1 - fy) + (c[i] * (1 - fx) + d[i] * fx) * fy);
+    };
+    const mean = (n: number, f: (i: number) => number[]) => { const s = [0, 0, 0, 0]; for (let i = 0; i < n; i++) f(i).forEach((v, k) => (s[k] += v / n)); return straight(s); };
+    const blurAt = (x: number, y: number, k: number[]) => { const r = k.length >> 1, s = [0, 0, 0, 0]; for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) pre(x + i, y + j).forEach((v, c) => (s[c] += v * k[i + r] * k[j + r])); return straight(s); };
+    const blur = new GpuBlur(gpu, store), gather = new GpuGather(gpu, store);
+    const cases: [string, any, (x: number, y: number) => number[]][] = [];
+    for (const p of [{ filter: 'unsharpMask', amount: 150, radius: 2, threshold: 20 }, { filter: 'smartSharpen', amount: 120, radius: 1.5, reduceNoise: 40 }, { filter: 'highPass', radius: 3 }] as any[]) {
+      const s = sharpenSpec(p)! as { kernel: number[] };
+      cases.push([p.filter, p, (x, y) => {
+        const o = at(x, y), b = blurAt(x, y, s.kernel);
+        return o.map((v, i) => { const d = v - b[i]; return i === 3 ? v : p.filter === 'highPass' ? 0.5 + d : p.filter === 'smartSharpen' ? v + 1.2 * d * (1 - 0.4 * Math.exp(-Math.abs(d) * 40)) : Math.abs(d) + 1e-6 >= 20 / 255 ? v + 1.5 * d : v; });
+      }]);
+    }
+    for (const method of ['spin', 'zoom']) {
+      const p = { filter: 'radialBlur', method, amount: 20, quality: 'draft', centerX: 0.4, centerY: 0.6 };
+      cases.push([`radialBlur ${method}`, p, (x, y) => {
+        const cx = w * 0.4, cy = h * 0.6, dx = x + 0.5 - cx, dy = y + 0.5 - cy, e = method === 'spin' ? (20 * Math.PI) / 180 : 0.1;
+        const n = Math.max(1, Math.min(64, Math.ceil(e * Math.hypot(dx, dy))));
+        return mean(n + 1, (i) => { const k = i / n; if (method === 'zoom') return lin(cx + dx * (1 - e * k), cy + dy * (1 - e * k)); const a = (k - 0.5) * e; return lin(cx + dx * Math.cos(a) - dy * Math.sin(a), cy + dx * Math.sin(a) + dy * Math.cos(a)); });
+      }]);
+    }
+    cases.push(['motionBlur', { filter: 'motionBlur', angle: 30, distance: 41 }, (x, y) => mean(42, (i) => { const t = i / 41 - 0.5; return lin(x + 0.5 + Math.cos(Math.PI / 6) * 41 * t, y + 0.5 - Math.sin(Math.PI / 6) * 41 * t); })]);
+    cases.push(['surfaceBlur', { filter: 'surfaceBlur', radius: 6, threshold: 40 }, (x, y) => {
+      const o = at(x, y), t = (40 / 255) * 2.5;
+      return o.map((v0, c) => { if (c === 3) return v0; let a = 0, s = 0; for (let j = -6; j <= 6; j++) for (let i = -6; i <= 6; i++) { const v = at(x + i, y + j)[c], q = Math.max(0, 1 - Math.abs(v - v0) / t); a += v * q; s += q; } return a / s; });
+    }]);
+    for (const [naam, p, want] of cases) {
+      const b = sharpenSpec(p), g = gatherSpec(p);
+      const got = b ? await blur.run(tiles, size, b) : await gather.run(tiles, size, g!);
+      const back = new Map<string, Uint16Array>();
+      for (const [key, t] of Object.entries(got)) if (typeof t === 'string') back.set(key, new Uint16Array(await store.readback(t)));
+      let max = 0, waar = '';
+      for (const y of [0, 5, 300, 511, 512, 599]) for (const x of [0, 7, 300, 511, 512, 598, 602, 699]) {
+        const t = got[`${x >> 9},${y >> 9}`], px = back.get(`${x >> 9},${y >> 9}`), o = ((y & 511) * TILE + (x & 511)) * 4;
+        const v = px ? [0, 1, 2, 3].map((i) => fromHalf(px[o + i])) : ((t as any)?.solid ?? [0, 0, 0, 0]);
+        want(x, y).forEach((e, i) => { const d = Math.abs(e - v[i]); if (d > max) { max = d; waar = `${x},${y},${i} ${e.toFixed(4)}/${v[i].toFixed(4)}`; } });
+      }
+      // de interpolatie van de videokaart rekent met 1/256 pixel
+      results.push({ name: `filter op de videokaart: ${naam}`, ok: max < (g && g.kind !== 'surface' ? 0.004 : 0.0015), detail: `max fout ${max.toFixed(5)} (${waar})` });
+      store.release(Object.values(got).filter((t): t is string => typeof t === 'string' && !Object.values(tiles).includes(t)));
+    }
+  }
+  {
+    // tegels delen een textuur: een vrijgekomen plaats is weer leeg, de buren blijven, verkleinde versies komen terug
+    const vol = new Uint16Array(TILE * TILE * 4).fill(toHalf(0.5));
+    const ids = Array.from({ length: 20 }, () => store.upload('color', vol, 0, TILE * 8, TILE, TILE));
+    store.flushMips();
+    store.release(ids.filter((_, i) => i % 2));
+    const nieuw = Array.from({ length: 10 }, () => store.create('color'));
+    const px = async (id: string, lod: number) => {
+      let v = -1;
+      await store.readRects('color', [{ id, x: 3, y: 3, w: 1, h: 1 }], lod, (_, src) => (v = fromHalf(src[0])));
+      return v;
+    };
+    const leeg = await Promise.all(nieuw.map((n) => px(n.id, 0)));
+    const buren = await Promise.all(ids.filter((_, i) => !(i % 2)).map((id) => px(id, 0)));
+    const voor = await px(ids[0], 2);
+    store.dropSmall([ids[0]]);
+    const na = await px(ids[0], 2);
+    results.push({ name: 'tegels delen een textuur: hergebruikte plaats leeg, buren heel, verkleinde versies terug', ok: leeg.every((v) => v === 0) && buren.every((v) => v === 0.5) && Math.abs(voor - 0.5) < 1e-3 && na === voor, detail: `leeg ${Math.max(...leeg)}, buren ${Math.min(...buren)}, klein ${voor} ${na}` });
+    store.release([...ids.filter((_, i) => !(i % 2)), ...nieuw.map((n) => n.id)]);
+  }
+  {
+    // verschuiven over hele pixels: exact dezelfde pixels, ook over tegelgrenzen, aan de rand en bij effen tegels
+    const size = { width: 1300, height: 900 };
+    const f = (x: number, y: number) => [((x * 7 + y) % 101) / 128, ((x + y * 3) % 89) / 128, 0.25, 0.5 + (x % 7) / 16];
+    const a = store.upload('color', gradientTile((x, y) => f(x, y) as [number, number, number, number]), 0, TILE * 8, TILE, TILE);
+    const mpx = new Uint16Array(TILE * TILE).map((_, i) => toHalf((i % 113) / 128));
+    const m = store.upload('mask', mpx, 0, TILE * 2, TILE, TILE);
+    store.flushMips();
+    const solid = [0.5, 0.25, 0.75, 1] as [number, number, number, number];
+    const colorAt = (x: number, y: number) => (x < 0 || y < 0 || x >= size.width || y >= size.height ? [0, 0, 0, 0] : x < 512 && y < 512 ? f(x, y) : x < 1024 && y < 512 ? solid : [0, 0, 0, 0]);
+    const maskAt = (x: number, y: number) => (x >= 0 && y >= 0 && x < 512 && y < 512 ? [((y * TILE + x) % 113) / 128] : [1]);
+    let fout = '', leeg = true;
+    for (const [dx, dy] of [[0, 0], [37, -21], [-600, 300], [512, 0], [1200, 850], [-3, 700]]) {
+      for (const kind of ['color', 'mask'] as const) {
+        const got = kind === 'color' ? await shiftTiles<any>(gpu, store, kind, { '0,0': a, '1,0': { solid } }, size, size, dx, dy) : await shiftTiles<any>(gpu, store, kind, { '0,0': m }, size, size, dx, dy, 1);
+        const at = kind === 'color' ? colorAt : maskAt, ch = kind === 'color' ? 4 : 1;
+        const back = new Map<string, Uint16Array>();
+        for (const [k, t] of Object.entries(got)) if (typeof t === 'string') back.set(k, new Uint16Array(await store.readback(t)));
+        for (let y = 0; y < size.height; y += 1) for (let x = y % 5; x < size.width; x += 5) {
+          const k = `${x >> 9},${y >> 9}`, px = back.get(k), o = ((y & 511) * TILE + (x & 511)) * ch;
+          const w = at(x - dx, y - dy);
+          for (let c = 0; c < ch; c++) {
+            const v = px ? px[o + c] : toHalf(got[k] ? [got[k].solid].flat()[c] : kind === 'mask' ? 1 : 0);
+            if (v !== toHalf(w[c])) fout ||= `${kind} ${dx},${dy} op ${x},${y},${c}: ${fromHalf(v)} i.p.v. ${w[c]}`;
+          }
+        }
+        for (const px of back.values()) if (px.every((v) => v === toHalf(kind === 'mask' ? 1 : 0))) leeg = false;
+        store.release([...back.keys()].map((k) => got[k]));
+      }
+    }
+    results.push({ name: 'verschuiven op de videokaart: exact dezelfde pixels', ok: !fout && leeg, detail: fout || (leeg ? '' : 'lege tegel bewaard') });
+    store.release([a, m]);
   }
   return results;
 }

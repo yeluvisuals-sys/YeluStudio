@@ -42,7 +42,7 @@ try {
   const bg = lum(await px(500, 500));
 
   // ---------- gereedschapsgroep J ----------
-  for (const want of ['spot', 'heal', 'patch', 'camove', 'redeye']) {
+  for (const want of ['spot', 'remove', 'heal', 'patch', 'camove', 'redeye']) {
     await win.keyboard.press('j');
     ok((await tool()) === want, `J: ${want}`);
   }

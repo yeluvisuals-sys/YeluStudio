@@ -46,12 +46,13 @@ export const TOOL_GROUPS: ToolGroup[] = [
       { id: 'wand', nl: 'Toverstaf', en: 'Magic Wand Tool', icon: 'wand' },
     ],
   },
-  { id: 'eyedropper', action: 'tool.eyedropper', tools: [{ id: 'eyedropper', nl: 'Pipet', en: 'Eyedropper Tool', icon: 'eyedropper' }] },
+  { id: 'eyedropper', action: 'tool.eyedropper', tools: [{ id: 'eyedropper', nl: 'Pipet', en: 'Eyedropper Tool', icon: 'eyedropper' }, { id: 'measure', nl: 'Meetlat', en: 'Ruler Tool', icon: 'ruler' }, { id: 'note', nl: 'Notitie', en: 'Note Tool', icon: 'note' }] },
   {
     id: 'retouch',
     action: 'tool.retouch',
     tools: [
       { id: 'spot', nl: 'Snel retoucheerpenseel', en: 'Spot Healing Brush Tool', icon: 'spot' },
+      { id: 'remove', nl: 'Verwijderpenseel (AI)', en: 'Remove Tool', icon: 'removeBrush' },
       { id: 'heal', nl: 'Retoucheerpenseel', en: 'Healing Brush Tool', icon: 'heal' },
       { id: 'patch', nl: 'Patch', en: 'Patch Tool', icon: 'patch' },
       { id: 'camove', nl: 'Inhoudbewust verplaatsen', en: 'Content-Aware Move Tool', icon: 'caMove' },
@@ -65,9 +66,11 @@ export const TOOL_GROUPS: ToolGroup[] = [
       { id: 'brush', nl: 'Penseel', en: 'Brush Tool', icon: 'brush' },
       { id: 'pencil', nl: 'Potlood', en: 'Pencil Tool', icon: 'pencil' },
       { id: 'colorreplace', nl: 'Kleur vervangen', en: 'Color Replacement Tool', icon: 'colorReplace' },
+      { id: 'mixer', nl: 'Mengpenseel', en: 'Mixer Brush Tool', icon: 'mixer' },
     ],
   },
-  { id: 'stamp', action: 'tool.stamp', tools: [{ id: 'clone', nl: 'Kloonstempel', en: 'Clone Stamp Tool', icon: 'stamp' }] },
+  { id: 'stamp', action: 'tool.stamp', tools: [{ id: 'clone', nl: 'Kloonstempel', en: 'Clone Stamp Tool', icon: 'stamp' }, { id: 'patternstamp', nl: 'Patroonstempel', en: 'Pattern Stamp Tool', icon: 'patternStamp' }] },
+  { id: 'histbrush', action: 'tool.history', tools: [{ id: 'histbrush', nl: 'Historiepenseel', en: 'History Brush Tool', icon: 'histBrush' }] },
   {
     id: 'eraser',
     action: 'tool.eraser',
@@ -159,6 +162,12 @@ export const GROUP_OF = Object.fromEntries(TOOL_GROUPS.flatMap((g) => g.tools.ma
 export const SHAPE_TOOLS: Partial<Record<ToolId, import('../../core/document').ShapeKind>> = { rectShape: 'rect', ellipseShape: 'ellipse', lineShape: 'line', polyShape: 'polygon', customShape: 'custom' };
 
 export const SELECTION_TOOLS: ToolId[] = ['marquee', 'ellipse', 'circle', 'lasso', 'polylasso', 'maglasso', 'quicksel', 'objsel', 'wand'];
+
+/** De groepen in de volgorde die de gebruiker koos; nieuwe groepen komen achteraan. */
+export function orderedGroups(order: string[]): ToolGroup[] {
+  const at = (g: ToolGroup) => { const i = order.indexOf(g.id); return i < 0 ? order.length : i; };
+  return [...TOOL_GROUPS].sort((a, b) => at(a) - at(b));
+}
 
 /** Het gereedschap dat een groep nu toont. */
 export function currentOf(g: ToolGroup): ToolDef {

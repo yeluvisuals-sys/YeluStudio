@@ -1,17 +1,24 @@
 // Generatief vullen en uitbreiden (Stable Diffusion 1.5 Inpainting, lokaal).
 // Het resultaat komt altijd op een nieuwe laag; de foto zelf blijft onaangeroerd.
-import { find, insertLayer } from '../../core/document';
+import { find, insertLayer, mapLayer, newGroup, TILE, type GroupLayer, type Layer } from '../../core/document';
+import { compile } from '../gpu/compositor';
+import { shrinkRegion, smallImage } from '../doc/sceneOps';
 import { fromHalf, toHalf } from '../../core/half';
 import type { DocSession } from '../doc/session';
 import { gatherMask } from '../doc/region';
 import { cover, selectionBounds } from '../doc/retouchOps';
 import { ensureModel } from './ai';
-import { runTask, toast, ui } from './store';
+import { runTask, setUi, toast, ui } from './store';
 
 const api = () => window.yelu;
 
 export type GenQuality = 'snel' | 'goed';
-export const GEN_STEPS: Record<GenQuality, number> = { snel: 15, goed: 25 };
+interface GenHow { steps: number; guidance: number; lcm: boolean }
+/** Snel gebruikt het LCM-model: enkele stappen, en per stap half zoveel rekenwerk (geen sturing nodig). */
+const GEN: Record<GenQuality, GenHow> = { snel: { steps: 8, guidance: 1, lcm: true }, goed: { steps: 18, guidance: 7.5, lcm: false } };
+/** Bij een beschrijving volgt het model in dit deel van de stappen eerst de tekst; daarna sluit het aan op de omgeving. */
+const FOLLOW = 0.4;
+const SLOW_DRAFT: GenHow = { steps: 10, guidance: 7.5, lcm: false };
 
 /** Wat we het model vragen te vermijden (tekst en kaders in een foto zijn bijna altijd fout). */
 const NEGATIVE = 'blurry, low quality, distorted, deformed, watermark, text, letters, logo, signature, frame, border, cartoon, painting';
@@ -49,13 +56,14 @@ export async function generate(
   w: number,
   h: number,
   prompt: string,
-  steps: number,
+  how: GenHow,
   seed: number,
   progress: (f: number) => void,
   signal: AbortSignal,
 ): Promise<Uint16Array> {
   const payload = join(mask, px);
-  await api().engineOp('gen_start', { w, h, model: dir, prompt: prompt.trim(), negative: NEGATIVE, steps, guidance: 7.5, seed }, payload.buffer as ArrayBuffer);
+  const { steps, guidance, lcm } = how;
+  await api().engineOp('gen_start', { w, h, model: dir, prompt: prompt.trim(), negative: NEGATIVE, steps, guidance, seed, lcm, free: FOLLOW }, payload.buffer as ArrayBuffer);
   try {
     progress(0.06);
     for (let i = 0; i < steps; i++) {
@@ -77,12 +85,15 @@ export async function generate(
 /** Een willekeurig startpunt, zodat elke poging een andere variant geeft. */
 const newSeed = () => Math.floor(Math.random() * 2 ** 31);
 
-/** Rechthoek met context rond een gebied, met verhouding hoogstens 2:1 (dat ligt het model). */
+/**
+ * Vierkant met context rond een gebied: daarop is het model getraind, en voor die ene maat kan de videokaart klaargezet
+ * worden. Is de foto te smal, dan hoogstens 2:1.
+ */
 export function contextRect(b: Rect, W: number, H: number): Rect {
   const pad = Math.round(Math.max(48, 0.4 * Math.max(b.w, b.h)));
   let r = { x: b.x - pad, y: b.y - pad, w: b.w + 2 * pad, h: b.h + 2 * pad };
-  if (r.w > 2 * r.h) r = { ...r, y: r.y - (r.w / 2 - r.h) / 2, h: r.w / 2 };
-  if (r.h > 2 * r.w) r = { ...r, x: r.x - (r.h / 2 - r.w) / 2, w: r.h / 2 };
+  const s = Math.max(r.w, r.h);
+  r = { x: r.x - (s - r.w) / 2, y: r.y - (s - r.h) / 2, w: s, h: s };
   // binnen het document schuiven in plaats van afknippen (houdt de verhouding)
   r.w = Math.min(r.w, W);
   r.h = Math.min(r.h, H);
@@ -91,40 +102,112 @@ export function contextRect(b: Rect, W: number, H: number): Rect {
   return { x: Math.floor(r.x), y: Math.floor(r.y), w: Math.round(r.w), h: Math.round(r.h) };
 }
 
-async function models() {
+async function models(quality: GenQuality) {
   const dir = await ensureModel('sd15-inpaint');
   if (!dir) return null;
   const up = await ensureModel('realesr-general');
-  return { dir, up };
+  return { dir, up, how: quality === 'snel' && (await fastModel(dir)) ? GEN.snel : quality === 'snel' ? SLOW_DRAFT : GEN.goed };
+}
+
+/** Zet het snelle model klaar (één keer). Lukt dat niet of wil de gebruiker het niet, dan werkt Snel met het gewone model. */
+async function fastModel(dir: string): Promise<boolean> {
+  const lora = await ensureModel('lcm-lora-sd15');
+  if (!lora) return false;
+  return !!(await runTask('Snel vulmodel klaarzetten', async () => {
+    await api().engineOp('gen_fast', { model: dir, lora: `${lora}/pytorch_lora_weights.safetensors` }, new ArrayBuffer(0));
+    return true;
+  }));
 }
 
 const label = (prompt: string) => (prompt.trim() ? `: ${prompt.trim().slice(0, 40)}` : '');
 
 /** Bewerken > Generatief vullen: tekent nieuwe inhoud in de selectie, op een nieuwe laag. */
-export async function generativeFill(d: DocSession, prompt: string, quality: GenQuality) {
+export async function generativeFill(d: DocSession, prompt: string, quality: GenQuality, count = 1) {
   const sel = d.history.current.selection;
   if (!sel) return toast('Selecteer eerst waar iets nieuws moet komen.', 'warning');
-  const m = await models();
+  const m = await models(quality);
   if (!m) return;
-  await runTask('Generatief vullen (AI)', async (progress, signal) => {
+  const made = await runTask('Generatief vullen (AI)', async (progress, signal) => {
     const st = d.history.current;
     const b = await selectionBounds(d, sel, signal);
-    if (!b) return toast('De selectie is leeg.', 'warning');
+    if (!b) return void toast('De selectie is leeg.', 'warning');
     const R = cover(st, contextRect(b, st.width, st.height));
     if (!R) return;
     const mask = await gatherMask(d, sel.tiles, 0, R, signal);
     const px = new Uint16Array(await d.compositePixels(undefined, signal, R));
     progress(0.03);
-    const res = await generate(m.dir, m.up, px, mask, R.w, R.h, prompt, GEN_STEPS[quality], newSeed(), (f) => progress(0.03 + f * 0.95), signal);
-    aborted(signal);
-    const cur = d.history.current;
-    const layer = d.pixelLayerFrom(d.nextName('Generatief' + label(prompt)), new Uint8Array(res.buffer), R.w, R.h, R.x, R.y);
+    const out: Uint16Array[] = [], seed = newSeed();
+    for (let i = 0; i < count; i++) {
+      out.push(await generate(m.dir, m.up, px, mask, R.w, R.h, prompt, m.how, (seed + i * 7919) % 2 ** 31, (f) => progress(0.03 + ((i + f) / count) * 0.95), signal));
+      aborted(signal);
+    }
+    const cur = d.history.current, name = d.nextName('Generatief' + label(prompt));
+    const layers = out.map((res, i) => ({ ...d.pixelLayerFrom(count > 1 ? `Variant ${i + 1}` : name, new Uint8Array(res.buffer), R.w, R.h, R.x, R.y), visible: i === 0 }));
+    const layer: Layer = count > 1 ? { ...newGroup(name, layers), expanded: false, variants: true } : layers[0];
     const f = find(cur.layers, cur.activeLayerId);
     const parentId = f?.parent?.id ?? null;
     const index = f ? f.index : 0;
     d.commit({ ...cur, layers: insertLayer(cur.layers, parentId, index, layer), activeLayerId: layer.id, editMask: false }, 'Generatief vullen');
-    toast('Klaar: het resultaat staat op een nieuwe laag. Niet goed? Verberg of verwijder de laag en probeer opnieuw voor een andere variant.', 'info');
+    return true;
   });
+  if (made && count > 1) setUi({ dialog: 'variants' });
+  else if (made) toast('Klaar: het resultaat staat op een nieuwe laag. Niet goed? Verberg of verwijder de laag en probeer opnieuw voor een andere variant.', 'info');
+}
+
+/** De groep met varianten waar de actieve laag bij hoort. */
+export function variantGroup(d: DocSession): GroupLayer | null {
+  const st = d.history.current, f = find(st.layers, st.activeLayerId);
+  for (const l of [f?.layer, f?.parent]) if (l?.kind === 'group' && l.variants && l.children.length > 1) return l;
+  return null;
+}
+
+export interface VariantThumb {
+  id: string;
+  name: string;
+  image: ImageData;
+}
+
+/** Kleine beelden van elke variant, in de foto gezet. */
+export async function variantThumbs(d: DocSession, signal: AbortSignal): Promise<{ thumbs: VariantThumb[]; shown: string } | null> {
+  const g = variantGroup(d), st = d.history.current;
+  if (!g) return null;
+  let x0 = Infinity, y0 = Infinity, x1 = 0, y1 = 0;
+  for (const c of g.children) if (c.kind === 'pixel') for (const k of Object.keys(c.tiles)) {
+    const [tx, ty] = k.split(',').map(Number);
+    x0 = Math.min(x0, tx * TILE);
+    y0 = Math.min(y0, ty * TILE);
+    x1 = Math.max(x1, (tx + 1) * TILE);
+    y1 = Math.max(y1, (ty + 1) * TILE);
+  }
+  const R = cover(st, { x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
+  if (!R) return null;
+  const thumbs: VariantThumb[] = [];
+  for (const c of g.children) {
+    const layers = mapLayer(st.layers, g.id, (l) => ({ ...l, visible: true, children: g.children.map((q) => ({ ...q, visible: q.id === c.id })) }) as GroupLayer);
+    const one = { ...st, layers };
+    const px = new Uint16Array(await d.compositor.readComposite(one, compile(one, { fx: d.fx }), undefined, signal, R));
+    aborted(signal);
+    thumbs.push({ id: c.id, name: c.name, image: smallImage(d, shrinkRegion(px, R, 420)) });
+  }
+  return { thumbs, shown: g.children.find((c) => c.visible)?.id ?? g.children[0].id };
+}
+
+const show = (d: DocSession, id: string) => {
+  const g = variantGroup(d);
+  return g && { ...g, visible: true, children: g.children.map((c) => ({ ...c, visible: c.id === id })) };
+};
+
+export function chooseVariant(d: DocSession, id: string) {
+  const g = show(d, id), st = d.history.current;
+  if (g) d.commit({ ...st, layers: mapLayer(st.layers, g.id, () => g), activeLayerId: g.id, editMask: false }, 'Variant kiezen');
+}
+
+/** Houdt één variant over, als gewone laag op de plaats van de groep. */
+export function keepVariant(d: DocSession, id: string) {
+  const g = show(d, id), st = d.history.current, one = g?.children.find((c) => c.id === id);
+  if (!g || !one) return;
+  const layer = { ...one, name: g.name, visible: true, opacity: g.opacity, blend: g.blend === 'passThrough' ? one.blend : g.blend } as Layer;
+  d.commit({ ...st, layers: mapLayer(st.layers, g.id, () => layer), activeLayerId: layer.id, editMask: false }, 'Andere varianten weggooien');
 }
 
 export interface Expand {
@@ -150,7 +233,7 @@ export async function generativeExpand(d: DocSession, e: Expand, prompt: string,
   const NH = H + ex.top + ex.bottom;
   if (NW === W && NH === H) return toast('Geef aan hoeveel pixels er bij moeten.', 'warning');
   if (NW * NH > EXPAND_MAX_PX) return toast(`Te groot: het resultaat zou ${Math.round((NW * NH) / 1e6)} MP worden (hoogstens ${EXPAND_MAX_PX / 1e6} MP).`, 'error');
-  const m = await models();
+  const m = await models(quality);
   if (!m) return;
   const gpu = ui().gpu;
   if (!gpu) throw new Error('geen videokaart');
@@ -165,12 +248,12 @@ export async function generativeExpand(d: DocSession, e: Expand, prompt: string,
     }
     // de nieuwe laag: alleen wat het model maakt (en een zachte overgang over de rand)
     const gen = new Uint16Array(NW * NH * 4);
-    // één stuk per kant, met genoeg foto erbij als voorbeeld (verhouding hoogstens 2:1)
+    // één stuk per kant, met genoeg foto erbij als voorbeeld (vierkant als het kan, zoals bij vullen)
     const sides: Rect[] = [];
-    if (ex.left) sides.push({ x: 0, y: 0, w: Math.min(NW, Math.max(ex.left * 2, Math.ceil(NH / 2))), h: NH });
-    if (ex.right) { const w = Math.min(NW, Math.max(ex.right * 2, Math.ceil(NH / 2))); sides.push({ x: NW - w, y: 0, w, h: NH }); }
-    if (ex.top) sides.push({ x: 0, y: 0, w: NW, h: Math.min(NH, Math.max(ex.top * 2, Math.ceil(NW / 2))) });
-    if (ex.bottom) { const h = Math.min(NH, Math.max(ex.bottom * 2, Math.ceil(NW / 2))); sides.push({ x: 0, y: NH - h, w: NW, h }); }
+    if (ex.left) sides.push({ x: 0, y: 0, w: Math.min(NW, Math.max(ex.left * 2, NH)), h: NH });
+    if (ex.right) { const w = Math.min(NW, Math.max(ex.right * 2, NH)); sides.push({ x: NW - w, y: 0, w, h: NH }); }
+    if (ex.top) sides.push({ x: 0, y: 0, w: NW, h: Math.min(NH, Math.max(ex.top * 2, NW)) });
+    if (ex.bottom) { const h = Math.min(NH, Math.max(ex.bottom * 2, NW)); sides.push({ x: 0, y: NH - h, w: NW, h }); }
     const seed = newSeed();
     const one = 0.94 / sides.length;
     for (let s = 0; s < sides.length; s++) {
@@ -189,7 +272,7 @@ export async function generativeExpand(d: DocSession, e: Expand, prompt: string,
           }
       }
       if (!todo) continue;
-      const res = await generate(m.dir, m.up, px, mask, R.w, R.h, prompt, GEN_STEPS[quality], seed + s, (f) => progress(0.04 + one * (s + f)), signal);
+      const res = await generate(m.dir, m.up, px, mask, R.w, R.h, prompt, m.how, seed + s, (f) => progress(0.04 + one * (s + f)), signal);
       aborted(signal);
       // in het werkdoek en de nieuwe laag zetten (zacht over wat er al stond)
       for (let y = 0; y < R.h; y++)

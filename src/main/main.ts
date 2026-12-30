@@ -1,16 +1,25 @@
 // Hoofdproces van YeluStudio: venster, bestandsdialogen, beeldmotor en sessie-opslag.
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron';
+import { fitQuality, withInfo, xmpPacket } from '../core/fileInfo';
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, nativeTheme, screen, shell } from 'electron';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import fs from 'node:fs';
 import os from 'node:os';
-import { pathToFileURL } from 'node:url';
-import { Engine } from './engine';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { AI_ENGINES, aiDir, Engine, warmEngine } from './engine';
 import { SessionStore } from './sessions';
 import { TetherWatch } from './tether';
 import { Library } from './library';
 import { PresetStore, findSidecar } from './presets';
-import { listModels, downloadModel, cancelDownload, removeModel, modelInfo } from './models';
-import { DEFAULT_PREFS, ENGINE_OPS, RAW_DEFAULTS, RAW_EXT, isRawPath, type Prefs, type EncodeOptions, type PrintLayout, type RawSettings, type RawPreset, type SpaceId } from '../shared/api';
+import { askLlm, cancelPrompt, llmState, stopLlm, warmLlm } from './llm';
+import { bundledDir, modelsDir, listModels, downloadModel, cancelDownload, removeModel, modelInfo } from './models';
+import { PAGE_EXT, PICTURE_EXT, DEFAULT_PREFS, ENGINE_OPS, LIBRARIES, RAW_DEFAULTS, RAW_EXT, isRawPath, type Prefs, type EncodeOptions, type PrintLayout, type RawSettings, type RawPreset, type SpaceId } from '../shared/api';
+
+// inpakken en wegschrijven van tegels op alle rekenkernen (standaard maar vier tegelijk)
+process.env.UV_THREADPOOL_SIZE ??= String(Math.min(16, Math.max(4, os.cpus().length)));
+
+/** merkteken op het klembord: dit is onze eigen kopie (die staat in YeluStudio op volle kwaliteit klaar) */
+const CLIP_MARK = 'web application/x-yelustudio';
 
 if (process.env.YELU_SOFTWARE_GPU === '1') {
   // Alleen voor automatische tests zonder videokaart.
@@ -24,12 +33,19 @@ if (process.env.YELU_SOFTWARE_GPU === '1') {
 }
 if (process.env.YELU_USER_DATA) app.setPath('userData', process.env.YELU_USER_DATA);
 
-const engine = new Engine();
+const engine = new Engine(() => readPrefs().aiGpuMode !== 'off');
+/** Meet op rustige momenten welke AI-motor het snelst is; apart, zodat de app niet wacht en niet mee vastloopt. */
+const aiEngine = new Engine(() => true, true);
+/** Een tweede, kleine motor voor voorbeelden op het scherm: die wacht nooit op zwaar werk en mag halverwege stoppen. */
+const previewEngine = new Engine();
+let previewIdle: NodeJS.Timeout | null = null;
 let sessions: SessionStore;
 let win: BrowserWindow | null = null;
 let closeConfirmed = false;
 
-const IMAGE_EXT = ['jpg', 'jpeg', 'png', 'tif', 'tiff', 'webp', 'psd', 'psb', ...RAW_EXT];
+const IMAGE_EXT = [...PICTURE_EXT, 'psd', 'psb', ...PAGE_EXT, ...RAW_EXT];
+/** wat in de bibliotheek en bij tethered fotograferen meetelt als foto */
+const PHOTO_EXT = [...PICTURE_EXT, ...RAW_EXT];
 
 // Prestatietest: YeluStudio.exe --bench <uitvoer.json> [foto]
 const benchIdx = process.argv.indexOf('--bench');
@@ -55,14 +71,22 @@ app.on('second-instance', (_e, argv) => {
   if (files.length) win.webContents.send('open-files', files);
 });
 
+const SMALL = os.totalmem() < 20 * 1024 ** 3;
+/** Op computers tot 16 GB houdt de geschiedenis minder in het geheugen (de rest staat op schijf). */
+const defaults: Prefs = { ...DEFAULT_PREFS, historyMemoryMB: SMALL ? 768 : DEFAULT_PREFS.historyMemoryMB, memoryChecked: 2 };
+
 function prefsFile() {
   return path.join(app.getPath('userData'), 'prefs.json');
 }
 function readPrefs(): Prefs {
   try {
-    return { ...DEFAULT_PREFS, ...JSON.parse(fs.readFileSync(prefsFile(), 'utf8')) };
+    const saved = JSON.parse(fs.readFileSync(prefsFile(), 'utf8'));
+    // eenmalig: de oude standaarden (2 GB, daarna 1 GB) waren te veel voor een computer met 16 GB
+    if (!saved.memoryChecked && saved.historyMemoryMB === DEFAULT_PREFS.historyMemoryMB) delete saved.historyMemoryMB;
+    if (SMALL && saved.memoryChecked !== 2 && saved.historyMemoryMB === 1024) delete saved.historyMemoryMB;
+    return { ...defaults, ...saved, memoryChecked: 2 };
   } catch {
-    return { ...DEFAULT_PREFS };
+    return { ...defaults };
   }
 }
 function writePrefs(p: Prefs) {
@@ -76,6 +100,24 @@ function toArrayBuffer(b: Buffer): ArrayBuffer {
   return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
 }
 
+/**
+ * Grote pixelblokken meteen vrijgeven zodra het antwoord onderweg is (Electron maakt er een kopie van).
+ * Anders blijven ze staan tot de volgende grote opruimbeurt van het hoofdproces, en die komt zelden.
+ */
+function free(bufs: ArrayBuffer[]) {
+  setTimeout(() => {
+    for (const b of bufs) if (b.byteLength > 65536) b.transfer(0);
+  });
+}
+
+/** Het tweede venster komt op een ander scherm als er een is, anders naast het midden. */
+function secondBounds(): Electron.BrowserWindowConstructorOptions {
+  const here = screen.getDisplayMatching(win!.getBounds()), other = screen.getAllDisplays().find((d) => d.id !== here.id);
+  const a = (other ?? here).workArea, k = other ? 1 : 0.7;
+  const w = Math.round(a.width * k), h = Math.round(a.height * k);
+  return { x: a.x + a.width - w, y: a.y + Math.round((a.height - h) / 2), width: w, height: h, minWidth: 480, minHeight: 320, backgroundColor: '#1b1b1b', autoHideMenuBar: true, title: 'YeluStudio, tweede venster', webPreferences: { sandbox: false, contextIsolation: true, nodeIntegration: false, spellcheck: false } };
+}
+
 function createWindow() {
   nativeTheme.themeSource = 'dark';
   win = new BrowserWindow({
@@ -83,10 +125,10 @@ function createWindow() {
     height: 1000,
     minWidth: 1000,
     minHeight: 640,
-    backgroundColor: '#2a2a2a',
+    backgroundColor: '#242424',
     title: 'YeluStudio',
     titleBarStyle: 'hidden',
-    titleBarOverlay: { color: '#262626', symbolColor: '#d6d6d6', height: 34 },
+    titleBarOverlay: { color: '#242424', symbolColor: '#e4e4e4', height: 40 },
     show: false,
     webPreferences: {
       preload: path.join(__dirname, '..', 'preload', 'preload.js'),
@@ -97,7 +139,8 @@ function createWindow() {
     },
   });
   win.once('ready-to-show', () => win?.show());
-  win.webContents.setWindowOpenHandler(({ url }) => {
+  win.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    if (url === 'about:blank' && frameName === 'yelu-tweede') return { action: 'allow', overrideBrowserWindowOptions: secondBounds() };
     if (url.startsWith('https://')) shell.openExternal(url);
     return { action: 'deny' };
   });
@@ -117,6 +160,15 @@ function createWindow() {
 
 function handle(channel: string, fn: (...args: any[]) => any) {
   ipcMain.handle(channel, async (_e, ...args) => fn(...args));
+}
+/** Zoals `handle`, voor antwoorden en vragen met pixels waar het hoofdproces zelf niets van bewaart. */
+function handlePixels(channel: string, fn: (...args: any[]) => any) {
+  ipcMain.handle(channel, async (_e, ...args) => {
+    const res = await fn(...args);
+    // alleen als het gelukt is: na een afgebroken bewerking kan de oude motor nog aan het lezen zijn
+    free([...args, res, res?.pixels, res?.payload, ...(Array.isArray(args[1]) ? args[1].map((t) => t?.data) : [])].filter((b) => b instanceof ArrayBuffer));
+    return res;
+  });
 }
 
 /**
@@ -151,17 +203,19 @@ if (process.argv.includes('--self-test')) {
     if (process.env.YELU_SELFTEST_OUT) fs.writeFileSync(process.env.YELU_SELFTEST_OUT, out);
     else console.log(out);
     engine.stop();
+    previewEngine.stop();
+    aiEngine.stop();
     app.exit(out.startsWith('OK') ? 0 : 1);
   });
 } else app.whenReady().then(() => {
   sessions = new SessionStore(path.join(app.getPath('userData'), 'sessions'));
 
-  handle('openImageDialog', async () => {
+  handle('openImageDialog', async (link?: boolean) => {
     const r = await dialog.showOpenDialog(win!, {
-      title: 'Afbeelding openen',
-      properties: ['openFile', 'multiSelections'],
+      title: link ? 'Bestand om te koppelen' : 'Afbeelding openen',
+      properties: link ? ['openFile'] : ['openFile', 'multiSelections'],
       filters: [
-        { name: 'Afbeeldingen en RAW', extensions: IMAGE_EXT },
+        { name: link ? 'Afbeeldingen, RAW en projecten' : 'Afbeeldingen en RAW', extensions: link ? [...IMAGE_EXT, 'yelu'] : IMAGE_EXT },
         { name: 'Camera-RAW', extensions: RAW_EXT },
         { name: 'Alle bestanden', extensions: ['*'] },
       ],
@@ -180,17 +234,21 @@ if (process.argv.includes('--self-test')) {
       .map((e) => path.join(folder, e.name))
       .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   });
-  const library = new Library(app.getPath('userData'), engine, IMAGE_EXT.filter((e) => e !== 'psd' && e !== 'psb').map((e) => e.toLowerCase()));
+  const library = new Library(app.getPath('userData'), engine, PHOTO_EXT);
   handle('libLoad', () => library.load());
   handle('libSave', (d: any) => library.save(d));
   handle('libScan', (folder: string) => library.scan(folder));
   handle('libThumb', (p: string, size?: number) => library.thumb(p, size));
   handle('libCull', (p: string) => library.cull(p));
-  const tether = new TetherWatch(IMAGE_EXT.filter((e) => e !== 'psd' && e !== 'psb').map((e) => e.toLowerCase()), (p) => win?.webContents.send('tether-file', p));
+  const tether = new TetherWatch(PHOTO_EXT, (p) => win?.webContents.send('tether-file', p));
   handle('tetherStart', (dir: string) => tether.start(dir));
   handle('tetherStop', () => tether.stop());
   handle('showInFolder', (p: string) => shell.showItemInFolder(p));
   handle('pathExists', (p: string) => fs.existsSync(p));
+  handle('fileStat', (p: string) => {
+    const s = fs.statSync(p, { throwIfNoEntry: false });
+    return s?.isFile() ? { mtime: Math.round(s.mtimeMs), size: s.size } : null;
+  });
   handle('makeDir', (p: string) => {
     fs.mkdirSync(p, { recursive: true });
   });
@@ -218,7 +276,7 @@ if (process.argv.includes('--self-test')) {
     const r = await dialog.showSaveDialog(win!, opts);
     return r.canceled ? null : r.filePath;
   });
-  handle('decodeImage', async (p: string, target: string) => {
+  handlePixels('decodeImage', async (p: string, target: string, pick?: { page?: number; dpi?: number; scale?: number }) => {
     const prefs = readPrefs();
     if (isRawPath(p)) {
       // RAW als gewone afbeelding (bv. plaatsen): ontwikkeld met de standaardinstellingen.
@@ -247,14 +305,74 @@ if (process.argv.includes('--self-test')) {
         await engine.request({ op: 'psd_close' });
       }
     }
-    const { head, payload } = await engine.request({ op: 'decode', path: p, target, fallback: prefs.defaultSpace });
+    const { head, payload } = await engine.request({ op: 'decode', path: p, target, fallback: prefs.defaultSpace, ...pick });
     const recent = [p, ...prefs.recentFiles.filter((f) => f !== p)].slice(0, 10);
     writePrefs({ ...prefs, recentFiles: recent });
     return { path: p, name: path.basename(p), info: head.info, pixels: toArrayBuffer(payload) };
   });
-  handle('encodeImage', async (opts: EncodeOptions, pixels: ArrayBuffer) => {
-    const { head } = await engine.request({ op: 'encode', options: opts }, Buffer.from(pixels));
-    return head.info;
+  handle('clipboardWrite', async (o: { id: string; width: number; height: number; space: SpaceId }, pixels: ArrayBuffer) => {
+    const file = path.join(os.tmpdir(), `yelu-klembord-${process.pid}-${o.id}.png`);
+    try {
+      await engine.request({ op: 'encode', options: { path: file, format: 'png', width: o.width, height: o.height, bitDepth: 8, quality: 90, sourceSpace: o.space, targetSpace: 'srgb', embedIcc: true } }, Buffer.from(pixels));
+      const png = new Blob([new Uint8Array(await fs.promises.readFile(file))], { type: 'image/png' });
+      await clipboard.write([new ClipboardItem({ 'image/png': png, [CLIP_MARK]: new Blob([o.id], { type: CLIP_MARK }) })]);
+    } finally {
+      fs.rm(file, { force: true }, () => {});
+    }
+  });
+  handle('clipboardRead', async (id: string, target: string) => {
+    const items = await clipboard.read();
+    const text = async (b: unknown) => (await (b as Blob).text()).replace(/\0/g, '').trim();
+    for (const it of items) if (id && it.types.includes(CLIP_MARK) && (await text(await it.getType(CLIP_MARK))) === id) return { own: true };
+    const decode = async (p: string) => {
+      const { head, payload } = await engine.request({ op: 'decode', path: p, target, fallback: readPrefs().defaultSpace });
+      return { path: p, name: path.basename(p), info: head.info, pixels: toArrayBuffer(payload) };
+    };
+    for (const it of items) {
+      // een bestand dat in de Verkenner gekopieerd is
+      if (it.types.includes('text/uri-list')) {
+        const url = (await text(await it.getType('text/uri-list'))).split(/\r?\n/).find((u) => u.startsWith('file:'));
+        if (url && PICTURE_EXT.includes(url.split('.').pop()!.toLowerCase())) return decode(fileURLToPath(url));
+      }
+      if (it.types.includes('image/png')) {
+        const file = path.join(os.tmpdir(), `yelu-plakken-${process.pid}-${Date.now()}.png`);
+        try {
+          await fs.promises.writeFile(file, Buffer.from(await ((await it.getType('image/png')) as Blob).arrayBuffer()));
+          return await decode(file);
+        } finally {
+          fs.rm(file, { force: true }, () => {});
+        }
+      }
+    }
+    return null;
+  });
+  handlePixels('encodeImage', async (opts: EncodeOptions, pixels: ArrayBuffer) => {
+    const { maxKb, info, ...options } = opts;
+    const buf = Buffer.from(pixels), fits = ['jpeg', 'webp', 'avif'].includes(opts.format) && !opts.lossless;
+    let head!: { info: any; ink: any };
+    const encode = async (quality: number) => {
+      ({ head } = await engine.request({ op: 'encode', options: { ...options, quality } }, buf) as any);
+      return head.info.bytes as number;
+    };
+    const more: string[] = [];
+    let quality: number | undefined;
+    if (maxKb && fits) {
+      const r = await fitQuality(opts.quality, maxKb * 1024 - (info ? xmpPacket(info).length + 80 : 0), encode);
+      if (!r) more.push(`Kleiner dan ${maxKb} kB lukt niet op deze afmetingen, zelfs met de laagste kwaliteit. Kies kleinere afmetingen.`);
+      else {
+        quality = r.quality;
+        if (r.last !== r.quality) await encode(r.quality);
+      }
+    } else await encode(opts.quality);
+    let bytes = head.info.bytes;
+    if (info && !opts.paged) {
+      const out = withInfo(await fs.promises.readFile(opts.path), opts.format, info, opts.width, opts.height);
+      if (out) {
+        await fs.promises.writeFile(opts.path, out);
+        bytes = out.length;
+      } else more.push('Maker en copyright kunnen niet in dit bestandstype. JPEG, PNG, WebP en TIFF kunnen dat wel.');
+    }
+    return { ...head.info, ...head.ink, bytes, quality, warnings: [...head.info.warnings, ...more] };
   });
   handle('printImage', async (opts: Omit<EncodeOptions, 'path'>, pixels: ArrayBuffer, layout: PrintLayout) => {
     const base = path.join(os.tmpdir(), `yelu-afdruk-${Date.now()}`);
@@ -323,21 +441,53 @@ if (process.argv.includes('--self-test')) {
     if (fs.statSync(p).size > 64 * 1024 * 1024) throw new Error('Dit LUT-bestand is groter dan 64 MB.');
     return { name: path.basename(p, path.extname(p)), text: fs.readFileSync(p, 'utf8') };
   });
-  handle('rawOpen', async (p: string) => {
-    const { head } = await engine.request({ op: 'raw_open', path: p });
+  handle('openListDialog', async () => {
+    const r = await dialog.showOpenDialog(win!, { title: 'Lijst openen (.csv of .txt)', properties: ['openFile'], filters: [{ name: 'Lijst', extensions: ['csv', 'txt', 'tsv'] }] });
+    if (r.canceled || !r.filePaths[0]) return null;
+    const p = r.filePaths[0];
+    if (fs.statSync(p).size > 8 * 1024 * 1024) throw new Error('Deze lijst is groter dan 8 MB.');
+    const b = fs.readFileSync(p);
+    let text: string;
+    try {
+      text = new TextDecoder(b[0] === 0xff && b[1] === 0xfe ? 'utf-16le' : 'utf-8', { fatal: true }).decode(b);
+    } catch {
+      // oudere Excel-bestanden: Windows-tekens
+      text = new TextDecoder('windows-1252').decode(b);
+    }
+    return { dir: path.dirname(p), name: path.basename(p), text };
+  });
+  handle('photoBytes', async (p: string) => {
+    // alleen wat het venster zelf kan tonen
+    if (!/\.(jpe?g|png|webp)$/i.test(p)) return null;
+    const st = await fs.promises.stat(p).catch(() => null);
+    // kleine foto's staan er meteen; heel grote zouden het laden zelf vertragen
+    if (!st || st.size < 1.5e6 || st.size > 80e6) return null;
+    return new Uint8Array(await fs.promises.readFile(p));
+  });
+  handle('rawPreview', async (p: string) => {
+    try {
+      const { payload } = await engine.request({ op: 'thumb', path: p, size: 1600 });
+      return new Uint8Array(payload);
+    } catch {
+      return null; // geen voorvertoning in het bestand: dan wacht het venster op de ontwikkeling
+    }
+  });
+  handle('rawOpen', async (p: string, direct?: 'full' | 'small') => {
+    const { head } = await engine.request({ op: 'raw_open', path: p, direct: !!direct, quick: direct === 'small' });
+    if (direct) return head.info;
     const prefs = readPrefs();
     writePrefs({ ...prefs, recentFiles: [p, ...prefs.recentFiles.filter((f) => f !== p)].slice(0, 10) });
     return head.info;
   });
-  handle('rawRender', async (p: string, settings: RawSettings, space: SpaceId, maxLong: number | null) => {
-    const { head, payload } = await engine.request({ op: 'raw_render', path: p, settings, space, maxLong });
+  handlePixels('rawRender', async (p: string, settings: RawSettings, space: SpaceId, maxLong: number | null, batch?: boolean) => {
+    const { head, payload } = await engine.request({ op: 'raw_render', path: p, settings, space, maxLong, batch: !!batch });
     return { w: head.w, h: head.h, pixels: toArrayBuffer(payload), geometry: head.geometry };
   });
-  handle('geomLoad', async (w: number, h: number, sourcePath: string | null, pixels: ArrayBuffer) => {
+  handlePixels('geomLoad', async (w: number, h: number, sourcePath: string | null, pixels: ArrayBuffer) => {
     const { head } = await engine.request({ op: 'geom_load', w, h, path: sourcePath }, Buffer.from(pixels));
     return { focal35: head.focal35 ?? null };
   });
-  handle('geomRender', async (geometry: unknown, maxLong: number | null) => {
+  handlePixels('geomRender', async (geometry: unknown, maxLong: number | null) => {
     const { head, payload } = await engine.request({ op: 'geom_render', geometry, maxLong });
     return { w: head.w, h: head.h, pixels: toArrayBuffer(payload), geometry: head.geometry };
   });
@@ -373,28 +523,43 @@ if (process.argv.includes('--self-test')) {
     return list[0] ? { file, preset: list[0] } : null;
   });
   handle('sessionSourcePath', (id: string) => sessions.sourcePath(id));
-  handle('convertPixels', async (from: string, to: string, pixels: ArrayBuffer) => {
+  handlePixels('convertPixels', async (from: string, to: string, pixels: ArrayBuffer) => {
     const { payload } = await engine.request({ op: 'convert', from, to }, Buffer.from(pixels));
     return toArrayBuffer(payload);
   });
 
-  handle('engineOp', async (op: string, params: Record<string, unknown>, pixels: ArrayBuffer) => {
+  handlePixels('engineOp', async (op: string, params: Record<string, unknown>, pixels: ArrayBuffer) => {
     if (!(ENGINE_OPS as readonly string[]).includes(op)) throw new Error('onbekende bewerking');
-    const { payload } = await engine.request({ ...params, op }, Buffer.from(pixels));
+    const { payload } = await engine.request({ ...params, op, ...(op === 'raw_ai' ? { cache: path.join(app.getPath('userData'), 'raw-ai') } : {}) }, Buffer.from(pixels));
     return toArrayBuffer(payload);
   });
 
-  handle('engineCall', async (op: string, params: Record<string, unknown>, pixels: ArrayBuffer) => {
+  handlePixels('engineCall', async (op: string, params: Record<string, unknown>, pixels: ArrayBuffer) => {
     if (!(ENGINE_OPS as readonly string[]).includes(op)) throw new Error('onbekende bewerking');
-    const { head, payload } = await engine.request({ ...params, op }, Buffer.from(pixels));
+    const { head, payload } = await engine.request({ ...params, op, ...(op === 'raw_ai' ? { cache: path.join(app.getPath('userData'), 'raw-ai') } : {}) }, Buffer.from(pixels));
     return { head, payload: toArrayBuffer(payload) };
   });
 
+  handlePixels('previewOp', async (op: string, params: Record<string, unknown>, pixels: ArrayBuffer) => {
+    if (op !== 'filter' && op !== 'filter_halo') throw new Error('onbekende bewerking');
+    if (previewIdle) clearTimeout(previewIdle);
+    try {
+      const { head, payload } = await previewEngine.request({ ...params, op }, Buffer.from(pixels));
+      return { head, payload: toArrayBuffer(payload) };
+    } finally {
+      if (previewIdle) clearTimeout(previewIdle);
+      // na een minuut zonder voorbeelden komt het geheugen vrij
+      previewIdle = setTimeout(() => previewEngine.busy || previewEngine.stop(), 60000);
+    }
+  });
+  handle('previewCancel', () => previewEngine.cancel());
+
   handle('sessionCreate', (id, meta) => sessions.create(id, meta));
-  handle('sessionWriteTiles', (id, tiles) => sessions.writeTiles(id, tiles));
-  handle('sessionReadTile', (id, tid) => sessions.readTile(id, tid));
+  handlePixels('sessionWriteTiles', (id, tiles) => sessions.writeTiles(id, tiles));
+  handlePixels('sessionReadTile', (id, tid) => sessions.readTile(id, tid));
   handle('sessionHasTiles', (id, ids) => sessions.hasTiles(id, ids));
   handle('sessionWriteState', (id, state, meta) => sessions.writeState(id, state, meta));
+  handle('sessionCopy', (from, to, meta, tiles) => sessions.copy(from, to, meta, tiles));
   handle('sessionAttachSource', (id, p) => sessions.attachSource(id, p));
   handle('sessionClose', (id) => sessions.close(id));
   handle('sessionListRecoverable', () => sessions.listRecoverable());
@@ -408,6 +573,71 @@ if (process.argv.includes('--self-test')) {
     launchFiles = [];
     return f;
   });
+  const libraryFile = (name: string) => {
+    if (!(LIBRARIES as readonly string[]).includes(name)) throw new Error('onbekende verzameling');
+    return path.join(app.getPath('userData'), 'bibliotheek', name + '.json');
+  };
+  handle('getLibrary', (name: string) => {
+    const file = libraryFile(name);
+    try {
+      const v = JSON.parse(fs.readFileSync(file, 'utf8'));
+      return Array.isArray(v) ? v : [];
+    } catch {
+      return [];
+    }
+  });
+  handle('setLibrary', (name: string, items: unknown[]) => {
+    const file = libraryFile(name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file + '.tmp', JSON.stringify(items));
+    fs.renameSync(file + '.tmp', file);
+  });
+  const tipFile = (id: string) => {
+    if (!/^[a-z0-9-]{4,60}$/i.test(id)) throw new Error('onbekende penseelpunt');
+    return path.join(app.getPath('userData'), 'bibliotheek', 'penseelpunten', id + '.gz');
+  };
+  handle('saveTip', async (id: string, px: ArrayBuffer) => {
+    const file = tipFile(id);
+    await fs.promises.mkdir(path.dirname(file), { recursive: true });
+    await fs.promises.writeFile(file, zlib.gzipSync(new Uint8Array(px)));
+  });
+  handle('loadTip', async (id: string) => {
+    try {
+      const b = zlib.gunzipSync(await fs.promises.readFile(tipFile(id)));
+      return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
+    } catch {
+      return null;
+    }
+  });
+  handle('removeTips', async (ids: string[]) => {
+    for (const id of ids) await fs.promises.rm(tipFile(id), { force: true });
+  });
+  const readPicked = async (title: string, filter: Electron.FileFilter) => {
+    const r = await dialog.showOpenDialog(win!, { title, properties: ['openFile', 'multiSelections'], filters: [filter] });
+    if (r.canceled) return [];
+    return Promise.all(
+      r.filePaths.map(async (f) => {
+        if ((await fs.promises.stat(f)).size > 1024 ** 3) throw new Error(`${path.basename(f)} is groter dan 1 GB.`);
+        const b = await fs.promises.readFile(f);
+        const ext = path.extname(f);
+        return { name: path.basename(f, ext), ext: ext.slice(1).toLowerCase(), data: toArrayBuffer(b) };
+      }),
+    );
+  };
+  handle('openBrushFiles', () => readPicked('Penselen laden', { name: 'Penselen (.abr, .yelupenseel)', extensions: ['abr', 'yelupenseel'] }));
+  handle('openDataFiles', (title: string, kind: string, exts: string[]) => readPicked(title, { name: `${kind} (${exts.map((e) => '.' + e).join(', ')})`, extensions: exts }));
+  handle('saveDataFile', async (title: string, kind: string, name: string, ext: string, data: ArrayBuffer) => {
+    const r = await dialog.showSaveDialog(win!, { title, defaultPath: name.replace(/[\\/:*?"<>|]/g, '-') + '.' + ext, filters: [{ name: kind, extensions: [ext] }] });
+    if (r.canceled || !r.filePath) return null;
+    await fs.promises.writeFile(r.filePath, Buffer.from(data));
+    return r.filePath;
+  });
+  handle('saveBrushFile', async (name: string, text: string) => {
+    const r = await dialog.showSaveDialog(win!, { title: 'Penseelset bewaren', defaultPath: name.replace(/[\\/:*?"<>|]/g, '-') + '.yelupenseel', filters: [{ name: 'Penseelset van YeluStudio', extensions: ['yelupenseel'] }] });
+    if (r.canceled || !r.filePath) return null;
+    await fs.promises.writeFile(r.filePath, text, 'utf8');
+    return r.filePath;
+  });
   handle('getPrefs', () => readPrefs());
   handle('aiModels', () => listModels());
   handle('aiModelDownload', async (id: string) => {
@@ -420,20 +650,49 @@ if (process.argv.includes('--self-test')) {
     });
   });
   handle('aiModelCancel', (id: string) => cancelDownload(String(id)));
+  handle('llmState', () => llmState());
+  handle('llmWarm', (messages: unknown[]) => void warmLlm(messages));
+  handle('llmAsk', (messages: unknown[], schema: unknown) => askLlm(messages, schema));
+  handle('llmCancel', () => cancelPrompt());
   handle('aiModelRemove', async (id: string) => {
     if (modelInfo(String(id)).installed) await engine.request({ op: 'ai_unload' });
     removeModel(String(id));
   });
-  handle('setPrefs', (p: Partial<Prefs>) => {
+  // één model per keer meten en klaarzetten; geeft terug hoeveel er nog volgen
+  handle('aiPrepare', async () => {
+    try {
+      const models = [modelsDir(), bundledDir('')];
+      const { head } = await aiEngine.request({ op: 'ai_prepare', dir: aiDir(), models, version: AI_ENGINES });
+      await engine.request({ op: 'ai_config', dir: readPrefs().aiGpuMode === 'off' ? null : aiDir() });
+      return Number(head.left) || 0;
+    } finally {
+      aiEngine.stop(); // het geheugen meteen teruggeven
+    }
+  });
+  handle('aiOverview', async () => (await engine.request({ op: 'ai_overview', dir: aiDir() })).head.list);
+  handle('setPrefs', async (p: Partial<Prefs>) => {
+    const before = readPrefs().aiGpuMode;
     const next = { ...readPrefs(), ...p };
     writePrefs(next);
+    if (next.aiGpuMode !== before) await engine.request({ op: 'ai_config', dir: next.aiGpuMode === 'off' ? null : aiDir() });
     return next;
   });
   ipcMain.on('confirmClose', () => {
     closeConfirmed = true;
     win?.close();
   });
-  ipcMain.on('benchDone', async (_e, result: unknown) => {
+  // prestatietest: geheugen per proces (MB), vier keer per seconde
+  const memory: { at: number; [type: string]: number }[] = [];
+  const ops: { at: number; motor: string; op: string; mb: number }[] = [];
+  if (bench) {
+    for (const [e, motor] of [[engine, 'gewoon'], [previewEngine, 'voorbeeld']] as const) e.log = (op, bytes) => ops.push({ at: Date.now(), motor, op, mb: Math.round(bytes / 1e6) });
+    setInterval(() => {
+      const row: (typeof memory)[number] = { at: Date.now() };
+      for (const m of app.getAppMetrics()) row[m.type] = Math.round((row[m.type] ?? 0) + (m.memory.privateBytes ?? m.memory.workingSetSize) / 1024);
+      memory.push(row);
+    }, 250);
+  }
+  ipcMain.on('benchDone', async (_e, result: any) => {
     if (!bench) return;
     try {
       const img = await win!.webContents.capturePage();
@@ -441,16 +700,22 @@ if (process.argv.includes('--self-test')) {
     } catch {
       /* schermafdruk is optioneel */
     }
-    fs.writeFileSync(bench.out, JSON.stringify(result, null, 2));
+    fs.writeFileSync(bench.out, JSON.stringify({ ...result, processMemory: memory, engineOps: ops }, null, 1));
     engine.stop();
+    previewEngine.stop();
+    aiEngine.stop();
     app.exit(0);
   });
   ipcMain.on('setTitle', (_e, t: string) => win?.setTitle(t));
 
   createWindow();
+  warmEngine();
 });
 
+app.on('will-quit', stopLlm);
 app.on('window-all-closed', () => {
   engine.stop();
+    previewEngine.stop();
+    aiEngine.stop();
   app.quit();
 });

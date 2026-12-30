@@ -31,10 +31,19 @@ pub struct Job {
     lat_extra: Vec<f32>,
     z: Vec<f32>,
     timesteps: Vec<usize>,
-    ratio: usize,
+    /// vorige schatting van het eindbeeld en haar stapgrootte (DPM-Solver++ 2M)
+    prev: Option<(Vec<f32>, f64)>,
     i: usize,
     guidance: f32,
     alphas: Vec<f64>,
+    /// het snelle model (LCM): enkele stappen, met nieuwe ruis ertussen
+    lcm: bool,
+    rng: Rng,
+    /// voor een opdracht met tekst: zoveel eerste stappen kijkt het model vooral naar de tekst
+    free: usize,
+    /// latente beelden van een leeg vlak en van het origineel (alleen bij `free` > 0)
+    blank: Vec<f32>,
+    orig: Vec<f32>,
 }
 
 static JOB: Mutex<Option<Job>> = Mutex::new(None);
@@ -164,6 +173,8 @@ pub fn start(
     steps: usize,
     guidance: f32,
     seed: u64,
+    lcm: bool,
+    free: f32,
 ) -> Result<serde_json::Value> {
     if px.len() != w * h || mask.len() != w * h || w == 0 || h == 0 {
         return Err(anyhow!("ongeldig gebied voor generatief vullen"));
@@ -183,19 +194,15 @@ pub fn start(
         }
     }
     let cond = text_embeddings(dir, prompt, negative)?;
-    let enc = ai::run(
-        &dir.join("vae_encoder/model.onnx"),
-        vec![(
-            "sample",
-            Input::F16(vec![1, 3, mh as i64, mw as i64], masked),
-        )],
-    )?;
-    let (_, lat) = enc
-        .get("latent_sample")
-        .ok_or_else(|| anyhow!("onverwachte uitvoer van de beeldcodering"))?;
-    if lat.len() != 4 * lw * lh {
-        return Err(anyhow!("onverwachte grootte van de beeldcodering"));
-    }
+    let encode = |img: Vec<f16>| -> Result<Vec<f32>> {
+        let enc = ai::run(&dir.join("vae_encoder/model.onnx"), vec![("sample", Input::F16(vec![1, 3, mh as i64, mw as i64], img))])?;
+        let (_, lat) = enc.get("latent_sample").ok_or_else(|| anyhow!("onverwachte uitvoer van de beeldcodering"))?;
+        if lat.len() != 4 * lw * lh {
+            return Err(anyhow!("onverwachte grootte van de beeldcodering"));
+        }
+        Ok(lat.iter().map(|v| v * LATENT_SCALE).collect())
+    };
+    let lat = encode(masked)?;
     // masker op latente grootte: een vak telt mee zodra er iets in te vullen valt
     let mut lat_extra = vec![0f32; 5 * lw * lh];
     for ly in 0..lh {
@@ -210,21 +217,19 @@ pub fn start(
         }
     }
     for (i, v) in lat.iter().enumerate() {
-        lat_extra[lw * lh + i] = v * LATENT_SCALE;
+        lat_extra[lw * lh + i] = *v;
     }
     let mut rng = Rng(seed.wrapping_mul(0x9E3779B97F4A7C15) | 1);
     let z: Vec<f32> = (0..4 * lw * lh).map(|_| rng.normal()).collect();
-    // planning zoals de PNDM/DDIM-planner van SD 1.5: "leading" met verschuiving 1
-    let steps = steps.clamp(1, 100);
-    let ratio = 1000 / steps;
-    let timesteps: Vec<usize> = (0..steps).rev().map(|i| i * ratio + 1).collect();
-    let (b0, b1) = (0.00085f64.sqrt(), 0.012f64.sqrt());
-    let mut alphas = Vec::with_capacity(1000);
-    let mut acc = 1.0f64;
-    for i in 0..1000 {
-        let b = b0 + (b1 - b0) * i as f64 / 999.0;
-        acc *= 1.0 - b * b;
-        alphas.push(acc);
+    let alphas = alpha_bars();
+    let timesteps = if lcm { lcm_schedule(steps) } else { schedule(&alphas, steps.clamp(1, 100)) };
+    let steps = timesteps.len();
+    let free = if prompt.trim().is_empty() { 0 } else { (steps as f32 * free.clamp(0.0, 0.9)).round() as usize };
+    let (mut blank, mut orig) = (vec![], vec![]);
+    if free > 0 {
+        blank = encode(vec![f16::ZERO; 3 * mw * mh])?;
+        let whole = (0..3 * mw * mh).map(|i| f16::from_f32(small[i % (mw * mh)][i / (mw * mh)].clamp(0.0, 1.0) * 2.0 - 1.0)).collect();
+        orig = encode(whole)?;
     }
     *JOB.lock().map_err(|_| anyhow!("generatief vullen bezet"))? = Some(Job {
         dir: dir.to_path_buf(),
@@ -238,15 +243,90 @@ pub fn start(
         lat_extra,
         z,
         timesteps,
-        ratio,
+        prev: None,
         i: 0,
         guidance,
         alphas,
+        lcm,
+        rng,
+        free,
+        blank,
+        orig,
     });
     Ok(serde_json::json!({"steps": steps, "mw": mw, "mh": mh}))
 }
 
-/// Eén ontruisstap (DDIM, zonder extra ruis). Geeft het aantal gedane stappen terug.
+/// Cumulatieve alfa's van SD 1.5.
+fn alpha_bars() -> Vec<f64> {
+    let (b0, b1) = (0.00085f64.sqrt(), 0.012f64.sqrt());
+    let mut acc = 1.0f64;
+    (0..1000)
+        .map(|i| {
+            let b = b0 + (b1 - b0) * i as f64 / 999.0;
+            acc *= 1.0 - b * b;
+            acc
+        })
+        .collect()
+}
+
+/// Tijdstappen volgens Karras e.a. (2022): dichter bij elkaar naar het einde, waar de details ontstaan.
+fn schedule(alphas: &[f64], steps: usize) -> Vec<usize> {
+    let sigma = |a: f64| ((1.0 - a) / a).sqrt();
+    let (lo, hi) = (sigma(alphas[0]).powf(1.0 / 7.0), sigma(alphas[999]).powf(1.0 / 7.0));
+    let mut ts: Vec<usize> = (0..steps)
+        .map(|i| {
+            let s = (hi + (lo - hi) * i as f64 / (steps.max(2) - 1) as f64).powf(7.0);
+            alphas.partition_point(|&a| sigma(a) < s).min(999)
+        })
+        .collect();
+    ts.dedup();
+    ts
+}
+
+/// DPM-Solver++ 2M (Lu e.a., 2022): gebruikt ook de vorige stap en heeft daardoor ongeveer half zoveel
+/// stappen nodig als DDIM. `a` en `next` zijn de cumulatieve alfa's van deze en de volgende stap.
+fn dpm_step(z: &mut [f32], eps: &[f32], a: f64, next: Option<f64>, prev: &mut Option<(Vec<f32>, f64)>) {
+    let (al, si) = (a.sqrt(), (1.0 - a).sqrt());
+    let x0: Vec<f32> = z.iter().zip(eps).map(|(&z, &e)| ((z as f64 - si * e as f64) / al) as f32).collect();
+    let Some(an) = next else {
+        z.copy_from_slice(&x0);
+        return;
+    };
+    let (aln, sn) = (an.sqrt(), (1.0 - an).sqrt());
+    let h = (aln / sn).ln() - (al / si).ln();
+    let k = -aln * (-h).exp_m1();
+    // tweede orde: de verandering van de schatting doortrekken
+    let extra = prev.as_ref().map_or(0.0, |(_, h0)| 0.5 * h / h0);
+    for i in 0..z.len() {
+        let old = prev.as_ref().map_or(x0[i], |p| p.0[i]) as f64;
+        let d = x0[i] as f64 + extra * (x0[i] as f64 - old);
+        z[i] = (sn / si * z[i] as f64 + k * d) as f32;
+    }
+    *prev = Some((x0, h));
+}
+
+/// Naast de modelmap van SD 1.5: hetzelfde model met de LCM-LoRA erin verwerkt.
+pub const FAST_UNET: &str = "unet-snel/model.onnx";
+
+/// Tijdstappen van een Latent Consistency Model: gelijk verdeeld over de 50 waarop het getraind is (999, 979, … 19).
+fn lcm_schedule(steps: usize) -> Vec<usize> {
+    let n = steps.clamp(1, 50);
+    (0..n).map(|i| 999 - (i * 50 / n) * 20).collect()
+}
+
+/// Eén stap van een Latent Consistency Model (Luo e.a., 2023): schat meteen het eindbeeld en voegt voor de volgende
+/// stap weer ruis toe.
+fn lcm_step(z: &mut [f32], eps: &[f32], t: usize, a: f64, next: Option<f64>, rng: &mut Rng) {
+    let (al, si, ts) = (a.sqrt(), (1.0 - a).sqrt(), t as f64 * 10.0);
+    let (skip, out) = (0.25 / (ts * ts + 0.25), ts / (ts * ts + 0.25).sqrt());
+    for (z, &e) in z.iter_mut().zip(eps) {
+        let x0 = (*z as f64 - si * e as f64) / al;
+        let d = out * x0 + skip * *z as f64;
+        *z = next.map_or(d, |an| an.sqrt() * d + (1.0 - an).sqrt() * rng.normal() as f64) as f32;
+    }
+}
+
+/// Eén ontruisstap. Geeft het aantal gedane stappen terug.
 pub fn step() -> Result<usize> {
     let mut slot = JOB.lock().map_err(|_| anyhow!("generatief vullen bezet"))?;
     let j = slot
@@ -258,51 +338,44 @@ pub fn step() -> Result<usize> {
     let (lw, lh) = (j.mw / 8, j.mh / 8);
     let n = lw * lh;
     let t = j.timesteps[j.i];
-    let mut sample = Vec::with_capacity(2 * 9 * n);
-    for _ in 0..2 {
-        sample.extend(
-            j.z.iter()
-                .chain(j.lat_extra.iter())
-                .map(|&v| f16::from_f32(v)),
-        );
+    // Het model vult een vak in een foto het liefst aan met de omgeving en slaat de opdracht dan over. Daarom legt het in
+    // de eerste stappen, waarin de grote vormen ontstaan, een vrij beeld aan volgens de tekst; buiten de selectie staat
+    // dan het origineel met evenveel ruis. In de andere stappen sluit het aan op de omgeving.
+    let mut extra = j.lat_extra.clone();
+    if j.i < j.free {
+        let a = j.alphas[t];
+        for k in 0..4 * n {
+            if j.lat_extra[k % n] < 0.5 {
+                j.z[k] = (a.sqrt() * j.orig[k] as f64 + (1.0 - a).sqrt() * j.rng.normal() as f64) as f32;
+            }
+        }
+        extra[..n].fill(1.0);
+        extra[n..].copy_from_slice(&j.blank);
+    }
+    // zonder sturing (guidance 1) is alleen de opdracht zelf nodig: half zoveel rekenwerk
+    let b = if j.guidance > 1.0 { 2 } else { 1 };
+    let mut sample = Vec::with_capacity(b * 9 * n);
+    for _ in 0..b {
+        sample.extend(j.z.iter().chain(extra.iter()).map(|&v| f16::from_f32(v)));
     }
     let out = ai::run(
-        &j.dir.join("unet/model.onnx"),
+        &j.dir.join(if j.lcm { FAST_UNET } else { "unet/model.onnx" }),
         vec![
-            (
-                "sample",
-                Input::F16(vec![2, 9, lh as i64, lw as i64], sample),
-            ),
-            (
-                "timestep",
-                Input::F16(vec![2], vec![f16::from_f32(t as f32); 2]),
-            ),
-            (
-                "encoder_hidden_states",
-                Input::F16(vec![2, 77, 768], j.cond.clone()),
-            ),
+            ("sample", Input::F16(vec![b as i64, 9, lh as i64, lw as i64], sample)),
+            ("timestep", Input::F16(vec![b as i64], vec![f16::from_f32(t as f32); b])),
+            ("encoder_hidden_states", Input::F16(vec![b as i64, 77, 768], j.cond[(2 - b) * 77 * 768..].to_vec())),
         ],
     )?;
-    let (_, e) = out
-        .get("out_sample")
-        .ok_or_else(|| anyhow!("onverwachte uitvoer van het beeldmodel"))?;
-    if e.len() != 8 * n {
-        return Err(anyhow!(
-            "onverwachte grootte van de uitvoer van het beeldmodel"
-        ));
+    let (_, e) = out.get("out_sample").ok_or_else(|| anyhow!("onverwachte uitvoer van het beeldmodel"))?;
+    if e.len() != b * 4 * n {
+        return Err(anyhow!("onverwachte grootte van de uitvoer van het beeldmodel"));
     }
-    let a = j.alphas[t];
-    let prev = t as isize - j.ratio as isize;
-    let ap = if prev >= 0 {
-        j.alphas[prev as usize]
+    let eps: Vec<f32> = if b == 1 { e.clone() } else { (0..4 * n).map(|k| e[k] + j.guidance * (e[4 * n + k] - e[k])).collect() };
+    let next = j.timesteps.get(j.i + 1).map(|&t| j.alphas[t]);
+    if j.lcm {
+        lcm_step(&mut j.z, &eps, t, j.alphas[t], next, &mut j.rng);
     } else {
-        j.alphas[0]
-    };
-    let (sa, s1a, sap, s1ap) = (a.sqrt(), (1.0 - a).sqrt(), ap.sqrt(), (1.0 - ap).sqrt());
-    for k in 0..4 * n {
-        let eps = (e[k] + j.guidance * (e[4 * n + k] - e[k])) as f64;
-        let x0 = (j.z[k] as f64 - s1a * eps) / sa;
-        j.z[k] = (sap * x0 + s1ap * eps) as f32;
+        dpm_step(&mut j.z, &eps, j.alphas[t], next, &mut j.prev);
     }
     j.i += 1;
     Ok(j.i)
@@ -413,6 +486,45 @@ mod tests {
         assert_eq!(round64(512.0 * 0.66), 320);
     }
 
+    #[test]
+    fn dpm_is_nauwkeuriger_dan_eerste_orde() {
+        // Gegevens uit N(0, s²): de ideale ruisschatting is bekend, en ook het exacte eindpunt.
+        let s2 = 0.25f64;
+        let al = alpha_bars();
+        let run = |steps: usize, second: bool| {
+            let ts = schedule(&al, steps);
+            let mut z = vec![1.3f32];
+            let mut prev = None;
+            for (i, &t) in ts.iter().enumerate() {
+                let a = al[t];
+                let e = (1.0 - a).sqrt() * z[0] as f64 / (a * s2 + 1.0 - a);
+                if !second { prev = None; }
+                dpm_step(&mut z, &[e as f32], a, ts.get(i + 1).map(|&t| al[t]), &mut prev);
+            }
+            z[0] as f64
+        };
+        let exact = run(999, true);
+        assert!((exact.abs() - 1.3 * s2.sqrt()).abs() < 0.03, "{exact}");
+        let (one, two) = ((run(12, false) - exact).abs(), (run(12, true) - exact).abs());
+        assert!(two < one * 0.6, "{one} {two}");
+    }
+
+    #[test]
+    fn lcm_stappen() {
+        assert_eq!(lcm_schedule(4), [999, 759, 499, 259]);
+        assert_eq!(lcm_schedule(50).last(), Some(&19));
+        // met een perfecte voorspelling van de ruis staat het eindbeeld er meteen
+        let al = alpha_bars();
+        let ts = lcm_schedule(4);
+        let mut rng = Rng(7);
+        let mut z = vec![0.3f32];
+        for (i, &t) in ts.iter().enumerate() {
+            let (a, x0) = (al[t], 0.8);
+            let e = (z[0] as f64 - a.sqrt() * x0) / (1.0 - a).sqrt();
+            lcm_step(&mut z, &[e as f32], t, a, ts.get(i + 1).map(|&t| al[t]), &mut rng);
+        }
+        assert!((z[0] - 0.8).abs() < 1e-3, "{}", z[0]);
+    }
     /// Volledige run met het echte model (traag): YELU_SD_DIR=... YELU_ORT_DYLIB=... cargo test --release gen_echt -- --ignored --nocapture
     #[test]
     #[ignore]
@@ -440,7 +552,7 @@ mod tests {
             })
             .collect();
         let t = std::time::Instant::now();
-        let info = start(&dir, px, mask, w, h, "a red barn", "", 4, 7.5, 1).expect("start");
+        let info = start(&dir, px, mask, w, h, "a red barn", "", 4, 7.5, 1, false, 0.0).expect("start");
         eprintln!("start {:?} {info}", t.elapsed());
         for _ in 0..4 {
             step().expect("stap");

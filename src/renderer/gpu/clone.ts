@@ -1,16 +1,25 @@
 // Bron voor de kloonstempel en het retoucheerpenseel: levert per doeltegel een textuur met
 // de bronpixels die bij die tegel horen (bron = doel + verschuiving). De bron is de toestand
 // van vóór de streek (tegels veranderen nooit), dus er ontstaat geen herhaling in de streek zelf.
-import { COLOR_FORMAT, Gpu, TILE } from './gpu';
+import { type Tex, COLOR_FORMAT, Gpu, TILE } from './gpu';
 import type { TileStore } from './tiles';
 import { tilesNeeded, type Compositor, type Program } from './compositor';
 import { parseKey, tileKey, type TileRef } from '../../core/document';
 
+/** Wat een streek nodig heeft van een bron: kloonbron, gefilterde laag, patroon ... */
+export interface StrokeSource {
+  /** Laadt alles wat voor deze doeltegels nodig is. */
+  prepare(destKeys: string[]): Promise<void>;
+  /** De bronpixels van een doeltegel, of null als nog niet alles geladen is. */
+  shifted(destKey: string): GPUTexture | null;
+  destroy(): void;
+}
+
 export type CloneSampling = { kind: 'layer'; tiles: Record<string, TileRef> } | { kind: 'all'; program: Program };
 
-export class CloneSource {
+export class CloneSource implements StrokeSource {
   /** brontegels (sleutel -> textuur, of null = transparant) */
-  private srcTiles = new Map<string, GPUTexture | null>();
+  private srcTiles = new Map<string, Tex | null>();
   private owned: GPUTexture[] = [];
   readonly offset: [number, number];
   /** rand rond elke tegel die een filter nodig heeft */
@@ -43,8 +52,14 @@ export class CloneSource {
     return out;
   }
 
+  async prepare(destKeys: string[]) {
+    if (this.sampling.kind === 'all') await this.compositor.prepareGuides(this.sampling.program);
+    const need = this.neededIds(destKeys).filter((id) => !this.store.get(id));
+    if (need.length) await this.store.ensure(need);
+  }
+
   /** Tegel-id's die geladen moeten zijn voor deze doeltegels. */
-  neededIds(destKeys: string[]): string[] {
+  private neededIds(destKeys: string[]): string[] {
     const ids = new Set<string>();
     for (const dk of destKeys)
       for (const k of this.sourceKeys(dk)) {
@@ -57,9 +72,9 @@ export class CloneSource {
   }
 
   /** Brontegel als textuur; undefined als die nog niet geladen is. */
-  private sourceTile(k: string): GPUTexture | null | undefined {
+  private sourceTile(k: string): Tex | null | undefined {
     if (this.srcTiles.has(k)) return this.srcTiles.get(k)!;
-    let t: GPUTexture | null;
+    let t: Tex | null;
     if (this.sampling.kind === 'layer') {
       const r = this.sampling.tiles[k];
       if (r === undefined) t = null;
@@ -91,7 +106,7 @@ export class CloneSource {
   /** Verschoven bron voor een doeltegel, of null als nog niet alles geladen is. */
   shifted(destKey: string): GPUTexture | null {
     const keys = this.sourceKeys(destKey);
-    const tiles: [string, GPUTexture | null][] = [];
+    const tiles: [string, Tex | null][] = [];
     for (const k of keys) {
       const t = this.sourceTile(k);
       if (t === undefined) return null;
@@ -114,7 +129,7 @@ export class CloneSource {
       const x1 = Math.min((sx + 1) * TILE, ox + W, this.docW), y1 = Math.min((sy + 1) * TILE, oy + W, this.docH);
       if (x1 <= x0 || y1 <= y0) continue;
       enc.copyTextureToTexture(
-        { texture: t, mipLevel: 0, origin: [x0 - sx * TILE, y0 - sy * TILE] },
+        this.gpu.at(t, x0 - sx * TILE, y0 - sy * TILE),
         { texture: out, mipLevel: 0, origin: [x0 - ox, y0 - oy] },
         [x1 - x0, y1 - y0],
       );

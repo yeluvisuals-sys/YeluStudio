@@ -13,6 +13,7 @@ use craft_psd::{BlendMode, ColorMode, Compression, GroupSpec, LayerSpec, MaskSpe
 use serde_json::{json, Value};
 
 use crate::color::{self, Space};
+use crate::psdmeta::{self, PatternIn};
 
 // ---------------------------------------------------------------- overvloeimodi
 
@@ -76,7 +77,30 @@ pub struct Writer {
     /// geschatte ongecomprimeerde grootte, om te kiezen tussen PSD en PSB
     bytes: u64,
     pub layers: usize,
+    /// aantal laagrecords in het bestand tot nu toe (een groep telt voor twee)
+    records: usize,
+    meta: Vec<photocraft_doc::Layer>,
+    groups: Vec<(Value, Option<MaskSpec>)>,
+    group_masks: Vec<(usize, MaskSpec)>,
+    pub patterns: Vec<PatternIn>,
+    /// ingesloten bestand voor de volgende laag
+    pub smart: Option<Vec<u8>>,
 }
+
+fn mask_spec(cmd: &Value, (mx, my, mw, mh, m, fill): MaskIn) -> Result<MaskSpec> {
+    if m.len() != mw * mh {
+        return Err(anyhow!("ongeldige maskergegevens"));
+    }
+    Ok(MaskSpec {
+        rect: Rect::from_xywh(mx as i32, my as i32, mw as u32, mh as u32),
+        data: m.iter().map(|&v| q8(v)).collect(),
+        default_color: if q8(fill) >= 128 { 255 } else { 0 },
+        disabled: !cmd["maskEnabled"].as_bool().unwrap_or(true),
+    })
+}
+
+/// Een masker: plaats, afmetingen, waarden en de waarde erbuiten.
+pub type MaskIn<'a> = (i64, i64, usize, usize, &'a [f32], f32);
 
 /// Het kleinste rechthoekje (x0, y0, x1, y1) met pixels die niet volledig doorzichtig zijn.
 fn content_bounds(px: &[[f32; 4]], w: usize, h: usize) -> Option<(usize, usize, usize, usize)> {
@@ -103,13 +127,13 @@ impl Writer {
             .depth(16)
             .compression(Compression::ZipPrediction)
             .icc_profile(color::icc_bytes(space)?);
-        Ok(Writer { builder, w, h, bytes: 0, layers: 0 })
+        Ok(Writer { builder, w, h, bytes: 0, layers: 0, records: 0, meta: Vec::new(), groups: Vec::new(), group_masks: Vec::new(), patterns: Vec::new(), smart: None })
     }
 
     /// Voegt een pixellaag toe. `px` beslaat het gebied (x, y, rw, rh) van het document;
     /// het masker (indien aanwezig) zijn eigen gebied, met `fill` als waarde erbuiten.
     #[allow(clippy::too_many_arguments)]
-    pub fn layer(&mut self, cmd: &Value, x: i64, y: i64, rw: usize, rh: usize, px: &[[f32; 4]], mask: Option<(i64, i64, usize, usize, &[f32], f32)>) -> Result<()> {
+    pub fn layer(&mut self, cmd: &Value, x: i64, y: i64, rw: usize, rh: usize, px: &[[f32; 4]], mask: Option<MaskIn>, smart: Option<Vec<u8>>) -> Result<()> {
         if px.len() != rw * rh {
             return Err(anyhow!("ongeldige laaggegevens"));
         }
@@ -134,41 +158,50 @@ impl Writer {
         spec.opacity = opacity_u8(cmd["opacity"].as_f64().unwrap_or(1.0));
         spec.visible = cmd["visible"].as_bool().unwrap_or(true);
         spec.clipping = cmd["clipped"].as_bool().unwrap_or(false);
-        if let Some((mx, my, mw, mh, m, fill)) = mask {
-            if m.len() != mw * mh {
-                return Err(anyhow!("ongeldige maskergegevens"));
-            }
-            let def = q8(fill);
-            let data: Vec<u8> = m.iter().map(|&v| q8(v)).collect();
-            self.bytes += data.len() as u64;
-            spec.mask = Some(MaskSpec {
-                rect: Rect::from_xywh(mx as i32, my as i32, mw as u32, mh as u32),
-                data,
-                default_color: if def >= 128 { 255 } else { 0 },
-                disabled: !cmd["maskEnabled"].as_bool().unwrap_or(true),
-            });
+        if let Some(m) = mask {
+            let m = mask_spec(cmd, m)?;
+            self.bytes += m.data.len() as u64;
+            spec.mask = Some(m);
+        }
+        if !cmd["meta"].is_null() {
+            self.bytes += smart.as_ref().map_or(0, |s| s.len() as u64);
+            self.meta.push(psdmeta::layer(self.records, &cmd["meta"], smart)?);
         }
         self.builder.push_layer(spec);
+        self.records += 1;
         self.layers += 1;
         Ok(())
     }
 
-    pub fn begin_group(&mut self, cmd: &Value) {
+    pub fn begin_group(&mut self, cmd: &Value, mask: Option<MaskIn>) -> Result<()> {
         let mut g = GroupSpec::new(cmd["name"].as_str().unwrap_or("Groep"));
         g.blend_mode = blend_from_id(cmd["blend"].as_str().unwrap_or("passThrough"));
         g.opacity = opacity_u8(cmd["opacity"].as_f64().unwrap_or(1.0));
         g.visible = cmd["visible"].as_bool().unwrap_or(true);
         g.open = cmd["expanded"].as_bool().unwrap_or(true);
         self.builder.begin_group(g);
+        self.records += 1;
+        let mask = mask.map(|m| mask_spec(cmd, m)).transpose()?;
+        self.groups.push((cmd["meta"].clone(), mask));
+        Ok(())
     }
 
     pub fn end_group(&mut self) -> Result<()> {
         self.builder.end_group().map_err(|e| anyhow!("PSD-groep: {e}"))?;
+        // het record met de naam en de instellingen van de groep komt na haar inhoud
+        let (meta, mask) = self.groups.pop().ok_or_else(|| anyhow!("PSD-groep niet begonnen"))?;
+        if !meta.is_null() {
+            self.meta.push(psdmeta::layer(self.records, &meta, None)?);
+        }
+        if let Some(m) = mask {
+            self.group_masks.push((self.records, m));
+        }
+        self.records += 1;
         Ok(())
     }
 
     /// Schrijft het bestand weg; `composite` is het samengevoegde beeld (hele document).
-    pub fn finish(mut self, path: &str, composite: &[[f32; 4]]) -> Result<u64> {
+    pub fn finish(mut self, path: &str, composite: &[[f32; 4]], doc_meta: &Value) -> Result<(u64, Vec<String>)> {
         if composite.len() != self.w * self.h {
             return Err(anyhow!("ongeldig samengevoegd beeld"));
         }
@@ -181,13 +214,32 @@ impl Writer {
         // PSD kan tot 30.000 px en (in de praktijk) 2 GB aan; daarboven het grote formaat (PSB).
         let big = self.w > 30_000 || self.h > 30_000 || self.bytes > 1_800_000_000 || path.to_lowercase().ends_with(".psb");
         let builder = if big { self.builder.version(Version::Psb) } else { self.builder };
-        let file = builder.build().map_err(|e| anyhow!("PSD opbouwen mislukt: {e}"))?;
+        let builder = match doc_meta["ppi"].as_f64() {
+            Some(ppi) if ppi > 0.0 => builder.resolution(ppi),
+            _ => builder,
+        };
+        let mut file = builder.build().map_err(|e| anyhow!("PSD opbouwen mislukt: {e}"))?;
         drop(builder);
+        for (i, m) in self.group_masks {
+            // craft-psd kent geen masker op een groep: het masker van een lege laag overnemen
+            let mut b = PsdBuilder::new(self.w as u32, self.h as u32).color_mode(ColorMode::Rgb).depth(16).compression(Compression::ZipPrediction);
+            let mut spec = LayerSpec::new("masker", 0, 0, 0, 0, PixelData::Rgba16(Vec::new()));
+            spec.mask = Some(m);
+            b.push_layer(spec);
+            let b = if big { b.version(Version::Psb) } else { b };
+            let mut one = b.build().map_err(|e| anyhow!("groepsmasker: {e}"))?;
+            let src = one.layers_mut().pop().ok_or_else(|| anyhow!("groepsmasker ontbreekt"))?;
+            if let Some(rec) = file.layers_mut().get_mut(i) {
+                rec.mask = src.mask;
+                rec.channels.extend(src.channels.into_iter().filter(|c| c.id == -2));
+            }
+        }
+        let warnings = psdmeta::apply(&mut file, self.meta, &self.patterns, doc_meta)?;
         let tmp = format!("{path}.yelu-tmp");
         file.save(&tmp)
             .with_context(|| format!("kan {tmp} niet schrijven"))?;
         std::fs::rename(&tmp, path).with_context(|| format!("kan {path} niet vervangen"))?;
-        Ok(std::fs::metadata(path).map(|m| m.len()).unwrap_or(0))
+        Ok((std::fs::metadata(path).map(|m| m.len()).unwrap_or(0), warnings))
     }
 }
 
@@ -196,9 +248,11 @@ impl Writer {
 pub struct Reader {
     pub file: PsdFile,
     transform: Option<color::FloatTransform>,
+    meta: psdmeta::Imported,
+    space: Space,
 }
 
-fn node_json(f: &PsdFile, n: &LayerNode, counts: &mut [usize; 4]) -> Value {
+fn node_json(f: &PsdFile, n: &LayerNode, meta: &psdmeta::Imported) -> Value {
     let i = n.index();
     let Some(l) = f.layers().get(i) else { return Value::Null };
     let base = json!({
@@ -214,32 +268,22 @@ fn node_json(f: &PsdFile, n: &LayerNode, counts: &mut [usize; 4]) -> Value {
         v["hasMask"] = json!(l.channel(-2).is_some() || l.channel(-3).is_some() || !m.rect.is_empty() || m.default_color == 0);
         v["maskEnabled"] = json!(!m.disabled());
     }
-    if l.effects().is_some() {
-        counts[1] += 1;
-        v["effects"] = json!(true);
+    if let Some(m) = meta.layers.get(&i) {
+        v["meta"] = m.clone();
     }
     match n {
         LayerNode::Group { children, .. } => {
             v["kind"] = json!("group");
             v["expanded"] = json!(l.section_type() != SectionType::ClosedFolder);
             // bovenste eerst, zoals in het lagenpaneel
-            v["children"] = Value::Array(children.iter().rev().map(|c| node_json(f, c, counts)).filter(|c| !c.is_null()).collect());
+            v["children"] = Value::Array(children.iter().rev().map(|c| node_json(f, c, meta)).filter(|c| !c.is_null()).collect());
         }
         LayerNode::Layer { .. } => {
             let has_pixels = !l.rect.is_empty() && l.channels.iter().any(|c| c.id >= 0);
             if l.adjustment().is_some() && !has_pixels {
-                counts[0] += 1;
                 v["kind"] = json!("adjust");
             } else {
                 v["kind"] = json!("pixel");
-                if l.smart_object().is_some() {
-                    counts[2] += 1;
-                    v["smart"] = json!(true);
-                }
-                if l.type_layer().is_some() {
-                    counts[3] += 1;
-                    v["text"] = json!(true);
-                }
             }
             v["rect"] = json!([l.rect.left, l.rect.top, l.rect.width(), l.rect.height()]);
         }
@@ -252,7 +296,7 @@ impl Reader {
     /// overeenkomt, anders `fallback`) of een werkruimte.
     pub fn open(path: &str, target: &str, fallback: Space) -> Result<(Reader, Value)> {
         let bytes = std::fs::read(path).with_context(|| format!("kan {path} niet openen"))?;
-        let file = PsdFile::from_bytes(&bytes).map_err(|e| anyhow!("geen leesbaar PSD-bestand: {e}"))?;
+        let mut file = PsdFile::from_bytes(&bytes).map_err(|e| anyhow!("geen leesbaar PSD-bestand: {e}"))?;
         drop(bytes);
         let hd = &file.header;
         let mode = match hd.color_mode {
@@ -282,8 +326,15 @@ impl Reader {
             };
             Some(color::transform(&src, &color::profile(dest)?)?)
         };
-        let mut counts = [0usize; 4];
-        let tree: Vec<Value> = file.layer_tree().iter().rev().map(|n| node_json(&file, n, &mut counts)).filter(|v| !v.is_null()).collect();
+        let meta = psdmeta::read(&mut file, &|c| {
+            let mut px = [[c[0], c[1], c[2], 1.0]];
+            if let Some(t) = &transform {
+                color::apply(t, &mut px);
+            }
+            [px[0][0], px[0][1], px[0][2]]
+        })?;
+        let hd = &file.header;
+        let tree: Vec<Value> = file.layer_tree().iter().rev().map(|n| node_json(&file, n, &meta)).filter(|v| !v.is_null()).collect();
         let info = json!({
             "w": hd.width,
             "h": hd.height,
@@ -293,19 +344,50 @@ impl Reader {
             "profile": embedded.as_ref().map(color::describe),
             "converted": transform.is_some(),
             "layers": tree,
-            "adjustments": counts[0],
-            "effects": counts[1],
-            "smart": counts[2],
-            "text": counts[3],
+            "doc": meta.doc,
+            "patterns": meta.patterns.iter().map(|p| json!({"id": p.id, "name": p.name, "w": p.width, "h": p.height})).collect::<Vec<_>>(),
             "psb": file.header.version == Version::Psb,
         });
-        Ok((Reader { file, transform }, info))
+        Ok((Reader { file, transform, meta, space: dest }, info))
     }
 
     fn convert(&self, px: &mut [[f32; 4]]) {
         if let Some(t) = &self.transform {
             color::apply(t, px);
         }
+    }
+
+    pub fn pattern(&self, id: &str) -> Result<Vec<u8>> {
+        psdmeta::pattern_rgba(self.meta.patterns.iter().find(|p| p.id == id).ok_or_else(|| anyhow!("patroon ontbreekt in het bestand"))?)
+    }
+
+    /// De inhoud van een slim object, in de werkruimte: (w, h, pixels). Fout als het bestand
+    /// erin niet te lezen is (dan blijven de pixels van de laag over).
+    pub fn smart_pixels(&self, index: usize) -> Result<(usize, usize, Vec<[f32; 4]>)> {
+        let (name, bytes) = self.meta.smart.get(&index).ok_or_else(|| anyhow!("geen ingesloten bestand"))?;
+        let ext = if bytes.starts_with(b"8BPS") {
+            "psd"
+        } else {
+            match name.rsplit('.').next().map(|e| e.to_lowercase()).as_deref() {
+                Some("jpg" | "jpeg") => "jpg",
+                Some("png") => "png",
+                Some("tif" | "tiff") => "tif",
+                Some("webp") => "webp",
+                _ => return Err(anyhow!("onbekend bestand in het slim object: {name}")),
+            }
+        };
+        let tmp = std::env::temp_dir().join(format!("yelu-slim-{}-{index}.{ext}", std::process::id()));
+        std::fs::write(&tmp, bytes.as_slice())?;
+        let r = (|| {
+            if ext == "psd" {
+                let (rd, info) = Reader::open(tmp.to_str().ok_or_else(|| anyhow!("ongeldig pad"))?, self.space.id(), self.space)?;
+                return Ok((info["w"].as_u64().unwrap_or(0) as usize, info["h"].as_u64().unwrap_or(0) as usize, rd.composite()?));
+            }
+            let d = crate::codecs::decode(&tmp, self.space.id(), self.space)?;
+            Ok((d.info.width as usize, d.info.height as usize, d.pixels))
+        })();
+        std::fs::remove_file(&tmp).ok();
+        r
     }
 
     /// De pixels van een laag zonder masker, bijgesneden tot het document: (x, y, w, h, pixels).
@@ -416,8 +498,8 @@ mod tests {
         let mut wr = Writer::new(w, h, Space::AdobeRgb).unwrap();
         // onderste laag: volledig rood-oranje verloop
         let bg: Vec<[f32; 4]> = (0..w * h).map(|i| [1.0, (i % w) as f32 / w as f32, 0.2, 1.0]).collect();
-        wr.layer(&layer_cmd("Achtergrond", "normal", 1.0), 0, 0, w, h, &bg, None).unwrap();
-        wr.begin_group(&json!({"name": "Groep A", "blend": "passThrough", "opacity": 0.5, "visible": true}));
+        wr.layer(&layer_cmd("Achtergrond", "normal", 1.0), 0, 0, w, h, &bg, None, None).unwrap();
+        wr.begin_group(&json!({"name": "Groep A", "blend": "passThrough", "opacity": 0.5, "visible": true}), None).unwrap();
         // laag met inhoud alleen in een blokje, en een masker dat de linkerhelft verbergt
         let mut sq = vec![[0.0f32; 4]; w * h];
         for y in 10..20 {
@@ -426,12 +508,12 @@ mod tests {
             }
         }
         let mask: Vec<f32> = (0..w * h).map(|i| if i % w < 40 { 0.0 } else { 1.0 }).collect();
-        wr.layer(&layer_cmd("Blauw blok", "multiply", 0.75), 0, 0, w, h, &sq, Some((0, 0, w, h, &mask, 1.0))).unwrap();
+        wr.layer(&layer_cmd("Blauw blok", "multiply", 0.75), 0, 0, w, h, &sq, Some((0, 0, w, h, &mask, 1.0)), None).unwrap();
         wr.end_group().unwrap();
         let mut c = json!({"name": "Verborgen", "blend": "screen", "opacity": 1.0, "visible": false, "clipped": true});
         c["maskEnabled"] = json!(true);
-        wr.layer(&c, 0, 0, w, h, &bg, None).unwrap();
-        wr.finish(path, &bg).unwrap();
+        wr.layer(&c, 0, 0, w, h, &bg, None, None).unwrap();
+        wr.finish(path, &bg, &Value::Null).unwrap();
 
         let (mut rd, info) = Reader::open(path, "auto", Space::Srgb).unwrap();
         assert_eq!(info["w"], 64);
@@ -471,6 +553,62 @@ mod tests {
     }
 
     #[test]
+    fn editable_parts_round_trip() {
+        let (w, h) = (300usize, 200usize);
+        let path = std::env::temp_dir().join(format!("yelu-psdmeta-{}.psd", std::process::id()));
+        let path = path.to_str().unwrap();
+        let bg = vec![[0.5f32, 0.4, 0.3, 1.0]; w * h];
+        let rgb = |r: f32, g: f32, b: f32| json!({"mode": "Rgb", "c": [r, g, b, 0.0], "alpha": 1.0});
+        let common = json!({"enabled": true, "blend": "Multiply", "opacity": 0.5});
+        let shadow = json!({"DropShadow": {"common": common, "color": rgb(1.0, 0.0, 0.0), "angle": 120.0, "use_global_light": false, "distance": 7.0, "spread": 0.1, "size": 9.0, "contour": "Linear", "anti_alias": false, "noise": 0.0, "knocks_out": true}});
+        let mut wr = Writer::new(w, h, Space::Srgb).unwrap();
+        let named = |name: &str, meta: Value| json!({"name": name, "blend": "normal", "opacity": 1.0, "visible": true, "clipped": false, "meta": meta});
+        let empty: [[f32; 4]; 0] = [];
+        wr.layer(&named("foto", json!({"effects": [shadow], "fillOpacity": 0.4, "blendIf": {"ranges": [[{"black": [10, 20], "white": [200, 250]}, {"black": [0, 0], "white": [255, 255]}]]}})), 0, 0, w, h, &bg, None, None).unwrap();
+        wr.layer(&named("helder", json!({"content": {"type": "adjust", "v": {"BrightnessContrast": {"brightness": 30.0, "contrast": -10.0, "legacy": false}}}})), 0, 0, 0, 0, &empty, None, None).unwrap();
+        let m = vec![0.25f32; 50 * 40];
+        wr.begin_group(&json!({"name": "groep", "blend": "passThrough", "opacity": 1.0, "visible": true}), Some((10, 20, 50, 40, &m, 1.0))).unwrap();
+        let style = json!({"font_family": "Montserrat", "font_style": "Bold", "weight": 700, "size_pt": 24.0, "color": rgb(0.0, 0.0, 1.0), "tracking": 50.0});
+        wr.layer(&named("tekst", json!({"content": {"type": "text", "v": {"text": "Hallo\rdaar", "transform": [1.0, 0.0, 0.0, 1.0, 40.0, 90.0], "runs": [{"len": 10, "style": style}], "paragraphs": [{"len": 10, "style": {"align": "Center"}}], "shape": "Point", "orientation": "Horizontal", "warp": null}}})), 0, 0, w, h, &bg, None, None).unwrap();
+        wr.end_group().unwrap();
+        let png = crate::codecs::png16(Space::Srgb, 20, 10, &vec![[1.0, 0.0, 0.5, 1.0]; 200]).unwrap();
+        wr.layer(&named("slim", json!({"content": {"type": "smart", "v": {"file": "slim.png", "transform": [2.0, 0.0, 0.0, 2.0, 30.0, 40.0], "perspective": null}}})), 0, 0, w, h, &bg, None, Some(png)).unwrap();
+        let knots: Vec<Value> = [(10.0, 10.0), (100.0, 10.0), (100.0, 80.0)].iter().map(|(x, y)| json!({"anchor": {"x": x, "y": y}, "in_ctrl": {"x": x, "y": y}, "out_ctrl": {"x": x, "y": y}, "smooth": false})).collect();
+        wr.layer(&named("vorm", json!({"content": {"type": "shape", "v": {"path": {"subpaths": [{"closed": true, "knots": knots, "op": "Combine"}]}, "fill": {"Solid": rgb(0.0, 1.0, 0.0)}, "stroke": null, "live": null}}})), 0, 0, w, h, &bg, None, None).unwrap();
+        let (_, warn) = wr.finish(path, &bg, &json!({"ppi": 240.0, "guides": {"h": [50.0], "v": [20.0, 30.0]}})).unwrap();
+        assert!(warn.is_empty(), "{warn:?}");
+
+        let (rd, info) = Reader::open(path, "auto", Space::Srgb).unwrap();
+        let top = info["layers"].as_array().unwrap();
+        let by = |n: &str| top.iter().find(|l| l["name"] == n).unwrap_or_else(|| panic!("{n}: {info}"));
+        let foto = by("foto");
+        assert_eq!(foto["meta"]["effects"][0]["DropShadow"]["distance"], 7.0, "{foto}");
+        assert_eq!(foto["meta"]["effects"][0]["DropShadow"]["color"]["rgb"][0], 1.0);
+        assert!((foto["meta"]["fillOpacity"].as_f64().unwrap() - 0.4).abs() < 0.01);
+        assert_eq!(foto["meta"]["blendIf"]["ranges"][0][0]["black"], json!([10, 20]));
+        assert_eq!(by("helder")["kind"], "adjust");
+        assert_eq!(by("helder")["meta"]["content"]["v"]["BrightnessContrast"]["brightness"], 30.0);
+        let g = by("groep");
+        assert_eq!(g["hasMask"], true, "{g}");
+        let (_, _, mw, _, m, fill) = rd.layer_mask(g["index"].as_u64().unwrap() as usize, 32).unwrap().unwrap();
+        assert!((m[25 * mw + 20] - 0.25).abs() < 0.01 && fill == 1.0);
+        let t = &g["children"][0]["meta"]["content"]["v"];
+        assert_eq!(t["transform"][4], 40.0, "{t}");
+        assert_eq!(t["runs"][0]["style"]["weight"], 700, "{t}");
+        assert_eq!(t["paragraphs"][0]["style"]["align"], "Center");
+        let s = by("slim");
+        assert_eq!(s["meta"]["content"]["v"]["transform"], json!([2.0, 0.0, 0.0, 2.0, 30.0, 40.0]));
+        let (sw, sh, px) = rd.smart_pixels(s["index"].as_u64().unwrap() as usize).unwrap();
+        assert_eq!((sw, sh), (20, 10));
+        assert!((px[5][2] - 0.5).abs() < 0.001);
+        let v = &by("vorm")["meta"]["content"]["v"];
+        assert_eq!(v["path"]["subpaths"][0]["knots"].as_array().unwrap().len(), 3, "{v}");
+        assert_eq!(info["doc"]["guides"]["v"], json!([20.0, 30.0]));
+        assert!((info["doc"]["ppi"].as_f64().unwrap() - 240.0).abs() < 0.1);
+        std::fs::remove_file(path).ok();
+    }
+
+    #[test]
     fn blend_ids_round_trip() {
         for (id, m) in MODES {
             assert_eq!(blend_to_id(m), id);
@@ -493,10 +631,10 @@ mod bench {
         let t = std::time::Instant::now();
         let mut wr = Writer::new(w, h, Space::Srgb).unwrap();
         for i in 0..3 {
-            wr.layer(&json!({"name": format!("L{i}")}), 0, 0, w, h, &px, None).unwrap();
+            wr.layer(&json!({"name": format!("L{i}")}), 0, 0, w, h, &px, None, None).unwrap();
         }
         let t1 = t.elapsed();
-        let n = wr.finish(path.to_str().unwrap(), &px).unwrap();
+        let n = wr.finish(path.to_str().unwrap(), &px, &Value::Null).unwrap().0;
         println!("lagen {:?}, wegschrijven {:?}, {} MB", t1, t.elapsed() - t1, n / 1048576);
         let t = std::time::Instant::now();
         let (mut rd, _) = Reader::open(path.to_str().unwrap(), "auto", Space::Srgb).unwrap();

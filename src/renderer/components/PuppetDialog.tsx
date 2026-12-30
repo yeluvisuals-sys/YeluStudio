@@ -185,17 +185,23 @@ export function PuppetDialog() {
     drag.current = null;
   };
 
-  const close = () => setUi({ dialog: null });
+  const close = () => {
+    prep?.src.free?.(false);
+    setUi({ dialog: null });
+  };
   const apply = async () => {
     if (!prep || !doc) return;
+    if (!pins.length || pins.every((k) => k.p[0] === k.q[0] && k.p[1] === k.q[1])) return close();
     setUi({ dialog: null });
-    if (!pins.length || pins.every((k) => k.p[0] === k.q[0] && k.p[1] === k.q[1])) return;
+    const at = doc.history.current;
     const b = prep.src.bounds, s = prep.scale;
     const map = { pins: pins.map((k) => [b.x + k.p[0] / s, b.y + k.p[1] / s, b.x + k.q[0] / s, b.y + k.q[1] / s]) };
     try {
       await runTask('Marionet verdraaien', (pr, signal) => applyTransform(doc, prep.src, map, 'bicubic', 'Marionet verdraaien', pr, signal));
     } catch (e) {
       toast(String((e as Error)?.message ?? e), 'error');
+    } finally {
+      prep.src.free?.(doc.history.current !== at);
     }
   };
 
@@ -302,8 +308,8 @@ export function CaScaleDialog() {
   return (
     <Floating title="Inhoudbewust schalen" en="Content-Aware Scale" onClose={close}>
       <div className="form">
-        <Slider label="Breedte" en="Width" value={pw} min={30} max={190} unit="%" onChange={setPw} />
-        <Slider label="Hoogte" en="Height" value={ph} min={30} max={190} unit="%" onChange={setPh} />
+        <Slider label="Breedte" en="Width" value={pw} def={70} min={30} max={190} unit="%" onChange={setPw} />
+        <Slider label="Hoogte" en="Height" value={ph} def={100} min={30} max={190} unit="%" onChange={setPh} />
         <p className="hint">
           {st.width} × {st.height} → {nw} × {nh} px. Effen stukken (lucht, muur, weg) worden gekrompen of uitgerekt, details blijven zoals ze zijn.
         </p>

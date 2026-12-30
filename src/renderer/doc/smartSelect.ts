@@ -68,6 +68,7 @@ export class MagneticLasso {
   private queue: Promise<unknown> = Promise.resolve();
   private latest: Pt | null = null;
   private tracing = false;
+  private zoom = 1;
   closed = false;
   /** Waar een vastzetten dat nog bezig is eindigt (de muis telt vanaf daar). */
   private pendingEnd: Pt | null = null;
@@ -88,9 +89,12 @@ export class MagneticLasso {
     const q = await this.snap(p);
     this.anchors = [{ p: q, len: 1 }];
     this.path = [q];
-    this.guide = [];
     this.live = [];
     this.onChange();
+    // wat de muis al deed terwijl de foto werd klaargezet, alsnog volgen
+    const early = this.guide;
+    this.guide = [];
+    for (const g of early) this.move(g, this.zoom);
   }
 
   private async snap(p: Pt): Promise<Pt> {
@@ -108,7 +112,9 @@ export class MagneticLasso {
 
   /** Muis bewogen: live spoor bijwerken (hoogstens één verzoek tegelijk), eventueel automatisch vastzetten. */
   move(p: Pt, zoom: number) {
-    if (!this.anchors.length || this.closed) return;
+    if (this.closed) return;
+    this.zoom = zoom;
+    if (!this.anchors.length) return void this.guide.push(p);
     const g = this.guide;
     const prev = g[g.length - 1] ?? this.pendingEnd ?? this.last();
     if (Math.hypot(p[0] - prev[0], p[1] - prev[1]) * zoom < 1) return;

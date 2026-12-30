@@ -111,6 +111,36 @@ export function liquifyGlobal(s: LiquifySession, tool: 'reconstructAll' | 'freez
   });
 }
 
+/** Gezicht met zijn 478 punten in documentpixels en de stand van de schuiven (−100..100). */
+export interface LiquifyFace {
+  box: [number, number, number, number];
+  pts: [number, number][];
+  v: Partial<Record<FaceKey, number>>;
+}
+export const FACE_SLIDERS = [
+  { key: 'eyeSize', nl: 'Ogen: grootte', en: 'Eye Size' },
+  { key: 'eyeDistance', nl: 'Ogen: afstand', en: 'Eye Distance' },
+  { key: 'noseWidth', nl: 'Neus: breedte', en: 'Nose Width' },
+  { key: 'noseLength', nl: 'Neus: lengte', en: 'Nose Height' },
+  { key: 'smile', nl: 'Mond: glimlach', en: 'Smile' },
+  { key: 'mouthWidth', nl: 'Mond: breedte', en: 'Mouth Width' },
+  { key: 'lips', nl: 'Mond: lippen', en: 'Mouth Height' },
+  { key: 'faceWidth', nl: 'Gezicht: breedte', en: 'Face Width' },
+  { key: 'jaw', nl: 'Gezicht: kaaklijn', en: 'Jawline' },
+  { key: 'chin', nl: 'Gezicht: kin', en: 'Chin Height' },
+  { key: 'forehead', nl: 'Gezicht: voorhoofd', en: 'Forehead' },
+] as const;
+export type FaceKey = (typeof FACE_SLIDERS)[number]['key'];
+export const faceChanged = (f: LiquifyFace[]) => f.some((x) => Object.values(x.v).some((v) => v));
+
+/** Past de gezichtsschuiven toe; de penseelstreken blijven erbovenop liggen. */
+export function liquifyFaces(s: LiquifySession, faces: LiquifyFace[]) {
+  return queue(s, async () => {
+    const res = await s.doc.api.engineOp('liquify_face', { faces: faces.filter((f) => faceChanged([f])).map((f) => ({ pts: f.pts, v: f.v })) }, new ArrayBuffer(0));
+    paint(s, res);
+  });
+}
+
 export function liquifyUndo(s: LiquifySession) {
   return queue(s, async () => {
     if (!s.strokes) return;

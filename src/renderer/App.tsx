@@ -1,10 +1,14 @@
 // Hoofdvenster: menubalk, optiebalk, gereedschap links, canvas in het midden, panelen rechts.
+import { loadLibraries } from './app/library';
+import { startAiPrepare } from './app/aiBench';
 import { LibraryView } from './components/LibraryView';
 import { FILTERS } from './app/filters';
 import { useEffect, useRef, useState } from 'react';
 import { DockviewReact, themeDark, type DockviewReadyEvent, type IDockviewPanelProps, type DockviewApi } from 'dockview-react';
 import { useUi, setUi, ui, toast, activeDoc, panels } from './app/store';
-import { run, openFiles, quitApp, saveDoc, exportDoc, exportWithPreset, closeDoc, runBatch, playActionOnActive } from './app/actions';
+import { viewProgram } from './app/proof';
+import { run, openFiles, quitApp, saveDoc, exportDoc, exportWithPreset, closeDoc, runBatch, playActionOnActive, digitKey, placePaths } from './app/actions';
+import { ContextMenu } from './components/ContextMenu';
 import { BUILTIN_EXPORT_PRESETS } from './app/exportPresets';
 import { RAW_DEFAULTS } from '../shared/api';
 import { chordIndex, eventToChord, effectiveKeymap } from '../core/keymap';
@@ -12,7 +16,10 @@ import { screenToDoc, docToScreen } from '../core/viewport';
 import { Gpu } from './gpu/gpu';
 import { compile } from './gpu/compositor';
 import { runBench } from './bench';
+import { CompareView } from './components/CompareView';
+import { installSums } from './app/sums';
 import { CanvasView, isTyping } from './components/CanvasView';
+import { activeTransform } from './components/transformTool';
 import { MenuBar } from './components/MenuBar';
 import { OptionsBar } from './components/OptionsBar';
 import { Toolbar } from './components/Toolbar';
@@ -28,40 +35,45 @@ import { PathsPanel } from './panels/PathsPanel';
 import { ChannelsPanel } from './panels/ChannelsPanel';
 import { HistogramPanel } from './panels/HistogramPanel';
 import { ActionsPanel } from './panels/ActionsPanel';
+import { BrushesPanel } from './panels/BrushesPanel';
+import { ClonePanel } from './panels/ClonePanel';
+import { CompsPanel } from './panels/CompsPanel';
+import { NavigatorPanel } from './panels/NavigatorPanel';
+import { InfoPanel } from './panels/InfoPanel';
+import { SwatchesPanel } from './panels/SwatchesPanel';
+import { StylesPanel } from './panels/StylesPanel';
+import { ArtPanel } from './panels/ArtPanel';
+import { DesignPanel } from './panels/DesignPanel';
+import { applyBuiltin, BUILTINS, currentWorkspace, ownWorkspaces, PANEL_NAMES, PANEL_TITLES, setCurrent } from './app/workspaces';
+import { checkLinks } from './doc/linkOps';
 
-const PANELS: Record<string, React.FunctionComponent<IDockviewPanelProps>> = {
+const BODY: Record<string, () => React.ReactElement> = {
   layers: () => <LayersPanel />,
   properties: () => <PropertiesPanel />,
   paths: () => <PathsPanel />,
   channels: () => <ChannelsPanel />,
   histogram: () => <HistogramPanel />,
+  navigator: () => <NavigatorPanel />,
+  info: () => <InfoPanel />,
+  swatches: () => <SwatchesPanel />,
+  gradients: () => <ArtPanel />,
+  design: () => <DesignPanel />,
+  styles: () => <StylesPanel />,
+  brushes: () => <BrushesPanel />,
+  cloneSource: () => <ClonePanel />,
+  history: () => <HistoryPanel />,
+  comps: () => <CompsPanel />,
+  actions: () => <ActionsPanel />,
 };
-const TITLES: Record<string, string> = { layers: 'Lagen', properties: 'Eigenschappen', paths: 'Paden', channels: 'Kanalen', histogram: 'Histogram' };
-const LAYOUT_KEY = 'yelu.layout.v2';
+const PANELS: Record<string, React.FunctionComponent<IDockviewPanelProps>> = Object.fromEntries(Object.entries(BODY).map(([id, f]) => [id, () => f()]));
+const LAYOUT_KEY = 'yelu.layout.v3';
 
 /** Panelen die als knop in de smalle strook naast de panelen zitten en uitklappen (zoals de pictogrammen in Photoshop). */
-const FLYOUTS = [
-  { id: 'history', nl: 'Geschiedenis', en: 'History', icon: Icon.history, body: () => <HistoryPanel /> },
-  { id: 'actions', nl: 'Acties', en: 'Actions', icon: Icon.actions, body: () => <ActionsPanel /> },
-] as const;
-type FlyoutId = (typeof FLYOUTS)[number]['id'];
+const STRIP = ['navigator', 'info', 'swatches', 'gradients', 'design', 'styles', 'brushes', 'cloneSource', 'history', 'comps', 'actions'];
+const STRIP_ICON: Record<string, keyof typeof Icon> = { navigator: 'zoom', info: 'info', swatches: 'swatches', gradients: 'art', design: 'design', styles: 'styles', brushes: 'brush', cloneSource: 'stamp', history: 'history', comps: 'comps', actions: 'actions' };
+const FLYOUTS = PANEL_NAMES.filter((p) => STRIP.includes(p.id)).map((p) => ({ ...p, icon: Icon[STRIP_ICON[p.id]], body: BODY[p.id] }));
 
-function defaultLayout(api: DockviewApi) {
-  api.clear();
-  // bovenaan altijd zichtbaar: het histogram (klein), dan eigenschappen, onderaan lagen en paden
-  api.addPanel({ id: 'histogram', component: 'histogram', title: TITLES.histogram });
-  api.addPanel({ id: 'properties', component: 'properties', title: TITLES.properties, position: { referencePanel: 'histogram', direction: 'below' } });
-  api.addPanel({ id: 'layers', component: 'layers', title: TITLES.layers, position: { referencePanel: 'properties', direction: 'below' } });
-  api.addPanel({ id: 'paths', component: 'paths', title: TITLES.paths, position: { referencePanel: 'layers', direction: 'within' } });
-  api.addPanel({ id: 'channels', component: 'channels', title: TITLES.channels, position: { referencePanel: 'layers', direction: 'within' } });
-  api.getPanel('layers')?.api.setActive();
-  api.getPanel('properties')?.api.setActive();
-  const total = api.height || 800;
-  api.getPanel('histogram')?.group.api.setSize({ height: 150 });
-  api.getPanel('layers')?.group.api.setSize({ height: Math.round((total - 150) * 0.5) });
-}
-
-function FlyoutStrip({ open, setOpen }: { open: FlyoutId | null; setOpen: (id: FlyoutId | null) => void }) {
+function FlyoutStrip({ open, setOpen }: { open: string | null; setOpen: (id: string | null) => void }) {
   return (
     <div className="flyout-strip" role="toolbar" aria-label="Panelen">
       {FLYOUTS.map((f) => (
@@ -69,19 +81,19 @@ function FlyoutStrip({ open, setOpen }: { open: FlyoutId | null; setOpen: (id: F
           key={f.id}
           className={'flyout-btn' + (open === f.id ? ' active' : '')}
           title={`${f.nl} (${f.en})`}
+          aria-label={f.nl}
           aria-pressed={open === f.id}
           data-flyout={f.id}
           onClick={() => setOpen(open === f.id ? null : f.id)}
         >
           <f.icon size={18} />
-          <span>{f.nl}</span>
         </button>
       ))}
     </div>
   );
 }
 
-function Flyout({ id, close }: { id: FlyoutId; close: () => void }) {
+function Flyout({ id, close, pin }: { id: string; close: () => void; pin: () => void }) {
   const f = FLYOUTS.find((x) => x.id === id)!;
   useEffect(() => {
     const key = (e: KeyboardEvent) => e.key === 'Escape' && !isTyping(e) && close();
@@ -92,6 +104,8 @@ function Flyout({ id, close }: { id: FlyoutId; close: () => void }) {
     <div className={'flyout flyout-' + id} role="dialog" aria-label={f.nl}>
       <div className="flyout-head">
         <span title={f.en}>{f.nl}</span>
+        <span className="grow" />
+        <button className="icon-btn" title="Vastzetten bij de andere panelen (Dock)" onClick={pin}><Icon.pin size={14} /></button>
         <button className="icon-btn" title="Sluiten (Esc)" onClick={close}>×</button>
       </div>
       <div className="flyout-body">{f.body()}</div>
@@ -101,29 +115,56 @@ function Flyout({ id, close }: { id: FlyoutId; close: () => void }) {
 
 function RightDock() {
   const apiRef = useRef<DockviewApi | null>(null);
-  const [width, setWidth] = useState(() => Number(localStorage.getItem('yelu.dockWidth')) || 320);
-  const [flyout, setFlyout] = useState<FlyoutId | null>(null);
+  const [width, setWidth] = useState(() => Number(localStorage.getItem('yelu.dockWidth')) || BUILTINS[0].width);
+  const [flyout, setFlyout] = useState<string | null>(null);
+  const open = useRef<string | null>(null);
+  open.current = flyout;
+  const widthNow = useRef(width);
+  widthNow.current = width;
+  /** In het dok zetten: bij de panelen waar het hoort, of onderaan. */
+  const dock = (api: DockviewApi, id: string) => {
+    const there = api.getPanel(id);
+    if (there) return there.api.setActive();
+    const near = ['paths', 'channels', 'layers', 'comps', 'actions', 'history'].includes(id) ? ['layers', 'channels', 'paths'] : ['histogram', 'navigator', 'info', 'swatches', 'gradients', 'design', 'styles', 'properties'];
+    const ref = [...near, ...api.panels.map((p) => p.id)].find((x) => api.getPanel(x));
+    api.addPanel({ id, component: id, title: PANEL_TITLES[id], ...(ref && { position: { referencePanel: ref, direction: 'within' as const } }) });
+    api.getPanel(id)?.api.setActive();
+  };
   const onReady = (e: DockviewReadyEvent) => {
     apiRef.current = e.api;
     panels.show = (id) => {
-      if (FLYOUTS.some((f) => f.id === id)) setFlyout(id as FlyoutId);
-      else e.api.getPanel(id)?.api.setActive();
+      if (STRIP.includes(id) && !e.api.getPanel(id)) setFlyout(id);
+      else dock(e.api, id);
+    };
+    panels.isOpen = (id) => !!e.api.getPanel(id) || open.current === id;
+    panels.toggle = (id) => {
+      const p = e.api.getPanel(id);
+      if (p) e.api.removePanel(p);
+      else if (open.current === id) setFlyout(null);
+      else panels.show(id);
+    };
+    panels.snapshot = () => ({ layout: e.api.toJSON(), width: widthNow.current });
+    panels.workspace = (id) => {
+      const own = ownWorkspaces().find((w) => w.id === id), b = BUILTINS.find((x) => x.id === id) ?? BUILTINS[0];
+      setFlyout(null);
+      try {
+        if (own) e.api.fromJSON(own.layout as Parameters<DockviewApi['fromJSON']>[0]);
+        else applyBuiltin(e.api, b);
+      } catch {
+        applyBuiltin(e.api, b);
+      }
+      setWidth(own?.width || b.width);
+      setCurrent(own ? own.id : b.id);
     };
     try {
       const saved = localStorage.getItem(LAYOUT_KEY);
       if (saved) e.api.fromJSON(JSON.parse(saved));
-      else defaultLayout(e.api);
+      else panels.workspace(currentWorkspace());
     } catch {
-      defaultLayout(e.api);
+      applyBuiltin(e.api, BUILTINS[0]);
     }
-    // Een gesloten paneel komt terug bij de volgende start; dubbelklik op de rand zet alles terug.
-    for (const id of Object.keys(PANELS))
-      if (!e.api.getPanel(id)) {
-        const ref = id === 'histogram' && e.api.getPanel('properties') ? 'properties' : 'layers';
-        const nextTo = e.api.getPanel(ref) ? { referencePanel: ref, direction: 'within' as const } : undefined;
-        e.api.addPanel({ id, component: id, title: TITLES[id], position: nextTo });
-        e.api.getPanel('layers')?.api.setActive();
-      }
+    // zonder lagen of eigenschappen kun je niet werken: die staan er na een nieuwe start altijd
+    for (const id of ['layers', 'properties']) if (!e.api.getPanel(id)) dock(e.api, id);
     e.api.onDidLayoutChange(() => {
       try {
         localStorage.setItem(LAYOUT_KEY, JSON.stringify(e.api.toJSON()));
@@ -147,17 +188,17 @@ function RightDock() {
   return (
     <>
       <div className="flyout-anchor">
-        {flyout && <Flyout id={flyout} close={() => setFlyout(null)} />}
+        {flyout && <Flyout id={flyout} close={() => setFlyout(null)} pin={() => { setFlyout(null); if (apiRef.current) dock(apiRef.current, flyout); }} />}
         <FlyoutStrip open={flyout} setOpen={setFlyout} />
       </div>
       <div className="right-dock" style={{ width }}>
         <div
           className="dock-resizer"
           onPointerDown={startResize}
-          onDoubleClick={() => apiRef.current && defaultLayout(apiRef.current)}
-          title="Sleep om de breedte te wijzigen. Dubbelklik om de panelen te herstellen (Reset Panels)."
+          onDoubleClick={() => panels.workspace(currentWorkspace())}
+          title="Sleep om de breedte te wijzigen. Dubbelklik om de werkruimte te herstellen (Reset Workspace)."
         />
-        <DockviewReact components={PANELS} onReady={onReady} theme={{ ...themeDark, className: 'dockview-theme-dark yelu-dock' }} />
+        <DockviewReact components={PANELS} onReady={onReady} theme={{ ...themeDark, gap: 8, className: 'dockview-theme-dark yelu-dock' }} />
       </div>
     </>
   );
@@ -204,7 +245,16 @@ export function App() {
   const gpu = useUi((s) => s.gpu);
   const view = useUi((s) => s.view);
   const doc = docs.find((d) => d.id === activeId) ?? null;
-  const [dragOver, setDragOver] = useState(false);
+  const [dragOver, setDragOver] = useState<'open' | 'layer' | false>(false);
+  const hide = useUi((s) => s.hidePanels), full = useUi((s) => s.fullscreen);
+  const opening = useUi((s) => s.opening);
+
+  // gekoppelde bestanden kunnen intussen in een ander programma gewijzigd zijn
+  useEffect(() => {
+    const look = () => void checkLinks().catch((e) => console.warn('koppelingen', e));
+    window.addEventListener('focus', look);
+    return () => window.removeEventListener('focus', look);
+  }, []);
 
   // opstarten: videokaart, voorkeuren, herstel na crash
   useEffect(() => {
@@ -212,13 +262,15 @@ export function App() {
     (async () => {
       const prefs = await window.yelu.getPrefs();
       setUi({ prefs, keymap: effectiveKeymap(prefs.keymap) });
-      if (prefs.aiGpu) void window.yelu.engineOp('ai_config', { gpu: true }, new ArrayBuffer(0)).catch(() => {});
+      void loadLibraries().catch((e) => console.error(e));
+      if (!location.search.includes('bench')) startAiPrepare(prefs); // de prestatietest mag niet op de AI-meting wachten
       try {
         const g = await Gpu.create();
         if (cancelled) return;
         g.device.lost.then((info) => {
           if (info.reason !== 'destroyed') setUi({ gpuError: `De verbinding met de videokaart is verbroken (${info.message}). Je werk is automatisch bewaard; start YeluStudio opnieuw om het te herstellen.` });
         });
+        g.tips.loader = async (id) => { const b = await window.yelu.loadTip(id); return b && new Uint8Array(b); };
         setUi({ gpu: g });
       } catch (e: any) {
         setUi({ gpuError: String(e?.message ?? e) });
@@ -244,6 +296,25 @@ export function App() {
     };
   }, []);
 
+  // Esc sluit het volledige scherm van Windows zelf af: dan hoort de rest terug te komen
+  useEffect(() => {
+    const change = () => !document.fullscreenElement && ui().fullscreen && setUi({ fullscreen: false });
+    document.addEventListener('fullscreenchange', change);
+    return () => document.removeEventListener('fullscreenchange', change);
+  }, []);
+
+  // sommen in getalvakken
+  useEffect(installSums, []);
+
+  // twee foto's naast elkaar: kies je de foto ernaast, dan wisselen ze van plaats
+  const compare = useUi((s) => s.compare), before = useRef<string | null>(null);
+  useEffect(() => {
+    if (!doc) return;
+    if (compare === doc.id) setUi({ compare: before.current && ui().docs.some((d) => d.id === before.current) ? before.current : null });
+    before.current = doc.id;
+  }, [doc, compare]);
+  const beside = compare && compare !== doc?.id ? ui().docs.find((d) => d.id === compare) : undefined;
+
   // titel van het venster
   useEffect(() => {
     window.yelu.setTitle(doc ? `${doc.title}${doc.dirty ? ' •' : ''} – YeluStudio` : 'YeluStudio');
@@ -258,6 +329,12 @@ export function App() {
       const chord = eventToChord(e);
       if (!chord) return;
       const id = chordIndex(s.keymap).get(chord);
+      // cijfers zonder eigen sneltoets: dekking, met Shift stroom
+      const digit = /^(Shift\+)?(\d)$/.exec(chord);
+      if (!id && digit && s.view === 'edit' && s.activeId) {
+        e.preventDefault();
+        return digitKey(digit[2], !!digit[1]);
+      }
       if (!id) return;
       if (s.view === 'library' && !['view.library', 'file.open', 'edit.prefs', 'edit.shortcuts', 'file.quit'].includes(id)) return;
       e.preventDefault();
@@ -278,16 +355,20 @@ export function App() {
       toast('De videokaart is nog niet klaar.', 'warning');
       return;
     }
-    openFiles(paths);
+    if (dragOver === 'layer') void placePaths(paths);
+    else openFiles(paths);
   };
 
   return (
     <div
-      className="app"
+      className={'app' + (hide ? ' no-panels' : '') + (full ? ' full' : '')}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes('Files')) {
           e.preventDefault();
-          setDragOver(true);
+          // op de foto = als laag erin; op de tabbladen of ernaast = apart openen
+          const files = [...e.dataTransfer.items].filter((i) => i.kind === 'file');
+          const picture = files.every((i) => !i.type || i.type.startsWith('image/'));
+          setDragOver(picture && doc && (e.target as Element).closest?.('.canvas-host') ? 'layer' : 'open');
         }
       }}
       onDragLeave={(e) => {
@@ -297,33 +378,57 @@ export function App() {
     >
       <MenuBar />
       {view === 'library' ? (
-        <LibraryView />
+        <>
+          <LibraryView />
+          <StatusBar />
+        </>
       ) : (
         <>
-          <OptionsBar />
           <div className="workspace">
             <Toolbar />
             <div className="center">
+              <OptionsBar />
               <DocTabs />
-              {doc && gpu ? <CanvasView key={doc.id} doc={doc} /> : <div className="canvas-host empty"><Welcome /></div>}
+              <div className="stage">
+              {doc && gpu ? <div className="views"><CanvasView key={doc.id} doc={doc} />{beside && <CompareView key={beside.id} doc={beside} main={doc} />}</div> : <div className="canvas-host empty"><Welcome /></div>}
+              {opening && <div className="opening-photo"><img src={opening.url} alt="" /><span className="badge">Foto wordt geladen…</span></div>}
+              </div>
+              <StatusBar />
             </div>
             <RightDock />
           </div>
         </>
       )}
-      <StatusBar />
       <Dialogs />
-      {dragOver && <div className="drop-hint">Loslaten om te openen</div>}
+      <ContextMenu />
+      {dragOver && <div className="drop-hint">{dragOver === 'layer' ? <span>Loslaten om als laag in deze foto te zetten.<br />Laat los op de tabbladen om apart te openen.</span> : 'Loslaten om te openen'}</div>}
     </div>
   );
 }
 
 // handig bij testen vanuit de ontwikkelconsole
 (window as any).__yelu = {
-  ui, setUi, activeDoc, run, openFiles, saveDoc, exportDoc, exportWithPreset, closeDoc, compile,
+  ui, setUi, activeDoc, run, openFiles, placePaths, saveDoc, exportDoc, exportWithPreset, closeDoc, compile,
   builtinExportPresets: () => structuredClone(BUILTIN_EXPORT_PRESETS),
   runBatch, playActionOnActive,
+  savePsd: (d: any, p: string) => import('./app/psd').then((m) => m.savePsd(d, p, () => undefined)),
+  /** kleur zoals ze op het canvas komt, dus met de weergave van de kleurmodus */
+  viewPixel: (x: number, y: number) => { const d = activeDoc()!; return d.compositor.samplePixel(viewProgram(d), x, y); },
+  secondProbe: (x: number, y: number) => import('./app/secondView').then((m) => m.secondProbe(x, y)),
+  marks: () => import('./doc/marks'),
   automation: () => import('./app/automation'),
+  textOps: () => import('./doc/textOps'),
+  layerOps: () => import('./doc/layerOps'),
+  pick: () => import('./doc/pick'),
+  layerTools: () => import('./doc/layerTools'),
+  cropOps: () => import('./doc/cropOps'),
+  selectionOps: () => import('./doc/selectionOps'),
+  shapeOps: () => import('./doc/shapeOps'),
+  filterOps: () => import('./doc/filterOps'),
+  designOps: () => import('./doc/designOps'),
+  design: () => import('../core/design'),
+  sceneOps: () => import('./doc/sceneOps'),
+  transform: () => activeTransform(),
   runScript: (name: string, code: string) => import('./app/scripts').then((m) => m.runScript(name, code)),
   rawDefaults: () => structuredClone(RAW_DEFAULTS),
   filterIds: () => FILTERS.map((f) => f.id),

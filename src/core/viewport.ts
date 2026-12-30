@@ -62,3 +62,11 @@ export function lodForZoom(z: number): number {
   if (z >= 1) return 0;
   return Math.min(9, Math.max(0, Math.floor(Math.log2(1 / z) + 1e-6)));
 }
+
+/** Het stuk van het document dat in beeld is (in documentpixels, hele pixels), of null als er niets te zien is. */
+export function visibleRect(v: View, w: number, h: number, doc: { width: number; height: number }): { x: number; y: number; w: number; h: number } | null {
+  const c = [[0, 0], [w, 0], [0, h], [w, h]].map(([x, y]) => screenToDoc(v, w, h, x, y));
+  const x0 = Math.max(0, Math.floor(Math.min(...c.map((p) => p[0])))), x1 = Math.min(doc.width, Math.ceil(Math.max(...c.map((p) => p[0]))));
+  const y0 = Math.max(0, Math.floor(Math.min(...c.map((p) => p[1])))), y1 = Math.min(doc.height, Math.ceil(Math.max(...c.map((p) => p[1]))));
+  return x1 > x0 && y1 > y0 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
+}

@@ -1,0 +1,46 @@
+// Blok 7: meer varianten bij generatief vullen, met het echte model (duurt enkele minuten).
+import { suite } from './e2e-suite10.mjs';
+import { waitIdle, shot, ok, dragDoc } from './e2e-lib.mjs';
+
+await suite('varianten7', async ({ win, ev, open, change, run }) => {
+  await win.setViewportSize({ width: 1536, height: 816 }).catch(() => {});
+  await open();
+  const go = (id) => ev((i) => void window.__yelu.run(i), id);
+  const top = () => ev(() => { const l = window.__yelu.activeDoc().state.layers[0]; return { name: l.name, kind: l.kind, variants: l.variants, kids: l.children?.map((c) => [c.name, c.visible]) }; });
+  await go('edit.genVariants');
+  await win.waitForFunction(() => document.querySelector('.toast')?.textContent.includes('groep met varianten'));
+  ok(true, 'uitleg als er geen varianten zijn');
+  await win.keyboard.press('m');
+  await change(() => dragDoc(win, [[900, 620], [1320, 880]]));
+  await go('edit.genFill');
+  await win.waitForSelector('.modal textarea');
+  await win.locator('.modal textarea').fill('a red wooden boat on ice');
+  await win.locator('.modal select').first().selectOption('snel');
+  await win.getByLabel('Aantal varianten').selectOption('2');
+  await win.waitForTimeout(200);
+  await shot(win, 'varianten7-venster');
+  const t = Date.now();
+  await win.getByRole('button', { name: 'Genereren' }).click();
+  await win.waitForSelector('.variant canvas', { timeout: 1500000 });
+  console.log('INFO twee varianten', Date.now() - t, 'ms');
+  await win.waitForTimeout(500);
+  await shot(win, 'varianten7-kiezen');
+  let l = await top();
+  ok(l.kind === 'group' && l.variants && l.kids.length === 2 && l.kids[0][1] && !l.kids[1][1], `groep met varianten: ${JSON.stringify(l)}`);
+  const diff = await ev(() => { const [a, b] = [...document.querySelectorAll('.variant canvas')].map((c) => c.getContext('2d').getImageData(0, 0, c.width, c.height).data); let s = 0; for (let i = 0; i < a.length; i++) s += Math.abs(a[i] - b[i]); return s / a.length; });
+  ok(diff > 1, `varianten verschillen (${diff.toFixed(1)})`);
+  await win.locator('.variant').nth(1).click();
+  await change(() => win.getByRole('button', { name: 'Kiezen', exact: true }).click());
+  l = await top();
+  ok(!l.kids[0][1] && l.kids[1][1], 'tweede variant zichtbaar');
+  await go('edit.genVariants');
+  await win.waitForSelector('.variant.on');
+  ok(await win.locator('.variant').nth(1).getAttribute('aria-pressed') === 'true', 'opnieuw openen toont de gekozen variant');
+  await change(() => win.getByRole('button', { name: 'Kiezen en andere weggooien' }).click());
+  l = await top();
+  ok(l.kind === 'pixel' && l.name.startsWith('Generatief'), `één gewone laag over: ${l.name}`);
+  await waitIdle(win);
+  await shot(win, 'varianten7-klaar');
+  await run('edit.undo');
+  ok((await top()).kids?.length === 2, 'weggooien is ongedaan te maken');
+});

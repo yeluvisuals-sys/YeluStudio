@@ -5,6 +5,8 @@ import type { LibraryData, LibraryInfo, LibraryItem } from '../../shared/api';
 import { runTask, setUi, toast } from '../app/store';
 import { analyzeCull, ISSUE_NL, proposal, type CullResult } from '../app/cull';
 import type { CullInfo } from '../../shared/api';
+import { ensureModel } from '../app/ai';
+import { pickTags } from '../app/tags';
 import { applyChoice, parseChoice } from '../app/gallery';
 import { openFiles } from '../app/actions';
 
@@ -39,6 +41,7 @@ export function LibraryView() {
   const [size, setSize] = useState(170);
   const [, bump] = useState(0);
   const [renaming, setRenaming] = useState<string | null>(null);
+  const [tags, setTags] = useState<Map<string, string[]>>(new Map());
   const [cull, setCull] = useState<Map<string, CullResult> | null>(null);
   const [cullFilter, setCullFilter] = useState<'all' | 'issues' | 'best'>('all');
   const saveT = useRef<number>(0);
@@ -197,6 +200,35 @@ export function LibraryView() {
     const bad = [...res.values()].filter((r) => r.issues.length).length;
     toast(`${got.length} foto's gemeten: ${groups} reeksen van bijna-gelijke foto's, ${bad} met een probleem. Kijk na en klik op "Voorstel toepassen".`, 'info');
   };
+  // trefwoorden voorstellen: alles op deze computer, per foto de best passende woorden
+  const runTags = async () => {
+    const list = targets().filter((p) => !tags.has(p));
+    const got = await runTask(list.length === 1 ? 'Trefwoorden zoeken' : `Trefwoorden zoeken in ${list.length} foto's`, async (progress, signal) => {
+      const model = await ensureModel('siglip2-b32');
+      if (!model) return null;
+      const out = new Map(tags);
+      for (let i = 0; i < list.length; i++) {
+        if (signal.aborted) throw new DOMException('geannuleerd', 'AbortError');
+        try { out.set(list[i], pickTags((await api().engineCall('ai_tags', { path: list[i], model }, new ArrayBuffer(0))).head.words)); } catch (e) { if (list.length === 1) throw e; /* onleesbaar bestand: overslaan */ }
+        progress((i + 1) / list.length);
+      }
+      return out;
+    });
+    if (got) setTags(got);
+  };
+  /** voorgestelde woorden voor de gekozen foto's die ze nog niet hebben, meest voorkomend eerst */
+  const tagChips = () => {
+    const m = new Map<string, string[]>();
+    for (const p of targets()) for (const w of tags.get(p) ?? []) if (!item(p).keywords.includes(w)) m.set(w, [...(m.get(w) ?? []), p]);
+    return [...m].sort((a, b) => b[1].length - a[1].length).slice(0, 24);
+  };
+  const addTags = (list: [string, string[]][]) => {
+    update((d) => {
+      const items = { ...d.items };
+      for (const [w, paths] of list) for (const p of paths) { const it = items[p] ?? blank(); if (!it.keywords.includes(w)) items[p] = { ...it, keywords: [...it.keywords, w] }; }
+      return { ...d, items };
+    });
+  };
   const applyCull = () => {
     if (!cull) return;
     const { pick, reject } = proposal(cull);
@@ -264,7 +296,7 @@ export function LibraryView() {
           <label title="Color label filter">Label <select value={label ?? 'all'} onChange={(e) => setLabel(e.target.value as typeof label)}><option value="all">Alle</option>{LABELS.map((l) => <option key={l.id} value={l.id}>{l.nl}</option>)}</select></label>
           <input type="search" placeholder="Zoeken: naam, trefwoord, camera, lens" value={text} onChange={(e) => setText(e.target.value)} title="Search" />
           <label title="Sort">Sorteren <select value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}><option value="date">Opnamedatum</option><option value="name">Bestandsnaam</option><option value="rating">Sterren</option></select></label>
-          <input type="range" min={100} max={320} value={size} onChange={(e) => setSize(+e.target.value)} title="Thumbnail size" />
+          <input type="range" min={100} max={320} value={size} onChange={(e) => setSize(+e.target.value)} title="Thumbnail size. Dubbelklik om terug te zetten." onDoubleClick={() => setSize(170)} />
           <span className="lib-count">{shown.length} foto's{sel.length > 1 ? ` · ${sel.length} gekozen` : ''}</span>
           <button onClick={() => void runCull()} disabled={!shown.length} title="Culling Assistant: sharpness, exposure and near-duplicates">Selectiehulp</button>
           {cull && (
@@ -276,6 +308,7 @@ export function LibraryView() {
           <button className="primary" disabled={!targets().length} onClick={() => open()} title="Open in Editor (Enter)">Openen</button>
           <button disabled={!targets().length} onClick={() => setUi({ view: 'edit', batchFiles: targets(), dialog: 'batch' })} title="Export / Batch">Exporteren…</button>
           <button disabled={!targets().length} onClick={() => setUi({ view: 'edit', batchFiles: targets(), dialog: 'gallery' })} title="Client Gallery">Klantgalerij…</button>
+          <button disabled={!targets().length} onClick={() => setUi({ view: 'edit', batchFiles: targets(), dialog: 'sheet' })} title="Contact Sheet">Contactblad…</button>
           <button onClick={() => void readChoice()} title="Import client selection">Klantkeuze inlezen…</button>
         </div>
         <div className="lib-grid" ref={grid} style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${size}px, 1fr))` }}>
@@ -322,8 +355,20 @@ export function LibraryView() {
               <textarea key={focus} rows={2} defaultValue={fit.note ?? ''} onBlur={(e) => setItems({ note: e.target.value.trim() || undefined })} />
             </label>
             <label className="lib-kw" title="Keywords, separated by commas">Trefwoorden
-              <input key={focus} defaultValue={fit.keywords.join(', ')} onBlur={(e) => setItems({ keywords: e.target.value.split(',').map((s) => s.trim()).filter(Boolean) })} />
+              <input key={`${focus}:${fit.keywords.join()}`} defaultValue={fit.keywords.join(', ')} onBlur={(e) => setItems({ keywords: e.target.value.split(',').map((s) => s.trim()).filter(Boolean) })} />
             </label>
+            <div className="lib-tags">
+              {targets().every((p) => tags.has(p)) && tagChips().length ? (
+                <>
+                  {tagChips().map(([w, ps]) => <button key={w} onClick={() => addTags([[w, ps]])} title={targets().length > 1 ? `Toevoegen aan ${ps.length} van de ${targets().length} foto's` : 'Toevoegen (Add Keyword)'}>+ {w}{targets().length > 1 ? ` (${ps.length})` : ''}</button>)}
+                  <button className="link" onClick={() => addTags(tagChips())} title="Add All">Alles toevoegen</button>
+                </>
+              ) : targets().every((p) => tags.has(p)) ? <span className="hint">Geen andere voorstellen.</span> : (
+                <button className="lib-suggest" onClick={() => void runTags()} title="Kijkt op deze computer wat er op de foto staat (Suggest Keywords, AI)">
+                  Trefwoorden voorstellen{targets().length > 1 ? ` voor ${targets().length} foto's` : ''}
+                </button>
+              )}
+            </div>
             {fi && (
               <dl className="lib-exif">
                 {fi.date && <><dt>Datum</dt><dd>{fi.date.replace('T', ' ')}</dd></>}

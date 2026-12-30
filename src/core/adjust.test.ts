@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { adjustFn, buildLut, curveFn, defaultAdjustment, isIdentity, lutFromCube, parseCube, type AdjustType, type Adjustment } from './adjust';
+import { adjustFn, buildLut, curveFn, defaultAdjustment, isIdentity, lutFromCube, parseCube, resetCurvePoint, type AdjustType, type Adjustment } from './adjust';
 import { toHalf, fromHalf } from './half';
 
 type C = [number, number, number];
@@ -11,6 +11,14 @@ describe('aanpassingen', () => {
       expect(isIdentity(defaultAdjustment(t), 'srgb'), t).toBe(true);
     }
     expect(isIdentity(defaultAdjustment('blackWhite'), 'srgb')).toBe(false);
+  });
+
+  it('een curvepunt terugzetten: tussenpunt weg, uiteinde naar zijn hoek', () => {
+    const pts: [number, number][] = [[0.1, 0.2], [0.5, 0.8], [0.9, 0.7]];
+    expect(resetCurvePoint(pts, 1)).toEqual([[0.1, 0.2], [0.9, 0.7]]);
+    expect(resetCurvePoint(pts, 0)).toEqual([[0, 0], [0.5, 0.8], [0.9, 0.7]]);
+    expect(resetCurvePoint(pts, 2)).toEqual([[0.1, 0.2], [0.5, 0.8], [1, 1]]);
+    expect(pts).toEqual([[0.1, 0.2], [0.5, 0.8], [0.9, 0.7]]);
   });
 
   it('curve gaat door zijn punten en stijgt monotoon', () => {

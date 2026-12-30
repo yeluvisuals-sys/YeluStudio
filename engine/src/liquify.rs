@@ -19,6 +19,8 @@ struct Session {
     cur: Option<LiquifyStroke>,
     last: [f64; 3],
     view: Vec<[u8; 4]>,
+    /// vervorming van de gezichtsschuiven; de penseelstreken komen eroverheen
+    face: Option<Vec<[f32; 2]>>,
 }
 
 static SESSION: Mutex<Option<Session>> = Mutex::new(None);
@@ -93,7 +95,13 @@ impl Session {
     }
 
     fn rebuild(&mut self) {
-        self.field = LiquifyField::from_strokes(self.proxy.bounds, self.cell, &self.strokes);
+        self.field = LiquifyField::new(self.proxy.bounds, self.cell);
+        if let Some(f) = &self.face {
+            self.field.d.clone_from(f);
+        }
+        for s in &self.strokes {
+            self.field.apply_stroke(s);
+        }
     }
 }
 
@@ -106,7 +114,7 @@ pub fn begin(cmd: &Value, px: &[[f32; 4]], w: usize, h: usize) -> Result<Vec<u8>
     let proxy = ProxyImage::new(&src, r, n(cmd, "maxSide", 1600.0).max(64.0) as usize);
     drop(src);
     let cell = auto_cell(r);
-    let mut s = Session { field: LiquifyField::new(r, cell), cell, strokes: Vec::new(), cur: None, last: [0.0; 3], view: vec![[0; 4]; proxy.w * proxy.h], proxy };
+    let mut s = Session { field: LiquifyField::new(r, cell), cell, strokes: Vec::new(), cur: None, last: [0.0; 3], view: vec![[0; 4]; proxy.w * proxy.h], proxy, face: None };
     let mut out = Vec::new();
     for v in [s.proxy.w as u32, s.proxy.h as u32, (s.proxy.scale * 1000.0) as u32] {
         out.extend_from_slice(&v.to_le_bytes());
@@ -165,6 +173,97 @@ pub fn global(cmd: &Value) -> Result<Vec<u8>> {
     s.field.apply_stroke(&st);
     s.strokes.push(st);
     Ok(s.full())
+}
+
+/// Gezichtsschuiven (−100..100): `faces` = [{pts: 478 punten in documentpixels, v: {eyeSize, …}}].
+/// Bouwt het veld opnieuw op en geeft het volledige voorbeeld terug.
+pub fn face(cmd: &Value) -> Result<Vec<u8>> {
+    let mut g = SESSION.lock().unwrap();
+    let s = g.as_mut().ok_or_else(|| anyhow!("geen uitvloeisessie"))?;
+    let mut d = vec![[0f32; 2]; s.field.w * s.field.h];
+    for f in cmd["faces"].as_array().into_iter().flatten() {
+        let pts: Vec<[f64; 2]> = f["pts"].as_array().into_iter().flatten().filter_map(|p| Some([p[0].as_f64()?, p[1].as_f64()?])).collect();
+        if pts.len() < 468 {
+            return Err(anyhow!("onvolledige gezichtspunten"));
+        }
+        face_field(&s.field, &pts, &f["v"], &mut d);
+    }
+    s.face = d.iter().any(|v| *v != [0.0; 2]).then_some(d);
+    s.rebuild();
+    Ok(s.full())
+}
+
+/// Telt de vervorming van één gezicht op bij `d` (van resultaat naar bron, per knooppunt).
+fn face_field(field: &LiquifyField, p: &[[f64; 2]], v: &Value, d: &mut [[f32; 2]]) {
+    let k = |name: &str| v[name].as_f64().unwrap_or(0.0).clamp(-100.0, 100.0) / 100.0;
+    let mid = |a: usize, b: usize| [(p[a][0] + p[b][0]) / 2.0, (p[a][1] + p[b][1]) / 2.0];
+    let dist = |a: usize, b: usize| (p[a][0] - p[b][0]).hypot(p[a][1] - p[b][1]);
+    // assen van het gezicht: u langs de ogen, w van voorhoofd naar kin
+    let (ea, eb) = (mid(33, 133), mid(362, 263));
+    let len = (eb[0] - ea[0]).hypot(eb[1] - ea[1]).max(1.0);
+    let u = [(eb[0] - ea[0]) / len, (eb[1] - ea[1]) / len];
+    let w = [-u[1], u[0]];
+    let width = dist(234, 454).max(len);
+    let height = dist(10, 152).max(width * 0.8);
+    // elke ingreep: midden, stralen (langs u en w), verschuiving [u, w] en schaal [u, w] op volle stand
+    struct Op {
+        c: [f64; 2],
+        r: [f64; 2],
+        shift: [f64; 2],
+        scale: [f64; 2],
+    }
+    let mut ops: Vec<Op> = Vec::new();
+    let mut add = |c: [f64; 2], r: [f64; 2], shift: [f64; 2], scale: [f64; 2]| {
+        if shift != [0.0; 2] || scale != [0.0; 2] {
+            ops.push(Op { c, r, shift, scale });
+        }
+    };
+    let ew = (dist(33, 133) + dist(362, 263)) / 2.0;
+    for (c, side) in [(ea, -1.0), (eb, 1.0)] {
+        let e = k("eyeSize") * 0.3;
+        add(c, [ew * 1.25, ew * 1.1], [0.0; 2], [e, e]);
+        add(c, [ew * 1.4, ew * 1.3], [side * k("eyeDistance") * ew * 0.16, 0.0], [0.0; 2]);
+    }
+    let nose = mid(4, 5);
+    let nw = dist(64, 294).max(width * 0.15);
+    add(nose, [nw * 1.15, height * 0.2], [0.0; 2], [k("noseWidth") * 0.3, 0.0]);
+    add(p[4], [nw * 1.1, height * 0.17], [0.0, k("noseLength") * height * 0.035], [0.0; 2]);
+    let mouth = mid(61, 291);
+    let mw = dist(61, 291).max(width * 0.2);
+    for (i, side) in [(61, -1.0), (291, 1.0)] {
+        add(p[i], [mw * 0.5, mw * 0.45], [side * k("smile") * mw * 0.05, -k("smile") * mw * 0.11], [0.0; 2]);
+    }
+    add(mouth, [mw * 1.05, mw * 0.6], [0.0; 2], [k("mouthWidth") * 0.25, k("lips") * 0.3]);
+    for (i, side) in [(172, -1.0), (397, 1.0)] {
+        add(p[i], [width * 0.33, height * 0.3], [side * k("jaw") * width * 0.06, 0.0], [0.0; 2]);
+    }
+    for (i, side) in [(234, -1.0), (454, 1.0)] {
+        add(p[i], [width * 0.4, height * 0.55], [side * k("faceWidth") * width * 0.07, 0.0], [0.0; 2]);
+    }
+    add(p[152], [width * 0.45, height * 0.24], [0.0, k("chin") * height * 0.05], [0.0; 2]);
+    add(p[10], [width * 0.65, height * 0.26], [0.0, -k("forehead") * height * 0.05], [0.0; 2]);
+    if ops.is_empty() {
+        return;
+    }
+    for j in 0..field.h {
+        for i in 0..field.w {
+            let q = field.node_pos(i, j);
+            let o = &mut d[j * field.w + i];
+            for op in &ops {
+                let r = [q[0] - op.c[0], q[1] - op.c[1]];
+                let a = [r[0] * u[0] + r[1] * u[1], r[0] * w[0] + r[1] * w[1]];
+                let t = (a[0] / op.r[0]).powi(2) + (a[1] / op.r[1]).powi(2);
+                if t >= 1.0 {
+                    continue;
+                }
+                let f = (1.0 - t) * (1.0 - t);
+                // resultaat → bron: tegengesteld aan de gevraagde verplaatsing
+                let m = [-(op.shift[0] + a[0] * op.scale[0]) * f, -(op.shift[1] + a[1] * op.scale[1]) * f];
+                o[0] += (m[0] * u[0] + m[1] * w[0]) as f32;
+                o[1] += (m[0] * u[1] + m[1] * w[1]) as f32;
+            }
+        }
+    }
 }
 
 /// Laatste streek ongedaan maken (het veld wordt opnieuw opgebouwd uit de overige streken).
@@ -230,5 +329,36 @@ mod tests {
         // hoeken liggen buiten het penseel en blijven gelijk
         assert!((out[0][0] - px[0][0]).abs() < 1e-3 && (out[64 * 64 - 1][0] - px[64 * 64 - 1][0]).abs() < 1e-3);
         assert!(SESSION.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn gezichtsschuif_vergroot_oog_en_vouwt_niet() {
+        let r = Rect::new(0, 0, 400, 500);
+        let field = LiquifyField::new(r, 4.0);
+        let mut p = vec![[200.0, 250.0]; 478];
+        for (i, x, y) in [(33, 110.0, 200.0), (133, 160.0, 200.0), (362, 240.0, 200.0), (263, 290.0, 200.0), (234, 80.0, 250.0), (454, 320.0, 250.0), (10, 200.0, 60.0), (152, 200.0, 420.0), (4, 200.0, 280.0), (5, 200.0, 265.0), (64, 175.0, 290.0), (294, 225.0, 290.0), (61, 155.0, 340.0), (291, 245.0, 340.0), (172, 105.0, 350.0), (397, 295.0, 350.0)] {
+            p[i] = [x, y];
+        }
+        let mut d = vec![[0f32; 2]; field.w * field.h];
+        face_field(&field, &p, &json!({"eyeSize": 100}), &mut d);
+        let at = |d: &[[f32; 2]], x: f64, y: f64| {
+            let (i, j) = ((0..field.w).min_by_key(|&i| (field.node_pos(i, 0)[0] - x).abs() as i64).unwrap(), (0..field.h).min_by_key(|&j| (field.node_pos(0, j)[1] - y).abs() as i64).unwrap());
+            d[j * field.w + i]
+        };
+        assert!(at(&d, 145.0, 200.0)[0] < -0.5, "rechts van het oogmidden komt de bron van dichter bij het midden");
+        assert_eq!(at(&d, 200.0, 420.0), [0.0; 2]);
+        // alles op vol, in beide richtingen: nergens een vouw (afgeleide blijft boven −1)
+        for sgn in [100, -100] {
+            let mut d = vec![[0f32; 2]; field.w * field.h];
+            let v: Value = ["eyeSize", "eyeDistance", "noseWidth", "noseLength", "smile", "mouthWidth", "lips", "jaw", "faceWidth", "chin", "forehead"].iter().map(|k| (k.to_string(), json!(sgn))).collect::<serde_json::Map<_, _>>().into();
+            face_field(&field, &p, &v, &mut d);
+            for j in 0..field.h - 1 {
+                for i in 0..field.w - 1 {
+                    let o = j * field.w + i;
+                    let (dx, dy) = ((d[o + 1][0] - d[o][0]) / 4.0, (d[o + field.w][1] - d[o][1]) / 4.0);
+                    assert!(dx > -0.95 && dy > -0.95, "vouw bij {i},{j} ({sgn}): {dx} {dy}");
+                }
+            }
+        }
     }
 }

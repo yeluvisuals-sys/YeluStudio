@@ -1,10 +1,10 @@
 {
   "name": "yelustudio",
   "productName": "YeluStudio",
-  "version": "0.8.0",
+  "version": "0.26.1",
   "private": true,
   "description": "YeluStudio - foto-editor voor auto- en vastgoedfotografie",
-  "main": "out/main/main.js",
+  "main": "out/main/start.js",
   "scripts": {
     "dev": "npm run build && electron .",
     "build:main": "tsc -p tsconfig.main.json",
@@ -24,10 +24,18 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "@webgpu/types": "^0.1.74",
+    "ag-psd": "^34.2.8",
+    "dictionary-en": "^4.0.0",
+    "dictionary-fr": "^3.0.0",
+    "dictionary-nl": "^2.0.0",
     "dockview-react": "^8.11.1",
     "electron": "^45.7.0",
     "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
+    "harfbuzzjs": "^1.6.4",
+    "hyphen": "^1.14.1",
+    "nspell": "^2.1.5",
+    "paper": "^0.17.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "typescript": "^7.0.2",
@@ -38,7 +46,7 @@
   "build": {
     "appId": "be.yelu.studio",
     "productName": "YeluStudio",
-    "copyright": "\u00a9 2026 YeluStudio",
+    "copyright": "© 2026 YeluStudio",
     "directories": {
       "output": "release",
       "buildResources": "build"
@@ -47,6 +55,7 @@
       "out/main/**",
       "out/preload/**",
       "out/shared/**",
+      "out/core/**",
       "out/renderer/**",
       "package.json"
     ],
@@ -64,6 +73,10 @@
         "to": "THIRD-PARTY-NOTICES.txt"
       },
       {
+        "from": "engine/llama-win/llama-server.exe",
+        "to": "llm/llama-server.exe"
+      },
+      {
         "from": "engine/ort-win/onnxruntime.dll",
         "to": "engine/onnxruntime.dll"
       },
@@ -74,6 +87,14 @@
       {
         "from": "engine/ort-win/DirectML.dll",
         "to": "engine/DirectML.dll"
+      },
+      {
+        "from": "engine/openvino-win",
+        "to": "engine",
+        "filter": [
+          "*.dll",
+          "cache.json"
+        ]
       }
     ],
     "win": {

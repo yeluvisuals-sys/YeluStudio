@@ -31,4 +31,15 @@ describe('selectiehulp', () => {
     expect(r.get('d')!.issues).toEqual(['over']);
     expect(proposal(r)).toEqual({ pick: ['a'], reject: ['b', 'c', 'd'] });
   });
+  it('ogen dicht en beste uitdrukking', () => {
+    const f = (blink: number, smile: number, size = 0.2) => ({ size, blink, smile });
+    const r = analyzeCull([
+      { path: 'a', info: inf('0000000000000000', 40, null, { faces: [f(0.8, 0.9)] }) },
+      { path: 'b', info: inf('0000000000000001', 36, null, { faces: [f(0.1, 0.9), f(0.9, 0, 0.03)] }) },
+      { path: 'c', info: inf('0000000000000003', 38, null, { faces: [f(0.1, 0.1)] }) },
+    ]);
+    expect(r.get('a')!.issues).toEqual(['eyes']);
+    expect(r.get('b')).toMatchObject({ best: true, issues: [] });
+    expect(r.get('c')!.best).toBe(false);
+  });
 });

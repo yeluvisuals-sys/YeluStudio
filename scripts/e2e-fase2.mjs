@@ -100,6 +100,7 @@ await shot(win, 'f2-03-penseel-in-selectie');
 // ---------- kopiëren naar nieuwe laag, masker uit selectie ----------
 const before = await ev(() => window.__yelu.activeDoc().state.layers.length);
 await win.keyboard.press('Control+j');
+await win.waitForFunction((n) => window.__yelu.activeDoc().state.layers.length > n, before, { timeout: 60000 }).catch(() => {});
 await waitIdle(win);
 const after = await ev(() => ({ n: window.__yelu.activeDoc().state.layers.length, label: window.__yelu.activeDoc().history.entries.at(-1).label }));
 ok(after.n === before + 1 && after.label === 'Kopiëren naar nieuwe laag', 'Ctrl+J kopieert de selectie naar een nieuwe laag');

@@ -9,6 +9,7 @@ const close = () => setUi({ dialog: null });
 /** Het laatst gebruikte tekstje blijft staan voor een volgende poging. */
 let lastPrompt = '';
 let lastQuality: GenQuality = 'goed';
+let lastCount = 1;
 
 function PromptFields({ prompt, setPrompt, quality, setQuality }: { prompt: string; setPrompt: (v: string) => void; quality: GenQuality; setQuality: (q: GenQuality) => void }) {
   return (
@@ -21,10 +22,11 @@ function PromptFields({ prompt, setPrompt, quality, setQuality }: { prompt: stri
       <label title="Quality">
         Kwaliteit
         <select value={quality} onChange={(e) => setQuality(e.target.value as GenQuality)}>
-          <option value="goed">Goed (25 stappen, 1 à 3 minuten)</option>
-          <option value="snel">Snel (15 stappen)</option>
+          <option value="goed">Goed (18 stappen)</option>
+          <option value="snel">Snel (8 stappen)</option>
         </select>
       </label>
+      {quality === 'snel' && <p className="hint">De eerste keer wordt hiervoor een klein extra model opgehaald (135 MB) en klaargezet.</p>}
       <p className="hint">Alles wordt op deze computer berekend; er gaat niets naar buiten. Het resultaat komt op een nieuwe laag.</p>
     </>
   );
@@ -34,17 +36,27 @@ export function GenFillDialog() {
   const doc = activeDoc();
   const [prompt, setPrompt] = useState(lastPrompt);
   const [quality, setQuality] = useState<GenQuality>(lastQuality);
+  const [count, setCount] = useState(lastCount);
   if (!doc) return null;
   const go = () => {
     lastPrompt = prompt;
     lastQuality = quality;
+    lastCount = count;
     close();
-    void generativeFill(doc, prompt, quality);
+    void generativeFill(doc, prompt, quality, count);
   };
   return (
     <Modal title="Generatief vullen (AI)" en="Generative Fill (AI, local)" onClose={close}>
       <form className="form" onSubmit={(e) => { e.preventDefault(); go(); }}>
         <PromptFields prompt={prompt} setPrompt={setPrompt} quality={quality} setQuality={setQuality} />
+        <label title="Number of Variations">
+          Aantal varianten
+          <select value={count} onChange={(e) => setCount(Number(e.target.value))}>
+            <option value={1}>1</option>
+            {[2, 3, 4].map((n) => <option key={n} value={n}>{n} (duurt {n} keer zo lang)</option>)}
+          </select>
+        </label>
+        {count > 1 && <p className="hint">Je kiest daarna de beste uit kleine voorbeelden.</p>}
         <footer>
           <button type="button" onClick={close}>Annuleren</button>
           <button className="primary" type="submit">Genereren</button>

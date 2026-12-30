@@ -1,21 +1,40 @@
 // Dialoogvensters, meldingen en de voortgangsbalk met annuleerknop.
+import { SeriesDialog } from './SeriesDialog';
+import { SheetDialog } from './SheetDialog';
+import { DistractionsDialog, LampsDialog, MatchDialog, VariantsDialog } from './SceneDialogs';
+import { WorkspaceDialog } from './WorkspaceDialog';
+import { version } from '../../../package.json';
 import { LiquifyDialog } from './LiquifyDialog';
 import { CaScaleDialog, PuppetDialog } from './PuppetDialog';
-import { PrintDialog, ProofDialog } from './PrintDialogs';
+import { PrintDialog, ProofDialog, InkProfileDialog } from './PrintDialogs';
+import { PagesDialog } from './PagesDialog';
 import { SOCIAL_FORMATS } from '../app/social';
 import { SocialDialog } from './SocialDialog';
+import { ApplyImageDialog, CalculationsDialog } from './ApplyImageDialog';
+import { ArtboardDialog, ExportManyDialog } from './ArtboardDialogs';
 import { GalleryDialog } from './GalleryDialog';
 import { TetherDialog } from './TetherDialog';
-import { GlareDialog, PortraitDialog, ReflectionDialog, SkyDialog, TextSelectDialog } from './ExtraDialogs';
+import { PromptDialog } from './PromptDialog';
+import { prepareAll, summary } from '../app/aiBench';
+import { SpellDialog } from './SpellDialog';
+import { FindTextDialog } from './FindTextDialog';
+import { GuideDialog, GuideLayoutDialog } from './GuideDialogs';
+import { ToolbarDialog } from './ToolbarDialog';
+import { FringeDialog, GlareDialog, PortraitDialog, ReflectionDialog, SkyDialog, TextSelectDialog } from './ExtraDialogs';
 import { LensBlurDialog } from './LensBlurDialog';
+import { CropDialog } from './CropDialog';
+import { TrimDialog } from './TrimDialog';
+import { FileInfoDialog } from './FileInfoDialog';
+import { FadeDialog, FillDialog, StrokeDialog } from './FillDialogs';
 import { GeometryDialog } from './GeometryDialog';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useUi, setUi, ui, activeDoc, toast, runTask } from '../app/store';
 import { addDoc, newDocument, spaceName } from '../app/actions';
 import { DocSession } from '../doc/session';
 import { ACTIONS, ACTION_BY_ID, conflicts, effectiveKeymap, eventToChord, prettyChord } from '../../core/keymap';
-import type { SpaceId } from '../../shared/api';
+import type { AiMotor, SpaceId } from '../../shared/api';
 import { Icon, Logo } from './icons';
+import { CanvasSizeDialog, GridDialog, ImageSizeDialog } from './SizeDialogs';
 import { SelectionDialogs } from './SelectionDialogs';
 import { RawDialog } from './RawDialog';
 import { ExportDialog } from './ExportDialog';
@@ -29,14 +48,16 @@ const api = () => window.yelu;
 
 export function Modal({ title, en, children, onClose, wide }: { title: string; en?: string; children: ReactNode; onClose: () => void; wide?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
+  // onClose is bij elke wijziging een nieuwe functie: alleen bij het openen de focus zetten, anders springt de cursor weg tijdens het typen
+  const close = useRef(onClose);
+  close.current = onClose;
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
-    const first = ref.current?.querySelector<HTMLElement>('input, select, button.primary, button');
-    first?.focus();
+    if (!ref.current?.contains(prev)) ref.current?.querySelector<HTMLElement>('input, select, textarea, button.primary, button')?.focus();
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
-        onClose();
+        close.current();
       }
       if (e.key === 'Tab' && ref.current) {
         const f = [...ref.current.querySelectorAll<HTMLElement>('input, select, button, textarea')].filter((x) => !(x as HTMLButtonElement).disabled);
@@ -54,9 +75,9 @@ export function Modal({ title, en, children, onClose, wide }: { title: string; e
     window.addEventListener('keydown', key);
     return () => {
       window.removeEventListener('keydown', key);
-      prev?.focus?.();
+      if (prev?.isConnected) prev.focus?.();
     };
-  }, [onClose]);
+  }, []);
   return (
     <div className="modal-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className={`modal ${wide ? 'wide' : ''}`} ref={ref} role="dialog" aria-modal aria-label={title}>
@@ -328,15 +349,18 @@ function PrefsDialog() {
   const [space, setSpace] = useState(prefs.defaultSpace);
   const [mem, setMem] = useState(prefs.historyMemoryMB);
   const [auto, setAuto] = useState(prefs.autosaveSeconds);
-  const [aiGpu, setAiGpu] = useState(!!prefs.aiGpu);
+  const [aiGpu, setAiGpu] = useState<'auto' | 'off'>(prefs.aiGpuMode === 'off' ? 'off' : 'auto');
+  const [testing, setTesting] = useState('');
+  const [motors, setMotors] = useState<AiMotor[]>([]);
+  const readMotors = () => api().aiOverview().then(setMotors, () => undefined);
+  useEffect(() => void readMotors(), []);
   return (
     <Modal title="Voorkeuren" en="Preferences" onClose={close}>
       <form
         className="form"
         onSubmit={async (e) => {
           e.preventDefault();
-          const p = await api().setPrefs({ defaultSpace: space, historyMemoryMB: Math.max(256, mem), autosaveSeconds: Math.max(2, auto), aiGpu });
-          void api().engineOp('ai_config', { gpu: !!p.aiGpu }, new ArrayBuffer(0)).catch(() => {});
+          const p = await api().setPrefs({ defaultSpace: space, historyMemoryMB: Math.max(256, mem), autosaveSeconds: Math.max(2, auto), aiGpuMode: aiGpu });
           setUi({ prefs: p });
           for (const d of ui().docs) {
             d.historyBudgetMB = p.historyMemoryMB;
@@ -360,10 +384,22 @@ function PrefsDialog() {
           Automatisch bewaren na (seconden zonder wijziging)
           <input type="number" min={2} max={120} value={auto} onChange={(e) => setAuto(Number(e.target.value))} />
         </label>
-        <label className="check" title="AI on GPU (DirectML)">
-          <input type="checkbox" checked={aiGpu} onChange={(e) => setAiGpu(e.target.checked)} /> AI-functies op de videokaart (DirectML, proef)
+        <label title="AI Engine">
+          AI-functies berekenen op
+          <select className="ai-gpu" value={aiGpu} onChange={(e) => setAiGpu(e.target.value as typeof aiGpu)}>
+            <option value="auto">Automatisch: wat op deze computer het snelst is</option>
+            <option value="off">Alleen de gewone motor op de processor</option>
+          </select>
         </label>
-        <p className="hint">Kan selecteren, object verwijderen en ruis verminderen versnellen. Lukt het niet op je videokaart, dan rekent YeluStudio gewoon op de processor.</p>
+        <p className="hint">
+          {summary(motors)}{' '}
+          <button type="button" className="link" disabled={!!testing} onClick={async () => {
+            setTesting('Bezig met meten…');
+            await prepareAll((left) => { setTesting(left ? `Bezig met meten, nog ${left}…` : ''); void readMotors(); }).catch((e) => toast(String(e?.message ?? e), 'error'));
+            setTesting('');
+          }}>{testing || 'Nu meten'}</button>
+          {' '}Dit kan enkele minuten duren; je kunt intussen verder werken.
+        </p>
         <footer>
           <button type="button" onClick={close}>Annuleren</button>
           <button type="submit" className="primary">Bewaren</button>
@@ -378,7 +414,7 @@ function AboutDialog() {
   return (
     <Modal title="Over YeluStudio" en="About" onClose={close}>
       <div className="form about">
-        <div className="about-head"><Logo size={56} /><p><b>YeluStudio</b> 0.6.0-test1 · fase 6 (lokale AI: selecteren met een klik, achtergrond en objecten verwijderen), in ontwikkeling</p></div>
+        <div className="about-head"><Logo size={56} /><p><b>YeluStudio</b> {version} · in ontwikkeling</p></div>
         <p>Gebouwd met open-source onderdelen:</p>
         <ul>
           <li>Electron, React, zustand, dockview (MIT)</li>
@@ -392,6 +428,7 @@ function AboutDialog() {
           <li>Camerakleurdata afgeleid van rawtoaces-data, Academy Software Foundation (Apache-2.0; CIE-kleurfuncties CC-BY-4.0)</li>
           <li>moxcms, zune-jpeg, jxl-onderdelen, brotli-decompressor, zlib-rs en andere (MIT, Apache-2.0, BSD of Zlib)</li>
           <li>Logo-letters naar TeX Gyre Heros (GUST Font License)</li>
+          <li>490 meegeleverde lettertypes uit Google Fonts en TeX Gyre (SIL Open Font License, Apache-2.0, GUST Font License), ongewijzigd</li>
         </ul>
         <p className="hint">Pictogrammen en ontwerp zijn eigen werk. De volledige lijst met licentieteksten staat in THIRD-PARTY-NOTICES.txt in de installatiemap.</p>
         <footer>
@@ -454,6 +491,7 @@ function Toasts() {
         <div key={t.id} className={`toast ${t.kind}`}>
           {t.kind !== 'info' && <Icon.warning size={16} />}
           <span>{t.text}</span>
+          {t.action && <button onClick={() => { t.action!.run(); setUi({ toasts: ui().toasts.filter((x) => x.id !== t.id) }); }}>{t.action.label}</button>}
           <button className="icon-btn" title="Sluiten (Close)" onClick={() => setUi({ toasts: ui().toasts.filter((x) => x.id !== t.id) })}>
             <Icon.close size={12} />
           </button>
@@ -480,21 +518,50 @@ export function Dialogs() {
       {d === 'prefs' && <PrefsDialog />}
       {d === 'about' && <AboutDialog />}
       {d === 'raw' && <RawDialog />}
+      {d === 'imageSize' && <ImageSizeDialog />}
+      {d === 'canvasSize' && <CanvasSizeDialog />}
+      {d === 'grid' && <GridDialog />}
+      {d === 'series' && <SeriesDialog />}
+      {d === 'sheet' && <SheetDialog />}
+      {d === 'match' && <MatchDialog />}
+      {d === 'lamps' && <LampsDialog />}
+      {d === 'distractions' && <DistractionsDialog />}
+      {d === 'variants' && <VariantsDialog />}
+      {d === 'workspace' && <WorkspaceDialog />}
+      {d === 'crop' && <CropDialog />}
+      {d === 'trim' && <TrimDialog />}
+      {d === 'fileInfo' && <FileInfoDialog />}
+      {d === 'fill' && <FillDialog />}
+      {d === 'strokeSel' && <StrokeDialog />}
+      {d === 'fade' && <FadeDialog />}
       {d === 'geometry' && <GeometryDialog />}
       {d === 'liquify' && <LiquifyDialog />}
       {d === 'puppet' && <PuppetDialog />}
       {d === 'caScale' && <CaScaleDialog />}
       {d === 'proof' && <ProofDialog />}
+      {d === 'inkProfile' && <InkProfileDialog />}
+      {d === 'pages' && <PagesDialog />}
       {d === 'print' && <PrintDialog />}
       {d === 'glare' && <GlareDialog />}
+      {d === 'spell' && <SpellDialog />}
+      {d === 'findText' && <FindTextDialog />}
+      {d === 'guide' && <GuideDialog />}
+      {d === 'guideLayout' && <GuideLayoutDialog />}
+      {d === 'toolbar' && <ToolbarDialog />}
+      {d === 'fringe' && <FringeDialog />}
       {d === 'portrait' && <PortraitDialog />}
       {d === 'lensBlur' && <LensBlurDialog />}
       {d === 'social' && <SocialDialog />}
+      {d === 'applyImage' && <ApplyImageDialog />}
+      {d === 'calculations' && <CalculationsDialog />}
+      {d === 'artboard' && <ArtboardDialog />}
+      {d === 'exportMany' && <ExportManyDialog />}
       {d === 'gallery' && <GalleryDialog />}
       {d === 'tether' && <TetherDialog />}
       {d === 'sky' && <SkyDialog />}
       {d === 'reflection' && <ReflectionDialog />}
       {d === 'textSelect' && <TextSelectDialog />}
+      {d === 'prompt' && <PromptDialog />}
       <SelectionDialogs />
       <Confirm />
       <TaskOverlay />
