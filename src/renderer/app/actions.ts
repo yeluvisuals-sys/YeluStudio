@@ -766,6 +766,7 @@ export const ACTIONS_IMPL: Record<string, () => void | Promise<unknown>> = {
     setUi({ dialog: 'layerStyle', styleDialog: { layerId: l.id } });
   }),
   'layer.styles': () => panels.show('styles'),
+  'layer.design': () => panels.show('design'),
   'layer.dragLight': requireDoc((d) => {
     const l = d.activeLayer;
     if (!l || !canStyle(l) || !effectCount(l.style)) return toast('Kies eerst een laag met een laagstijl. Daarna sleep je het licht en de schaduw op de foto.', 'warning');

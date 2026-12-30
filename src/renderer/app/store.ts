@@ -17,6 +17,7 @@ import { builtinPattern } from '../../core/pattern';
 import type { TransformInfo } from '../components/transformTool';
 import type { GradientType } from '../gpu/maskops';
 import type { GradientStop } from '../../core/gradient';
+import { newDesign } from '../../core/design';
 import { defaultArt } from '../../core/art';
 import type { AdjustPreset } from './library';
 import { loadChoices, saveChoices, type UiChoices } from './uiChoices';
@@ -327,6 +328,9 @@ interface UiState extends UiChoices {
   gradients: import('./library').OwnGradient[];
   /** laatst gekozen kleurverloop (paneel Verlopen) */
   art: import('../../core/art').ArtFill;
+  /** laatst gekozen designstijl (paneel Design), en of een foto in haar geheel gebruikt wordt */
+  design: import('../../core/design').DesignParams;
+  designWhole: boolean;
   /** toestand van gekoppelde bestanden, per document en pad; null = niet gevonden */
   links: Record<string, (import('../../shared/api').FileStat & { path: string }) | null>;
   /** wat apart geëxporteerd wordt: laagcomposities of tekengebieden */
@@ -462,6 +466,8 @@ export const useUi = create<UiState>(() => ({
   contours: [],
   gradients: [],
   art: defaultArt(),
+  design: newDesign('paper', 'sticker'),
+  designWhole: false,
   links: {},
   exportMany: 'boards',
   filterDialog: null,

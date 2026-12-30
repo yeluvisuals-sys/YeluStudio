@@ -202,7 +202,7 @@ export async function removePeople(d: DocSession) {
 
 // ---- Onderwerp en achtergrond ----------------------------------------------------------------
 
-async function subjectShape(d: DocSession, progress: (f: number) => void, signal: AbortSignal): Promise<Selection | null> {
+export async function subjectShape(d: DocSession, progress: (f: number) => void, signal: AbortSignal): Promise<Selection | null> {
   const dir = await ensureModel('birefnet-lite');
   if (!dir) return null;
   const res = await withImage(d, 'ai_subject', { model: dir }, (f) => progress(f * 0.3), signal);

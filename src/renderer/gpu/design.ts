@@ -19,7 +19,7 @@ export interface DesignInput {
   frame?: Box | null;
   /** het resultaat begint en eindigt op een veelvoud hiervan */
   tile?: number;
-  /** punten per pixel in elke richting bij 3D (gladde randen) */
+  /** punten per pixel in elke richting bij 3D; bij een groot beeld zijn de randen met één punt al glad */
   aa?: number;
 }
 
@@ -145,7 +145,7 @@ export async function renderDesign(gpu: Gpu, src: DesignInput, params: DesignPar
   const uni = new Float32Array(56);
   const N = styleOf(params.family, params.style);
   uni.set([0, 0, W, H, 0, 0, box.w, box.h, c.x - box.x, c.y - box.y, c.w, c.h, ...hit.map(Number)], 0);
-  uni.set([ref / 100, N.n, params.seed % 9973, isFlat(px) ? 1 : 0, src.aa ?? 2, full ? 1 : 0, found.top[0] - box.x, found.top[1] - box.y], 16);
+  uni.set([ref / 100, N.n, params.seed % 9973, isFlat(px) ? 1 : 0, (x1 - x0) * (y1 - y0) > 3e6 ? 1 : (src.aa ?? 2), full ? 1 : 0, found.top[0] - box.x, found.top[1] - box.y], 16);
   uni.set(designNumbers(params), 24);
   for (let i = 0; i < 4; i++) uni.set([...convertColor(hexToRgb(params.colors[i] ?? N.colors[i]?.hex ?? '#ffffff'), 'srgb', src.space).map((v) => Math.min(1, Math.max(0, v))), 1], 36 + i * 4);
   uni.set([x0 - box.x, y0 - box.y], 52);

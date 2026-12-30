@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import type { DocSession } from '../doc/session';
 import type { PixelLayer, SmartFilter } from '../../core/document';
-import { runTask, setUi, toast, useUi } from '../app/store';
+import { panels, runTask, setUi, toast, useUi } from '../app/store';
 import { embedLinked, linkState, updateLinked } from '../doc/linkOps';
 import { chooseTool } from '../app/tools';
 import { BLEND_GROUPS, type BlendMode } from '../../core/blend';
@@ -76,6 +76,7 @@ export function SmartProps({ doc, layer }: { doc: DocSession; layer: PixelLayer 
     chooseTool('brush');
   };
   const edit = (f: SmartFilter) => {
+    if (f.params.filter === 'design') return panels.show('design');
     const spec = specOf(f);
     if (!spec) return;
     const values = f.values;
