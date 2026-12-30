@@ -139,5 +139,8 @@ export function paletteFrom(px: ArrayLike<number>, n = 5): string[] | null {
     }
     c = c.map((q, k) => (s[k][3] ? ([s[k][0] / s[k][3], s[k][1] / s[k][3], s[k][2] / s[k][3]] as V3) : q));
   }
-  return c.sort((a, b) => a[0] - b[0]).map((q) => rgbToHex(fromOklab(q)));
+  // bijna dezelfde kleur telt één keer; een effen beeld krijgt er een donkere tint bij
+  const out = c.sort((a, b) => a[0] - b[0]).filter((q, i, l) => !l.slice(0, i).some((x) => Math.hypot(x[0] - q[0], x[1] - q[1], x[2] - q[2]) < 0.03));
+  if (out.length < 2) out.unshift([out[0][0] * 0.4, out[0][1] * 0.6, out[0][2] * 0.6]);
+  return out.map((q) => rgbToHex(fromOklab(q)));
 }

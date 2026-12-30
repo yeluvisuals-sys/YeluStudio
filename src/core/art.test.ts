@@ -40,5 +40,7 @@ describe('kleurverlopen', () => {
     expect(c[1][0]).toBeCloseTo(0.9, 1);
     expect(c[2][1]).toBeCloseTo(0.95, 1);
     expect(paletteFrom(new Float32Array(400))).toBeNull();
+    expect(paletteFrom(new Float32Array(400).fill(1))).toHaveLength(2);
+    expect(new Set(paletteFrom(px)).size).toBe(paletteFrom(px)!.length);
   });
 });

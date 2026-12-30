@@ -344,7 +344,7 @@ export function AdjustEditor({ doc, layer, set }: { doc: DocSession; layer: Adju
         </label>
       );
     case 'fillGradient': return <FillGradient a={a} set={set} />;
-    case 'fillArt': return <ArtControls a={a} doc={doc} set={(n, step) => (step ? doc.setAdjust(layer.id, n, null) : set(n))} />;
+    case 'fillArt': return <ArtControls compact a={a} doc={doc} set={(n, step) => (step ? doc.setAdjust(layer.id, n, null) : set(n))} />;
     case 'fillPattern': return <FillPattern a={a} set={set} doc={doc} id={layer.id} />;
     default: return null;
   }

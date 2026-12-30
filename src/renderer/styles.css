@@ -2037,8 +2037,10 @@ button.fold:hover:not(:disabled) { background: none; color: var(--text); }
 .style-thumb.on-black { background: #000; }
 .style-thumb canvas { display: block; width: 100%; height: 100%; }
 /* kleurverlopen */
-.flyout-gradients { width: 320px; height: calc(100% - 12px); }
+.flyout.flyout-gradients { width: 320px; height: calc(100% - 12px); }
 .art-controls { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.art-controls .style-thumb { aspect-ratio: 4 / 3; }
+.art-controls .style-thumb canvas { object-fit: cover; }
 .art-controls h3 { margin: 4px 0 0; font-size: 12px; font-weight: 500; color: var(--text-dim); }
 .art-controls .btn-row, .art-panel > .btn-row { display: flex; gap: 6px; margin: 0; }
 .art-controls .btn-row button, .art-panel > .btn-row button { flex: 1; min-width: 0; }

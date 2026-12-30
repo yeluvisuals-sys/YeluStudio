@@ -17,6 +17,7 @@ import { compile } from '../gpu/compositor';
 import type { Layer, Locks, Mask } from '../../core/document';
 import { flatList } from '../../core/document';
 import { Icon, AdjustIcon } from '../components/icons';
+import { artCss } from './ArtPanel';
 import { ADJUST_INFO, ADJUST_MENU, FILL_TYPES, isFill, type AdjustType } from '../../core/adjust';
 import { panels } from '../app/store';
 
@@ -254,7 +255,7 @@ function Row({ doc, layer, depth, parentId, index, flat }: { doc: DocSession; la
               panels.show('properties');
             }}
           >
-            {layer.adjust.type === 'fillColor' ? <i className="fill-swatch" style={{ background: layer.adjust.color }} /> : <AdjustIcon type={layer.adjust.type} />}
+            {layer.adjust.type === 'fillColor' ? <i className="fill-swatch" style={{ background: layer.adjust.color }} /> : layer.adjust.type === 'fillArt' ? <i className="fill-swatch" style={{ background: artCss(layer.adjust.colors) }} /> : <AdjustIcon type={layer.adjust.type} />}
           </span>
         ) : (
           <Thumb doc={doc} layer={layer} kind="layer" active={active && !st.editMask} onClick={(e) => { e.stopPropagation(); select(false); }} />

@@ -55,33 +55,35 @@ try {
   // ruis
   await step(() => win.locator('[data-art=soft]').click());
   const on = await stats();
-  await step(() => win.locator('.art-noise button', { hasText: 'Zonder ruis' }).click());
+  await step(() => win.locator('.art-panel .art-noise button', { hasText: 'Zonder ruis' }).click());
   const off = await stats();
   ok(on.grain > 0.03 && off.grain < 0.004, `ruis aan en uit (${on.grain.toFixed(4)} / ${off.grain.toFixed(4)})`);
   ok(Math.abs(on.mean - off.mean) < 0.01, 'ruis maakt het beeld niet lichter of donkerder');
   ok((await win.locator('.art-panel label[title^="Sterkte"]').count()) === 0, 'zonder ruis geen ruisregelaars');
-  await step(() => win.locator('.art-noise button', { hasText: 'Met ruis' }).click());
+  await step(() => win.locator('.art-panel .art-noise button', { hasText: 'Met ruis' }).click());
   ok((await art()).grain === a.grain, 'sterkte blijft bewaard als je de ruis even uitzet');
   await step(() => win.locator('.art-panel input[type=checkbox]').last().check());
   const col = await stats();
   ok(col.col > on.col * 3, `gekleurde ruis (${on.col.toFixed(4)} / ${col.col.toFixed(4)})`);
   await run('edit.undo');
   // kleuren
-  await step(() => win.locator('.art-palettes button[aria-label=Oceaan]').click());
+  await step(() => win.locator('.art-panel .art-palettes button[aria-label=Oceaan]').click());
   ok((await art()).colors[0] === '#04102b', 'palet Oceaan gekozen');
-  await step(() => win.locator('button[aria-label="Kleur erbij"]').click());
-  ok((await art()).colors.length === 6 && await win.locator('button[aria-label="Kleur erbij"]').isDisabled(), 'hoogstens zes kleuren');
-  await step(() => win.locator('.art-controls button', { hasText: 'Kleuren uit foto' }).click());
+  await step(() => win.locator('.art-panel button[aria-label="Kleur erbij"]').click());
+  ok((await art()).colors.length === 6 && await win.locator('.art-panel button[aria-label="Kleur erbij"]').isDisabled(), 'hoogstens zes kleuren');
+  await step(() => win.locator('.art-panel .art-controls button', { hasText: 'Kleuren uit foto' }).click());
   const c = (await art()).colors.map((h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)));
   ok(c.some((v) => near(v, [20, 60, 140], 12)) && c.some((v) => near(v, [220, 90, 30], 12)) && c.some((v) => near(v, [240, 240, 240], 12)), `kleuren uit de foto (${(await art()).colors})`);
-  await step(() => win.locator('.art-controls button', { hasText: 'Verras me' }).click());
+  await step(() => win.locator('.art-panel .art-controls button', { hasText: 'Verras me' }).click());
   // een schuif slepen is één stap
   const h0 = await ev(() => window.__yelu.activeDoc().history.index);
-  const sl = await win.locator('.art-panel label[title^="Vervorming"] input[type=range]').boundingBox();
+  const range = win.locator('.art-panel label[title^="Vervorming"] input[type=range]');
+  await range.scrollIntoViewIfNeeded();
+  const sl = await range.boundingBox();
   await win.mouse.move(sl.x + sl.width / 2, sl.y + sl.height / 2); await win.mouse.down();
   for (let i = 1; i <= 8; i++) await win.mouse.move(sl.x + sl.width / 2 + i * 6, sl.y + sl.height / 2);
   await win.mouse.up();
-  ok((await ev(() => window.__yelu.activeDoc().history.index)) === h0 + 1, 'schuif slepen wordt één stap in de geschiedenis');
+  ok((await ev(() => window.__yelu.activeDoc().history.index)) === h0 + 1 && (await art()).warp > 60, 'schuif slepen wordt één stap in de geschiedenis');
   // uitgezoomd en op ware grootte hetzelfde verloop
   await set({ noise: false, look: 'melt', seed: 5, scale: 100, warp: 50 });
   const P = [540, 675], full = await compositePixel(win, ...P);
