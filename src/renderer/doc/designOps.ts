@@ -184,7 +184,7 @@ export async function applyDesign(d: DocSession, l: PixelLayer, p: DesignParams,
 
 /** Een woord midden in beeld, meteen in deze stijl. */
 export async function addDesignWord(d: DocSession, word: string, p: DesignParams, signal?: AbortSignal): Promise<string | null> {
-  const st = d.history.current, base = { ...DEFAULT_TEXT_STYLE, font: 'Archivo Black', color: p.colors[0] ?? '#ff5a3c', align: 'center' as const, content: word.trim(), x: 0, y: 0, vertical: false };
+  const st = d.history.current, base = { ...DEFAULT_TEXT_STYLE, font: 'Archivo Black', color: '#ff5a3c', align: 'center' as const, content: word.trim(), x: 0, y: 0, vertical: false };
   // eerst op proef, om de maat te kennen
   await loadTextFonts({ ...base, size: 100 });
   const raw = drawText({ ...base, size: 100, x: 4000, y: 4000 });
